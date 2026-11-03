@@ -97,26 +97,10 @@ function AnalysisDetails({ value }: { value: Analysis }) {
           {value.source_assignment_count} assignments.
         </p>
       )}
-      {value.rest_checks.length > 0 && (
-        <details>
-          <summary>Rest and recovery between nearby assignments</summary>
-          <ul>
-            {value.rest_checks.map((check) => (
-              <li
-                key={`${check.prior_assignment_id}:${check.next_assignment_id}`}
-              >
-                {check.gap_minutes < 0
-                  ? "Assignments overlap."
-                  : `${formatHours(check.gap_minutes)} between shifts; ${formatHours(check.required_minutes)} required${check.recovery ? " for recovery" : check.minimum_rest_enabled ? " for minimum rest" : " (minimum rest check is off)"}. ${check.violates ? `${formatHours(check.deficit_minutes)} short.` : "No rest or recovery warning."}`}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
       <Minimum value={value.minimum} />
       <Minimum value={value.source_minimum} source />
       <p className="fine-print">
-        Totals, overtime, minimums, overlaps, rest and consecutive days use this
+        Totals, overtime, minimums, overlaps and consecutive days use this
         schedule only; work in other schedules or systems is not included.
       </p>
       {value.blockers.length > 0 && (

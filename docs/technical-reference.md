@@ -643,9 +643,12 @@ capabilities, automatic rotation/group eligibility, maximum paid minutes, and
 employee overlap. Generation also never breaks a work-rule limit: it excludes an
 employee who already works that operational date, whose gap to an adjacent
 assignment would fall short of minimum rest or recovery, or whose projected run
-would exceed the consecutive-workday limit. Manual edits report those four as
-warnings to acknowledge instead. The shared indexes expand once, including restriction carry-in
-and restrictions starting after midnight. Supported storage has no availability
+would exceed the consecutive-workday limit. A shift the manager assigns afterwards
+is their call, such as covering a call-off: a second shift that date, the
+consecutive-workday limit, paid minutes past the employee's maximum and overlap with
+the employee's other shifts (a double shift) become warnings to acknowledge, and rest
+and recovery are not checked for it. The shared indexes expand once, including restriction carry-in and restrictions
+starting after midnight. Supported storage has no availability
 recurrence or legacy preference fields; unknown/corrupt stored shapes fail closed.
 Active two-week minimums or maximums with a null payroll anchor block preflight.
 
@@ -737,11 +740,18 @@ undo/redo, with exact backend entry identity, direction and live revisions.
 Candidates, edits and assignment-changing replay reuse the generator evaluator and
 bounded rule indexes. A replacement subtracts the existing row before adding the
 new employee once. Hard eligibility conflicts cannot be acknowledged. Requested PTO,
-preferences, rest/recovery, a second shift on the same operational date,
-consecutive days, overtime, off-rotation weekends, holiday
-group mismatch, missing complete PRN weekday availability, and worsened authoritative
-source minimum shortfalls require acknowledgement. Missing blanket explicit availability
+preferences, a second shift on the same operational date, consecutive days, overtime, paid minutes past the employee's maximum, off-rotation
+weekends, holiday group mismatch, missing complete PRN weekday availability, and
+worsened authoritative source minimum shortfalls require acknowledgement. Missing blanket explicit availability
 and weekend/holiday capabilities remain hard blockers.
+
+Overlapping another of the employee's assignments, such as a double shift that stays
+on from Day 0645–1515 into Evening 1500–2330, requires acknowledgement as
+`employee_assignment_overlap`, listing each overlapping shift and the minutes of
+overlap. Generation never overlaps assignments. Rest and recovery are not checked for
+a manual assignment: generation enforces them when it builds the schedule, and a
+shift added afterwards is the manager's decision. Paid totals count each shift's paid
+time, so overlapping minutes count in both shifts.
 
 The first warning-bearing attempt changes nothing. Confirming submits the exact current
 material warning IDs with unchanged revisions; duplicate, partial, removed or changed
@@ -797,14 +807,20 @@ same for public validation and caller-owned transaction validation.
 Minimums include zero-assignment active employees and apply only to complete covered
 weekly or anchored two-week periods. Stored metrics determine FT/PT/custom codes;
 PRN has no invented minimum. Partial-period maxima and overtime are conclusive only
-from included rows. A null anchor yields one schedule warning and an employee hard
-error for each unevaluable two-week maximum. Corrupt membership, interval or paid
+from included rows. Exceeding a maximum is a warning, like overtime, so it is
+confirmed at finalization rather than blocking it. A null anchor yields one
+schedule warning and an employee hard error for each unevaluable two-week maximum. Corrupt membership, interval or paid
 facts suppress dependent workload claims; independent checks continue.
 
-Overlap uses a deterministic output-sensitive sweep. All error passes finish before
-warning passes. Rest/recovery uses original chronological adjacency after a complete
-overlap pass, suppressing pairs involving overlap participants or corrupt intervals
-and never splicing their neighbors. Unorderable rows suppress rest for that employee.
+Overlap uses a deterministic output-sensitive sweep. Each overlapping pair is an
+`assignment_overlap_conflict` warning, since a manager may confirm a double shift; the
+sweep collects pairs and the warning passes emit them, with collection stopping past
+the output limit. All error passes finish before warning passes. Rest/recovery walks
+each employee's shifts in chronological order and treats overlapping shifts as one
+stretch of work: rest runs from the latest end so far to the next shift, and a shift
+inside that stretch has no rest before it. A corrupt interval breaks the chain, so
+rest is never measured across it. A pair that includes a manually assigned shift
+(`assignment_source = 'manual'`) is not checked, matching the editor. Unorderable rows suppress rest for that employee.
 Recovery suppresses ordinary rest for the same pair. Consecutive days use distinct
 operational dates and maximal runs. An employee with more than one shift on an
 operational date gets one `multiple_shifts_same_day` warning per chronologically

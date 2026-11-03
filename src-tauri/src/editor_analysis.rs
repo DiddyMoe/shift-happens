@@ -13,7 +13,7 @@ use crate::{
     holidays::{self, HolidaySet},
     local_values::{
         ANALYSIS_EMPLOYEE_LIMIT, ExpandedIntervalBudget, LocalDate, LocalDateTime, LocalInterval,
-        SourceRowBudget, input_limit_error,
+        SourceRowBudget, input_limit_error, wall_clock_minutes,
     },
     position_restrictions::PositionRestriction,
     rule_facts::MaterialFacts,
@@ -80,20 +80,8 @@ pub struct Analysis {
     pub workweek_complete: bool,
     pub source_paid_minutes: Option<i64>,
     pub source_assignment_count: Option<i64>,
-    pub rest_checks: Vec<RestCheck>,
     pub minimum: Option<Projection>,
     pub source_minimum: Option<Projection>,
-}
-#[derive(Clone, Serialize)]
-pub struct RestCheck {
-    pub prior_assignment_id: String,
-    pub next_assignment_id: String,
-    pub gap_minutes: i64,
-    pub required_minutes: i64,
-    pub deficit_minutes: i64,
-    pub recovery: bool,
-    pub minimum_rest_enabled: bool,
-    pub violates: bool,
 }
 impl Default for Analysis {
     fn default() -> Self {
@@ -110,7 +98,6 @@ impl Default for Analysis {
             workweek_complete: false,
             source_paid_minutes: None,
             source_assignment_count: None,
-            rest_checks: Vec::new(),
             minimum: None,
             source_minimum: None,
         }
@@ -122,11 +109,10 @@ enum WarningCode {
     RequestedPto,
     PreferredAvailability,
     PreferredTime,
-    MinimumRest,
-    Recovery,
     SameDay,
     Consecutive,
     Overtime,
+    Maximum,
     SourceMinimum,
     Incomplete,
 }
@@ -138,12 +124,11 @@ impl WarningCode {
             Self::PreferredTime => {
                 crate::validation::ValidationCode::PreferredTimeMismatch.as_str()
             }
-            Self::MinimumRest => crate::validation::ValidationCode::MinimumRestViolation.as_str(),
-            Self::Recovery => crate::validation::ValidationCode::RecoveryRuleViolation.as_str(),
             Self::SameDay => crate::validation::ValidationCode::MultipleShiftsSameDay.as_str(),
             Self::Consecutive => "max_consecutive_workdays",
             Self::Incomplete => crate::validation::ValidationCode::IncompleteData.as_str(),
             Self::Overtime => "projected_overtime",
+            Self::Maximum => crate::validation::ValidationCode::MaximumPaidMinutesExceeded.as_str(),
             Self::SourceMinimum => "source_employee_minimum_shortfall_worsened",
         }
     }
@@ -495,32 +480,6 @@ impl Replacement {
             ExclusionReason::CandidateEligibilityDataIncomplete => {
                 context = json!({"missing_fact": if self.rules.policy.anchor.is_none() && employee.data.maximum_period == RulePeriod::TwoWeek {"two_week_anchor"} else {"positive_availability"}, "hard_safety_unevaluable":true});
             }
-            ExclusionReason::MaximumPaidMinutesExceeded => {
-                let empty = Workload::default();
-                let state = self.workloads.get(target).unwrap_or(&empty);
-                let period = self
-                    .rules
-                    .policy
-                    .period(slot.date, employee.data.maximum_period)?;
-                let before = state.total(slot, employee.data.maximum_period)?.paid;
-                context = json!({"period_start":period.start.format(),"period_end_exclusive":period.end_exclusive.format(),"maximum_paid_minutes":employee.data.maximum_paid_minutes,"before_paid_minutes":before,"after_paid_minutes":add(before,row.structure.shift_paid_minutes_snapshot)?});
-            }
-            ExclusionReason::EmployeeAssignmentOverlap => {
-                for (i, other) in self.rows.iter().enumerate() {
-                    if i != self.index
-                        && other.editable.assigned_employee_id.as_deref() == Some(target)
-                        && self.rules.slots[i].interval.overlaps(slot.interval)
-                    {
-                        facts.text(&other.id);
-                        facts.interval(self.rules.slots[i].interval);
-                        if sources.len() < crate::error::DIAGNOSTIC_SOURCE_ID_LIMIT {
-                            sources.push(other.id.clone());
-                        } else {
-                            omitted += 1;
-                        }
-                    }
-                }
-            }
             ExclusionReason::EmployeeRestriction => {
                 let ids = self.rules.restrictions.evaluate(
                     target,
@@ -727,27 +686,6 @@ impl Replacement {
                     .ok_or_else(arithmetic_error)?
                     .max(0);
                 result.minimum = self.minimum(employee, false)?;
-                let (prior, next, _) = state.neighbors(slot.interval);
-                for (a, b) in prior
-                    .map(|a| (a, self.index))
-                    .into_iter()
-                    .chain(next.map(|b| (self.index, b)))
-                {
-                    if let Some(gap) =
-                        generation::gap_fact(a, b, &self.rules.slots, &self.rules, true)?
-                    {
-                        result.rest_checks.push(RestCheck {
-                            prior_assignment_id: self.rows[a].id.clone(),
-                            next_assignment_id: self.rows[b].id.clone(),
-                            gap_minutes: gap.gap,
-                            required_minutes: self.rules.policy.rest,
-                            deficit_minutes: gap.deficit,
-                            recovery: gap.recovery,
-                            minimum_rest_enabled: self.rules.policy.quick,
-                            violates: gap.violates,
-                        });
-                    }
-                }
                 if same {
                     if let Some(minimum) = &mut result.minimum {
                         minimum.before = minimum.after;
@@ -796,6 +734,41 @@ impl Replacement {
                                     "prn_weekday_availability_missing",
                                     json!({"date": slot.date.format(), "full_coverage": false}),
                                 ),
+                                ExclusionReason::MaximumPaidMinutesExceeded => {
+                                    let period = self
+                                        .rules
+                                        .policy
+                                        .period(slot.date, employee.data.maximum_period)?;
+                                    let before =
+                                        state.total(slot, employee.data.maximum_period)?.paid;
+                                    (
+                                        WarningCode::Maximum.as_str(),
+                                        json!({"period_start":period.start.format(),"period_end_exclusive":period.end_exclusive.format(),"maximum_paid_minutes":employee.data.maximum_paid_minutes,"before_paid_minutes":before,"after_paid_minutes":add(before,row.structure.shift_paid_minutes_snapshot)?}),
+                                    )
+                                }
+                                // A double shift, for example: staying on after a
+                                // shift to cover one that overlaps it.
+                                ExclusionReason::EmployeeAssignmentOverlap => {
+                                    let mut others = Vec::new();
+                                    for (i, other) in self.rows.iter().enumerate() {
+                                        let interval = self.rules.slots[i].interval;
+                                        if i != self.index
+                                            && other.editable.assigned_employee_id.as_deref()
+                                                == Some(target)
+                                            && interval.overlaps(slot.interval)
+                                        {
+                                            let minutes = wall_clock_minutes(
+                                                interval.start().max(slot.interval.start()),
+                                                interval.end().min(slot.interval.end()),
+                                            )?;
+                                            others.push(json!({"assignment_id":other.id,"start":other.structure.actual_start_datetime,"end":other.structure.actual_end_datetime,"overlap_minutes":minutes}));
+                                        }
+                                    }
+                                    (
+                                        "employee_assignment_overlap",
+                                        json!({"other_assignments":others}),
+                                    )
+                                }
                                 _ => return Err(arithmetic_error()),
                             };
                             let mut finding =
@@ -814,14 +787,6 @@ impl Replacement {
                                 finding.warning_id = facts.finish();
                             }
                             result.warnings.push(finding);
-                        }
-                        for gap in candidate.gaps {
-                            let code = if gap.recovery {
-                                WarningCode::Recovery
-                            } else {
-                                WarningCode::MinimumRest
-                            };
-                            result.warnings.push(self.finding(operation, code.as_str(), Some(target), json!({"prior_id": self.rows[gap.prior].id,"next_id":self.rows[gap.next].id,"prior_start":self.rows[gap.prior].structure.actual_start_datetime,"prior_end":self.rows[gap.prior].structure.actual_end_datetime,"next_start":self.rows[gap.next].structure.actual_start_datetime,"next_end":self.rows[gap.next].structure.actual_end_datetime,"required_minutes":self.rules.policy.rest,"gap_minutes":gap.gap,"deficit_minutes":gap.deficit,"recovery":gap.recovery,"also_minimum_rest":gap.also_minimum_rest}), None)?);
                         }
                         if !candidate.same_day.is_empty() {
                             let mut others = candidate.same_day.clone();

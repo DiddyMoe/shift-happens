@@ -84,8 +84,11 @@ impl Serialize for GenerationCode {
         serializer.serialize_str(self.as_str())
     }
 }
-// ConsecutiveWorkdayLimit, MinimumRestNotMet, RecoveryNotMet and SameDayAssignment
-// exclude only during generation; manual edits report them as warnings to acknowledge.
+// These exclude only during generation. A shift the manager assigns afterwards is
+// their call (covering a call-off, for example): ConsecutiveWorkdayLimit,
+// SameDayAssignment, MaximumPaidMinutesExceeded and EmployeeAssignmentOverlap (a
+// double shift) become warnings to acknowledge, and MinimumRestNotMet and
+// RecoveryNotMet aren't checked at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExclusionReason {
@@ -299,55 +302,38 @@ impl Workload {
         Ok(())
     }
 }
-#[derive(Clone)]
-pub(crate) struct GapFact {
-    pub prior: usize,
-    pub next: usize,
-    pub gap: i64,
-    pub deficit: i64,
-    pub recovery: bool,
-    pub also_minimum_rest: bool,
-    pub violates: bool,
+// A rest or recovery shortfall between two of an employee's slots.
+struct GapFact {
+    deficit: i64,
+    recovery: bool,
 }
 pub(crate) struct Candidate {
     // Fifteen numeric tuple components in Prompt 9 order. Missing/non-authoritative
     // minimum completion = 10,000; absent/unevaluable time preference = 1;
     // absent availability preference = 1. Lower integer risk always wins.
     // Components 0–4 (recovery, rest, consecutive excess) are always zero for a
-    // generation candidate, since a shortfall excludes it; manual edits warn on them.
+    // generation candidate, since a shortfall excludes it. Manual edits warn only on
+    // consecutive excess: rest doesn't apply to a shift the manager adds.
     pub rank: [i64; 15],
     pub employee: usize,
-    pub gaps: Vec<GapFact>,
     pub run: (LocalDate, LocalDate),
     // The employee's other slots on this operational date.
     pub same_day: Vec<usize>,
     pub overrides: Vec<ExclusionReason>,
     pub exclusions: Vec<ExclusionReason>,
 }
-pub(crate) fn gap_fact(
+fn gap_fact(
     prior: usize,
     next: usize,
     slots: &[PlannedSlot],
     inputs: &RuleInputs,
-    include_safe: bool,
 ) -> AppResult<Option<GapFact>> {
     let a = &slots[prior];
     let b = &slots[next];
     let recovery = a.slot.structure().shift_recovery_snapshot;
-    let (gap, deficit, violates, also_minimum_rest) =
+    let (_, deficit, violates, _) =
         crate::scheduling_rules::rest_fact(a.interval, b.interval, recovery, &inputs.policy)?;
-    if !include_safe && !violates {
-        return Ok(None);
-    }
-    Ok(Some(GapFact {
-        prior,
-        next,
-        gap,
-        deficit,
-        recovery,
-        violates,
-        also_minimum_rest,
-    }))
+    Ok(violates.then_some(GapFact { deficit, recovery }))
 }
 pub(crate) fn evaluate(
     inputs: &RuleInputs,
@@ -405,12 +391,12 @@ pub(crate) fn evaluate(
     }
     let mut gaps = Vec::with_capacity(2);
     if let Some(prior) = prior
-        && let Some(gap) = gap_fact(prior, slot_index, &inputs.slots, inputs, false)?
+        && let Some(gap) = gap_fact(prior, slot_index, &inputs.slots, inputs)?
     {
         gaps.push(gap);
     }
     if let Some(next) = next
-        && let Some(gap) = gap_fact(slot_index, next, &inputs.slots, inputs, false)?
+        && let Some(gap) = gap_fact(slot_index, next, &inputs.slots, inputs)?
     {
         gaps.push(gap);
     }
@@ -441,6 +427,8 @@ pub(crate) fn evaluate(
                 ExclusionReason::WeekendOffRotation
                     | ExclusionReason::HolidayGroupMismatch
                     | ExclusionReason::PrnWeekdayAvailabilityMissing
+                    | ExclusionReason::MaximumPaidMinutesExceeded
+                    | ExclusionReason::EmployeeAssignmentOverlap
             ) {
                 overrides.push(*reason);
                 false
@@ -528,7 +516,6 @@ pub(crate) fn evaluate(
             time_preference,
         ],
         employee: employee_index,
-        gaps,
         run,
         same_day: same_day.to_vec(),
         overrides,

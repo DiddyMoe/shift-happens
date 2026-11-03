@@ -75,13 +75,13 @@ export const howTo = [
     text: [
       "On Schedule, choose Generate…, pick a calendar month or a date range, and name the draft. Shift Happens fills each required shift with someone who can work it, following your rules.",
       "It never gives anyone a second shift on the same day, less than the minimum rest or recovery time, or more consecutive workdays than your limit. A shift it can't fill within those rules stays open.",
-      "An open shift doesn't mean no one could work it, only that this pass found no one. You can assign it yourself; if that breaks a rest or workday rule, you're asked to confirm first.",
+      "An open shift doesn't mean no one could work it, only that this pass found no one. You can assign it yourself; if that breaks a workday or hours rule, you're asked to confirm first. Rest rules apply only when generating, not to shifts you assign yourself.",
     ],
   },
   {
     title: "Fix issues",
     text: [
-      "Issues shows errors and warnings for the open schedule. Errors, such as a double booking or approved PTO, must be fixed before finalizing. Warnings, such as overtime or a missed preference, can be accepted when you finalize.",
+      "Issues shows errors and warnings for the open schedule. Errors, such as approved PTO or an employee restriction, must be fixed before finalizing. Warnings, such as overtime or a missed preference, can be accepted when you finalize.",
       "Select an issue to open its shift on the board, change it, and Issues checks again automatically.",
     ],
   },
@@ -89,6 +89,14 @@ export const howTo = [
     title: "Finalize or reopen",
     text: [
       "Finalize… locks the schedule once there are no errors; you confirm any warnings and open shifts. To change a final schedule, choose More › Reopen as draft.",
+    ],
+  },
+  {
+    title: "Cover a call-off",
+    text: [
+      "If the schedule is final, choose More › Reopen as draft. Select the shift, pick who will cover it, and choose Assign employee.",
+      "If that gives them a double shift, a second shift that day, or puts them into overtime or over their maximum hours, you see each warning and can confirm it. Rest between shifts isn't checked for a shift you add. Approved PTO and the employee's restrictions still block the assignment.",
+      "To record the absence, add approved PTO for that day in Availability and PTO. Then choose Finalize… again.",
     ],
   },
   {

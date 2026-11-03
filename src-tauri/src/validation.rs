@@ -83,7 +83,6 @@ codes! {
     InvalidAssignmentInterval => ("invalid_assignment_interval",Error,"This shift's start and end times are inconsistent."),
     AssignmentPaidTimeMismatch => ("assignment_paid_time_mismatch",Error,"This shift's paid hours don't match its length minus lunch."),
     LunchPolicyViolation => ("lunch_policy_violation",Error,"Shifts of 8 hours or more need a 0.5 h unpaid lunch; shorter shifts have none."),
-    AssignmentOverlapConflict => ("assignment_overlap_conflict",Error,"This employee is booked on overlapping shifts."),
     MissingReference => ("missing_reference",Error,"A required employee or record can't be found."),
     HardRuleDataIncomplete => ("hard_rule_data_incomplete",Error,"An eligibility or maximum-hours rule can't be fully checked because some data is missing."),
     ApprovedPtoConflict => (RuleCode::ApprovedPtoConflict.as_str(),Error,"This shift overlaps approved PTO."),
@@ -97,7 +96,6 @@ codes! {
     InactiveOrArchivedEmployeeAssigned => ("inactive_or_archived_employee_assigned",Error,"The assigned employee is inactive or archived."),
     WeekendIneligible => ("weekend_ineligible",Error,"This employee isn't set to be scheduled for weekends."),
     HolidayIneligible => ("holiday_ineligible",Error,"This employee isn't set to be scheduled for holidays."),
-    MaximumPaidMinutesExceeded => ("maximum_paid_minutes_exceeded",Error,"This puts the employee over their maximum paid hours."),
     ValidationInputLimitExceeded => ("validation_input_limit_exceeded",Error,"This schedule is too large to check completely."),
     ValidationOutputLimitExceeded => ("validation_output_limit_exceeded",Error,"There are too many issues to list. Fix some and check again; finalizing is blocked until then."),
     OpenShift => ("open_shift",Warning,"No one is assigned to this shift."),
@@ -108,11 +106,13 @@ codes! {
     HolidayGroupMismatch => ("holiday_group_mismatch",Warning,"The employee's holiday group isn't the one working this holiday."),
     PrnWeekdayAvailabilityMissing => ("prn_weekday_availability_missing",Warning,"This PRN employee's availability doesn't cover this whole weekday shift."),
     OvertimeWeekExceeded => ("overtime_week_exceeded",Warning,"Planned weekly paid hours are over the overtime threshold."),
+    MaximumPaidMinutesExceeded => ("maximum_paid_minutes_exceeded",Warning,"This puts the employee over their maximum paid hours."),
     FullTimeWeekMinimumNotMet => ("full_time_week_minimum_not_met",Warning,"Below the full-time weekly minimum hours."),
     PartTimeTwoWeekMinimumNotMet => ("part_time_two_week_minimum_not_met",Warning,"Below the part-time two-week minimum hours."),
     CustomEmployeeMinimumNotMet => ("custom_employee_minimum_not_met",Warning,"Below the employee's minimum for this period."),
     ConsecutiveWorkdaysExceeded => ("consecutive_workdays_exceeded",Warning,"More consecutive workdays than the limit allows."),
     MultipleShiftsSameDay => ("multiple_shifts_same_day",Warning,"This employee works more than one shift on this day."),
+    AssignmentOverlapConflict => ("assignment_overlap_conflict",Warning,"This employee is booked on overlapping shifts, such as a double shift."),
     MinimumRestViolation => ("minimum_rest_violation",Warning,"Less than the minimum rest between shifts."),
     RecoveryRuleViolation => ("recovery_rule_violation",Warning,"Not enough recovery time after the previous shift."),
     TwoWeekAnchorMissing => ("two_week_anchor_missing",Warning,"A two-week rule needs the two-week pay period start, which isn't set."),
@@ -1291,27 +1291,13 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                 }
             }
         }
-        for ((id, kind, first), total) in &periods {
-            let e = &snapshot.employees[id];
-            let rule = if *kind == "week" {
-                RulePeriod::Week
-            } else {
-                RulePeriod::TwoWeek
-            };
-            if tainted.contains_key(id) {
-                continue;
-            }
-            if e.data.maximum_period == rule
-                && e.data.maximum_paid_minutes.is_some_and(|m| total.1 > m)
-            {
-                let max = e.data.maximum_paid_minutes.unwrap_or_default();
-                if !out.plain(C::MaximumPaidMinutesExceeded,Target{date:Some(first.format()),..Target::employee(id)},json!({"period":kind,"period_start":first.format(),"period_end_exclusive":total.0.format(),"complete_period":total.3,"metric":"paid_minutes","total":total.1,"threshold":max,"excess":total.1-max,"policy_revisions":revisions(&snapshot,&["workweek_start_weekday","two_week_period_anchor_date"])}))?{return out.finish();}
-            }
-        }
     }
     // Sweep: O(n log n + emitted pairs), never an all-pairs collection. Active
     // IDs give deterministic pair emission; expiry is ordered by actual end.
-    let mut overlap_participants = BTreeSet::<usize>::new();
+    // Overlapping pairs are warned in the warning passes, since a manager may
+    // confirm a double shift. Collection stops past the output limit, which the
+    // warning emission then reports as truncation.
+    let mut overlaps = Vec::<(usize, usize)>::new();
     let mut chronological = BTreeMap::<String, Vec<usize>>::new();
     let mut unorderable = BTreeSet::<String>::new();
     for (id, indices) in &by_employee {
@@ -1341,13 +1327,12 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                 active.remove(&id);
             }
             for &j in active.values() {
-                let other = &rows[j];
-                let Some(other_interval) = other.interval else {
-                    continue;
-                };
-                if !out.plain(C::AssignmentOverlapConflict,Target::pair(other,row),json!({"intervals":pair_intervals(other,row),"intersection_start":interval.start().max(other_interval.start()).format(),"intersection_end":interval.end().min(other_interval.end()).format()}))?{return out.finish();}
-                overlap_participants.insert(i);
-                overlap_participants.insert(j);
+                if overlaps.len() > out.limit {
+                    break;
+                }
+                if rows[j].interval.is_some() {
+                    overlaps.push((j, i));
+                }
             }
             active.insert(row.raw.id().to_owned(), i);
             expires.insert((interval.end(), row.raw.id().to_owned(), i));
@@ -1357,6 +1342,13 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
     // Every hard pass has finished. Warning passes begin here.
     if audit_bad&&!out.plain(C::IncompleteData,Target::default(),json!({"missing_fact":"generation_audit_metadata","recognized_count_format":known,"historical_count_evidence_available":known&&expected.is_some(),"current_policy_used":true}))?{return out.finish();}
     if let Some(policy)=&policy&&policy.anchor.is_none()&&snapshot.employees.values().any(|e|e.data.minimum_period==RulePeriod::TwoWeek||e.data.maximum_period==RulePeriod::TwoWeek) && !out.plain(C::TwoWeekAnchorMissing,Target::default(),json!({"anchor":null,"minimums_suppressed":true,"policy_revisions":revisions(&snapshot,&["two_week_period_anchor_date"])}))?{return out.finish();}
+    for &(j, i) in &overlaps {
+        let (other, row) = (&rows[j], &rows[i]);
+        let (Some(a), Some(b)) = (other.interval, row.interval) else {
+            continue;
+        };
+        if !out.plain(C::AssignmentOverlapConflict,Target::pair(other,row),json!({"intervals":pair_intervals(other,row),"intersection_start":a.start().max(b.start()).format(),"intersection_end":a.end().min(b.end()).format()}))?{return out.finish();}
+    }
     for (id, problems) in &soft_problems {
         if !out.emit(C::IncompleteData,Target::employee(id),json!({"missing_fact":"soft_rule_source","source_ids":limited_ids(problems.iter().map(|p|p.id.as_str()))}),|f|{for p in problems{f.text(&p.id);f.text(p.kind);f.text(&p.material.to_string());}Ok(())})?{return out.finish();}
     }
@@ -1464,6 +1456,13 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                 RulePeriod::TwoWeek
             };
             if *kind=="week"&&total.1>policy.overtime&&!out.plain(C::OvertimeWeekExceeded,Target{date:Some(first.format()),..Target::employee(id)},json!({"period":"week","period_start":first.format(),"period_end_exclusive":total.0.format(),"complete_period":total.3,"metric":"paid_minutes","total":total.1,"threshold":policy.overtime,"excess":total.1-policy.overtime,"policy_revisions":revisions(&snapshot,&["workweek_start_weekday","weekly_overtime_threshold_minutes"])}))?{return out.finish();}
+            // A manager may confirm hours past the maximum, as with overtime.
+            if e.data.maximum_period == rule
+                && let Some(max) = e.data.maximum_paid_minutes.filter(|m| total.1 > *m)
+                && !out.plain(C::MaximumPaidMinutesExceeded,Target{date:Some(first.format()),..Target::employee(id)},json!({"period":kind,"period_start":first.format(),"period_end_exclusive":total.0.format(),"complete_period":total.3,"metric":"paid_minutes","total":total.1,"threshold":max,"excess":total.1-max,"policy_revisions":revisions(&snapshot,&["workweek_start_weekday","two_week_period_anchor_date"])}))?
+            {
+                return out.finish();
+            }
             if snapshot.employee_states.get(id) != Some(&true)
                 || !total.3
                 || incomplete_slots
@@ -1534,21 +1533,39 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             if unorderable.contains(id) {
                 continue;
             }
-            for pair in indices.windows(2) {
-                let (a, b) = (&rows[pair[0]], &rows[pair[1]]);
-                if overlap_participants.contains(&pair[0])
-                    || overlap_participants.contains(&pair[1])
-                    || !a.membership
-                    || !b.membership
-                    || !a.trustworthy_interval
-                    || !b.trustworthy_interval
+            // Overlapping shifts (a double shift, for example) are one stretch of
+            // work, so rest runs from the latest end so far to the next shift; a
+            // shift inside that stretch has no rest before it. An untrustworthy row
+            // breaks the chain, so rest is never measured across it.
+            let mut latest: Option<usize> = None;
+            for &next in indices {
+                let b = &rows[next];
+                let Some(bi) = b
+                    .interval
+                    .filter(|_| b.membership && b.trustworthy_interval)
+                else {
+                    latest = None;
+                    continue;
+                };
+                let prior = latest;
+                latest = match prior.and_then(|p| rows[p].interval.map(|ai| (p, ai))) {
+                    Some((p, ai)) if ai.end() >= bi.end() => Some(p),
+                    _ => Some(next),
+                };
+                let Some(a) = prior.map(|p| &rows[p]) else {
+                    continue;
+                };
+                let (Some(ai), Some(recovery)) = (a.interval, a.recovery) else {
+                    continue;
+                };
+                // A shift the manager assigned after generation (covering a
+                // call-off, for example) isn't held to rest or recovery.
+                if [a, b]
+                    .iter()
+                    .any(|r| r.raw.s("assignment_source") == Some("manual"))
                 {
                     continue;
                 }
-                let (Some(ai), Some(bi), Some(recovery)) = (a.interval, b.interval, a.recovery)
-                else {
-                    continue;
-                };
                 let (gap, deficit, violates, also_minimum_rest) =
                     scheduling_rules::rest_fact(ai, bi, recovery, policy)?;
                 if !violates {

@@ -39,16 +39,6 @@ export interface Analysis {
   readonly workweek_complete: boolean;
   readonly source_paid_minutes: number | null;
   readonly source_assignment_count: number | null;
-  readonly rest_checks: readonly {
-    readonly prior_assignment_id: string;
-    readonly next_assignment_id: string;
-    readonly gap_minutes: number;
-    readonly required_minutes: number;
-    readonly deficit_minutes: number;
-    readonly recovery: boolean;
-    readonly minimum_rest_enabled: boolean;
-    readonly violates: boolean;
-  }[];
   readonly minimum: Projection | null;
   readonly source_minimum: Projection | null;
 }
