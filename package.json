@@ -1,7 +1,7 @@
 {
   "name": "shift-happens",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first Windows desktop app for hospital staff scheduling, with availability and PTO, coverage rules, schedule generation, and PDF/Excel exports.",
   "license": "MIT",
   "type": "module",
