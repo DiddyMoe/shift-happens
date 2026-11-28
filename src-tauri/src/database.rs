@@ -770,13 +770,18 @@ pub async fn start_development_database(
     if !cfg!(debug_assertions) {
         return Err(AppError::new(
             ErrorCode::ReleaseStartupNotQualified,
-            "Installed database startup requires the Prompt 15 safety wrapper.",
+            "Installed startup must run through the guarded startup path.",
         ));
     }
-    let outcome = crate::startup::start_database(paths, clock).await;
-    outcome
-        .state
-        .ok_or_else(|| outcome.context.report.error.unwrap_or_else(database_error))
+    // Command-line development use creates an absent database, as before.
+    let outcome = crate::startup::start_database(paths, clock, true).await;
+    outcome.state.ok_or_else(|| {
+        outcome
+            .context
+            .report()
+            .error
+            .unwrap_or_else(database_error)
+    })
 }
 
 #[derive(Serialize)]

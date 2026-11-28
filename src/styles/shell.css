@@ -363,6 +363,12 @@
   .startup-card h1 {
     margin-bottom: 8px;
   }
+  .startup-first-launch > p + p {
+    margin-top: 8px;
+  }
+  .startup-actions {
+    margin-top: 20px;
+  }
 }
 
 @media (max-width: 900px) {

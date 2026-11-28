@@ -110,9 +110,11 @@ pub fn run() {
             let context = match resolved {
                 Ok(paths) => {
                     diagnostics::use_database_directory(&paths.directory);
+                    // An absent database waits for the first-launch screen.
                     let outcome = tauri::async_runtime::block_on(startup::start_database(
                         paths,
                         std::sync::Arc::new(metadata::SystemMetadataClock),
+                        false,
                     ));
                     if let Some(state) = outcome.state {
                         app.manage(state);
@@ -121,7 +123,7 @@ pub fn run() {
                 }
                 Err(error) => startup::StartupContext::unresolved(error),
             };
-            diagnostics::startup(&context.report);
+            diagnostics::startup(&context.report());
             app.manage(context);
             diagnostics::mark_started();
             // A blocked database still has a main shell and preservation IPC.

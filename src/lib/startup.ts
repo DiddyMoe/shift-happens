@@ -32,6 +32,9 @@ export interface StartupReport {
   readonly warnings: readonly AppError[];
   /** Outcome of a restore that this startup handled, if one was pending. */
   readonly restore: RestoreOutcome | null;
+  /** First launch: no database yet, and none is made until the manager
+   * chooses to create it. */
+  readonly needs_creation: boolean;
 }
 
 export interface RestoreOutcome {
@@ -48,20 +51,23 @@ export interface RestoreOutcome {
 
 export const classificationLabels: Record<StartupClassification, string> = {
   new_database: "New database",
-  uninitialized_empty_database: "Uninitialized empty database",
-  current: "Current database",
-  pending: "Pending database upgrade",
+  uninitialized_empty_database: "Empty database file",
+  current: "Up to date",
+  pending: "Ready to upgrade",
   database_file_set_inconsistent: "Unexpected or changed database files",
-  database_access_error: "Database cannot be safely read",
-  migration_metadata_missing: "Migration history is missing",
-  failed_or_dirty_migration: "Migration history is incomplete or inconsistent",
-  checksum_mismatch: "Migration checksums do not match this application",
-  newer_or_unknown_migration: "Database belongs to a newer or unknown build",
-  database_integrity_error: "Database integrity or foreign keys need attention",
+  database_access_error: "Database couldn't be read",
+  migration_metadata_missing: "Database version history is missing",
+  failed_or_dirty_migration: "Previous database upgrade didn't finish",
+  checksum_mismatch: "Database doesn't match this version of Shift Happens",
+  newer_or_unknown_migration: "Database was created by a newer version",
+  database_integrity_error: "Database failed its integrity check",
 };
 
 export const getStartupStatus = () =>
   desktopInvoke<StartupReport>("get_startup_status");
+/** Returns the new startup report: ready, or blocked if creation failed. */
+export const createDatabase = () =>
+  desktopInvoke<StartupReport>("create_database");
 export const savePreservationBackup = (
   destinationPath: string | null,
   overwriteToken: string | null = null,

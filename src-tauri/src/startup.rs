@@ -9,7 +9,10 @@ use crate::{
 };
 use serde::Serialize;
 use sqlx::{Connection, SqliteConnection};
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
+};
 use uuid::Uuid;
 
 // Declaration order is the deterministic primary blocking precedence.
@@ -58,6 +61,9 @@ pub struct StartupReport {
     pub warnings: Vec<AppError>,
     /// Outcome of a restore handled by this startup, if one was pending.
     pub restore: Option<crate::restore::RestoreReport>,
+    /// No database files exist yet. Nothing is created until the manager
+    /// chooses to create the database on the first-launch screen.
+    pub needs_creation: bool,
 }
 impl StartupReport {
     fn new(paths: Option<&DatabasePaths>) -> Self {
@@ -80,25 +86,46 @@ impl StartupReport {
             preservation_filename: None,
             warnings: vec![],
             restore: None,
+            needs_creation: false,
         }
     }
 }
 pub struct StartupContext {
-    pub report: StartupReport,
+    /// Replaced once if the manager creates the database on first launch.
+    report: Mutex<StartupReport>,
     pub source: Option<ClassifiedStartupBackupSource>,
     /// Resolved paths, kept so blocked startup can still stage a restore.
     pub paths: Option<DatabasePaths>,
+    /// Held while first-launch creation runs, so a repeated request waits.
+    pub creation: tauri::async_runtime::Mutex<()>,
 }
 impl StartupContext {
+    fn new(
+        report: StartupReport,
+        source: Option<ClassifiedStartupBackupSource>,
+        paths: Option<DatabasePaths>,
+    ) -> Self {
+        Self {
+            report: Mutex::new(report),
+            source,
+            paths,
+            creation: Default::default(),
+        }
+    }
     pub fn unresolved(error: AppError) -> Self {
         let mut report = StartupReport::new(None);
         report.reasons.push(Classification::DatabaseAccessError);
         report.error = Some(error);
-        Self {
-            report,
-            source: None,
-            paths: None,
-        }
+        Self::new(report, None, None)
+    }
+    pub fn report(&self) -> StartupReport {
+        self.report
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+    pub fn replace_report(&self, report: StartupReport) {
+        *self.report.lock().unwrap_or_else(PoisonError::into_inner) = report;
     }
 }
 pub struct StartupOutcome {
@@ -354,12 +381,14 @@ struct Progress {
     stage: &'static str,
 }
 
+/// `Ok(None)` means no database exists and `create` was not requested.
 async fn initialize(
     paths: &DatabasePaths,
     clock: Arc<dyn MetadataClock>,
+    create: bool,
     report: &mut StartupReport,
     progress: &mut Progress,
-) -> AppResult<AppState> {
+) -> AppResult<Option<AppState>> {
     progress.stage = "owned_directories";
     let owned = paths.clone();
     tauri::async_runtime::spawn_blocking(move || database::create_owned_directories(&owned))
@@ -393,6 +422,12 @@ async fn initialize(
     let mut pending_backup: Option<BackupFile> = None;
     match physical {
         FileClassification::NewDatabase => {
+            // First launch waits for the manager. The first-launch screen runs
+            // this same startup again with `create` to claim and initialize.
+            if !create {
+                report.needs_creation = true;
+                return Ok(None);
+            }
             progress.stage = "claim_new_database";
             let owned = paths.clone();
             let classified = files.clone();
@@ -542,20 +577,26 @@ async fn initialize(
     }
     report.ready = true;
     report.preservation_unavailable_reason = Some("Use Backup in the running application.");
-    Ok(AppState {
+    Ok(Some(AppState {
         paths: paths.clone(),
         pool,
         clock,
-    })
+    }))
 }
 
-pub async fn start_database(paths: DatabasePaths, clock: Arc<dyn MetadataClock>) -> StartupOutcome {
+/// With `create` false, an absent database is reported as `needs_creation`
+/// and nothing is written; existing databases start normally either way.
+pub async fn start_database(
+    paths: DatabasePaths,
+    clock: Arc<dyn MetadataClock>,
+    create: bool,
+) -> StartupOutcome {
     let mut report = StartupReport::new(Some(&paths));
     let mut progress = Progress::default();
-    let result = initialize(&paths, clock.clone(), &mut report, &mut progress).await;
+    let result = initialize(&paths, clock.clone(), create, &mut report, &mut progress).await;
     let mut source = None;
     let state = match result {
-        Ok(state) => Some(state),
+        Ok(state) => state,
         Err(mut error) => {
             if error.context.stage.is_none() {
                 error.context.stage = Some(progress.stage);
@@ -637,10 +678,6 @@ pub async fn start_database(paths: DatabasePaths, clock: Arc<dyn MetadataClock>)
     };
     StartupOutcome {
         state,
-        context: StartupContext {
-            report,
-            source,
-            paths: Some(paths),
-        },
+        context: StartupContext::new(report, source, Some(paths)),
     }
 }

@@ -4,6 +4,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "get_startup_status",
+            "create_database",
             "save_preservation_backup",
             "build_print_dto",
             "export_schedule_xlsx",

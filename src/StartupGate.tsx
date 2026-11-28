@@ -6,9 +6,75 @@ import { readCommandResult } from "./lib/ipc";
 import { errorText } from "./lib/recordFeedback";
 import {
   classificationLabels,
+  createDatabase,
   getStartupStatus,
   type StartupReport,
 } from "./lib/startup";
+
+/** First launch: nothing is saved until the manager creates the database. */
+function CreateDatabase({
+  report,
+  onCreated,
+}: {
+  report: StartupReport;
+  onCreated: (report: StartupReport) => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  async function create() {
+    setCreating(true);
+    setError("");
+    try {
+      onCreated(readCommandResult(await createDatabase()));
+    } catch (error) {
+      setError(errorText(error));
+      setCreating(false);
+    }
+  }
+  return (
+    <main className="startup-screen" tabIndex={-1}>
+      <section
+        className="startup-card startup-first-launch"
+        aria-labelledby="startup-title"
+      >
+        <div className="brand">
+          <img src="./icon.svg" alt="" width="30" height="30" />
+          <p className="brand-name">Shift Happens</p>
+        </div>
+        <h1 id="startup-title">Welcome to Shift Happens</h1>
+        <p>
+          Your staff, shifts, and schedules are saved in a database on this
+          computer. There isn't one yet, so create it to get started.
+        </p>
+        {report.database_path && (
+          <p className="fine-print">
+            It will be saved at{" "}
+            <span className="literal">{report.database_path}</span>
+          </p>
+        )}
+        {error && (
+          <p className="notice notice-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="startup-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={creating}
+            onClick={() => void create()}
+          >
+            {creating ? "Creating the database…" : "Create database"}
+          </button>
+        </div>
+        <p className="fine-print rule-top">
+          Moving from another computer? Create the database, then restore your
+          backup file from <strong>Backup</strong>.
+        </p>
+      </section>
+    </main>
+  );
+}
 
 export function StartupGate() {
   const [report, setReport] = useState<StartupReport | null>(null);
@@ -35,6 +101,8 @@ export function StartupGate() {
         <App startup={report} />
       </HashRouter>
     );
+  if (report?.needs_creation)
+    return <CreateDatabase report={report} onCreated={setReport} />;
   return (
     <main className="startup-screen" tabIndex={-1}>
       <section className="startup-card" aria-labelledby="startup-title">

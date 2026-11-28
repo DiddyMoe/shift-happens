@@ -77,9 +77,76 @@ fn get_startup_status(
     context: tauri::State<'_, crate::startup::StartupContext>,
 ) -> CommandResult<crate::startup::StartupReport> {
     CommandResult::Success {
-        data: context.report.clone(),
+        data: context.report(),
         warnings: vec![],
     }
+}
+
+/// First launch: creates the database once the manager chooses to, then gives
+/// the running app the same state an ordinary startup would have.
+#[tauri::command]
+async fn create_database(
+    app: tauri::AppHandle,
+    context: tauri::State<'_, crate::startup::StartupContext>,
+) -> Result<CommandResult<crate::startup::StartupReport>, ()> {
+    let _creating = context.creation.lock().await;
+    let current = context.report();
+    // A repeated request after success, or a startup that had a database.
+    if !current.needs_creation || app.try_state::<AppState>().is_some() {
+        return Ok(CommandResult::Success {
+            data: current,
+            warnings: vec![],
+        });
+    }
+    let Some(paths) = context.paths.clone() else {
+        return logged(
+            "create_database",
+            CommandResult::Blocked {
+                error: crate::error::AppError::new(
+                    crate::error::ErrorCode::DatabaseUnavailable,
+                    "The application data folder is unavailable, so the database cannot be created.",
+                ),
+            },
+        );
+    };
+    // Startup's future is not Send, so it runs on a blocking thread through
+    // block_on, the same way app setup runs it.
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        tauri::async_runtime::block_on(crate::startup::start_database(
+            paths,
+            std::sync::Arc::new(crate::metadata::SystemMetadataClock),
+            true,
+        ))
+    })
+    .await;
+    let Ok(outcome) = outcome else {
+        return logged(
+            "create_database",
+            CommandResult::Failure {
+                error: crate::error::AppError::new(
+                    crate::error::ErrorCode::DatabaseUnavailable,
+                    "The database could not be created. Close and reopen Shift Happens.",
+                ),
+            },
+        );
+    };
+    let mut report = outcome.context.report();
+    if let Some(state) = outcome.state {
+        app.manage(state);
+    } else {
+        // This attempt's preservation source is not kept. Reopening the app
+        // classifies whatever files it left and offers preservation then.
+        report.preservation_available = false;
+        report.preservation_filename = None;
+        report.preservation_unavailable_reason =
+            Some("Close and reopen Shift Happens to check the database again.");
+    }
+    crate::diagnostics::startup(&report);
+    context.replace_report(report.clone());
+    Ok(CommandResult::Success {
+        data: report,
+        warnings: vec![],
+    })
 }
 
 #[tauri::command]
@@ -1264,6 +1331,7 @@ async fn get_schedule_dashboard(
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
         get_startup_status,
+        create_database,
         save_preservation_backup,
         build_print_dto,
         export_schedule_xlsx,

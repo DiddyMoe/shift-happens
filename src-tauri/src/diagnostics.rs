@@ -240,10 +240,14 @@ pub fn startup(report: &StartupReport) {
             .map_or(0, |migration| migration.version);
         record("migration", &format!("status=applied version={version}"));
     }
-    let mut fields = format!(
-        "status={} classification={classification}",
-        if report.ready { "ready" } else { "blocked" }
-    );
+    let status = if report.ready {
+        "ready"
+    } else if report.needs_creation {
+        "awaiting_creation"
+    } else {
+        "blocked"
+    };
+    let mut fields = format!("status={status} classification={classification}");
     if let Some(error) = &report.error {
         error_fields(&mut fields, error);
     }

@@ -7,6 +7,7 @@
   "local": true,
   "permissions": [
     "allow-get-startup-status",
+    "allow-create-database",
     "allow-save-preservation-backup",
     "allow-build-print-dto",
     "allow-export-schedule-xlsx",
