@@ -308,7 +308,7 @@ struct GapFact {
     recovery: bool,
 }
 pub(crate) struct Candidate {
-    // Fifteen numeric tuple components in Prompt 9 order. Missing/non-authoritative
+    // Fifteen numeric tuple components in deterministic ranking order. Missing/non-authoritative
     // minimum completion = 10,000; absent/unevaluable time preference = 1;
     // absent availability preference = 1. Lower integer risk always wins.
     // Components 0–4 (recovery, rest, consecutive excess) are always zero for a

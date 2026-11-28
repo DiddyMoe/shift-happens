@@ -1,5 +1,6 @@
-//! Coverage-derived storage only. No IPC mutation is registered here. Prompt 9
-//! supplies an eligible slot plan; Prompt 10 authorizes editable targets/replay.
+//! Coverage-derived schedule storage only (no IPC commands registered here).
+//! Schedule generation supplies an eligible slot plan; the manual editor
+//! authorizes individual edits and undo/redo replay.
 use crate::{
     coverage::{self, DayType},
     employees::{
@@ -814,7 +815,7 @@ pub struct GeneratedSchedulePlan {
     pub snapshot: GenerationSettingsSnapshot,
     pub assignments: Vec<PlannedAssignment>,
 }
-/// Storage seam for Prompt 9, not a generator or public empty-schedule creator.
+/// Internal storage seam for schedule generation (not a public empty-schedule creator).
 /// The caller holds the process gate and immediate transaction. Persist the whole
 /// preflighted plan, verify count, and leave the single commit to that caller.
 pub async fn store_generated_plan(

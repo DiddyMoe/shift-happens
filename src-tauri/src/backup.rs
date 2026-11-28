@@ -398,7 +398,7 @@ impl BackupRuntime {
     }
 }
 
-/// Prompt 15 can manage this only after its trusted startup file classification.
+/// Managed by guarded startup only after trusted file classification.
 /// No normal pool is opened solely for preservation or attempt metadata.
 #[derive(Clone)]
 pub struct ClassifiedStartupBackupSource {

@@ -647,7 +647,7 @@ pub async fn employee_archive_dependencies(
     id: &str,
 ) -> AppResult<Vec<String>> {
     read_employee(tx, id).await?;
-    // Prompt 03 has no active configuration tables referencing employees.
+    // Active configuration tables do not block archiving an employee.
     Ok(Vec::new())
 }
 pub async fn archive_employee(
