@@ -1,0 +1,95 @@
+name: Release
+
+# Pushing a version tag such as v0.1.0 builds the Windows installer and the
+# standalone executable through scripts/release-windows.ps1, then publishes
+# both to a GitHub release for that tag. No tests are run (see AGENTS.md).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Build and publish
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      # The toolchain the release was checked with locally, so Clippy's
+      # warnings match.
+      RUST_TOOLCHAIN: "1.99.0"
+      CARGO_DENY_VERSION: "0.20.2"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Build from the repository's exact bytes instead of CRLF conversions.
+      - name: Keep repository line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+
+      - name: Check the tag matches the app version
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match package.json version $version."
+          }
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install the release tools
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install --global (Get-Content -Raw package.json | ConvertFrom-Json).packageManager
+          rustup toolchain install $env:RUST_TOOLCHAIN --profile minimal --component clippy,rustfmt
+          rustup default $env:RUST_TOOLCHAIN
+          cargo install --locked --version $env:CARGO_DENY_VERSION --bin cargo-deny cargo-deny
+
+      - name: Build the release
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/release-windows.ps1
+
+      - name: Publish the installer and standalone executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $output = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          $assets = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'release-assets')).FullName
+          $installer = Join-Path $assets "ShiftHappens_${version}_x64-setup.exe"
+          $portable = Join-Path $assets "ShiftHappens_${version}_x64-portable.exe"
+          Copy-Item -LiteralPath "$output/bundle/nsis/Shift Happens_${version}_x64-setup.exe" -Destination $installer
+          # The executable the release script extracted from the installer, so
+          # both downloads run the same checked program.
+          Copy-Item -LiteralPath "$output/payload/shift-happens.exe" -Destination $portable
+          $sums = foreach ($file in @($installer, $portable)) {
+            "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $file)"
+          }
+          $notes = @'
+          Shift Happens {VERSION} for 64-bit Windows 10 and 11.
+
+          ## Which file to download
+
+          - **ShiftHappens_{VERSION}_x64-setup.exe** installs the app for your Windows user and adds a Start menu shortcut, with an optional desktop shortcut. If the computer doesn't have Microsoft Edge WebView2, the installer downloads it.
+          - **ShiftHappens_{VERSION}_x64-portable.exe** runs without installing. It needs Microsoft Edge WebView2, which Windows 10 and 11 normally include.
+
+          Both keep your data in `%LOCALAPPDATA%\com.diddymoe.shifthappens`, so they open the same schedules. Uninstalling keeps your data.
+
+          These files aren't code-signed, so Windows SmartScreen may warn the first time you open one. Choose **More info**, then **Run anyway**.
+
+          ## SHA-256 checksums
+
+          ```text
+          {SUMS}
+          ```
+
+          Built from {COMMIT}. The app lists third-party licenses under **About**; the PDF font's license is [OFL.txt](https://github.com/{REPOSITORY}/blob/{TAG}/src-tauri/assets/fonts/OFL.txt).
+          '@
+          $notes = $notes.Replace('{VERSION}', $version).Replace('{SUMS}', ($sums -join "`n")).Replace('{COMMIT}', $env:GITHUB_SHA).Replace('{REPOSITORY}', $env:GITHUB_REPOSITORY).Replace('{TAG}', $env:GITHUB_REF_NAME)
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8NoBOM
+          gh release create $env:GITHUB_REF_NAME $installer $portable --verify-tag --title "Shift Happens $version" --notes-file $notesFile

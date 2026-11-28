@@ -1117,7 +1117,8 @@ The primary bundle is NSIS only, explicitly `currentUser`, with the stock defaul
 accepts another writable folder and install-over retains the prior selected path.
 Start Menu and desktop shortcuts use the project icon. The database and app-owned
 migration backups stay under the identifier's app-local directory regardless of
-the selected executable folder. No updater, MSI, service or publishing path is added.
+the selected executable folder. No updater, MSI or service is added; the only
+publishing path is the GitHub release workflow described below.
 The ordinary internal installer uses silent WebView2 `downloadBootstrapper`; a
 machine without WebView2 needs network access to install the runtime. There is
 no offline installer variant, and NSIS does not provide MSI repair semantics.
@@ -1209,6 +1210,21 @@ The candidate paths for the retained version are:
 - `src-tauri/target/x86_64-pc-windows-msvc/release/SHA256SUMS.txt`
 - `src-tauri/target/x86_64-pc-windows-msvc/release/SOURCE-IDENTITY.json`
 - `src-tauri/target/x86_64-pc-windows-msvc/release/SOURCE-INVENTORY.json` (explicit inventory mode)
+
+### GitHub releases
+
+`.github/workflows/release.yml` publishes a release when a `v<version>` tag that
+matches `package.json` is pushed. On a GitHub-hosted Windows runner it disables
+CRLF conversion before checkout, installs the declared npm, the Rust toolchain it
+pins and `cargo-deny` 0.20.2, and runs `scripts/release-windows.ps1` unchanged
+with PowerShell 7 and no signing overlay. It then attaches two files:
+`ShiftHappens_<version>_x64-setup.exe`, the NSIS installer, and
+`ShiftHappens_<version>_x64-portable.exe`, the payload executable the script
+extracted from that installer. The portable file runs without installation and
+uses the same app-local data directory, but it cannot install WebView2. Release
+notes list both SHA-256 values and the source commit. Both files are **NotSigned**.
+A failing gate publishes nothing, and passing gates are still only candidate
+build success.
 
 The strict release advisory gate audits the supported Windows release graph,
 including build dependencies, through `src-tauri/deny.toml` and

@@ -58,6 +58,13 @@ copy's data.
 Builds are unsigned unless you provide signing credentials. Details are in the
 [technical reference](docs/technical-reference.md#windows-installer-and-local-release).
 
+### Publishing a release
+
+Push a tag that matches the `package.json` version, such as `v0.1.0`. GitHub
+Actions runs the full release build on Windows and attaches the installer
+(`-setup.exe`) and a portable `.exe` to a new release on the
+[Releases page](https://github.com/DiddyMoe/shift-happens/releases).
+
 ### From WSL
 
 You can cross-compile the Windows `.exe` from WSL, though the app itself only
