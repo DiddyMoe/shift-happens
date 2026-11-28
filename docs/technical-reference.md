@@ -312,7 +312,7 @@ each normal pooled connection verifies WAL, foreign keys, FULL synchronous mode,
 and a 5,000 ms busy timeout. The pool is limited to four connections. Read-only
 health/inspection connections use normal SQLite locking and observe committed WAL data.
 
-SQLx 0.9 uses one bundled `libsqlite3-sys` linkage, locked to SQLite 3.51.3.
+SQLx 0.9 uses one bundled `libsqlite3-sys` linkage, locked to SQLite 3.54.1.
 Startup queries its actual version and source ID and rejects engines without
 the [official WAL-reset fix](https://www.sqlite.org/wal.html#walresetbug).
 `migrations/0001_app_settings.sql` creates `app_settings` and
@@ -867,7 +867,7 @@ by parsed UTC metadata instants, then stable ID, including mixed RFC 3339 precis
 
 `backup.rs::create_consistent_sqlite_backup` is independent of Tauri state, the
 normal SQLx pool and migrations. `backup_sqlite.rs` uses SQLite's documented
-`sqlite3_backup_init/step/finish` API through the exact `libsqlite3-sys 0.37.0`
+`sqlite3_backup_init/step/finish` API through the exact `libsqlite3-sys 0.39.1`
 linkage already used by SQLx; no second SQLite engine or domain data layer is added.
 The command verifies both bindings' loaded SQLite version/source ID and the
 existing WAL-reset safety gate. A create-disabled, normal-locking read-only source
@@ -1065,7 +1065,7 @@ legacy controls become visible `[U+XXXX]` text with bounded diagnostics. Unknown
 assigned employees remain assigned; only true open rows display `Open Shift`.
 
 Dependencies: [rust_xlsxwriter 0.100.0](https://docs.rs/rust_xlsxwriter/0.100.0/)
-with only `constant_memory`; [calamine 0.37.0](https://docs.rs/calamine/0.37.0/)
+with only `constant_memory`; [calamine 0.38.0](https://docs.rs/calamine/0.38.0/)
 without optional features; [pdf-writer 0.15.0](https://docs.rs/pdf-writer/0.15.0/);
 [lopdf 0.45.0](https://docs.rs/lopdf/0.45.0/) without optional features;
 [skrifa 0.48.0](https://docs.rs/skrifa/0.48.0/) with only `std`; and
