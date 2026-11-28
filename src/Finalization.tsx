@@ -13,6 +13,9 @@ import {
   type ValidationResult,
 } from "./lib/validation";
 
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
 function Findings({ findings }: { findings: readonly Finding[] }) {
   return (
     <ul className="finding-list">
@@ -120,9 +123,15 @@ export function Finalization({
         case "success": {
           const value = result.data;
           const validation = value.validation;
+          const extra = result.warnings?.map((w) => w.message).join(" ") ?? "";
           setReview(null);
           setMessage(
-            `${captured.name}: ${validation?.warning_count ? "Finalized with acknowledged warnings" : "Finalized"}: ${validation?.error_count ?? 0} errors, ${validation?.warning_count ?? 0} warnings, ${value.open_shift_count} open shifts. ${result.warnings?.map((w) => `${w.message} (${w.code})`).join(" ") ?? ""}`,
+            [
+              `${captured.name} ${validation?.warning_count ? "was finalized with warnings" : "was finalized"} (${plural(validation?.error_count ?? 0, "error", "errors")}, ${plural(validation?.warning_count ?? 0, "warning", "warnings")}, ${plural(value.open_shift_count, "open shift", "open shifts")}).`,
+              extra,
+            ]
+              .filter(Boolean)
+              .join(" "),
           );
           setCelebrate(
             validation !== null &&
@@ -140,22 +149,20 @@ export function Finalization({
         }
         case "no_change":
           setReview(null);
-          setMessage(
-            `${captured.name} is already final. No changes were needed; its revision is unchanged.`,
-          );
+          setMessage(`${captured.name} is already finalized.`);
           onChanged(result.data.schedule);
           break;
         case "requires_confirmation":
           setReview({ schedule: result.data.schedule, outcome: result.data });
           setMessage(
-            "Review the complete current warning list before confirming. Earlier acknowledgements do not authorize changed facts.",
+            "Review the current warnings below, then confirm to finalize.",
           );
           if (result.data.validation) onValidation?.(result.data.validation);
           break;
         case "blocked":
           setReview(null);
           setFailed(true);
-          setMessage(`${result.error.message} (${result.error.code})`);
+          setMessage(result.error.message);
           if (result.error.code === "finalization_blocked") {
             setBlocked(result.error.context.diagnostics as ValidationResult);
             onValidation?.(
@@ -167,7 +174,7 @@ export function Finalization({
           setReview(null);
           setFailed(true);
           setMessage(
-            `${result.error.message} (${result.error.code}) Reload this schedule, then review again.`,
+            `${result.error.message} Reload this schedule, then try again.`,
           );
           onChanged(captured);
           break;
@@ -175,7 +182,7 @@ export function Finalization({
         case "failure":
           setReview(null);
           setFailed(true);
-          setMessage(`${result.error.message} (${result.error.code})`);
+          setMessage(result.error.message);
           break;
         case "canceled":
           setReview(null);
@@ -185,7 +192,7 @@ export function Finalization({
           setReview(null);
           setFailed(true);
           setMessage(
-            "Unexpected file confirmation from finalization. Reload the application.",
+            "Something unexpected happened while finalizing. Reload the app and try again.",
           );
           break;
         default:
@@ -235,7 +242,7 @@ export function Finalization({
       )}
       {blocked && (
         <div className="finalize-blocked">
-          <h3>Errors cannot be overridden</h3>
+          <h3>Fix these errors before finalizing</h3>
           <Findings findings={blocked.findings} />
           {onShowIssues && (
             <p className="cluster">
@@ -256,7 +263,7 @@ export function Finalization({
           title={
             review.outcome === null
               ? "Finalize this schedule?"
-              : "Acknowledge current warnings and finalize?"
+              : "Confirm warnings and finalize?"
           }
           busy={busy}
           onConfirm={() => void submit()}
@@ -267,32 +274,40 @@ export function Finalization({
           confirmLabel={
             review.outcome === null
               ? "Finalize schedule"
-              : "Acknowledge and finalize"
+              : "Confirm and finalize"
           }
           busyLabel="Finalizing…"
         >
           <p>
-            <strong>{review.schedule.name}</strong>,{" "}
+            <strong>{review.schedule.name}</strong> (
             <span className="display">
               {displayLocalDate(review.schedule.start_date)} to{" "}
               {displayLocalDate(review.schedule.end_date)}
             </span>
-            , revision {review.schedule.revision}
+            )
           </p>
           <p>
-            Finalization locks editing until you explicitly reopen this
-            schedule. It does not mean all slots are filled. The backend checks
-            current policy again before saving.
+            Finalizing locks this schedule until you reopen it. Open shifts stay
+            open. Shift Happens checks your current rules before saving.
           </p>
           {review.outcome !== null && (
             <>
               <p>
                 <strong>
-                  {review.outcome.open_shift_count} open shifts,{" "}
-                  {review.outcome.validation?.warning_count ?? 0} warnings.
+                  {plural(
+                    review.outcome.open_shift_count,
+                    "open shift",
+                    "open shifts",
+                  )}
+                  ,{" "}
+                  {plural(
+                    review.outcome.validation?.warning_count ?? 0,
+                    "warning",
+                    "warnings",
+                  )}
+                  .
                 </strong>{" "}
-                Confirm accepts exactly the material facts below, including
-                every listed open shift.
+                Confirming accepts all warnings and open shifts listed below.
               </p>
               <Findings findings={review.outcome.validation?.findings ?? []} />
             </>

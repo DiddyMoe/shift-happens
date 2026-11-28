@@ -52,8 +52,8 @@ function FileResult({ file }: { file: BackupFile }) {
       </dl>
       {file.foreign_keys.violation_count > 0 && (
         <p className="notice notice-error">
-          This physically valid preservation copy includes existing foreign-key
-          problems. Keep it for recovery.
+          This copy was saved, but the database has broken links between some
+          records. Keep this file for recovery.
         </p>
       )}
     </div>
@@ -147,7 +147,7 @@ export function Backup({
       case "success":
         setFile(result.data);
         setWarnings(result.warnings ?? []);
-        setNotice("The full local backup was saved and independently checked.");
+        setNotice("Backup saved and checked.");
         break;
       case "requires_overwrite":
         setConfirmation(result);
@@ -166,7 +166,7 @@ export function Backup({
       case "no_change":
       case "requires_confirmation":
         setNotice(
-          "The desktop returned an unexpected backup result. Inspect the selected file before retrying.",
+          "Something unexpected happened. Check the file before trying again.",
         );
         break;
       default:
@@ -200,7 +200,7 @@ export function Backup({
     } catch {
       setConfirmation(null);
       setNotice(
-        "The desktop could not return the backup result. Inspect the selected destination before retrying.",
+        "Shift Happens didn't get a response from the backup. Check the destination folder before trying again.",
       );
     } finally {
       active.current = false;
@@ -234,11 +234,11 @@ export function Backup({
     >
       {preservationFilename ? (
         <div className="bk-intro">
-          <h2 id="preservation-title">Save a preservation backup</h2>
+          <h2 id="preservation-title">Save a safety copy</h2>
           <p className="muted">
-            Create a full local SQLite backup of your saved application data.
-            The application remains blocked after saving; no migrations or
-            repairs run.
+            Save a full copy of your database file before trying anything else.
+            Shift Happens will stay paused afterward and won&rsquo;t modify or
+            repair your data.
           </p>
         </div>
       ) : (
@@ -261,7 +261,7 @@ export function Backup({
             <p className="muted">
               {screen.history_available
                 ? "No backup has been made yet."
-                : "Backup history is unavailable during this startup. File preservation is still available."}
+                : "Backup history isn't available right now, but you can still save a safety copy."}
             </p>
           )}
         </div>
@@ -281,7 +281,7 @@ export function Backup({
           {busy
             ? "Backing up…"
             : preservationFilename
-              ? "Save a preservation backup…"
+              ? "Save a safety copy…"
               : "Back up…"}
         </button>
         <p className="fine-print">
@@ -331,11 +331,14 @@ export function Backup({
             <p className="literal">{failure.context.destination_path}</p>
           )}
           {failure.context.publication_state && (
-            <p>Publication state: {failure.context.publication_state}</p>
+            <p>
+              File status:{" "}
+              {failure.context.publication_state.replaceAll("_", " ")}
+            </p>
           )}
           {failure.context.recovery_path && (
             <p>
-              Prior file recovery:{" "}
+              Previous file saved at:{" "}
               <span className="literal">{failure.context.recovery_path}</span>
             </p>
           )}
@@ -492,7 +495,7 @@ export function RestoreSection({
         case "no_change":
         case "requires_overwrite":
           setNotice(
-            "The desktop returned an unexpected restore result. Nothing was changed.",
+            "Something unexpected happened while checking the backup. Nothing was changed.",
           );
           break;
         default:
@@ -519,7 +522,7 @@ export function RestoreSection({
       if ("error" in result) setFailure(result.error);
       else
         setNotice(
-          "The desktop returned an unexpected restore result. Nothing was changed.",
+          "Something unexpected happened while restoring. Nothing was changed.",
         );
     } catch (error) {
       setPreview(null);
@@ -607,10 +610,10 @@ export function RestoreSection({
       <div className="bk-intro">
         <h2 id="restore-title">Restore from a backup</h2>
         <p className="muted">
-          Replaces the blocked database with a backup file. The current files
-          are kept, and the app restarts.
+          Replaces the current database with a backup file. Your existing files
+          are kept in a separate folder, and Shift Happens restarts.
           {preservationFirst
-            ? " Save a preservation backup first if you may need them."
+            ? " Save a safety copy first if you may need them."
             : ""}
         </p>
       </div>

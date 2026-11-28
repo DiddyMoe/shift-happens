@@ -111,16 +111,18 @@ export function StartupGate() {
           <p className="brand-name">Shift Happens</p>
         </div>
         <h1 id="startup-title">
-          {report || error ? "Startup stopped" : "Opening your local database…"}
+          {report || error
+            ? "Shift Happens couldn't open your data"
+            : "Opening Shift Happens…"}
         </h1>
         {!report && !error && (
           <p className="status-line" role="status">
-            Checking the database before opening the workspace.
+            Checking your data before opening.
           </p>
         )}
         {error && (
           <p className="notice notice-error" role="alert">
-            {error} Close and reopen the desktop application.
+            {error} Close and reopen Shift Happens.
           </p>
         )}
         {report && (
@@ -128,9 +130,9 @@ export function StartupGate() {
             <div className="notice notice-error" role="alert">
               {report.error && (
                 <p>
-                  {report.error.message} ({report.error.code})
+                  {report.error.message}
                   {report.error.context.stage
-                    ? `, during ${report.error.context.stage.replaceAll("_", " ")}`
+                    ? ` (during ${report.error.context.stage.replaceAll("_", " ")})`
                     : ""}
                 </p>
               )}
@@ -145,29 +147,25 @@ export function StartupGate() {
               )}
             </div>
             <dl className="facts rule-top">
-              <dt>Installed version</dt>
+              <dt>Version</dt>
               <dd>{report.version}</dd>
-              <dt>Database path</dt>
+              <dt>Database file</dt>
               <dd className="literal">
-                {report.database_path ??
-                  "The application data directory could not be resolved."}
+                {report.database_path ?? "The data folder couldn't be found."}
               </dd>
-              <dt>Classification</dt>
-              <dd>
-                {classificationLabels[report.classification]} (
-                {report.classification})
-              </dd>
-              <dt>Pre-migration backup</dt>
+              <dt>Status</dt>
+              <dd>{classificationLabels[report.classification]}</dd>
+              <dt>Backup before upgrade</dt>
               <dd>
                 {report.pre_migration_backup.status === "success"
-                  ? "Saved and independently validated"
+                  ? "Saved and checked"
                   : report.pre_migration_backup.status === "failed"
-                    ? "Failed — upgrade was not authorized"
-                    : "Not attempted"}
+                    ? "Failed — upgrade did not run"
+                    : "Not needed"}
               </dd>
               {report.pre_migration_backup.path && (
                 <>
-                  <dt>Backup path</dt>
+                  <dt>Backup file</dt>
                   <dd className="literal">
                     {report.pre_migration_backup.path}
                   </dd>
@@ -175,9 +173,9 @@ export function StartupGate() {
               )}
             </dl>
             <p className="fine-print rule-top">
-              Close the app and preserve the database and any validated backup
-              for developer inspection. A preservation copy leaves startup
-              blocked.
+              Shift Happens stopped so your data wouldn&rsquo;t be changed. You
+              can save a safety copy or restore from a backup below, or close
+              the app and keep these files for support.
             </p>
             {report.warnings.map((warning, index) => (
               <p className="notice notice-warn" key={index}>
@@ -186,7 +184,7 @@ export function StartupGate() {
             ))}
             {!report.preservation_available && (
               <p className="fine-print">
-                Preservation backup unavailable:{" "}
+                Safety copy unavailable:{" "}
                 {report.preservation_unavailable_reason}
               </p>
             )}

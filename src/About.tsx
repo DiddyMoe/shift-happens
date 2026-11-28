@@ -32,15 +32,15 @@ function HealthPanel({
             {health.health === "ok" ? "OK" : "Needs attention"}
           </span>
         </dd>
-        <dt>Migrations</dt>
+        <dt>Database schema</dt>
         <dd>
           <span
             className={`tag ${health.migrations.current ? "tag-ok" : "tag-warn"}`}
           >
-            {health.migrations.current ? "Current" : "Needs attention"}
+            {health.migrations.current ? "Up to date" : "Needs attention"}
           </span>
         </dd>
-        <dt>Database path</dt>
+        <dt>Database file</dt>
         <dd className="literal">{health.path}</dd>
       </dl>
       <details className="set-technical">

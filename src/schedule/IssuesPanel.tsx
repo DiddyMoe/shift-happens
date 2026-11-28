@@ -9,6 +9,11 @@ import type { IssuesStatus } from "./useIssues";
 const clock = (value: Date) =>
   `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
 
+const codeLabel = (code: string) => {
+  const words = code.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 /**
  * The plan's errors and warnings in a side panel, grouped by severity, then by
  * operational date. Opening a finding's shift closes the panel and shows that
@@ -101,7 +106,7 @@ export function IssuesPanel({
           </h2>
           <p className="iss-checked">
             {status === "checking"
-              ? "Checking current rules…"
+              ? "Checking rules…"
               : checkedAt && result
                 ? `Last checked ${clock(checkedAt)}`
                 : "Not checked yet"}
@@ -120,7 +125,7 @@ export function IssuesPanel({
         {status === "idle" && (
           <div className="iss-idle">
             <p className="muted">
-              This schedule is large, so it is checked only when you ask.
+              This schedule is large, so it&rsquo;s checked only when you ask.
             </p>
             <button type="button" className="btn btn-primary" onClick={onRun}>
               Check now
@@ -129,7 +134,7 @@ export function IssuesPanel({
         )}
         {status === "checking" && (
           <p className="status-line" role="status">
-            Reading the schedule and current rules…
+            Checking the schedule against your rules…
           </p>
         )}
         {result && (
@@ -153,12 +158,12 @@ export function IssuesPanel({
               </dl>
               {!result.complete && (
                 <p className="notice notice-error">
-                  The check is incomplete, so finalizing is blocked.
+                  The check couldn&rsquo;t finish, so finalizing is blocked.
                 </p>
               )}
               {result.truncated && (
                 <p className="fine-print">
-                  Counts describe the findings kept in this list only.
+                  Counts only include the issues shown in this list.
                 </p>
               )}
             </div>
@@ -178,15 +183,15 @@ export function IssuesPanel({
                   </select>
                 </label>
                 <label>
-                  Finding
+                  Issue type
                   <select
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                   >
-                    <option value="">All findings</option>
+                    <option value="">All issues</option>
                     {codes.map((c) => (
                       <option key={c.code} value={c.code}>
-                        {c.code.replaceAll("_", " ")}
+                        {codeLabel(c.code)}
                       </option>
                     ))}
                   </select>
@@ -211,11 +216,11 @@ export function IssuesPanel({
             )}
             {result.complete && result.findings.length === 0 && (
               <p className="notice notice-success">
-                No errors or warnings under the current rules.
+                No errors or warnings found.
               </p>
             )}
             {result.findings.length > 0 && filtered.length === 0 && (
-              <p className="status-line">No findings match these filters.</p>
+              <p className="status-line">No issues match these filters.</p>
             )}
             {sections.map(({ tone, groups: toneGroups }) => (
               <section
@@ -282,11 +287,11 @@ export function IssuesPanel({
                             </p>
                           )}
                           <details>
-                            <summary>Technical context</summary>
+                            <summary>Details</summary>
                             <dl className="facts">
                               <div>
                                 <dt>Rule</dt>
-                                <dd className="literal">{f.code}</dd>
+                                <dd>{codeLabel(f.code)}</dd>
                               </div>
                               {f.employee_id && (
                                 <div>
@@ -313,7 +318,7 @@ export function IssuesPanel({
               </section>
             ))}
             <details className="iss-reference">
-              <summary>Finding reference</summary>
+              <summary>Rule reference</summary>
               <ul className="ruled-list">
                 {result.codes.map((c) => (
                   <li key={c.code}>
@@ -322,7 +327,7 @@ export function IssuesPanel({
                     >
                       {c.severity === "error" ? "Error" : "Warning"}
                     </span>{" "}
-                    <strong>{c.code.replaceAll("_", " ")}</strong>
+                    <strong>{codeLabel(c.code)}</strong>
                     <p className="iss-code-message">{c.message}</p>
                   </li>
                 ))}
@@ -330,18 +335,18 @@ export function IssuesPanel({
             </details>
           </>
         )}
-        <HowItWorks label="What the check can and cannot prove">
+        <HowItWorks label="About this check">
           <p>
-            Checking never changes saved data. Policy changes can change
-            findings without rewriting the schedule. Workload uses only this
-            plan; other plans and outside systems are not combined.
+            Checking never changes saved data. Changing settings or employee
+            rules updates these results automatically without editing the
+            schedule. Totals count only this schedule, not other schedules or
+            outside systems.
           </p>
           <p>
-            Clean overlap, rest, recovery and consecutive-day results do not
-            prove facts beyond this plan&rsquo;s dates. Minimums apply only to
-            complete covered periods; exceedances can be conclusive in partial
-            periods. Paid time is scheduled clock time, without daylight-saving
-            adjustment.
+            Overlap, rest, recovery, and consecutive-day checks only cover dates
+            inside this schedule. Minimums apply only to complete periods;
+            maximums and overtime still flag if exceeded in a partial period.
+            Paid hours use clock time with no daylight-saving adjustment.
           </p>
         </HowItWorks>
       </div>

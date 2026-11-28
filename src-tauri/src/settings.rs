@@ -100,7 +100,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: false,
         owner: SettingOwner::Holidays,
-        description: "Holiday rotation reference year",
+        description: "Starting year for alternating holiday groups",
     },
     SettingDefinition {
         key: "workweek_start_weekday",
@@ -118,7 +118,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: true,
         editable: true,
         owner: SettingOwner::Settings,
-        description: "A known payroll period start date",
+        description: "First day of any two-week pay period",
     },
     SettingDefinition {
         key: "max_consecutive_workdays",
@@ -127,7 +127,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: true,
         owner: SettingOwner::Settings,
-        description: "Maximum consecutive worked calendar days (1–31)",
+        description: "Maximum days in a row an employee can work (1–31)",
     },
     SettingDefinition {
         key: "quick_turnaround_rule_enabled",
@@ -136,7 +136,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: true,
         owner: SettingOwner::Settings,
-        description: "Check minimum rest between shifts",
+        description: "Check minimum rest between shifts when generating",
     },
     SettingDefinition {
         key: "minimum_rest_minutes_between_shifts",
@@ -145,7 +145,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: true,
         owner: SettingOwner::Settings,
-        description: "Minimum rest between shifts, in hours (0–48)",
+        description: "Minimum hours of rest between shifts (0–48)",
     },
     SettingDefinition {
         key: "theme_preference",
@@ -154,7 +154,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: true,
         owner: SettingOwner::Settings,
-        description: "Saved appearance preference",
+        description: "App color theme",
     },
     SettingDefinition {
         key: "weekly_overtime_threshold_minutes",
@@ -163,7 +163,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: false,
         owner: SettingOwner::Settings,
-        description: "Weekly paid hours before overtime",
+        description: "Weekly paid hours before overtime starts",
     },
     SettingDefinition {
         key: "local_workplace_time_policy",
@@ -172,7 +172,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: false,
         owner: SettingOwner::Settings,
-        description: "Scheduled wall-clock time, without daylight-saving adjustment",
+        description: "Uses scheduled clock time, with no daylight-saving change",
     },
     SettingDefinition {
         key: "local_date_format",
@@ -181,7 +181,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: false,
         owner: SettingOwner::Settings,
-        description: "Canonical workplace date format",
+        description: "Date format used across schedules",
     },
     SettingDefinition {
         key: "local_time_format",
@@ -190,7 +190,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: false,
         owner: SettingOwner::Settings,
-        description: "Canonical workplace time format",
+        description: "24-hour clock format used across schedules",
     },
     SettingDefinition {
         key: "local_datetime_format",
@@ -199,7 +199,7 @@ pub const REGISTRY: &[SettingDefinition] = &[
         nullable: false,
         editable: false,
         owner: SettingOwner::Settings,
-        description: "Canonical workplace datetime format",
+        description: "Date and time format used in exports",
     },
     SettingDefinition {
         key: "current_schedule_id",

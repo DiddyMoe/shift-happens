@@ -50,16 +50,16 @@ function Diagnostics({
   if (!values.length && !omitted) return null;
   return (
     <div className="notice notice-warn export-controls" role="status">
-      <p>Output diagnostics (saved data was unchanged):</p>
+      <p>Export notes (your saved schedule was not changed):</p>
       <ul className="bullets">
         {values.map((d, i) => (
           <li key={i}>
-            {d.row ? `Assignment ${d.row}: ` : ""}
+            {d.row ? `Shift ${d.row}: ` : ""}
             {d.field}, {d.code.replaceAll("_", " ")}
           </li>
         ))}
       </ul>
-      {omitted > 0 && <p>{omitted} additional diagnostics omitted.</p>}
+      {omitted > 0 && <p>{omitted} more notes not shown.</p>}
     </div>
   );
 }
@@ -71,19 +71,19 @@ function Preview({ snapshot }: { snapshot: ExportSnapshot }) {
     >
       <header className="schedule-print-header">
         <h2>{snapshot.schedule_name}</h2>
-        <p>ID: {snapshot.schedule_id}</p>
         <p>
           {displayLocalDate(snapshot.start_date)} to{" "}
           {displayLocalDate(snapshot.end_date)}
         </p>
         <p>
-          Status: {snapshot.status},{" "}
-          {snapshot.archived_at ? "archived" : "not archived"}
+          Status: {snapshot.status}
+          {snapshot.archived_at ? " (archived)" : ""}
         </p>
-        <p>Captured schedule revision: {snapshot.revision}</p>
-        <p>Export metadata (UTC): {snapshot.exported_at_utc}</p>
+        <p>
+          Revision {snapshot.revision} · Prepared {snapshot.exported_at_utc}
+        </p>
       </header>
-      {!snapshot.rows.length && <p>No assignments in this schedule.</p>}
+      {!snapshot.rows.length && <p>No shifts in this schedule.</p>}
       <div
         className="print-table-scroll"
         tabIndex={0}
@@ -160,12 +160,10 @@ function Failure({
     detail.xlsx_alternative === true;
   return (
     <div className="notice notice-error export-controls" role="alert">
-      <p>
-        {error.message} ({error.code})
-      </p>
+      <p>{error.message}</p>
       {context.observed_count !== undefined && (
         <p>
-          Observed:{" "}
+          Found:{" "}
           <span className="display">
             {context.observed_count.toLocaleString()}
           </span>
@@ -175,26 +173,25 @@ function Failure({
       )}
       {alternative && (
         <p>
-          This captured schedule is within the Excel limits. Export it as an
-          Excel workbook to preserve the full text.
+          This schedule fits within Excel&rsquo;s limits. Export as an Excel
+          workbook to keep all text as entered.
         </p>
       )}
       {error.code === "pdf_text_not_renderable" && (
         <p>
-          PDF supports bundled Noto Sans Latin text and selected punctuation.
-          Other scripts, remaining combining marks, and bidirectional text
-          require an Excel workbook.
+          PDF only supports Latin letters and common punctuation. Use Excel for
+          other scripts or special characters.
         </p>
       )}
       {context.destination_path && (
         <p className="literal">{context.destination_path}</p>
       )}
       {context.publication_state && (
-        <p>Publication state: {context.publication_state}</p>
+        <p>File status: {context.publication_state.replaceAll("_", " ")}</p>
       )}
       {context.recovery_path && (
         <p>
-          Prior file recovery:{" "}
+          Previous file saved at:{" "}
           <span className="literal">{context.recovery_path}</span>
         </p>
       )}
@@ -313,7 +310,7 @@ function ExportDialog({
       case "success":
         setFile(result.data);
         setWarnings(result.warnings ?? []);
-        setNotice("Export saved and independently parsed.");
+        setNotice("Export saved and checked.");
         break;
       case "requires_overwrite":
         setConfirmation({
@@ -335,7 +332,7 @@ function ExportDialog({
       case "no_change":
       case "requires_confirmation":
         setNotice(
-          "Unexpected export outcome. Inspect the selected destination before retrying.",
+          "Something unexpected happened. Check the destination folder before trying again.",
         );
         break;
       default:
@@ -368,7 +365,7 @@ function ExportDialog({
       if (sequence.current !== serial) return;
       setConfirmation(null);
       setNotice(
-        "The desktop did not return an export result. Inspect the selected destination before retrying.",
+        "Shift Happens didn't get a response from the export. Check the destination folder before trying again.",
       );
     } finally {
       active.current = false;
@@ -409,20 +406,18 @@ function ExportDialog({
         </fieldset>
         <HowItWorks label="About exported files">
           <p>
-            Exported files are ordinary unencrypted local documents; the
-            selected folder and Windows account permissions protect them. Every
-            format is limited to <span className="display">64</span> MiB of
-            text.
+            Exported files aren&rsquo;t encrypted, so save them in a folder only
+            authorized staff can access. Both formats support up to{" "}
+            <span className="display">64</span> MB of text.
           </p>
           <p>
-            Each export captures the schedule as it is at that moment. Edits
-            made between exports can change what the next one contains. Paid
-            time is scheduled clock time, without daylight-saving adjustment.
+            Each export uses the schedule as it is right now. Paid hours use
+            clock time with no daylight-saving adjustment.
           </p>
         </HowItWorks>
         {busy && (
           <p className="status-line" role="status">
-            Generating and checking the local document… Keep this window open.
+            Creating and checking the file… Keep this window open.
           </p>
         )}
         {notice && (
@@ -454,13 +449,11 @@ function ExportDialog({
                 </span>{" "}
                 bytes
               </dd>
-              <dt>Assignments</dt>
+              <dt>Shifts</dt>
               <dd className="display">
                 {file.assignment_count.toLocaleString()}
               </dd>
-              <dt>Captured revision</dt>
-              <dd className="display">{file.captured_revision}</dd>
-              <dt>Export metadata (UTC)</dt>
+              <dt>Saved (UTC)</dt>
               <dd className="display">{file.exported_at_utc}</dd>
             </dl>
             <Diagnostics
@@ -503,9 +496,9 @@ function ExportDialog({
           <p>Schedule: {schedule.name}</p>
           <p className="literal">{confirmation.path}</p>
           <p>
-            Confirmation applies to this exact observed file. If it or its
-            folder changes, choose the destination again. The retry captures
-            this schedule’s current revision.
+            This replaces the existing file once the new export passes its
+            checks. If the file changes first, you&rsquo;ll be asked to pick it
+            again.
           </p>
         </RecordConfirmation>
       )}
@@ -589,7 +582,7 @@ function PrintDialog({
       <div className="print-dialog-body">
         {loading && (
           <p className="status-line" role="status">
-            Preparing a read-only snapshot of this schedule…
+            Preparing print preview…
           </p>
         )}
         {failure && <Failure error={failure} onRetry={retry} />}

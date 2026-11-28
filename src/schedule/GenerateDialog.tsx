@@ -16,13 +16,22 @@ import {
 } from "../lib/generation";
 import type { AppError } from "../lib/ipc";
 import {
+  addLocalDays,
   calendarMonthRange,
   currentLocalCalendarMonth,
   displayLocalDate,
+  formatLocalDate,
   localDateOrdinal,
   parseLocalDate,
 } from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
+
+function inclusiveEnd(endExclusive: string): string {
+  const parsed = parseLocalDate(endExclusive);
+  if (!parsed.ok) return displayLocalDate(endExclusive);
+  const last = addLocalDays(parsed.value, -1);
+  return last.ok ? formatLocalDate(last.value) : displayLocalDate(endExclusive);
+}
 
 function PartialPeriods({
   periods,
@@ -32,27 +41,26 @@ function PartialPeriods({
   if (!periods.length)
     return (
       <p className="gen-check-detail">
-        Stored minimums apply for complete periods in this range.
+        All employee minimums apply to complete periods in this range.
       </p>
     );
   return (
     <details className="gen-check-detail">
-      <summary>Some minimum periods extend past this range</summary>
+      <summary>Some minimum periods extend past these dates</summary>
       <p>
-        These periods are not fully inside the schedule. Their full minimum
-        targets will not be forced into the visible dates. Maximum exceedances
-        still block assignments.
+        These pay periods or workweeks are only partly inside this schedule, so
+        full minimum targets won&rsquo;t be forced into the visible days.
+        Maximum hour limits still apply.
       </p>
       <ul className="bullets gen-periods">
         {periods.map((p) => (
           <li key={`${p.period}/${displayLocalDate(p.start_date)}`}>
-            {p.period === "week" ? "Workweek" : "Two-week period"}:{" "}
+            {p.period === "week" ? "Workweek" : "Two-week pay period"}:{" "}
             <span className="display">
               {displayLocalDate(p.start_date)} to{" "}
-              {displayLocalDate(p.end_exclusive)}
-            </span>{" "}
-            (end exclusive), <span className="display">{p.employee_count}</span>{" "}
-            employee rule
+              {inclusiveEnd(p.end_exclusive)}
+            </span>
+            , <span className="display">{p.employee_count}</span> employee rule
             {p.employee_count === 1 ? "" : "s"}.
           </li>
         ))}
@@ -64,19 +72,12 @@ function FatalDetails({ error }: { error: AppError }) {
   const c = error.context;
   return (
     <div className="notice notice-error" role="alert">
-      <p>
-        {error.message} ({error.code})
-      </p>
-      {c.key && <p>Setting or operational date: {c.key}</p>}
-      {c.id && (
-        <p>
-          Relevant record: <span className="literal">{c.id}</span>
-        </p>
-      )}
+      <p>{error.message}</p>
+      {c.key && <p>Setting or date: {c.key}</p>}
       {c.limit_kind && (
         <p>
           {c.limit_kind.replaceAll("_", " ")}:{" "}
-          <span className="display">{c.observed_count}</span> observed; limit{" "}
+          <span className="display">{c.observed_count}</span> found; limit{" "}
           <span className="display">{c.limit}</span>.
         </p>
       )}
@@ -89,13 +90,13 @@ function FatalDetails({ error }: { error: AppError }) {
       )}
       {c.omitted_source_id_count ? (
         <p>
-          <span className="display">{c.omitted_source_id_count}</span> further
-          source records omitted.
+          <span className="display">{c.omitted_source_id_count}</span> more
+          records not shown.
         </p>
       ) : null}
       {error.code === "two_week_anchor_required" ? (
         <Link className="btn btn-sm" to="/settings">
-          Set the two-week payroll anchor in Settings
+          Set two-week pay period start in Settings
         </Link>
       ) : error.code === "holiday_collision" ? (
         <Link className="btn btn-sm" to="/holidays">
@@ -360,14 +361,14 @@ export function GenerateDialog({
           </div>
           {result.details_truncated && (
             <p className="notice notice-error" role="alert">
-              Warning details were truncated at the 10,000-item response limit.
-              Counts include all warnings; assignment choices were not changed.
-              Issues shows authoritative findings under current policy.
+              Only the first 10,000 warning details are shown here. Counts
+              include every warning, and all shift assignments were saved. Open
+              Issues for the full current check.
             </p>
           )}
           <p className="fine-print">
-            Generation warnings describe choices made during the greedy run.
-            Issues shows authoritative findings under current policy.
+            These notes explain choices made while building the draft. Open
+            Issues to check the schedule against your current rules.
           </p>
           {result.total_warning_count > 0 && (
             <div className="gen-warnings">
@@ -383,7 +384,7 @@ export function GenerateDialog({
                 ))}
               </ul>
               <details>
-                <summary>Retained warning details ({details.length})</summary>
+                <summary>Warning details ({details.length})</summary>
                 <ul className="finding-list is-warning">
                   {details
                     .slice(warningPage * 50, (warningPage + 1) * 50)
@@ -521,14 +522,15 @@ export function GenerateDialog({
                   </div>
                 )}
                 <p className="gen-range" aria-live="polite">
-                  Inclusive range:{" "}
+                  Date range:{" "}
                   <strong className="display">
                     {start || "Choose a start"} – {end || "Choose an end"}
                   </strong>
                   {validRange ? (
                     <>
-                      , <strong className="display">{dayCount}</strong>{" "}
-                      {dayCount === 1 ? "day" : "days"}
+                      {" "}
+                      (<strong className="display">{dayCount}</strong>{" "}
+                      {dayCount === 1 ? "day" : "days"})
                     </>
                   ) : (
                     ". Choose dates spanning 1–370 days."
@@ -546,8 +548,7 @@ export function GenerateDialog({
             </fieldset>
             {busy && (
               <p className="status-line" role="status">
-                Checking coverage, choosing employees and saving the complete
-                schedule. Keep this window open until the result appears.
+                Building and saving the draft… Keep this window open.
               </p>
             )}
             <div ref={outcome} className="gen-outcome">
@@ -630,7 +631,7 @@ export function GenerateDialog({
                   {shownReady.two_week_anchor_required && (
                     <li>
                       <div className="gen-check-head">
-                        <h4>Two-week payroll anchor</h4>
+                        <h4>Two-week pay period start</h4>
                         {shownReady.two_week_anchor_date ? (
                           <span className="tag tag-ok">Set</span>
                         ) : (
@@ -638,7 +639,7 @@ export function GenerateDialog({
                         )}
                       </div>
                       <p className="gen-check-detail">
-                        Anchor date:{" "}
+                        Starts on:{" "}
                         <span className="display">
                           {shownReady.two_week_anchor_date}
                         </span>
@@ -669,33 +670,27 @@ export function GenerateDialog({
         </form>
       )}
       <div className="gen-scope">
-        <HowItWorks label="What a generated draft can and cannot tell you">
+        <HowItWorks label="How draft generation works">
           <p>
-            Minimum, maximum, and overtime totals use only this schedule.
-            Alternate schedules and external payroll systems are not included.
-            Minimum targets can exceed the work available in coverage;
-            generation does not guarantee every target will be met.
+            Hours, minimums, maximums, and overtime count only this schedule —
+            not other schedules or external payroll systems. If minimum targets
+            exceed available shifts, some targets may go unmet.
           </p>
           <p>
-            Overlap, rest, recovery, and consecutive-day checks cannot prove
-            facts about assignments immediately outside this range, in another
-            schedule, or in another system. Scheduling uses workplace wall-clock
-            minutes without daylight-saving adjustment.
+            Overlap, rest, recovery, and consecutive-day checks only see shifts
+            inside these dates. Shift lengths use clock time with no
+            daylight-saving adjustment.
           </p>
           <p>
-            An open slot means no eligible employee remained at that greedy
-            step. A different assignment order may allow a fully staffed
-            arrangement.
+            Generation never gives anyone a second shift on the same day, less
+            than the minimum rest or recovery time, or more consecutive workdays
+            than the limit. Shifts that can&rsquo;t be filled within those rules
+            stay open, and you can adjust or assign them manually afterward.
           </p>
           <p>
-            No one gets a second shift on the same day, less than the minimum
-            rest or recovery time, or more consecutive workdays than the limit;
-            a shift that can't be filled within those rules stays open.
-          </p>
-          <p>
-            Requested time off, overtime, and preferences are soft priorities.
-            When a soft conflict cannot be avoided, the best eligible candidate
-            is assigned with warnings.
+            Requested PTO, overtime, and preferences are avoided when possible.
+            If none can be avoided, the best available employee is assigned with
+            a warning.
           </p>
         </HowItWorks>
       </div>

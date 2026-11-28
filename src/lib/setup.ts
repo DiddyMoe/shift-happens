@@ -89,16 +89,16 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       title: "Settings",
       path: "/settings",
       detail: anchor
-        ? "Workweek and two-week payroll anchor are set."
+        ? "Workweek and two-week pay period start are set."
         : anchorRequired
-          ? "Two-week rules need a payroll anchor date."
-          : "Choose the workweek and a two-week payroll anchor date.",
+          ? "Two-week rules need a two-week pay period start date."
+          : "Set your workweek and two-week pay period start date.",
       state: anchor ? "ok" : anchorRequired ? "blocking" : "warn",
       tag: anchor
         ? "Ready"
         : anchorRequired
           ? "Blocks generation"
-          : "Anchor not set",
+          : "Pay period not set",
     },
     {
       key: "employees",

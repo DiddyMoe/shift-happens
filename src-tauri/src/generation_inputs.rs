@@ -109,7 +109,15 @@ impl Policy {
     pub fn period(&self, date: LocalDate, period: RulePeriod) -> AppResult<LocalDateRange> {
         match period {
             RulePeriod::Week => workweek_range(date, self.workweek),
-            RulePeriod::TwoWeek => anchored_two_week_range(date, self.anchor.ok_or_else(|| AppError::new(ErrorCode::TwoWeekAnchorRequired, "Set the two-week payroll anchor in Settings / About before generating schedules for active two-week rules."))?),
+            RulePeriod::TwoWeek => anchored_two_week_range(
+                date,
+                self.anchor.ok_or_else(|| {
+                    AppError::new(
+                        ErrorCode::TwoWeekAnchorRequired,
+                        "Set the two-week pay period start in Settings before generating schedules for employees with two-week rules.",
+                    )
+                })?,
+            ),
             RulePeriod::None => Err(arithmetic_error()),
         }
     }
@@ -331,7 +339,7 @@ pub(crate) async fn preflight(
     if anchor_required && policy.anchor.is_none() {
         return Err(AppError::new(
             ErrorCode::TwoWeekAnchorRequired,
-            "Active employees have two-week rules. Set the payroll period anchor in Settings / About, then reload readiness.",
+            "Some active employees have two-week rules. Set the two-week pay period start in Settings, then try again.",
         ));
     }
     // No date or source expansion occurs before the mandatory anchor check.

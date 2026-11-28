@@ -177,22 +177,26 @@ export function EntryPanel({
         {kind === "availability" ? (
           <>
             <p>
-              Available adds coverage. Preferred is a soft preference.
-              Unavailable and Hard block both prevent overlapping work. For an
-              employee who must have availability entered, back-to-back
-              available times combine to cover a whole shift.
+              <strong>Available</strong> marks times the employee can work.{" "}
+              <strong>Preferred</strong> marks times they&rsquo;d rather work.{" "}
+              <strong>Unavailable</strong> and <strong>Hard block</strong> both
+              prevent overlapping shifts. For employees who require entered
+              availability, back-to-back available windows combine to cover a
+              whole shift.
             </p>
             <p>
-              Hard blocks and approved PTO win over available and preferred
-              times. The date filters match an entry&rsquo;s first and last
-              dates; overnight times can run into the next day.
+              Unavailable, hard blocks, and approved PTO always override
+              available and preferred times. Date filters match an entry&rsquo;s
+              first and last dates; overnight times can run into the next day.
             </p>
           </>
         ) : (
           <p>
-            Requested is a soft avoidance. Approved prevents overlapping work.
-            Denied and Canceled have no scheduling effect. Entry status is
-            separate from PTO status.
+            <strong>Requested</strong> warns when assigning a shift.{" "}
+            <strong>Approved</strong> blocks overlapping shifts.{" "}
+            <strong>Denied</strong> and <strong>Canceled</strong> don&rsquo;t
+            affect scheduling. Entry status (Active/Inactive) is separate from
+            PTO status.
           </p>
         )}
       </HowItWorks>

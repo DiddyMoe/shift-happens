@@ -160,7 +160,7 @@ function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
         >
           <table className="data-table all-table">
             <caption className="visually-hidden">
-              Saved plans,{" "}
+              Saved schedules,{" "}
               {filters.find((f) => f.value === loaded?.filter)?.label}
             </caption>
             <thead>

@@ -57,12 +57,12 @@ export const createManualBackup = (
   });
 export const chooseBackupDestination = (defaultFilename: string) =>
   save({
-    title: "Save full SQLite backup",
+    title: "Save backup",
     defaultPath: defaultFilename,
-    filters: [{ name: "SQLite backup", extensions: ["sqlite"] }],
+    filters: [{ name: "Shift Happens backup", extensions: ["sqlite"] }],
   });
 export function backupError(error: AppError): string {
-  return `${error.message} (${error.code})`;
+  return error.message;
 }
 
 export interface RestorePreview {

@@ -194,7 +194,7 @@ fn response(outcome: EditorOutcome, changed: bool) -> CommandResult<EditorOutcom
 fn blocked(analysis: &Analysis) -> AppError {
     let mut error = AppError::new(
         ErrorCode::EmployeeIneligible,
-        "This replacement has hard blockers. Review candidate details and reload if rules changed.",
+        "This employee can't be assigned to this shift. Check the reasons below and reload if rules changed.",
     );
     error.context.dependency_ids = Some(
         analysis

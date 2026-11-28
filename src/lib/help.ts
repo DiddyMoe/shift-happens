@@ -10,7 +10,7 @@ export const setupSteps = [
   {
     path: "/employees",
     title: "Add employees",
-    detail: "Include hours limits, what they can be scheduled for, and rules.",
+    detail: "Set hour limits, what they can work, rotations, and restrictions.",
   },
   {
     path: "/shift-templates",

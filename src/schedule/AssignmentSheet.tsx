@@ -3,7 +3,12 @@ import { LoadError, RecordFeedback } from "../RecordControls";
 import { editorFindingLabels } from "../lib/editorText";
 import { formatHours } from "../lib/duration";
 import { factEntries } from "../lib/findings";
-import { displayLocalDate } from "../lib/localDate";
+import {
+  addLocalDays,
+  displayLocalDate,
+  formatLocalDate,
+  parseLocalDate,
+} from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
 import type { Assignment } from "../lib/schedules";
@@ -15,6 +20,14 @@ import type {
   Finding,
   Projection,
 } from "../lib/scheduleEditor";
+
+function inclusiveEnd(endExclusive: string | null): string | null {
+  if (!endExclusive) return null;
+  const parsed = parseLocalDate(endExclusive);
+  if (!parsed.ok) return displayLocalDate(endExclusive);
+  const last = addLocalDays(parsed.value, -1);
+  return last.ok ? formatLocalDate(last.value) : displayLocalDate(endExclusive);
+}
 
 export function Findings({
   findings,
@@ -29,7 +42,7 @@ export function Findings({
         <li key={f.warning_id}>
           <strong>{editorFindingLabels[f.code] ?? f.code}</strong>
           <details>
-            <summary>Current rule details</summary>
+            <summary>Rule details</summary>
             <dl className="facts">
               {factEntries(f.context).map(([label, text]) => (
                 <div key={label}>
@@ -54,64 +67,63 @@ export function Minimum({
   if (!value) return null;
   const amount = (n: number) =>
     value.metric === "paid_minutes" ? formatHours(n) : String(n);
+  const end = inclusiveEnd(value.period_end_exclusive);
   return (
     <p>
-      {source ? "Previous employee minimum" : "Candidate minimum"}:{" "}
+      {source ? "Previous employee minimum" : "Employee minimum"}:{" "}
       {amount(value.after)} of{" "}
-      {value.required === null ? "no set minimum" : amount(value.required)}
-      {value.metric === "paid_minutes" ? " paid" : " assignments"},{" "}
-      {displayLocalDate(value.period_start)} to{" "}
-      {value.period_end_exclusive &&
-        displayLocalDate(value.period_end_exclusive)}{" "}
-      (end excluded).
+      {value.required === null ? "no minimum" : amount(value.required)}
+      {value.metric === "paid_minutes" ? " paid" : " shifts"} (
+      {displayLocalDate(value.period_start)}
+      {end ? ` to ${end}` : ""}).
       {value.complete
-        ? ` Complete period; shortfall ${amount(value.shortfall_before)} → ${amount(value.shortfall_after)}.`
-        : " Partial period; minimum progress is not authoritative."}
+        ? ` Shortfall: ${amount(value.shortfall_before)} → ${amount(value.shortfall_after)}.`
+        : " Partial period — minimum isn't enforced here."}
     </p>
   );
 }
 function AnalysisDetails({ value }: { value: Analysis }) {
+  const weekEnd = inclusiveEnd(value.workweek_end_exclusive);
   return (
     <div className="analysis">
       <p>
-        Projected schedule total: {formatHours(value.projected_paid_minutes)}{" "}
-        paid in {value.projected_assignment_count} assignments. This workweek:{" "}
-        {formatHours(value.weekly_paid_minutes)} paid,{" "}
+        Schedule total after assigning:{" "}
+        {formatHours(value.projected_paid_minutes)} paid across{" "}
+        {value.projected_assignment_count}{" "}
+        {value.projected_assignment_count === 1 ? "shift" : "shifts"}. This
+        workweek: {formatHours(value.weekly_paid_minutes)} paid,{" "}
         {formatHours(value.weekly_overtime_minutes)} overtime.
       </p>
       {value.workweek_start && (
         <p>
-          Workweek: {displayLocalDate(value.workweek_start)} to{" "}
-          {value.workweek_end_exclusive &&
-            displayLocalDate(value.workweek_end_exclusive)}{" "}
-          (end excluded).{" "}
-          {value.workweek_complete
-            ? "Complete period."
-            : "Partial boundary period."}
+          Workweek: {displayLocalDate(value.workweek_start)}
+          {weekEnd ? ` to ${weekEnd}` : ""} (
+          {value.workweek_complete ? "complete week" : "partial week"}).
         </p>
       )}
       {value.source_paid_minutes !== null && (
         <p>
-          Previous employee after replacement:{" "}
-          {formatHours(value.source_paid_minutes)} paid in{" "}
-          {value.source_assignment_count} assignments.
+          Previous employee after removing this shift:{" "}
+          {formatHours(value.source_paid_minutes)} paid across{" "}
+          {value.source_assignment_count}{" "}
+          {value.source_assignment_count === 1 ? "shift" : "shifts"}.
         </p>
       )}
       <Minimum value={value.minimum} />
       <Minimum value={value.source_minimum} source />
       <p className="fine-print">
-        Totals, overtime, minimums, overlaps and consecutive days use this
-        schedule only; work in other schedules or systems is not included.
+        Totals, overtime, minimums, overlaps, and consecutive days count this
+        schedule only.
       </p>
       {value.blockers.length > 0 && (
         <>
-          <h3>Hard blockers</h3>
+          <h3>Can&rsquo;t assign</h3>
           <Findings findings={value.blockers} tone="blocker" />
         </>
       )}
       {value.warnings.length > 0 && (
         <>
-          <h3>Warnings requiring acknowledgement</h3>
+          <h3>Warnings to confirm</h3>
           <Findings findings={value.warnings} tone="warning" />
         </>
       )}
@@ -248,7 +260,7 @@ export function AssignmentSheet({
               disabled={disabled || readOnly}
               onClick={() => onEdit({ kind: row.locked ? "unlock" : "lock" })}
             >
-              {row.locked ? "Unlock assignment" : "Lock assignment"}
+              {row.locked ? "Unlock shift" : "Lock shift"}
             </button>
             <button
               className="btn"
@@ -272,10 +284,10 @@ export function AssignmentSheet({
         </div>
         {!readOnly && (
           <div className="sheet-section">
-            <h3>Candidate employees</h3>
+            <h3>Assign someone</h3>
             {candidateLoading && (
               <p className="status-line" role="status">
-                Evaluating current rules…
+                Checking who can work this shift…
               </p>
             )}
             {candidateError && (
@@ -293,10 +305,12 @@ export function AssignmentSheet({
                     <option value="">Choose an employee</option>
                     {candidateRead.candidates.map((e) => (
                       <option key={e.employee_id} value={e.employee_id}>
-                        {e.display_name},{" "}
+                        {e.display_name} —{" "}
                         {e.status === "requires_confirmation"
-                          ? "warnings to review"
-                          : e.status}
+                          ? "has warnings"
+                          : e.status === "eligible"
+                            ? "available"
+                            : "blocked"}
                       </option>
                     ))}
                   </select>
@@ -344,10 +358,11 @@ export function AssignmentSheet({
           }}
         >
           <label>
-            Assignment notes
+            Shift notes
             <textarea
               value={notes}
               maxLength={4000}
+              placeholder="Scheduling notes only — no patient or medical details."
               disabled={disabled || readOnly || row.locked}
               onChange={(e) => onNotesChange(e.target.value)}
             />

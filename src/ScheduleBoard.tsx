@@ -498,7 +498,7 @@ export function ScheduleBoard({
         </table>
       </div>
       {assignments.length === 0 && (
-        <p className="status-line">This schedule has no stored assignments.</p>
+        <p className="status-line">This schedule has no shifts.</p>
       )}
     </div>
   );

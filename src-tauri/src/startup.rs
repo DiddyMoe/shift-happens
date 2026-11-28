@@ -136,19 +136,19 @@ pub struct StartupOutcome {
 fn access_error() -> AppError {
     AppError::new(
         ErrorCode::DatabaseUnavailable,
-        "The database could not be safely inspected. Close the app and preserve its files for developer inspection.",
+        "Shift Happens couldn't safely read the database. Close the app and keep the files for support.",
     )
 }
 fn integrity_error() -> AppError {
     AppError::new(
         ErrorCode::DatabaseIntegrityError,
-        "SQLite integrity or foreign-key checks failed. Startup remains blocked.",
+        "The database failed its integrity check, so Shift Happens stopped to protect your data.",
     )
 }
 fn classified_error() -> AppError {
     AppError::new(
         ErrorCode::MigrationInvalid,
-        "The database requires developer inspection. No upgrade or journal-mode change was attempted.",
+        "The database couldn't be upgraded automatically. No changes were made to your files.",
     )
 }
 fn reason_for(error: &AppError) -> Classification {

@@ -200,7 +200,7 @@ export function PlanWorkspace({
         const latest = readCommandResult(await getSchedule(scheduleId));
         if (latest.revision !== schedule.revision)
           throw new Error(
-            "The schedule changed while loading. Reload its latest revision.",
+            "This schedule changed while loading. Reload to see the latest version.",
           );
         if (!canceled) {
           const linkedId = linked.current;
@@ -266,7 +266,7 @@ export function PlanWorkspace({
           result.schedule_revision !== selectedSchedule.revision
         )
           throw new Error(
-            "Candidates refer to a newer schedule revision. Reload the schedule.",
+            "This schedule changed while checking candidates. Reload the schedule.",
           );
         if (!canceled) setCandidateRead(result);
       } catch (e) {
@@ -362,7 +362,7 @@ export function PlanWorkspace({
       case "failure":
         setPending(null);
         setFeedback({
-          message: `${result.error.message} (${result.error.code})`,
+          message: result.error.message,
           stale: true,
           failed: true,
         });
@@ -449,8 +449,17 @@ export function PlanWorkspace({
       setFeedback({
         message:
           result.status === "no_change"
-            ? "No changes were needed. This schedule is already draft."
-            : `Reopened as draft. Undo and redo start empty. ${result.status === "success" ? (result.warnings?.map((warning) => `${warning.message} (${warning.code})`).join(" ") ?? "") : ""}`,
+            ? "This schedule is already a draft."
+            : [
+                "Reopened as draft. Undo and redo start empty.",
+                result.status === "success"
+                  ? (result.warnings
+                      ?.map((warning) => warning.message)
+                      .join(" ") ?? "")
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" "),
         stale: false,
         failed: false,
       });
@@ -522,7 +531,7 @@ export function PlanWorkspace({
         setFeedback(
           "error" in result
             ? {
-                message: `${result.error.message} (${result.error.code})`,
+                message: result.error.message,
                 stale: result.status === "stale_revision",
                 failed: true,
               }
@@ -878,7 +887,7 @@ export function PlanWorkspace({
       )}
       {loading && !detail && !error && (
         <p className="status-line" role="status">
-          Loading saved schedule…
+          Loading schedule…
         </p>
       )}
       {error && <LoadError message={error} onRetry={reload} />}
@@ -886,13 +895,13 @@ export function PlanWorkspace({
         <>
           {detail.history.unavailable && (
             <p className="notice notice-error">
-              Undo and redo are unavailable. Saved database changes remain
-              saved.
+              Undo and redo aren&rsquo;t available right now. Your saved changes
+              are safe.
             </p>
           )}
           {final && (
             <p className="notice notice-info">
-              This final schedule is read-only. Use More › Reopen as draft to
+              This final schedule is read-only. Choose More › Reopen as draft to
               make changes.
             </p>
           )}
@@ -910,7 +919,7 @@ export function PlanWorkspace({
               selectedId={sheetVisible ? selectedId : ""}
               focusDate={sheetVisible ? (row?.schedule_date ?? null) : null}
               disabled={disabled}
-              label={`${detail.schedule.name} assignments`}
+              label={`${detail.schedule.name} shifts`}
               onSelect={(item) => {
                 setReturnTo(null);
                 setNoteDraft(null);
@@ -920,7 +929,7 @@ export function PlanWorkspace({
             />
           ) : (
             <div className="empty">
-              <h2>No assignments are stored in this schedule.</h2>
+              <h2>This schedule has no shifts.</h2>
             </div>
           )}
         </>
@@ -985,18 +994,22 @@ export function PlanWorkspace({
       />
       {pending && (
         <Confirmation
-          title="Review current assignment warnings"
+          title="Review warnings before saving"
           busy={busy}
           onConfirm={confirm}
           onCancel={() => setPending(null)}
-          confirmLabel="Acknowledge and apply"
+          confirmLabel="Confirm and apply"
           busyLabel="Applying…"
         >
           <p>
             {pending.kind === "replay"
-              ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} the displayed history action`
-              : `Apply ${pending.request.action.kind}`}{" "}
-            for {pending.outcome.assignment.position_name_snapshot},{" "}
+              ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
+              : pending.request.action.kind === "assign"
+                ? "Assign employee"
+                : pending.request.action.kind === "open"
+                  ? "Mark shift open"
+                  : `Apply ${pending.request.action.kind}`}{" "}
+            for {pending.outcome.assignment.position_name_snapshot} on{" "}
             {displayLocalDateTime(
               pending.outcome.assignment.actual_start_datetime,
             )}
@@ -1004,8 +1017,8 @@ export function PlanWorkspace({
           </p>
           <p>
             {pending.outcome.analysis.warnings.length
-              ? "Confirming acknowledges every warning below for this exact action and revision."
-              : "Warnings changed and are now empty. Confirm the refreshed result to apply the action."}
+              ? "Confirming accepts the warnings listed below and saves this change."
+              : "Those warnings no longer apply. Confirm to save the change."}
           </p>
           <Findings
             findings={pending.outcome.analysis.warnings}
@@ -1024,8 +1037,8 @@ export function PlanWorkspace({
           busyLabel="Reopening…"
         >
           <p>
-            {lifecycle.schedule.name} will become an editable draft. Its history
-            starts empty.
+            {lifecycle.schedule.name} will become an editable draft. Undo and
+            redo start empty.
           </p>
         </Confirmation>
       )}

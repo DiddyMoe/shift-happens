@@ -61,13 +61,15 @@ export function PlanDetailsDialog({
               Notes
               <textarea
                 maxLength={4000}
+                placeholder="Scheduling notes only — no patient or medical details."
                 value={notes}
                 disabled={busy}
                 onChange={(e) => setNotes(e.target.value)}
               />
             </label>
             <p className="field-help">
-              Dates and the settings captured at generation stay fixed.
+              Dates and the settings saved when this schedule was created
+              can&rsquo;t be changed.
             </p>
           </div>
         ) : (

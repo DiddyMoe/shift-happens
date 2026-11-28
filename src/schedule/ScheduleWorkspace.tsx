@@ -228,8 +228,8 @@ export function ScheduleWorkspace() {
               </h1>
               {loaded && (
                 <p className="page-lede">
-                  No draft or final schedules yet. Finish setting up, then
-                  generate a complete draft.
+                  No schedules yet. Finish setting up below, then generate a
+                  draft.
                 </p>
               )}
             </div>

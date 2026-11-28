@@ -62,15 +62,16 @@ export type GenerationCode =
   | "soft_rule_data_incomplete";
 export const warningLabels: Record<GenerationCode, string> = {
   candidate_eligibility_data_incomplete:
-    "Some candidates could not be proven eligible",
-  generation_warning_output_limit_exceeded: "Warning details were truncated",
+    "Some employees couldn't be checked for eligibility",
+  generation_warning_output_limit_exceeded:
+    "Warning list was cut off at the limit",
   open_shift_no_qualifying_candidate:
-    "Open slot: no eligible candidate remained at this step",
-  overtime_avoidance_failed: "Weekly overtime could not be avoided",
-  preferred_availability_not_met: "Preferred availability could not be met",
-  preferred_time_mismatch: "Time-of-day preference could not be met",
-  requested_pto_avoidance_failed: "Requested time off could not be avoided",
-  soft_rule_data_incomplete: "Some preference facts could not be evaluated",
+    "Left open — no eligible employee was available",
+  overtime_avoidance_failed: "Assigned with weekly overtime",
+  preferred_availability_not_met: "Outside preferred availability",
+  preferred_time_mismatch: "Outside preferred time of day",
+  requested_pto_avoidance_failed: "Assigned during requested PTO",
+  soft_rule_data_incomplete: "Some preference data couldn't be checked",
 };
 /** Why generation passed over an employee for a shift it left open. */
 export const exclusionLabels: Readonly<Record<string, string>> = {

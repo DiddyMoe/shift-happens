@@ -69,7 +69,7 @@ export function useCurrentSelection(
         case "failure":
           report(
             {
-              message: `${result.error.message} (${result.error.code}) Reload the current selection before retrying.`,
+              message: `${result.error.message} Reload and try again.`,
               stale: true,
               failed: true,
             },
