@@ -24,9 +24,12 @@ jobs:
       run:
         shell: pwsh
     steps:
-      # Build from the repository's exact bytes instead of CRLF conversions.
+      # Build from the repository's exact bytes. Without core.eol, Windows Git
+      # still checks text=auto files out with CRLF.
       - name: Keep repository line endings
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
 
       - uses: actions/checkout@v7
 
