@@ -100,7 +100,7 @@ pub fn execute(mut args: impl Iterator<Item = String>) {
         }
         _ => Err(AppError::new(
             ErrorCode::InvalidSchedule,
-            "Usage: shift-happens --generation-diagnostic [--initialize-development] ABSOLUTE_DATABASE_PATH REQUEST_JSON. This creates a complete draft in that database.",
+            "Usage: ShiftHappens --generation-diagnostic [--initialize-development] ABSOLUTE_DATABASE_PATH REQUEST_JSON. This creates a complete draft in that database.",
         )),
     };
     let failed = result.is_err();

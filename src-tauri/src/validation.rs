@@ -1778,7 +1778,7 @@ pub fn execute_cli(mut args: impl Iterator<Item = String>) {
         }),
         _ => Err(AppError::new(
             ErrorCode::InvalidSchedule,
-            "Usage: shift-happens --validate-schedule ABSOLUTE_DATABASE_PATH SCHEDULE_ID. This reads saved data without changing it.",
+            "Usage: ShiftHappens --validate-schedule ABSOLUTE_DATABASE_PATH SCHEDULE_ID. This reads saved data without changing it.",
         )),
     };
     let failed = result.is_err();

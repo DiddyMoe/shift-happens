@@ -305,19 +305,26 @@ try {
     Confirm-SourceState $expectedSource $root $sourceIdentity $sourceManifestPath
 
     $outputDirectory = Join-Path $root "src-tauri/target/$target/release"
-    $buildExecutable = Join-Path $outputDirectory 'shift-happens.exe'
-    $installer = Join-Path $outputDirectory "bundle/nsis/Shift Happens_${version}_x64-setup.exe"
+    # tauri build renames the Cargo binary to mainBinaryName, and the installer
+    # carries it under that name.
+    $binaryName = "$($config.mainBinaryName).exe"
+    $buildExecutable = Join-Path $outputDirectory $binaryName
+    # npm run tauri:installer builds through scripts/build-installer.mjs, which
+    # gives the installer its release name; read that name from the same place.
+    $installerName = @(Invoke-Native 'node.exe' @('scripts/build-installer.mjs', '--print-name'))
+    if ($installerName.Count -ne 1) { throw 'The installer name could not be read.' }
+    $installer = Join-Path $outputDirectory "bundle/nsis/$($installerName[0])"
     [void] (Get-Item -LiteralPath $installer)
     # Tauri stamps/signs the NSIS payload, then restores the original unsigned
     # build executable. Inspect the actual shipped executable without running
     # an installer or changing app data, shortcuts or installation registration.
     $payloadDirectory = Join-Path $outputDirectory 'payload'
     [void] [IO.Directory]::CreateDirectory($payloadDirectory)
-    $executable = Join-Path $payloadDirectory 'shift-happens.exe'
+    $executable = Join-Path $payloadDirectory $binaryName
     # Remove only the previous generated executable so an absent archive entry
     # cannot accidentally qualify a stale candidate.
     if (Test-Path -LiteralPath $executable) { Remove-Item -LiteralPath $executable }
-    Invoke-Native $archiver @('e', $installer, 'shift-happens.exe', "-o$payloadDirectory", '-aoa')
+    Invoke-Native $archiver @('e', $installer, $binaryName, "-o$payloadDirectory", '-aoa')
     [void] (Get-Item -LiteralPath $executable)
     foreach ($artifact in @($buildExecutable, $executable, $installer)) {
         $info = (Get-Item -LiteralPath $artifact).VersionInfo

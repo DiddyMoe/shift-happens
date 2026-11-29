@@ -124,7 +124,7 @@ pub fn execute(mut args: impl Iterator<Item = String>) {
         }
         _ => Err(AppError::new(
             ErrorCode::InvalidDestination,
-            "Usage: shift-happens --export-schedule ABSOLUTE_DATABASE_PATH SCHEDULE_ID xlsx|pdf ABSOLUTE_DESTINATION_PATH. Existing files require interactive confirmation.",
+            "Usage: ShiftHappens --export-schedule ABSOLUTE_DATABASE_PATH SCHEDULE_ID xlsx|pdf ABSOLUTE_DESTINATION_PATH. Existing files require interactive confirmation.",
         )),
     };
     if let Err(error) = result {

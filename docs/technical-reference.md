@@ -160,6 +160,10 @@ directly.
 - **App / window title:** Shift Happens (`main`)
 - **Identifier:** `com.diddymoe.shifthappens`
 - **Publisher:** DiddyMoe
+- **Program file:** `ShiftHappens.exe` (`mainBinaryName` in
+  `src-tauri/tauri.conf.json`; the Cargo package stays `shift-happens`)
+- **Installer file:** `ShiftHappens_<version>_x64-setup.exe` (see
+  [Installer configuration](#installer-configuration))
 - **Version source of truth:** `package.json`
 
 Tauri and Vite both read the version from `package.json`.
@@ -668,19 +672,19 @@ instances first):
 
 ```powershell
 # Inspect bundled SQLite linkage and migration checksums (opens no user data)
-shift-happens.exe --sqlite-engine-info
+ShiftHappens.exe --sqlite-engine-info
 
 # Read-only schedule validation (prints counts, codes, and finding IDs only)
-shift-happens.exe --validate-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID
+ShiftHappens.exe --validate-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID
 
 # Manual consistent backup (prompts to type REPLACE if destination exists)
-shift-happens.exe --backup-database 'C:\path\shift-happens.sqlite' 'C:\Backups\backup.sqlite'
+ShiftHappens.exe --backup-database 'C:\path\shift-happens.sqlite' 'C:\Backups\backup.sqlite'
 
 # Export schedule to xlsx or pdf (prompts to type REPLACE if destination exists)
-shift-happens.exe --export-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID xlsx 'C:\Exports\schedule.xlsx'
+ShiftHappens.exe --export-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID xlsx 'C:\Exports\schedule.xlsx'
 
 # Generation diagnostic (creates a draft in an existing dev DB and prints timing/counts)
-shift-happens.exe --generation-diagnostic 'C:\path\development\shift-happens.sqlite' '{"name":"Diag","start_date":"2026-10-01","end_date":"2026-10-31","make_current":false,"expected_current_setting_revision":null}'
+ShiftHappens.exe --generation-diagnostic 'C:\path\development\shift-happens.sqlite' '{"name":"Diag","start_date":"2026-10-01","end_date":"2026-10-31","make_current":false,"expected_current_setting_revision":null}'
 ```
 
 In debug builds only, `--initialize-development` initializes a new disposable
@@ -750,11 +754,12 @@ The script runs fail-fast:
    Windows release dependency graph (`src-tauri/deny.toml`, zero ignored
    advisories; Unix-only `Cargo.lock` entries for Tauri's GTK stack are outside
    the Windows target graph).
-4. Builds the release executable and NSIS installer, extracts the shipped
-   executable from the installer to `release/payload/` (Tauri stamps the `UNK` →
-   `NSS` marker inside the NSIS payload), verifies `--sqlite-engine-info` and
-   migration checksums, checks that the generated uninstaller never deletes app
-   data, and writes `SHA256SUMS.txt` and `SOURCE-IDENTITY.json`.
+4. Builds the release executable and NSIS installer (through
+   `npm run tauri:installer`), extracts the shipped executable from the
+   installer to `release/payload/` (Tauri stamps the `UNK` → `NSS` marker inside
+   the NSIS payload), verifies `--sqlite-engine-info` and migration checksums,
+   checks that the generated uninstaller never deletes app data, and writes
+   `SHA256SUMS.txt` and `SOURCE-IDENTITY.json`.
 
 **Optional code signing:** Pass an external JSON overlay with
 `-SigningConfig C:\secure\signing.json` (allowed keys: `bundle.publisher` and
@@ -765,16 +770,16 @@ The script runs fail-fast:
 
 Located under `src-tauri/target/x86_64-pc-windows-msvc/release/`:
 
-- `shift-happens.exe` (build executable)
-- `payload/shift-happens.exe` (exact executable extracted from the installer)
-- `bundle/nsis/Shift Happens_<version>_x64-setup.exe` (NSIS installer)
+- `ShiftHappens.exe` (build executable)
+- `payload/ShiftHappens.exe` (exact executable extracted from the installer)
+- `bundle/nsis/ShiftHappens_<version>_x64-setup.exe` (NSIS installer)
 - `SHA256SUMS.txt` and `SOURCE-IDENTITY.json`
 
 ### GitHub Releases
 
 `.github/workflows/release.yml` triggers on `v<version>` tags matching
 `package.json`. On a Windows runner it checks out with LF line endings, runs
-`scripts/release-windows.ps1` unsigned, and publishes
-`ShiftHappens_<version>_x64-setup.exe` and
-`ShiftHappens_<version>_x64-portable.exe` (the extracted payload) with SHA-256
-checksums.
+`scripts/release-windows.ps1` unsigned, and publishes the installer under the
+name the build gave it, `ShiftHappens_<version>_x64-setup.exe`, and
+`ShiftHappens_<version>_x64-portable.exe` (a copy of the extracted payload) with
+SHA-256 checksums.

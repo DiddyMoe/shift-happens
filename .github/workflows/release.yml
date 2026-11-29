@@ -61,14 +61,17 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $binary = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).mainBinaryName
           $output = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          # The build already gave the installer its release name, so it is
+          # uploaded as it is.
+          $installerName = node scripts/build-installer.mjs --print-name
+          $installer = (Get-Item -LiteralPath "$output/bundle/nsis/$installerName").FullName
           $assets = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'release-assets')).FullName
-          $installer = Join-Path $assets "ShiftHappens_${version}_x64-setup.exe"
           $portable = Join-Path $assets "ShiftHappens_${version}_x64-portable.exe"
-          Copy-Item -LiteralPath "$output/bundle/nsis/Shift Happens_${version}_x64-setup.exe" -Destination $installer
           # The executable the release script extracted from the installer, so
           # both downloads run the same checked program.
-          Copy-Item -LiteralPath "$output/payload/shift-happens.exe" -Destination $portable
+          Copy-Item -LiteralPath "$output/payload/$binary.exe" -Destination $portable
           $sums = foreach ($file in @($installer, $portable)) {
             "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant())  $(Split-Path -Leaf $file)"
           }
@@ -77,7 +80,7 @@ jobs:
 
           ## Which file to download
 
-          - **ShiftHappens_{VERSION}_x64-setup.exe** installs the app for your Windows user and adds a Start menu shortcut, with an optional desktop shortcut. If the computer doesn't have Microsoft Edge WebView2, the installer downloads it.
+          - **{INSTALLER}** installs the app for your Windows user and adds a Start menu shortcut, with an optional desktop shortcut. If the computer doesn't have Microsoft Edge WebView2, the installer downloads it.
           - **ShiftHappens_{VERSION}_x64-portable.exe** runs without installing. It needs Microsoft Edge WebView2, which Windows 10 and 11 normally include.
 
           Both keep your data in `%LOCALAPPDATA%\com.diddymoe.shifthappens`, so they open the same schedules. Uninstalling keeps your data.
@@ -92,7 +95,7 @@ jobs:
 
           Built from {COMMIT}. The app lists third-party licenses under **About**; the PDF font's license is [OFL.txt](https://github.com/{REPOSITORY}/blob/{TAG}/src-tauri/assets/fonts/OFL.txt).
           '@
-          $notes = $notes.Replace('{VERSION}', $version).Replace('{SUMS}', ($sums -join "`n")).Replace('{COMMIT}', $env:GITHUB_SHA).Replace('{REPOSITORY}', $env:GITHUB_REPOSITORY).Replace('{TAG}', $env:GITHUB_REF_NAME)
+          $notes = $notes.Replace('{INSTALLER}', $installerName).Replace('{VERSION}', $version).Replace('{SUMS}', ($sums -join "`n")).Replace('{COMMIT}', $env:GITHUB_SHA).Replace('{REPOSITORY}', $env:GITHUB_REPOSITORY).Replace('{TAG}', $env:GITHUB_REF_NAME)
           $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8NoBOM
           gh release create $env:GITHUB_REF_NAME $installer $portable --verify-tag --title "Shift Happens $version" --notes-file $notesFile

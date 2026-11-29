@@ -714,6 +714,17 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  ; The previous version may have a different main binary name (0.1.x installed
+  ; shift-happens.exe). Check that one too: otherwise an open old copy is missed,
+  ; the Delete of it below fails silently, and it stays behind. Read here rather
+  ; than below; nothing in between writes MainBinaryName.
+  ReadRegStr $OldMainBinaryName SHCTX "${UNINSTKEY}" "MainBinaryName"
+  ${If} $OldMainBinaryName != ""
+  ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
+  ${AndIf} ${FileExists} "$INSTDIR\$OldMainBinaryName"
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\$OldMainBinaryName" "${PRODUCTNAME}"
+  ${EndIf}
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
@@ -758,10 +769,28 @@ Section Install
   !endif
 
   ; Remove old main binary if it doesn't match new main binary name
-  ReadRegStr $OldMainBinaryName SHCTX "${UNINSTKEY}" "MainBinaryName"
   ${If} $OldMainBinaryName != ""
   ${AndIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
     Delete "$INSTDIR\$OldMainBinaryName"
+
+    ; Point existing desktop and taskbar-pin shortcuts at the new name. Otherwise
+    ; the pin is never fixed, and the desktop one only if the finish page's
+    ; checkbox stays ticked (the Start menu one is fixed further down). Only
+    ; shortcuts to the old binary change; none is created, in any mode.
+    ; IsShortcutTarget changes $0-$3 and SetShortcutTarget $0-$1, which nothing
+    ; here reads afterwards.
+    !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\$OldMainBinaryName"
+    Pop $0
+    ${If} $0 = 1
+      !insertmacro SetShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${EndIf}
+    !define SH_TASKBAR_PIN "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\${PRODUCTNAME}.lnk"
+    !insertmacro IsShortcutTarget "${SH_TASKBAR_PIN}" "$INSTDIR\$OldMainBinaryName"
+    Pop $0
+    ${If} $0 = 1
+      !insertmacro SetShortcutTarget "${SH_TASKBAR_PIN}" "$INSTDIR\${MAINBINARYNAME}.exe"
+    ${EndIf}
+    !undef SH_TASKBAR_PIN
   ${EndIf}
 
   ; Save current MAINBINARYNAME for future updates

@@ -67,11 +67,16 @@ Builds are unsigned unless you pass signing credentials. See the
 [technical reference](docs/technical-reference.md#windows-installer-and-local-release)
 for details.
 
+The program is `ShiftHappens.exe`. Both installer commands name the installer
+`ShiftHappens_<version>_x64-setup.exe` (in the build's `bundle/nsis/` folder),
+the same name GitHub releases use.
+
 ### Publishing a release
 
 Push a tag matching `package.json` (for example, `v0.1.0`). GitHub Actions runs
-the full Windows release build and attaches both the installer (`-setup.exe`)
-and a portable executable (`-portable.exe`) to a new release on the
+the full Windows release build and attaches both the installer
+(`ShiftHappens_<version>_x64-setup.exe`) and a portable executable
+(`ShiftHappens_<version>_x64-portable.exe`) to a new release on the
 [Releases page](https://github.com/DiddyMoe/shift-happens/releases).
 
 ### Building and running from WSL
@@ -87,7 +92,7 @@ npm run tauri:build -- --runner cargo-xwin --target x86_64-pc-windows-msvc
 ```
 
 The first build downloads Microsoft's SDK libraries and outputs
-`src-tauri/target/x86_64-pc-windows-msvc/release/shift-happens.exe`.
+`src-tauri/target/x86_64-pc-windows-msvc/release/ShiftHappens.exe`.
 
 To run the dev app from WSL (close any installed copy first):
 

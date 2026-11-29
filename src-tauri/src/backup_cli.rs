@@ -145,7 +145,7 @@ pub fn execute(mut args: impl Iterator<Item = String>) {
         }
         _ => Err(AppError::new(
             ErrorCode::InvalidDestination,
-            "Usage: shift-happens --backup-database ABSOLUTE_DATABASE_PATH ABSOLUTE_DESTINATION_PATH. Existing destinations require interactive confirmation.",
+            "Usage: ShiftHappens --backup-database ABSOLUTE_DATABASE_PATH ABSOLUTE_DESTINATION_PATH. Existing destinations require interactive confirmation.",
         )),
     };
     if let Err(error) = result {

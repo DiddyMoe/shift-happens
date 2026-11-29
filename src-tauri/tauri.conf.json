@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Shift Happens",
+  "mainBinaryName": "ShiftHappens",
   "version": "../package.json",
   "identifier": "com.diddymoe.shifthappens",
   "build": {
