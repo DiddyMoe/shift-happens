@@ -1,6 +1,6 @@
 [package]
 name = "shift-happens"
-version = "0.1.1"
+version = "0.1.2"
 description = "Local-first Windows desktop app for hospital staff scheduling, with availability and PTO, coverage rules, schedule generation, and PDF/Excel exports."
 license = "MIT"
 edition = "2024"
