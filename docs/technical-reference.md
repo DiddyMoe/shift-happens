@@ -177,6 +177,31 @@ npm version patch --no-git-tag-version
 
 Resetting a development database never changes the app or migration version.
 
+### Keeping data across updates
+
+A new version opens the same database only while these stay the same:
+
+- **Identifier:** The data folder is Tauri's app-local data directory,
+  `%LOCALAPPDATA%\<identifier>` (`app_local_data_dir()` in
+  `src-tauri/src/lib.rs`). Tauri also keeps the WebView's storage there, which
+  holds the theme and other display preferences. A new identifier means a new,
+  empty data folder. The product name, program file name, and install folder
+  don't affect it.
+- **File names:** `shift-happens.sqlite` (`DATABASE_FILENAME` in
+  `src-tauri/src/database.rs`), `shift-happens.lock`, and the
+  `migration-backups`, `restore-backups`, and `restore-staging` folders next to
+  it. Debug builds use a `development` subfolder instead.
+- **Installer:** The uninstaller never deletes app data (see
+  [Installer configuration](#installer-configuration)), and the release script
+  fails if the generated installer script could.
+- **Migrations:** Only add new numbered files to `src-tauri/migrations/`. Never
+  edit, renumber, or remove a shipped one: startup compares each applied
+  migration with the embedded copies and blocks on a checksum mismatch or an
+  unknown version, which also means a database from a newer version is never
+  opened (there is no downgrade). Before new migrations run on an older
+  database, startup saves a verified copy to `migration-backups/`; if that copy
+  fails, nothing is migrated.
+
 ---
 
 ## Desktop security

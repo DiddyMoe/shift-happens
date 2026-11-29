@@ -146,6 +146,10 @@ Windows account and full-disk encryption such as BitLocker. See
 - **Bump the version:** `package.json` is the source of truth. Run
   `npm version patch --no-git-tag-version`; the build copies it into the Rust
   files automatically.
+- **Keep updates on the same data:** Don't change the app identifier or the
+  database file name, and only add new migrations (never edit shipped ones).
+  See
+  [Keeping data across updates](docs/technical-reference.md#keeping-data-across-updates).
 - **Update license notices:** After changing dependencies, run
   `npm run notices` to refresh the list shown in **About**.
 - **Reset development data:** Close the dev app, delete the development
