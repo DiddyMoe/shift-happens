@@ -2,9 +2,19 @@
 ; Upstream commit: 5b23c82ea5ba6b9aec420dd71f60493edc486aa9
 ; Source: crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi
 ; Upstream license: MIT OR Apache-2.0 (adjacent LICENSE files).
-; Windows stock UI inspection reproduced the app-data deletion checkbox.
-; No supported preservation switch exists in this version's NsisConfig.
-; The only patch removes that checkbox/callbacks and its deletion-only block.
+; Patches:
+; - Removes the uninstaller's app-data deletion checkbox, its callbacks and its
+;   deletion-only block. Windows stock UI inspection reproduced the checkbox, and
+;   no supported preservation switch exists in this version's NsisConfig.
+; - Takes the previous install folder from the product-named uninstall key when
+;   the publisher-named key is missing after a publisher change, and always runs
+;   the old uninstaller from its own folder (GetPreviousInstallDir).
+; - Already Installed page: new upgrade/downgrade wording with a note on what a
+;   clean install removes, and a task dialog when the previous version cannot be
+;   removed (ShowUninstallFailed). Texts: the sh* LangStrings after the languages.
+; - Section Install, when the previous main binary name differs (0.1.x:
+;   shift-happens.exe): checks whether it is running before copying, and moves
+;   existing desktop and taskbar-pin shortcuts from it to the new binary.
 ; Rebase this exact template deliberately when upgrading the Tauri CLI.
 
 Unicode true
@@ -251,15 +261,15 @@ Function PageReinstall
   ; Upgrading
   ${ElseIf} $R0 = 1
     StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
-    StrCpy $R2 "$(uninstallBeforeInstalling)"
-    StrCpy $R3 "$(dontUninstall)"
+    StrCpy $R2 "$(shCleanInstall)"
+    StrCpy $R3 "$(shOverwriteInstall)"
     !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
   ; Downgrading
   ${ElseIf} $R0 = -1
     StrCpy $R1 "$(newerVersionInstalled)"
-    StrCpy $R2 "$(uninstallBeforeInstalling)"
+    StrCpy $R2 "$(shCleanInstall)"
     !if "${ALLOWDOWNGRADES}" == "true"
-      StrCpy $R3 "$(dontUninstall)"
+      StrCpy $R3 "$(shOverwriteInstall)"
     !else
       StrCpy $R3 "$(dontUninstallDowngrade)"
     !endif
@@ -288,13 +298,37 @@ Function PageReinstall
     Pop $R2
     ${NSD_OnClick} $R2 PageReinstallUpdateSelection
 
-    ${NSD_CreateRadioButton} 30u 70u -30u 8u $R3
+    ; Upgrades and downgrades move this button down to make room for the note
+    ; under the first one
+    ${If} $R0 = 0
+      ${NSD_CreateRadioButton} 30u 70u -30u 8u $R3
+    ${Else}
+      ${NSD_CreateRadioButton} 30u 88u -30u 8u $R3
+    ${EndIf}
     Pop $R3
     ; Disable this radio button if downgrading and downgrades are disabled
     !if "${ALLOWDOWNGRADES}" == "false"
       ${IfThen} $R0 = -1 ${|} EnableWindow $R3 0 ${|}
     !endif
     ${NSD_OnClick} $R3 PageReinstallUpdateSelection
+
+    ; Upgrades and downgrades: say what a clean install removes, under the first
+    ; button and lined up with its text, with room for two lines. Created after
+    ; both buttons so they stay next to each other in keyboard order.
+    ${If} $R0 <> 0
+      ${NSD_CreateLabel} 41u 60u -41u 16u "$(shCleanInstallNote)"
+      Pop $R4
+      ; Red (#C42B1C, about 5:1 on the page) unless High Contrast is on, where the
+      ; system colours must apply. SPI_GETHIGHCONTRAST = 0x42; HIGHCONTRAST is 12
+      ; bytes in this 32-bit installer. $0 and $1 are free: the WiX loop above
+      ; already overwrites them.
+      System::Call '*(i 12, i 0, p 0) p .r0'
+      System::Call 'user32::SystemParametersInfoW(i 0x42, i 12, p r0, i 0)'
+      System::Call '*$0(i, i .r1)'
+      System::Free $0
+      IntOp $1 $1 & 1 ; HCF_HIGHCONTRASTON
+      ${IfThen} $1 = 0 ${|} SetCtlColors $R4 0xC42B1C transparent ${|}
+    ${EndIf}
 
     ; Check the first radio button if this the first time
     ; we enter this page or if the second button wasn't
@@ -355,6 +389,18 @@ Function PageLeaveReinstall
   ${EndIf}
 
   reinst_uninstall:
+    ; The NSIS uninstaller runs in place from the folder given by `_?=`, so take
+    ; the folder it lives in. Stock code read ${MANUPRODUCTKEY}, which is named
+    ; after the publisher: after a publisher change it is missing, and the
+    ; uninstaller refuses the empty `_?=` ("Error launching installer").
+    ${If} $WixMode <> 1
+      Call GetPreviousInstallDir
+      ${If} $4 == ""
+        Call ShowUninstallFailed
+        Abort
+      ${EndIf}
+    ${EndIf}
+
     HideWindow
     ClearErrors
 
@@ -362,7 +408,6 @@ Function PageLeaveReinstall
       ReadRegStr $R1 HKLM "$R6" "UninstallString"
       ExecWait '$R1' $0
     ${Else}
-      ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
       ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|} ; append /UPDATE
       ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|} ; append /P
@@ -388,10 +433,50 @@ Function PageLeaveReinstall
       ${EndIf}
 
       ; Other errors? show generic error message and return to select un/reinstall page
-      MessageBox MB_ICONEXCLAMATION "$(unableToUninstall)"
+      Call ShowUninstallFailed
       Abort
     ${EndIf}
   reinst_done:
+FunctionEnd
+
+; Sets $4 to the folder of the existing install, from the UninstallString of
+; ${UNINSTKEY} (written as "$INSTDIR\uninstall.exe"; quoted or not), or to ""
+; if there is none. That key is named after the product only, unlike the
+; publisher-named ${MANUPRODUCTKEY}. Changes only $4 and the error flag.
+Function GetPreviousInstallDir
+  Push $5
+  ReadRegStr $4 SHCTX "${UNINSTKEY}" "UninstallString"
+  StrCpy $5 $4 1
+  ${If} $5 == "$\""
+    StrCpy $4 $4 "" 1 ; drop the opening quote
+    ${StrLoc} $5 $4 "$\"" ">"
+    ${IfThen} $5 != "" ${|} StrCpy $4 $4 $5 ${|} ; cut at the closing quote
+  ${EndIf}
+  ${GetParent} $4 $4
+  Pop $5
+FunctionEnd
+
+; Says the previous version could not be removed: a task dialog (comctl32 v6,
+; active through MUI2's XPStyle On), or a message box when TaskDialog is
+; unavailable ("error") or fails (non-zero HRESULT). Changes no registers.
+Function ShowUninstallFailed
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  ; Texts go in registers so their commas cannot split the parameter list
+  StrCpy $1 "$(^SetupCaption)"
+  StrCpy $2 "$(shUninstallFailedHeading)"
+  StrCpy $3 "$(shUninstallFailedBody)"
+  ; TDCBF_OK_BUTTON = 1; TD_WARNING_ICON = MAKEINTRESOURCEW(-1) = 0xFFFF
+  System::Call 'comctl32::TaskDialog(p $HWNDPARENT, p 0, w r1, w r2, w r3, i 1, p 0xFFFF, p 0) i .r0'
+  ${If} $0 != 0 ; a string comparison, so "error" also falls back
+    MessageBox MB_ICONEXCLAMATION "$2$\n$\n$3"
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
 FunctionEnd
 
 ; 5. Choose install directory page
@@ -446,6 +531,12 @@ FunctionEnd
 {{#each language_files}}
   !include "{{this}}"
 {{/each}}
+; Shift Happens texts, English only since tauri.conf.json configures only English
+LangString shCleanInstall ${LANG_ENGLISH} "Clean install (remove previous version first)"
+LangString shCleanInstallNote ${LANG_ENGLISH} "Removes the installed program, its shortcuts and taskbar pins. Schedules and backups are kept."
+LangString shOverwriteInstall ${LANG_ENGLISH} "Overwrite existing installation (keep settings and data)"
+LangString shUninstallFailedHeading ${LANG_ENGLISH} "Could not remove the previous version."
+LangString shUninstallFailedBody ${LANG_ENGLISH} "Please close ${PRODUCTNAME} if it is currently running, or uninstall it manually through Windows Settings before trying again."
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -857,6 +948,9 @@ SectionEnd
 
 Function RestorePreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
+  ; That key is named after the publisher, so it is missing after a publisher
+  ; change: fall back to the folder of the registered uninstaller
+  ${IfThen} $4 == "" ${|} Call GetPreviousInstallDir ${|}
   StrCmp $4 "" +2 0
     StrCpy $INSTDIR $4
 FunctionEnd

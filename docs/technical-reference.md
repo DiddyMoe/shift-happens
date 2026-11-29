@@ -696,11 +696,40 @@ In debug builds only, `--initialize-development` initializes a new disposable
   `%LOCALAPPDATA%\Shift Happens` with Start Menu and desktop shortcuts.
 - **WebView2:** Uses silent `downloadBootstrapper` (requires internet only on
   machines missing WebView2).
-- **Data preservation on uninstall:** `src-tauri/installer/installer.nsi` is a
-  narrow patch over Tauri CLI 2.12.2's stock template that removes the **Delete
-  the application data** uninstaller checkbox and deletion block so uninstalling
-  never removes the database or backups. Rebase this patch when upgrading the
-  Tauri CLI.
+- **File names:** The installer is `ShiftHappens_<version>_x64-setup.exe` and
+  installs the program as `ShiftHappens.exe` (`mainBinaryName`). Tauri 2.12
+  names the installer after the product name (`Shift Happens_…`) and has no
+  setting for it, so `npm run tauri:installer` runs
+  `scripts/build-installer.mjs`, which builds it and renames it in its
+  `bundle/nsis/` folder. The release script builds through the same command
+  and the release workflow uploads the file as it is, so local builds and
+  GitHub releases use the same name.
+- **Installer template:** `src-tauri/installer/installer.nsi` is Tauri CLI
+  2.12.2's stock template with four narrow patches. Rebase them when upgrading
+  the Tauri CLI.
+  - **Data preservation on uninstall:** The **Delete the application data**
+    uninstaller checkbox and its deletion block are removed, so uninstalling
+    never removes the database or backups.
+  - **Finding the previous install:** To remove the previous version, the
+    installer runs its uninstaller from the folder recorded in the app's
+    uninstall entry, which is named after the product. The stock template took
+    that folder from a registry key named after the publisher, which is missing
+    after a publisher change (such as the one in 0.1.1), so removing the old
+    version failed. When that key is missing, the installer also uses the
+    uninstall entry's folder as the default install location.
+  - **Already Installed page:** When upgrading or downgrading, the choices read
+    **Clean install (remove previous version first)** and **Overwrite existing
+    installation (keep settings and data)**. A red note under the first says it
+    removes the program, its shortcuts, and taskbar pins, but keeps schedules
+    and backups. If the previous version can't be removed, a Windows dialog asks
+    you to close the app or uninstall it through Windows Settings.
+  - **Old program name:** When the previous version used another program name
+    (0.1.x installed `shift-happens.exe`), the installer checks whether it is
+    running before copying files, so an open old copy is closed and removed
+    instead of left behind. It also points an existing desktop shortcut and
+    taskbar pin that still open the old program at `ShiftHappens.exe`, in every
+    install mode. It never creates a shortcut there, and the finish page's
+    desktop shortcut checkbox works as before.
 
 ### Local release build (`scripts/release-windows.ps1`)
 
