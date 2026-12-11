@@ -568,6 +568,15 @@ Generation never assigns an employee who:
 
 If no qualifying employee remains at that step, the slot stays open.
 
+### Fill order
+
+Slots are filled one operational date at a time. Within a date, the slot the
+fewest employees could ever take (capabilities, restrictions, PTO, and
+availability, before workload) goes first, so a scarce skill such as ORTHO &
+OR claims its qualified people before a shift anyone can work takes them for
+the day. Ties keep planned slot order. Warnings are still listed in planned
+slot order.
+
 ### Candidate ranking (ascending lexicographic order)
 
 1. Recovery deficit minutes, then recovery pair count _(always 0 in generation)_
@@ -575,12 +584,16 @@ If no qualifying employee remains at that step, the slot stays open.
 3. Consecutive-workday excess days _(always 0 in generation)_
 4. Requested PTO overlap (none first), then projected weekly overtime excess
 5. Minimum target class (unmet complete period → none/partial → met complete
-   period), then projected minimum completion (basis points, capped at 10,000)
-6. Projected workweek paid minutes, whole-schedule paid minutes, whole-schedule
+   period)
+6. Preferred availability (overlap → none → unmet), then preferred time of day
+   (match → none → mismatch)
+7. Projected minimum completion (basis points, capped at 10,000)
+8. Projected workweek paid minutes, whole-schedule paid minutes, whole-schedule
    assignment count
-7. Soft-rule completeness, preferred availability (overlap → none → unmet),
-   preferred time of day (match → none → mismatch), normalized display name,
-   employee ID
+9. Soft-rule completeness, normalized display name, employee ID
+
+Preferences therefore outrank hour balancing and give way only to requested
+PTO, overtime, and someone still short of their minimum.
 
 ### Bounds
 

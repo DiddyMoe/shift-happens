@@ -1,9 +1,11 @@
 //! Deterministic greedy scheduling. No lookahead, random ties, or cross-schedule totals.
 //! Generation never breaks a work-rule limit (one shift per operational day, rest,
 //! recovery, consecutive days); a slot no one can take within them stays open.
+//! Dates fill in order; within a date, slots fewest employees qualify for fill first,
+//! so a scarce skill isn't used up on a shift anyone could take.
 use crate::{
     availability_rules::RuleCode,
-    employees::{EmploymentType, RulePeriod},
+    employees::RulePeriod,
     error::{AppError, AppResult, ErrorCode},
     generation_inputs::{self, PlannedSlot, RuleInputs, add, arithmetic_error},
     local_values::{LocalDate, LocalDateTime, LocalInterval, Weekday},
@@ -125,7 +127,8 @@ pub struct GenerationWarning {
 }
 #[derive(Default)]
 struct Warnings {
-    details: Vec<GenerationWarning>,
+    // Tagged with the planned slot so details read in slot order, not fill order.
+    details: Vec<(usize, GenerationWarning)>,
     counts: BTreeMap<GenerationCode, i64>,
     total: i64,
     truncated: bool,
@@ -133,6 +136,7 @@ struct Warnings {
 impl Warnings {
     fn emit(
         &mut self,
+        slot: usize,
         code: GenerationCode,
         make: impl FnOnce() -> AppResult<GenerationWarning>,
     ) -> AppResult<()> {
@@ -140,25 +144,30 @@ impl Warnings {
         let count = self.counts.entry(code).or_default();
         *count = add(*count, 1)?;
         if self.details.len() < GENERATION_WARNING_LIMIT - 1 {
-            self.details.push(make()?);
+            self.details.push((slot, make()?));
         } else {
             self.truncated = true;
         }
         Ok(())
     }
     fn finish(mut self, start: LocalDate, end: LocalDate) -> AppResult<Self> {
+        // Stable, so each slot keeps its own warnings in emission order.
+        self.details.sort_by_key(|(slot, _)| *slot);
         if self.truncated {
             let code = GenerationCode::GenerationWarningOutputLimitExceeded;
             let context = json!({"details_truncated": true, "limit": GENERATION_WARNING_LIMIT, "total_warning_count": self.total, "warning_counts": self.counts, "start_date": start.format(), "end_date": end.format()});
             let mut facts = MaterialFacts::new("generate_schedule", code.as_str());
             facts.text(&serde_json::to_string(&context).map_err(|_| arithmetic_error())?);
-            self.details.push(GenerationWarning {
-                code,
-                warning_id: facts.finish(),
-                context,
-                source_ids: Vec::new(),
-                omitted_source_id_count: 0,
-            });
+            self.details.push((
+                usize::MAX,
+                GenerationWarning {
+                    code,
+                    warning_id: facts.finish(),
+                    context,
+                    source_ids: Vec::new(),
+                    omitted_source_id_count: 0,
+                },
+            ));
         }
         Ok(self)
     }
@@ -309,13 +318,26 @@ struct GapFact {
     deficit: i64,
     recovery: bool,
 }
+// Candidate rank positions read outside the ranking itself.
+pub(crate) const RANK_CONSECUTIVE: usize = 4;
+pub(crate) const RANK_REQUESTED_PTO: usize = 5;
+pub(crate) const RANK_OVERTIME: usize = 6;
+pub(crate) const RANK_AVAILABILITY_PREFERENCE: usize = 8;
+pub(crate) const RANK_TIME_PREFERENCE: usize = 9;
+pub(crate) const RANK_WEEK_PAID: usize = 11;
+pub(crate) const RANK_MINIMUM_INCOMPLETE: usize = 14;
 pub(crate) struct Candidate {
-    // Fifteen numeric tuple components in deterministic ranking order. Missing/non-authoritative
-    // minimum completion = 10,000; absent/unevaluable time preference = 1;
-    // absent availability preference = 1. Lower integer risk always wins.
-    // Components 0–4 (recovery, rest, consecutive excess) are always zero for a
-    // generation candidate, since a shortfall excludes it. Manual edits warn only on
-    // consecutive excess: rest doesn't apply to a shift the manager adds.
+    // Fifteen numeric tuple components in deterministic ranking order; lower wins:
+    // recovery deficit and pairs, rest deficit and pairs, consecutive excess,
+    // requested PTO, overtime excess, minimum class (under = 0, no rule = 1, met = 2),
+    // availability preference, time-of-day preference, minimum completion, week paid,
+    // whole paid, whole assignments, minimum incomplete. Preferences (match = 0,
+    // none = 1, mismatch = 2) outrank hour balancing and give way only to overtime,
+    // requested PTO and someone still short of their minimum. Missing/non-authoritative
+    // minimum completion = 10,000. Components 0–4 (recovery, rest, consecutive excess)
+    // are always zero for a generation candidate, since a shortfall excludes it.
+    // Manual edits warn only on consecutive excess: rest doesn't apply to a shift the
+    // manager adds.
     pub rank: [i64; 15],
     pub employee: usize,
     pub run: (LocalDate, LocalDate),
@@ -513,13 +535,13 @@ pub(crate) fn evaluate(
                 .ok_or_else(arithmetic_error)?
                 .max(0),
             minimum_class,
+            preference,
+            time_preference,
             completion,
             week.paid,
             whole.paid,
             whole.assignments,
             i64::from(minimum_incomplete),
-            preference,
-            time_preference,
         ],
         employee: employee_index,
         run,
@@ -676,20 +698,20 @@ fn selected_warnings(
             GenerationCode::CandidateEligibilityDataIncomplete => {
                 exclusions.contains_key(&ExclusionReason::CandidateEligibilityDataIncomplete)
             }
-            GenerationCode::OvertimeAvoidanceFailed => r[6] > 0,
-            GenerationCode::PreferredAvailabilityNotMet => r[13] == 2,
-            GenerationCode::PreferredTimeMismatch => r[14] == 2,
-            GenerationCode::RequestedPtoAvoidanceFailed => r[5] > 0,
-            GenerationCode::SoftRuleDataIncomplete => r[12] > 0,
+            GenerationCode::OvertimeAvoidanceFailed => r[RANK_OVERTIME] > 0,
+            GenerationCode::PreferredAvailabilityNotMet => r[RANK_AVAILABILITY_PREFERENCE] == 2,
+            GenerationCode::PreferredTimeMismatch => r[RANK_TIME_PREFERENCE] == 2,
+            GenerationCode::RequestedPtoAvoidanceFailed => r[RANK_REQUESTED_PTO] > 0,
+            GenerationCode::SoftRuleDataIncomplete => r[RANK_MINIMUM_INCOMPLETE] > 0,
             _ => false,
         };
         if !applies {
             continue;
         }
-        warnings.emit(code, || {
+        warnings.emit(index, code, || {
             let slot = &inputs.slots[index];
             let material = match code {
-                GenerationCode::OvertimeAvoidanceFailed => json!({"period_start": slot.week.start.format(), "period_end_exclusive": slot.week.end_exclusive.format(), "projected_paid_minutes": r[9], "threshold_minutes": inputs.policy.overtime, "excess_minutes": r[6]}),
+                GenerationCode::OvertimeAvoidanceFailed => json!({"period_start": slot.week.start.format(), "period_end_exclusive": slot.week.end_exclusive.format(), "projected_paid_minutes": r[RANK_WEEK_PAID], "threshold_minutes": inputs.policy.overtime, "excess_minutes": r[RANK_OVERTIME]}),
                 GenerationCode::PreferredTimeMismatch => json!({"preferred_category": inputs.employees[candidate.employee].data.preferred_time_of_day, "assignment_category": slot.slot.structure().shift_category_snapshot}),
                 GenerationCode::CandidateEligibilityDataIncomplete => json!({"excluded_candidate_count": exclusions.get(&ExclusionReason::CandidateEligibilityDataIncomplete)}),
                 GenerationCode::RequestedPtoAvoidanceFailed => json!({"requested_pto_overlap": true}),
@@ -708,6 +730,29 @@ struct Selection {
     open: i64,
     evaluations: i64,
 }
+// Operational dates in order; within a date, slots the fewest employees could ever
+// take come first (capabilities, restrictions, PTO and availability, before workload).
+// Ortho & OR, say, then claims its few qualified people before a shift anyone can work
+// takes them for the day. Ties keep planned slot order.
+fn fill_order(inputs: &RuleInputs) -> AppResult<Vec<usize>> {
+    let mut keyed = Vec::with_capacity(inputs.slots.len());
+    for (index, slot) in inputs.slots.iter().enumerate() {
+        let mut eligible = 0usize;
+        for employee in &inputs.employees {
+            let (exclusions, _) = crate::scheduling_rules::evaluate_slot(
+                slot_rules(slot),
+                employee,
+                index_refs(inputs),
+            )?;
+            if exclusions.is_empty() {
+                eligible += 1;
+            }
+        }
+        keyed.push((slot.date, eligible, index));
+    }
+    keyed.sort_unstable();
+    Ok(keyed.into_iter().map(|(_, _, index)| index).collect())
+}
 fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Selection> {
     let mut workloads: Vec<_> = inputs
         .employees
@@ -719,12 +764,12 @@ fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Se
         .iter()
         .map(|e| stable_text_order_key(&e.data.display_name))
         .collect();
-    let mut assignments = Vec::with_capacity(inputs.slots.len());
+    let mut assignments = vec![None; inputs.slots.len()];
     let mut warnings = Warnings::default();
     let mut assigned = 0;
     let mut open = 0;
     let mut evaluations = 0;
-    for index in 0..inputs.slots.len() {
+    for index in fill_order(inputs)? {
         let mut best: Option<Candidate> = None;
         let mut exclusions = BTreeMap::new();
         for (employee, workload) in workloads.iter().enumerate() {
@@ -757,16 +802,17 @@ fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Se
         if let Some(best) = best {
             selected_warnings(inputs, index, &best, &exclusions, &mut warnings)?;
             workloads[best.employee].select(&inputs.slots[index], index)?;
-            assignments.push(Some(best.employee));
+            assignments[index] = Some(best.employee);
             assigned = add(assigned, 1)?;
         } else {
             if exclusions.contains_key(&ExclusionReason::CandidateEligibilityDataIncomplete) {
-                warnings.emit(GenerationCode::CandidateEligibilityDataIncomplete, || warning(inputs, index, None, GenerationCode::CandidateEligibilityDataIncomplete, json!({"excluded_candidate_count": exclusions.get(&ExclusionReason::CandidateEligibilityDataIncomplete)})))?;
+                warnings.emit(index, GenerationCode::CandidateEligibilityDataIncomplete, || warning(inputs, index, None, GenerationCode::CandidateEligibilityDataIncomplete, json!({"excluded_candidate_count": exclusions.get(&ExclusionReason::CandidateEligibilityDataIncomplete)})))?;
             }
-            warnings.emit(GenerationCode::OpenShiftNoQualifyingCandidate, || {
-                open_warning(inputs, &workloads, index, &exclusions)
-            })?;
-            assignments.push(None);
+            warnings.emit(
+                index,
+                GenerationCode::OpenShiftNoQualifyingCandidate,
+                || open_warning(inputs, &workloads, index, &exclusions),
+            )?;
             open = add(open, 1)?;
         }
     }
@@ -873,7 +919,12 @@ pub async fn generate_schedule(
             assigned_count: selection.assigned,
             open_count: selection.open,
             made_current: request.make_current,
-            warnings: selection.warnings.details,
+            warnings: selection
+                .warnings
+                .details
+                .into_iter()
+                .map(|(_, warning)| warning)
+                .collect(),
             warning_counts: selection.warnings.counts,
             total_warning_count: selection.warnings.total,
             details_truncated: selection.warnings.truncated,

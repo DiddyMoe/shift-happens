@@ -5,7 +5,10 @@ use crate::{
     employee_restrictions::{EmployeeRestriction, RestrictionIndex},
     employees::{ActiveStatus, Employee, RulePeriod},
     error::{AppError, AppResult, DIAGNOSTIC_LIMIT, ErrorCode},
-    generation::{self, ExclusionReason, Workload},
+    generation::{
+        self, ExclusionReason, RANK_AVAILABILITY_PREFERENCE, RANK_CONSECUTIVE,
+        RANK_MINIMUM_INCOMPLETE, RANK_OVERTIME, RANK_REQUESTED_PTO, RANK_TIME_PREFERENCE, Workload,
+    },
     generation_inputs::{
         self, PlannedSlot, Policy, RuleInputs, add, arithmetic_error, json_ids, load_counted,
     },
@@ -807,37 +810,37 @@ impl Replacement {
                         }
                         for (applies, code, context, rule) in [
                             (
-                                candidate.rank[12] > 0,
+                                candidate.rank[RANK_MINIMUM_INCOMPLETE] > 0,
                                 WarningCode::Incomplete,
                                 json!({"missing_fact":"two_week_anchor","rule":"minimum"}),
                                 None,
                             ),
                             (
-                                candidate.rank[4] > 0,
+                                candidate.rank[RANK_CONSECUTIVE] > 0,
                                 WarningCode::Consecutive,
-                                json!({"run_start":candidate.run.0.format(),"run_end":candidate.run.1.format(),"limit":self.rules.policy.consecutive,"excess":candidate.rank[4]}),
+                                json!({"run_start":candidate.run.0.format(),"run_end":candidate.run.1.format(),"limit":self.rules.policy.consecutive,"excess":candidate.rank[RANK_CONSECUTIVE]}),
                                 None,
                             ),
                             (
-                                candidate.rank[5] > 0,
+                                candidate.rank[RANK_REQUESTED_PTO] > 0,
                                 WarningCode::RequestedPto,
                                 json!({"requested_pto_overlap":true}),
                                 Some(RuleCode::RequestedPtoOverlap),
                             ),
                             (
-                                candidate.rank[6] > 0,
+                                candidate.rank[RANK_OVERTIME] > 0,
                                 WarningCode::Overtime,
                                 json!({"period_start":slot.week.start.format(),"period_end_exclusive":slot.week.end_exclusive.format(),"before_paid_minutes":state.total(slot, RulePeriod::Week)?.paid,"after_paid_minutes":week.paid,"threshold_minutes":self.rules.policy.overtime,"excess_minutes":result.weekly_overtime_minutes}),
                                 None,
                             ),
                             (
-                                candidate.rank[13] == 2,
+                                candidate.rank[RANK_AVAILABILITY_PREFERENCE] == 2,
                                 WarningCode::PreferredAvailability,
                                 json!({"has_relevant_preferred_entries":true,"has_preferred_overlap":false}),
                                 Some(RuleCode::PreferredAvailabilityNotMet),
                             ),
                             (
-                                candidate.rank[14] == 2,
+                                candidate.rank[RANK_TIME_PREFERENCE] == 2,
                                 WarningCode::PreferredTime,
                                 json!({"preferred_category":employee.data.preferred_time_of_day,"assignment_category":row.structure.shift_category_snapshot}),
                                 None,
