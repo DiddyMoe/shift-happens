@@ -48,11 +48,12 @@ In PowerShell from the project folder:
 
 ```powershell
 npm ci --ignore-scripts
-npm run tauri:dev
+npm run dev
 ```
 
 The development app uses a separate, disposable database so it never touches an
-installed copy's data.
+installed copy's data. Close any installed copy first, since only one copy can
+run at a time.
 
 ## Building
 
@@ -97,8 +98,11 @@ The first build downloads Microsoft's SDK libraries and outputs
 To run the dev app from WSL (close any installed copy first):
 
 ```sh
-npm run tauri:dev:wsl
+npm run dev
 ```
+
+From WSL, `npm run dev` runs `npm run tauri:dev:wsl`; on Windows it runs
+`npm run tauri:dev`.
 
 Frontend edits reload immediately; Rust edits rebuild and reopen the window.
 

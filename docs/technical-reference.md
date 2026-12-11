@@ -95,7 +95,8 @@ all frontend assets into the executable with no HTTP listener.
 
 | Command                   | What it does                                               |
 | ------------------------- | ---------------------------------------------------------- |
-| `npm run dev`             | Start Vite frontend dev server                             |
+| `npm run dev`             | Open the desktop dev app (WSL or Windows, picked for you)  |
+| `npm run dev:web`         | Start only the Vite frontend dev server                    |
 | `npm run preview`         | Preview the built frontend                                 |
 | `npm run format`          | Format frontend, config, and docs with Prettier            |
 | `npm run format:check`    | Verify Prettier formatting                                 |
@@ -134,6 +135,10 @@ For a bundled debug executable (no Vite server):
 npm run build
 cargo xwin build --manifest-path src-tauri/Cargo.toml --locked --target x86_64-pc-windows-msvc --features tauri/custom-protocol --bins --lib
 ```
+
+`npm run dev` (`scripts/dev.mjs`) runs `npm run tauri:dev:wsl` when it detects
+WSL and `npm run tauri:dev` otherwise; either way Tauri starts Vite through
+`npm run dev:web`.
 
 `npm run tauri:dev:wsl` runs `tauri dev` via `cargo-xwin` and launches the
 Windows `.exe` through WSL interop (`networkingMode=mirrored` connects to
