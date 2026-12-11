@@ -68,9 +68,12 @@ pub struct EmployeeData {
     pub employment_type: EmploymentType,
     pub active_status: ActiveStatus,
     pub holiday_group: HolidayGroup,
+    pub can_work_day_shift: bool,
+    pub can_work_evening_shift: bool,
+    pub can_work_night_shift: bool,
+    pub can_work_weekdays: bool,
     pub can_work_weekends: bool,
     pub can_work_holidays: bool,
-    pub can_work_night_shift: bool,
     pub can_work_ortho_or: bool,
     pub preferred_time_of_day: Option<TimeOfDay>,
     pub requires_explicit_availability: bool,
@@ -145,9 +148,12 @@ pub struct WeekendRule {
 pub struct CreateEmployeeOptions {
     pub active_status: Option<ActiveStatus>,
     pub holiday_group: Option<HolidayGroup>,
+    pub can_work_day_shift: Option<bool>,
+    pub can_work_evening_shift: Option<bool>,
+    pub can_work_night_shift: Option<bool>,
+    pub can_work_weekdays: Option<bool>,
     pub can_work_weekends: Option<bool>,
     pub can_work_holidays: Option<bool>,
-    pub can_work_night_shift: Option<bool>,
     pub can_work_ortho_or: Option<bool>,
     pub preferred_time_of_day: Option<TimeOfDay>,
     pub requires_explicit_availability: Option<bool>,
@@ -446,9 +452,9 @@ async fn write_employee(
     create: bool,
 ) -> AppResult<()> {
     let sql = if create {
-        "INSERT INTO employees (id, first_name, last_name, display_name, display_name_order_key, employment_type, active_status, holiday_group, can_work_weekends, can_work_holidays, can_work_night_shift, can_work_ortho_or, preferred_time_of_day, requires_explicit_availability, minimum_paid_minutes, minimum_assignment_count, minimum_period, maximum_paid_minutes, maximum_period, weekend_rotation_pattern, weekend_rotation_anchor_date, notes, created_at, updated_at, archived_at, revision) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)"
+        "INSERT INTO employees (id, first_name, last_name, display_name, display_name_order_key, employment_type, active_status, holiday_group, can_work_weekends, can_work_holidays, can_work_night_shift, can_work_ortho_or, preferred_time_of_day, requires_explicit_availability, minimum_paid_minutes, minimum_assignment_count, minimum_period, maximum_paid_minutes, maximum_period, weekend_rotation_pattern, weekend_rotation_anchor_date, notes, created_at, updated_at, archived_at, revision, can_work_day_shift, can_work_evening_shift, can_work_weekdays) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)"
     } else {
-        "UPDATE employees SET first_name=?2, last_name=?3, display_name=?4, display_name_order_key=?5, employment_type=?6, active_status=?7, holiday_group=?8, can_work_weekends=?9, can_work_holidays=?10, can_work_night_shift=?11, can_work_ortho_or=?12, preferred_time_of_day=?13, requires_explicit_availability=?14, minimum_paid_minutes=?15, minimum_assignment_count=?16, minimum_period=?17, maximum_paid_minutes=?18, maximum_period=?19, weekend_rotation_pattern=?20, weekend_rotation_anchor_date=?21, notes=?22, created_at=?23, updated_at=?24, archived_at=?25, revision=?26 WHERE id=?1 AND revision=?26-1"
+        "UPDATE employees SET first_name=?2, last_name=?3, display_name=?4, display_name_order_key=?5, employment_type=?6, active_status=?7, holiday_group=?8, can_work_weekends=?9, can_work_holidays=?10, can_work_night_shift=?11, can_work_ortho_or=?12, preferred_time_of_day=?13, requires_explicit_availability=?14, minimum_paid_minutes=?15, minimum_assignment_count=?16, minimum_period=?17, maximum_paid_minutes=?18, maximum_period=?19, weekend_rotation_pattern=?20, weekend_rotation_anchor_date=?21, notes=?22, created_at=?23, updated_at=?24, archived_at=?25, revision=?26, can_work_day_shift=?27, can_work_evening_shift=?28, can_work_weekdays=?29 WHERE id=?1 AND revision=?26-1"
     };
     let d = &employee.data;
     let result = sqlx::query(sql)
@@ -478,6 +484,9 @@ async fn write_employee(
         .bind(&employee.updated_at)
         .bind(&employee.archived_at)
         .bind(employee.revision)
+        .bind(d.can_work_day_shift)
+        .bind(d.can_work_evening_shift)
+        .bind(d.can_work_weekdays)
         .execute(&mut **tx)
         .await?;
     if result.rows_affected() != 1 {
@@ -515,9 +524,14 @@ pub async fn create_employee(
         employment_type: request.employment_type,
         active_status: o.active_status.unwrap_or(ActiveStatus::Active),
         holiday_group: o.holiday_group.unwrap_or(HolidayGroup::None),
+        can_work_day_shift: o.can_work_day_shift.unwrap_or(true),
+        can_work_evening_shift: o.can_work_evening_shift.unwrap_or(true),
+        can_work_night_shift: o.can_work_night_shift.unwrap_or(false),
+        can_work_weekdays: o
+            .can_work_weekdays
+            .unwrap_or(request.employment_type != EmploymentType::Prn),
         can_work_weekends: o.can_work_weekends.unwrap_or(true),
         can_work_holidays: o.can_work_holidays.unwrap_or(true),
-        can_work_night_shift: o.can_work_night_shift.unwrap_or(false),
         can_work_ortho_or: o.can_work_ortho_or.unwrap_or(false),
         preferred_time_of_day: o.preferred_time_of_day,
         requires_explicit_availability: o

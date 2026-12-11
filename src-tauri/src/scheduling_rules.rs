@@ -2,9 +2,7 @@
 use crate::{
     availability_rules::{AvailabilityAssessment, AvailabilityPtoIndex},
     employee_restrictions::RestrictionIndex,
-    employees::{
-        self, Employee, EmploymentType, TimeOfDay, WeekendPattern, weekend_is_on_rotation,
-    },
+    employees::{self, Employee, TimeOfDay, WeekendPattern, weekend_is_on_rotation},
     error::AppResult,
     generation::ExclusionReason,
     generation_inputs::{Policy, arithmetic_error},
@@ -59,17 +57,17 @@ pub(crate) fn evaluate_slot(
     if availability.hard_block {
         exclusions.push(ExclusionReason::AvailabilityHardConflict);
     }
-    let requires_positive = e.requires_explicit_availability
-        || (e.employment_type == EmploymentType::Prn
-            && !slot.is_holiday
-            && !matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday));
+    // Without weekdays, an ordinary weekday shift needs entered availability
+    // covering the whole shift, the same proof explicit availability asks for.
+    let requires_positive =
+        e.requires_explicit_availability || (!e.can_work_weekdays && is_ordinary_weekday(&slot));
     if requires_positive && !availability.facts.has_full_available_coverage {
         exclusions.push(if availability.facts.positive_availability_incomplete {
             ExclusionReason::CandidateEligibilityDataIncomplete
         } else if e.requires_explicit_availability {
             ExclusionReason::ExplicitAvailabilityMissing
         } else {
-            ExclusionReason::PrnWeekdayAvailabilityMissing
+            ExclusionReason::WeekdayAvailabilityMissing
         });
     }
     if !indexes
@@ -92,6 +90,12 @@ pub(crate) fn evaluate_slot(
         .is_some_and(|blocks| blocks.contains_key(slot.position_id))
     {
         exclusions.push(ExclusionReason::PositionRestriction);
+    }
+    if slot.category == TimeOfDay::Day && !e.can_work_day_shift {
+        exclusions.push(ExclusionReason::DayCapabilityMissing);
+    }
+    if slot.category == TimeOfDay::Evening && !e.can_work_evening_shift {
+        exclusions.push(ExclusionReason::EveningCapabilityMissing);
     }
     if slot.night && !e.can_work_night_shift {
         exclusions.push(ExclusionReason::NightCapabilityMissing);
@@ -124,6 +128,11 @@ pub(crate) fn evaluate_slot(
         exclusions.push(ExclusionReason::HolidayGroupMismatch);
     }
     Ok((exclusions, availability))
+}
+
+/// Monday to Friday and not a holiday.
+pub(crate) fn is_ordinary_weekday(slot: &SlotRules<'_>) -> bool {
+    !slot.is_holiday && !matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday)
 }
 
 pub(crate) fn rest_fact(

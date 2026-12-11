@@ -730,8 +730,8 @@ impl Replacement {
                                     "holiday_group_mismatch",
                                     json!({"date": slot.date.format(), "holiday_set": row.structure.holiday_set_snapshot, "required_group": slot.holiday_group, "employee_group": employee.data.holiday_group}),
                                 ),
-                                ExclusionReason::PrnWeekdayAvailabilityMissing => (
-                                    "prn_weekday_availability_missing",
+                                ExclusionReason::WeekdayAvailabilityMissing => (
+                                    "weekday_availability_missing",
                                     json!({"date": slot.date.format(), "full_coverage": false}),
                                 ),
                                 ExclusionReason::MaximumPaidMinutesExceeded => {
@@ -773,7 +773,7 @@ impl Replacement {
                             };
                             let mut finding =
                                 self.finding(operation, code, Some(target), context, None)?;
-                            if reason == ExclusionReason::PrnWeekdayAvailabilityMissing {
+                            if reason == ExclusionReason::WeekdayAvailabilityMissing {
                                 let mut facts = MaterialFacts::new(operation, code);
                                 facts.text(&finding.warning_id);
                                 let coverage = self.rules.availability.positive_material(

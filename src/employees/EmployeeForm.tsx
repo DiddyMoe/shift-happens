@@ -49,16 +49,26 @@ const maximumRuleLabels: Record<"none" | "hours", string> = {
   hours: "Paid hours",
 };
 const preferenceLabels = { none: "No preference", ...timeOfDayLabels };
+// Shift kinds, then kinds of day, then skills: each group starts its own row.
 const schedulableFor = [
-  ["can_work_weekends", "Weekends"],
-  ["can_work_holidays", "Holidays"],
-  ["can_work_night_shift", "Night shifts"],
-  ["can_work_ortho_or", "ORTHO & OR"],
+  [
+    ["can_work_day_shift", "Day shifts"],
+    ["can_work_evening_shift", "Evening shifts"],
+    ["can_work_night_shift", "Night shifts"],
+  ],
+  [
+    ["can_work_weekdays", "Weekdays"],
+    ["can_work_weekends", "Weekends"],
+    ["can_work_holidays", "Holidays"],
+  ],
+  [["can_work_ortho_or", "ORTHO & OR"]],
 ] as const;
 /** 40 h, the starting amount when a paid-hours rule is first chosen. */
 const defaultPaidMinutes = 2400;
 const prnExplanation =
-  "PRN employees have no default minimum. On ordinary weekdays they're only added to shifts their entered availability fully covers. Weekend and holiday rotation works as usual.";
+  "PRN employees have no default minimum, and new ones start without weekdays.";
+
+const notCustomized = { minimum: false, availability: false, weekdays: false };
 
 const minimumRuleOf = (data: EmployeeData): MinimumRule =>
   data.minimum_period === "none"
@@ -90,10 +100,7 @@ export function EmployeeForm({
   const [data, setData] = useState(initial);
   const [minimumRule, setMinimumRule] = useState(() => minimumRuleOf(initial));
   // Type defaults fill in a new employee's rules until the manager edits them.
-  const [customized, setCustomized] = useState({
-    minimum: false,
-    availability: false,
-  });
+  const [customized, setCustomized] = useState(notCustomized);
   const [typeBusy, setTypeBusy] = useState(false);
   const [typeError, setTypeError] = useState("");
   // A saved or reloaded record replaces the form's values in place. The form
@@ -102,7 +109,7 @@ export function EmployeeForm({
     setSource(initial);
     setData(initial);
     setMinimumRule(minimumRuleOf(initial));
-    setCustomized({ minimum: false, availability: false });
+    setCustomized(notCustomized);
     setTypeError("");
   }
   const archived = employee !== null && employee.archived_at !== null;
@@ -134,6 +141,9 @@ export function EmployeeForm({
         requires_explicit_availability: customized.availability
           ? d.requires_explicit_availability
           : defaults.requires_explicit_availability,
+        can_work_weekdays: customized.weekdays
+          ? d.can_work_weekdays
+          : type !== "prn",
       }));
     } catch (error) {
       setTypeError(errorText(error));
@@ -217,18 +227,32 @@ export function EmployeeForm({
       />
       <fieldset className="form-section" disabled={locked}>
         <legend>Can be scheduled for</legend>
-        <div className="checks">
-          {schedulableFor.map(([key, label]) => (
-            <label key={key}>
-              <input
-                type="checkbox"
-                checked={data[key]}
-                onChange={(e) => change(key, e.target.checked)}
-              />
-              {label}
-            </label>
+        <div className="stack">
+          {schedulableFor.map((group) => (
+            <div key={group[0][0]} className="checks checks-compact">
+              {group.map(([key, label]) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={data[key]}
+                    onChange={(e) => {
+                      if (key === "can_work_weekdays")
+                        setCustomized((c) => ({ ...c, weekdays: true }));
+                      change(key, e.target.checked);
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
           ))}
         </div>
+        {!data.can_work_weekdays && (
+          <p className="field-help">
+            On weekdays they&rsquo;re only scheduled where their entered
+            availability covers the whole shift.
+          </p>
+        )}
       </fieldset>
       <fieldset className="form-section" disabled={locked}>
         <legend>Preferences</legend>

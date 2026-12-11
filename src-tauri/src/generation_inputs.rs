@@ -125,7 +125,7 @@ impl Policy {
 
 // Explicit projections never select notes. The service uses supported schema only;
 // unknown enum/row shapes fail closed, rather than inventing legacy recurrence.
-pub(crate) const EMPLOYEE_COLUMNS: &str = "id,first_name,last_name,display_name,employment_type,active_status,holiday_group,can_work_weekends,can_work_holidays,can_work_night_shift,can_work_ortho_or,preferred_time_of_day,requires_explicit_availability,minimum_paid_minutes,minimum_assignment_count,minimum_period,maximum_paid_minutes,maximum_period,weekend_rotation_pattern,weekend_rotation_anchor_date,NULL AS notes,created_at,updated_at,archived_at,revision";
+pub(crate) const EMPLOYEE_COLUMNS: &str = "id,first_name,last_name,display_name,employment_type,active_status,holiday_group,can_work_day_shift,can_work_evening_shift,can_work_night_shift,can_work_weekdays,can_work_weekends,can_work_holidays,can_work_ortho_or,preferred_time_of_day,requires_explicit_availability,minimum_paid_minutes,minimum_assignment_count,minimum_period,maximum_paid_minutes,maximum_period,weekend_rotation_pattern,weekend_rotation_anchor_date,NULL AS notes,created_at,updated_at,archived_at,revision";
 const COVERAGE_COLUMNS: &str = "id,seed_key,name,day_type,is_default,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
 const ITEM_COLUMNS: &str = "id,seed_key,coverage_template_id,shift_position_id,shift_template_id,display_label,sort_order,required_count,actual_start_day_offset,actual_end_day_offset,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
 const POSITION_COLUMNS: &str = "id,seed_key,name,display_label,sort_order,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
@@ -151,7 +151,7 @@ pub(crate) const POSITION_BLOCK_FILTER: &str = "active_status='active' AND archi
 pub(crate) fn numeric_valid(table: &str) -> &'static str {
     match table {
         "employees" => {
-            "typeof(can_work_weekends)='integer' AND can_work_weekends IN (0,1) AND typeof(can_work_holidays)='integer' AND can_work_holidays IN (0,1) AND typeof(can_work_night_shift)='integer' AND can_work_night_shift IN (0,1) AND typeof(can_work_ortho_or)='integer' AND can_work_ortho_or IN (0,1) AND typeof(requires_explicit_availability)='integer' AND requires_explicit_availability IN (0,1) AND (minimum_paid_minutes IS NULL OR typeof(minimum_paid_minutes)='integer') AND (minimum_assignment_count IS NULL OR typeof(minimum_assignment_count)='integer') AND (maximum_paid_minutes IS NULL OR typeof(maximum_paid_minutes)='integer')"
+            "typeof(can_work_day_shift)='integer' AND can_work_day_shift IN (0,1) AND typeof(can_work_evening_shift)='integer' AND can_work_evening_shift IN (0,1) AND typeof(can_work_weekdays)='integer' AND can_work_weekdays IN (0,1) AND typeof(can_work_weekends)='integer' AND can_work_weekends IN (0,1) AND typeof(can_work_holidays)='integer' AND can_work_holidays IN (0,1) AND typeof(can_work_night_shift)='integer' AND can_work_night_shift IN (0,1) AND typeof(can_work_ortho_or)='integer' AND can_work_ortho_or IN (0,1) AND typeof(requires_explicit_availability)='integer' AND requires_explicit_availability IN (0,1) AND (minimum_paid_minutes IS NULL OR typeof(minimum_paid_minutes)='integer') AND (minimum_assignment_count IS NULL OR typeof(minimum_assignment_count)='integer') AND (maximum_paid_minutes IS NULL OR typeof(maximum_paid_minutes)='integer')"
         }
         "availability_entries" | "pto_entries" => {
             "typeof(is_full_day)='integer' AND is_full_day IN (0,1)"

@@ -91,6 +91,8 @@ codes! {
     EmployeeRestrictionConflict => ("employee_restriction_conflict",Error,"This shift breaks one of the employee's restrictions."),
     ShiftTemplateRestrictionConflict => ("shift_template_restriction_conflict",Error,"The employee can't work this shift template."),
     PositionRestrictionConflict => ("position_restriction_conflict",Error,"The employee can't work this position."),
+    DayShiftIneligible => ("day_shift_ineligible",Error,"This employee isn't set to be scheduled for day shifts."),
+    EveningShiftIneligible => ("evening_shift_ineligible",Error,"This employee isn't set to be scheduled for evening shifts."),
     NightShiftIneligible => ("night_shift_ineligible",Error,"This employee isn't set to be scheduled for night shifts."),
     OrthoOrIneligible => ("ortho_or_ineligible",Error,"This employee isn't set to be scheduled for ORTHO & OR."),
     InactiveOrArchivedEmployeeAssigned => ("inactive_or_archived_employee_assigned",Error,"The assigned employee is inactive or archived."),
@@ -104,7 +106,7 @@ codes! {
     PreferredAvailabilityNotMet => (RuleCode::PreferredAvailabilityNotMet.as_str(),Warning,"This shift is outside the employee's preferred availability."),
     WeekendRotationMismatch => ("weekend_rotation_mismatch",Warning,"This weekend is outside the employee's rotation."),
     HolidayGroupMismatch => ("holiday_group_mismatch",Warning,"The employee's holiday group isn't the one working this holiday."),
-    PrnWeekdayAvailabilityMissing => ("prn_weekday_availability_missing",Warning,"This PRN employee's availability doesn't cover this whole weekday shift."),
+    WeekdayAvailabilityMissing => ("weekday_availability_missing",Warning,"This employee isn't set to be scheduled for weekdays, and their availability doesn't cover this whole shift."),
     OvertimeWeekExceeded => ("overtime_week_exceeded",Warning,"Planned weekly paid hours are over the overtime threshold."),
     MaximumPaidMinutesExceeded => ("maximum_paid_minutes_exceeded",Warning,"This puts the employee over their maximum paid hours."),
     FullTimeWeekMinimumNotMet => ("full_time_week_minimum_not_met",Warning,"Below the full-time weekly minimum hours."),
@@ -699,13 +701,15 @@ fn rule_code(reason: ExclusionReason) -> C {
         ExclusionReason::EmployeeRestriction => C::EmployeeRestrictionConflict,
         ExclusionReason::ShiftTemplateRestriction => C::ShiftTemplateRestrictionConflict,
         ExclusionReason::PositionRestriction => C::PositionRestrictionConflict,
+        ExclusionReason::DayCapabilityMissing => C::DayShiftIneligible,
+        ExclusionReason::EveningCapabilityMissing => C::EveningShiftIneligible,
         ExclusionReason::NightCapabilityMissing => C::NightShiftIneligible,
         ExclusionReason::OrthoOrCapabilityMissing => C::OrthoOrIneligible,
         ExclusionReason::WeekendCapabilityMissing => C::WeekendIneligible,
         ExclusionReason::HolidayCapabilityMissing => C::HolidayIneligible,
         ExclusionReason::WeekendOffRotation => C::WeekendRotationMismatch,
         ExclusionReason::HolidayGroupMismatch => C::HolidayGroupMismatch,
-        ExclusionReason::PrnWeekdayAvailabilityMissing => C::PrnWeekdayAvailabilityMissing,
+        ExclusionReason::WeekdayAvailabilityMissing => C::WeekdayAvailabilityMissing,
         _ => C::HardRuleDataIncomplete,
     }
 }
@@ -1699,14 +1703,22 @@ fn emit_rule(
             context["rotation_start_year"] = json!(policy.holiday_year);
             context["policy_revisions"] = revisions(snapshot, &["holiday_rotation_start_year"]);
         }
-        C::PrnWeekdayAvailabilityMissing => {
-            context["employment_type"] = json!(employee.data.employment_type);
+        C::WeekdayAvailabilityMissing => {
+            context["can_work_weekdays"] = json!(employee.data.can_work_weekdays);
             context["ordinary_weekday"] = json!(true);
             context["requires_explicit_availability"] = json!(false);
             context["coverage"] =
                 indexes
                     .availability
                     .positive_material(&employee.id, interval, &mut material)?;
+        }
+        C::DayShiftIneligible => {
+            context["category_snapshot"] = json!(row.category);
+            context["can_work_day_shift"] = json!(employee.data.can_work_day_shift);
+        }
+        C::EveningShiftIneligible => {
+            context["category_snapshot"] = json!(row.category);
+            context["can_work_evening_shift"] = json!(employee.data.can_work_evening_shift);
         }
         C::NightShiftIneligible => {
             context["night_snapshot"] = json!(row.night);
@@ -1806,7 +1818,7 @@ fn source_authoritative(
     // an omitted interval could supply availability or a preferred overlap.
     let source = match code {
         C::ExplicitAvailabilityMissing
-        | C::PrnWeekdayAvailabilityMissing
+        | C::WeekdayAvailabilityMissing
         | C::PreferredAvailabilityNotMet => "availability_entries",
         _ => return true,
     };

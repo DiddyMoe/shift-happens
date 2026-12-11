@@ -96,8 +96,10 @@ pub enum ExclusionReason {
     AvailabilityHardConflict,
     CandidateEligibilityDataIncomplete,
     ConsecutiveWorkdayLimit,
+    DayCapabilityMissing,
     EmployeeAssignmentOverlap,
     EmployeeRestriction,
+    EveningCapabilityMissing,
     ExplicitAvailabilityMissing,
     HolidayCapabilityMissing,
     HolidayGroupMismatch,
@@ -106,10 +108,10 @@ pub enum ExclusionReason {
     NightCapabilityMissing,
     OrthoOrCapabilityMissing,
     PositionRestriction,
-    PrnWeekdayAvailabilityMissing,
     RecoveryNotMet,
     SameDayAssignment,
     ShiftTemplateRestriction,
+    WeekdayAvailabilityMissing,
     WeekendCapabilityMissing,
     WeekendOffRotation,
 }
@@ -335,6 +337,28 @@ fn gap_fact(
         crate::scheduling_rules::rest_fact(a.interval, b.interval, recovery, &inputs.policy)?;
     Ok(violates.then_some(GapFact { deficit, recovery }))
 }
+fn slot_rules(slot: &PlannedSlot) -> crate::scheduling_rules::SlotRules<'_> {
+    let s = slot.slot.structure();
+    crate::scheduling_rules::SlotRules {
+        date: slot.date,
+        interval: slot.interval,
+        category: s.shift_category_snapshot,
+        shift_id: &s.shift_template_id,
+        position_id: &s.shift_position_id,
+        night: s.shift_night_snapshot,
+        ortho: s.position_seed_key_snapshot.as_deref() == Some("position_ortho_or"),
+        is_holiday: s.holiday_id.is_some(),
+        holiday_group: slot.holiday_group,
+    }
+}
+fn index_refs(inputs: &RuleInputs) -> crate::scheduling_rules::IndexRefs<'_> {
+    crate::scheduling_rules::IndexRefs {
+        restrictions: &inputs.restrictions,
+        availability: &inputs.availability,
+        template_blocks: &inputs.template_blocks,
+        position_blocks: &inputs.position_blocks,
+    }
+}
 pub(crate) fn evaluate(
     inputs: &RuleInputs,
     state: &Workload,
@@ -348,26 +372,8 @@ pub(crate) fn evaluate(
     let s = slot.slot.structure();
     let employee = &inputs.employees[employee_index];
     let e = &employee.data;
-    let (mut exclusions, availability) = crate::scheduling_rules::evaluate_slot(
-        crate::scheduling_rules::SlotRules {
-            date: slot.date,
-            interval: slot.interval,
-            category: s.shift_category_snapshot,
-            shift_id: &s.shift_template_id,
-            position_id: &s.shift_position_id,
-            night: s.shift_night_snapshot,
-            ortho: s.position_seed_key_snapshot.as_deref() == Some("position_ortho_or"),
-            is_holiday: s.holiday_id.is_some(),
-            holiday_group: slot.holiday_group,
-        },
-        employee,
-        crate::scheduling_rules::IndexRefs {
-            restrictions: &inputs.restrictions,
-            availability: &inputs.availability,
-            template_blocks: &inputs.template_blocks,
-            position_blocks: &inputs.position_blocks,
-        },
-    )?;
+    let (mut exclusions, availability) =
+        crate::scheduling_rules::evaluate_slot(slot_rules(slot), employee, index_refs(inputs))?;
     let maximum_incomplete = manual
         && e.maximum_paid_minutes.is_some()
         && e.maximum_period == RulePeriod::TwoWeek
@@ -426,7 +432,7 @@ pub(crate) fn evaluate(
                 reason,
                 ExclusionReason::WeekendOffRotation
                     | ExclusionReason::HolidayGroupMismatch
-                    | ExclusionReason::PrnWeekdayAvailabilityMissing
+                    | ExclusionReason::WeekdayAvailabilityMissing
                     | ExclusionReason::MaximumPaidMinutesExceeded
                     | ExclusionReason::EmployeeAssignmentOverlap
             ) {
@@ -553,14 +559,15 @@ fn open_warning(
     for (employee, workload) in inputs.employees.iter().zip(workloads) {
         let e = &employee.data;
         let run = workload.projected_run(slot.date);
-        let ordinary_prn = e.employment_type == EmploymentType::Prn
-            && s.holiday_id.is_none()
-            && !matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday);
-        let positive = e.requires_explicit_availability || ordinary_prn;
+        let weekday_availability =
+            !e.can_work_weekdays && crate::scheduling_rules::is_ordinary_weekday(&slot_rules(slot));
+        let positive = e.requires_explicit_availability || weekday_availability;
         facts.text(&employee.id);
         facts.text(&serde_json::to_string(&json!({
             "explicit_availability": e.requires_explicit_availability,
-            "ordinary_prn": ordinary_prn,
+            "weekday_availability": weekday_availability,
+            "day_capability": (s.shift_category_snapshot == crate::employees::TimeOfDay::Day).then_some(e.can_work_day_shift),
+            "evening_capability": (s.shift_category_snapshot == crate::employees::TimeOfDay::Evening).then_some(e.can_work_evening_shift),
             "night_capability": s.shift_night_snapshot.then_some(e.can_work_night_shift),
             "ortho_or_capability": (s.position_seed_key_snapshot.as_deref() == Some("position_ortho_or")).then_some(e.can_work_ortho_or),
             "weekend_capability": matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday).then_some(e.can_work_weekends),

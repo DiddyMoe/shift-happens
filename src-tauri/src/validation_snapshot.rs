@@ -454,7 +454,9 @@ pub async fn load_validation_snapshot(
                 .try_get::<String, _>("employee_id")
                 .ok()
                 .and_then(|id| snapshot.employees.get(&id))
-                .is_none_or(|e| e.data.requires_explicit_availability),
+                .is_none_or(|e| {
+                    e.data.requires_explicit_availability || !e.data.can_work_weekdays
+                }),
             _ => true,
         }
     );

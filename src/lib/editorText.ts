@@ -9,6 +9,8 @@ export const editorFindingLabels: Readonly<Record<string, string>> = {
   employee_restriction: "Blocked by an employee restriction",
   shift_template_restriction: "Can't work this shift template",
   position_restriction: "Can't work this position",
+  day_capability_missing: "Not set up to work day shifts",
+  evening_capability_missing: "Not set up to work evening shifts",
   night_capability_missing: "Not set up to work night shifts",
   ortho_or_capability_missing: "Not set up to work ORTHO & OR",
   weekend_capability_missing: "Not set up to work weekends",
@@ -27,8 +29,8 @@ export const editorFindingLabels: Readonly<Record<string, string>> = {
   projected_overtime: "Puts employee into weekly overtime",
   weekend_off_rotation: "Outside this employee’s weekend rotation",
   holiday_group_mismatch: "Not in the holiday group working this holiday",
-  prn_weekday_availability_missing:
-    "PRN weekday availability doesn't cover the full shift",
+  weekday_availability_missing:
+    "Not set up for weekdays, and their availability doesn't cover the full shift",
   source_employee_minimum_shortfall_worsened:
     "Removing this shift leaves the previous employee further short of their minimum",
   incomplete_data: "Some rule data is missing",

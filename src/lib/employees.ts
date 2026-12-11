@@ -16,9 +16,12 @@ export interface EmployeeData {
   employment_type: EmploymentType;
   active_status: ActiveStatus;
   holiday_group: HolidayGroup;
+  can_work_day_shift: boolean;
+  can_work_evening_shift: boolean;
+  can_work_night_shift: boolean;
+  can_work_weekdays: boolean;
   can_work_weekends: boolean;
   can_work_holidays: boolean;
-  can_work_night_shift: boolean;
   can_work_ortho_or: boolean;
   preferred_time_of_day: TimeOfDay | null;
   requires_explicit_availability: boolean;
@@ -122,9 +125,12 @@ export function employeeData(employee: Employee): EmployeeData {
     employment_type: employee.employment_type,
     active_status: employee.active_status,
     holiday_group: employee.holiday_group,
+    can_work_day_shift: employee.can_work_day_shift,
+    can_work_evening_shift: employee.can_work_evening_shift,
+    can_work_night_shift: employee.can_work_night_shift,
+    can_work_weekdays: employee.can_work_weekdays,
     can_work_weekends: employee.can_work_weekends,
     can_work_holidays: employee.can_work_holidays,
-    can_work_night_shift: employee.can_work_night_shift,
     can_work_ortho_or: employee.can_work_ortho_or,
     preferred_time_of_day: employee.preferred_time_of_day,
     requires_explicit_availability: employee.requires_explicit_availability,
@@ -173,9 +179,12 @@ export function createEmployee(d: EmployeeData) {
       options: {
         active_status: d.active_status,
         holiday_group: d.holiday_group,
+        can_work_day_shift: d.can_work_day_shift,
+        can_work_evening_shift: d.can_work_evening_shift,
+        can_work_night_shift: d.can_work_night_shift,
+        can_work_weekdays: d.can_work_weekdays,
         can_work_weekends: d.can_work_weekends,
         can_work_holidays: d.can_work_holidays,
-        can_work_night_shift: d.can_work_night_shift,
         can_work_ortho_or: d.can_work_ortho_or,
         preferred_time_of_day: d.preferred_time_of_day,
         requires_explicit_availability: d.requires_explicit_availability,

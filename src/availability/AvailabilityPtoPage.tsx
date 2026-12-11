@@ -137,8 +137,10 @@ export function AvailabilityPto() {
                         </span>
                         <span className="record-meta">
                           {employmentLabels[e.employment_type]}
-                          {e.requires_explicit_availability &&
-                            ", needs availability entered"}
+                          {e.requires_explicit_availability
+                            ? ", needs availability entered"
+                            : !e.can_work_weekdays &&
+                              ", needs availability entered for weekdays"}
                         </span>
                       </button>
                     </li>

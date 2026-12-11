@@ -289,6 +289,10 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
     gap: 10px 20px;
   }
+  /* Short labels, so a row of three fits beside the form's other fields. */
+  .checks-compact {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
+  }
   .form-actions {
     display: flex;
     flex-wrap: wrap;

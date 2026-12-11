@@ -344,17 +344,18 @@ offered. Instead, the manager can:
 
 ### Migrations
 
-| #    | File                          | Tables / changes                                                                                     |
-| ---- | ----------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 0001 | `0001_app_settings.sql`       | `app_settings`                                                                                       |
-| 0002 | `0002_employees.sql`          | `employees`, `employee_restrictions`                                                                 |
-| 0003 | `0003_shift_templates.sql`    | `shift_templates`, `employee_shift_template_restrictions`                                            |
-| 0004 | `0004_positions_coverage.sql` | `shift_positions`, `coverage_templates`, `coverage_template_items`, `employee_position_restrictions` |
-| 0005 | `0005_availability_pto.sql`   | `availability_entries`, `pto_entries`                                                                |
-| 0006 | `0006_holidays.sql`           | `holidays`                                                                                           |
-| 0007 | `0007_schedule_storage.sql`   | `schedules`, `schedule_assignments`                                                                  |
-| 0008 | `0008_backup_runs.sql`        | `backup_runs`                                                                                        |
-| 0009 | `0009_schedule_deletion.sql`  | `schedules.finalized_once` and triggers protecting finalized records                                 |
+| #    | File                            | Tables / changes                                                                                     |
+| ---- | ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 0001 | `0001_app_settings.sql`         | `app_settings`                                                                                       |
+| 0002 | `0002_employees.sql`            | `employees`, `employee_restrictions`                                                                 |
+| 0003 | `0003_shift_templates.sql`      | `shift_templates`, `employee_shift_template_restrictions`                                            |
+| 0004 | `0004_positions_coverage.sql`   | `shift_positions`, `coverage_templates`, `coverage_template_items`, `employee_position_restrictions` |
+| 0005 | `0005_availability_pto.sql`     | `availability_entries`, `pto_entries`                                                                |
+| 0006 | `0006_holidays.sql`             | `holidays`                                                                                           |
+| 0007 | `0007_schedule_storage.sql`     | `schedules`, `schedule_assignments`                                                                  |
+| 0008 | `0008_backup_runs.sql`          | `backup_runs`                                                                                        |
+| 0009 | `0009_schedule_deletion.sql`    | `schedules.finalized_once` and triggers protecting finalized records                                 |
+| 0010 | `0010_employee_shift_kinds.sql` | `employees.can_work_day_shift`, `can_work_evening_shift`, `can_work_weekdays` (PRN backfilled off)   |
 
 ### Settings
 
@@ -381,10 +382,17 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
     required.
   - **Part-time:** 40 h (2,400 paid min) per two-week pay period; explicit
     availability not required.
-  - **PRN:** No default minimum and no blanket availability requirement. On
-    ordinary non-holiday weekdays, automatic scheduling only assigns PRN staff
-    when entered availability covers the full shift; weekend and holiday
-    rotations work as usual.
+  - **PRN:** No default minimum and no blanket availability requirement. New
+    PRN employees start without **Weekdays** (see below).
+- **Can be scheduled for:** Day, evening, and night shifts (matched against the
+  template's time of day; night means the template's night flag), weekdays,
+  weekends, holidays, and ORTHO & OR. A missing shift-kind, weekend, holiday, or
+  ORTHO & OR capability is a hard exclusion. Without **Weekdays**, automatic
+  scheduling only assigns the employee on ordinary non-holiday weekdays when
+  entered availability covers the full shift; weekend and holiday rotations
+  work as usual. Migration 10 starts every existing employee with day and
+  evening shifts and weekdays on, except PRN employees, who start with weekdays
+  off so they're scheduled exactly as before.
 - Changing an existing employee's type preserves their current hour rules; use
   **Reset to defaults…** to preview and apply the new type's minimum and
   availability defaults (blocked if a retained maximum would conflict).
@@ -511,13 +519,13 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
   and schedule revisions.
 - **Hard blockers (cannot override):** Approved PTO, unavailable/hard blocks,
   missing blanket explicit availability, employee/shift/position restrictions,
-  missing night/ORTHO & OR/weekend/holiday capability, locked shift, or
-  inactive/archived employee.
+  missing day/evening/night/ORTHO & OR/weekend/holiday capability, locked
+  shift, or inactive/archived employee.
 - **Confirmable warnings:** Requested PTO, preferences, off-rotation weekends,
-  holiday group mismatch, missing PRN weekday availability, worsened previous
-  employee minimum shortfall, overtime, exceeding maximum paid hours, second
-  shift on the same day, consecutive-workday limit, and overlapping shifts
-  (double shifts).
+  holiday group mismatch, missing weekday availability (employees without
+  **Weekdays**), worsened previous employee minimum shortfall, overtime,
+  exceeding maximum paid hours, second shift on the same day,
+  consecutive-workday limit, and overlapping shifts (double shifts).
 - **Rest & recovery on manual shifts:** Generation strictly enforces rest and
   recovery, whereas manually assigned shifts (`assignment_source = 'manual'`)
   skip rest/recovery checks so managers can cover call-offs.
@@ -555,8 +563,8 @@ Generation never assigns an employee who:
 - Already has a shift on that operational date or overlaps another shift
 - Would violate minimum rest or post-shift recovery
 - Would exceed the consecutive-workday limit
-- Is off weekend rotation, wrong holiday group, or (for PRN on ordinary
-  weekdays) lacks full entered availability
+- Is off weekend rotation, wrong holiday group, or (without **Weekdays**, on
+  ordinary weekdays) lacks full entered availability
 
 If no qualifying employee remains at that step, the slot stays open.
 
