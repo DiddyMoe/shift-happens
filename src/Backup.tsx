@@ -22,6 +22,7 @@ import {
   getStartupStatus,
   savePreservationBackup,
   type RestoreOutcome,
+  type StartupReport,
 } from "./lib/startup";
 
 function completion(value: string) {
@@ -34,9 +35,24 @@ function size(bytes: number) {
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 function FileResult({ file }: { file: BackupFile }) {
+  const [copied, setCopied] = useState(false);
   return (
     <div className="panel bk-result" aria-label="Completed backup">
-      <h2>Backup saved</h2>
+      <div className="cluster">
+        <h2>Backup saved and verified</h2>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => {
+            void navigator.clipboard
+              ?.writeText(file.destination_path)
+              .then(() => setCopied(true))
+              .catch(() => setCopied(false));
+          }}
+        >
+          {copied ? "Path copied" : "Copy path"}
+        </button>
+      </div>
       <dl className="facts">
         <dt>File</dt>
         <dd className="literal">{file.destination_path}</dd>
@@ -44,10 +60,10 @@ function FileResult({ file }: { file: BackupFile }) {
         <dd className="display">{size(file.file_size_bytes)}</dd>
         <dt>Completed</dt>
         <dd className="display">{completion(file.completed_at)}</dd>
-        <dt>Check</dt>
+        <dt>Verification</dt>
         <dd>
-          <span className="tag tag-ok">Passed</span> The copy was read back and
-          is complete.
+          <span className="tag tag-ok">Passed</span> The backup was read back
+          and confirmed intact.
         </dd>
       </dl>
       {file.foreign_keys.violation_count > 0 && (
@@ -90,8 +106,10 @@ function History({ run }: { run: BackupRun }) {
 }
 export function Backup({
   preservationFilename,
+  startup,
 }: {
   preservationFilename?: string;
+  startup?: StartupReport;
 }) {
   const createBackup = preservationFilename
     ? savePreservationBackup
@@ -147,7 +165,7 @@ export function Backup({
       case "success":
         setFile(result.data);
         setWarnings(result.warnings ?? []);
-        setNotice("Backup saved and checked.");
+        setNotice(null);
         break;
       case "requires_overwrite":
         setConfirmation(result);
@@ -246,13 +264,17 @@ export function Backup({
           <div className="page-heading">
             <h1 id="page-title">Backup</h1>
             <p className="page-lede">
-              Save a complete copy of your data to one file, or restore your
-              data from one.
+              Save a verified backup copy of your workspace or restore from a
+              saved file.
             </p>
           </div>
         </header>
       )}
-      {screen && (
+      {!preservationFilename && startup?.restore && (
+        <RestoreOutcomeNotice outcome={startup.restore} />
+      )}
+      {file && <FileResult file={file} />}
+      {screen && !file && (
         <div className="bk-block">
           <h2>Last backup</h2>
           {screen.last_manual_backup ? (
@@ -260,7 +282,7 @@ export function Backup({
           ) : (
             <p className="muted">
               {screen.history_available
-                ? "No backup has been made yet."
+                ? "No backup has been saved yet."
                 : "Backup history isn't available right now, but you can still save a safety copy."}
             </p>
           )}
@@ -269,8 +291,8 @@ export function Backup({
       <div className="bk-block bk-action">
         {!preservationFilename && <h2>Back up now</h2>}
         <p className="muted">
-          Saves a complete copy of your data to a file you choose. The copy is
-          checked before it&rsquo;s saved.
+          Writes all staff, rules, and schedules to one verified file on this
+          computer or network drive.
         </p>
         <button
           type="button"
@@ -282,12 +304,12 @@ export function Backup({
             ? "Backing up…"
             : preservationFilename
               ? "Save a safety copy…"
-              : "Back up…"}
+              : "Back up now…"}
         </button>
         <p className="fine-print">
-          Backup files aren&rsquo;t encrypted. Save them only in
-          hospital-approved places, such as an access-controlled department
-          network drive or a BitLocker-encrypted USB drive.
+          Backup files are not encrypted—store them in a hospital-approved
+          location such as an access-controlled department drive or encrypted
+          storage.
         </p>
         {loading && (
           <p className="status-line" role="status">
@@ -310,17 +332,13 @@ export function Backup({
           onCancel={() => void cancelConfirmation()}
         >
           <p>
-            This replaces the selected file after the backup passes its checks.
-            If the file or folder changes, choose the destination again.
+            This replaces the selected file once the new backup is verified.
           </p>
           <p className="literal">{confirmation.destination_path}</p>
         </Confirmation>
       )}
       {notice && (
-        <p
-          className={`notice ${file ? "notice-success" : "notice-info"}`}
-          role="status"
-        >
+        <p className="notice notice-info" role="status">
           {notice}
         </p>
       )}
@@ -329,12 +347,6 @@ export function Backup({
           <p>{backupError(failure)}</p>
           {failure.context.destination_path && (
             <p className="literal">{failure.context.destination_path}</p>
-          )}
-          {failure.context.publication_state && (
-            <p>
-              File status:{" "}
-              {failure.context.publication_state.replaceAll("_", " ")}
-            </p>
           )}
           {failure.context.recovery_path && (
             <p>
@@ -364,8 +376,7 @@ export function Backup({
           ))}
         </div>
       )}
-      {file && <FileResult file={file} />}
-      {!preservationFilename && <RestoreSection />}
+      {!preservationFilename && <RestoreSection hideOutcome={!!startup} />}
     </section>
   );
 }
@@ -442,11 +453,14 @@ function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
 export function RestoreSection({
   blocked = false,
   preservationFirst = false,
+  hideOutcome = false,
 }: {
   /** Startup is blocked: the current files are moved aside, not copied. */
   blocked?: boolean;
   /** Suggest saving a preservation backup before restoring. */
   preservationFirst?: boolean;
+  /** True when the parent page already rendered the post-restart restore notice. */
+  hideOutcome?: boolean;
 }) {
   const [phase, setPhase] = useState<
     "idle" | "checking" | "confirm" | "restoring"
@@ -457,6 +471,7 @@ export function RestoreSection({
   const [outcome, setOutcome] = useState<RestoreOutcome | null>(null);
   const active = useRef(false);
   useEffect(() => {
+    if (hideOutcome) return;
     let alive = true;
     getStartupStatus()
       .then((result) => {
@@ -467,7 +482,7 @@ export function RestoreSection({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [hideOutcome]);
   async function choose() {
     if (active.current) return;
     active.current = true;
@@ -623,8 +638,8 @@ export function RestoreSection({
     <div className="bk-block bk-action bk-restore">
       <h2>Restore from a backup</h2>
       <p className="muted">
-        Replaces all current data with a backup file. Your current data is saved
-        first, and the app restarts.
+        Replaces all current data with a saved backup file. Shift Happens saves
+        a safety copy of your current data first, then restarts.
       </p>
       {body}
     </div>

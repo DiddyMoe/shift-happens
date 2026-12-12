@@ -2,6 +2,25 @@ import type { CSSProperties } from "react";
 
 const SHIFT_COLOR = /^#[0-9A-Fa-f]{6}$/;
 
+/** Curated harmonious magnet palette designed for readability across all 19 themes. */
+export const CURATED_SHIFT_COLORS: readonly {
+  readonly hex: string;
+  readonly name: string;
+}[] = [
+  { hex: "#DBEAFE", name: "Sky Blue" },
+  { hex: "#CCFBF1", name: "Clinical Teal" },
+  { hex: "#D1FAE5", name: "Soft Mint" },
+  { hex: "#FDE68A", name: "Warm Amber" },
+  { hex: "#FED7AA", name: "Soft Peach" },
+  { hex: "#FECDD3", name: "Gentle Rose" },
+  { hex: "#EDE9FE", name: "Soft Lavender" },
+  { hex: "#E0E7FF", name: "Periwinkle" },
+  { hex: "#F3E8FF", name: "Light Orchid" },
+  { hex: "#CFFAFE", name: "Ice Cyan" },
+  { hex: "#ECFCCB", name: "Sage Lime" },
+  { hex: "#E2E8F0", name: "Cool Slate" },
+];
+
 /** True for a manager-selected #RRGGBB shift color. */
 export const isShiftColor = (
   color: string | null | undefined,
@@ -39,17 +58,16 @@ function luminance(rgb: number[]): number {
 const contrast = (a: number, b: number) =>
   (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 
-// The stylesheet's dark ink (--magnet-ink), then white, then black. The time
-// line is drawn at this opacity (.magnet-time), so each ink is judged as that
-// faded line against the WCAG AA 4.5:1 text contrast.
+// Preferred dark slate ink, then pure white, then pure black. The time line is
+// drawn at TIME_OPACITY (.magnet-time), so each candidate ink is checked as
+// that faded line against WCAG AA 4.5:1 text contrast.
 const INKS = ["#16202a", "#ffffff", "#000000"];
 const TIME_OPACITY = 0.8;
 
 /**
- * Like `colorStyle` for a magnet: the shift color as its background, with
- * text ink chosen to stay readable on that color. On mid-tones where no faded
- * line is readable, its text is drawn solid (--magnet-muted) in white or
- * black, one of which always reaches 4.5:1.
+ * Like `colorStyle` for a magnet: sets the shift color as its background and
+ * ALWAYS explicitly sets `--magnet-ink` so text contrast stays WCAG-safe across
+ * every color theme (including high-contrast and dark themes).
  */
 export function magnetStyle(
   color: string | null | undefined,
@@ -70,7 +88,7 @@ export function magnetStyle(
     (contrast(1, level) >= contrast(0, level) ? "#ffffff" : "#000000");
   return {
     "--magnet": color,
-    ...(ink !== INKS[0] && { "--magnet-ink": ink }),
+    "--magnet-ink": ink,
     ...(readable === undefined && { "--magnet-muted": "1" }),
   } as CSSProperties;
 }
@@ -83,5 +101,5 @@ export function defaultMagnetColor(): string {
   const value = getComputedStyle(document.documentElement)
     .getPropertyValue("--magnet-default")
     .trim();
-  return isShiftColor(value) ? value.toLowerCase() : "#000000";
+  return isShiftColor(value) ? value.toLowerCase() : "#dfe5ea";
 }

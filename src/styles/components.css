@@ -709,7 +709,7 @@
     vertical-align: middle;
   }
   .literal {
-    font-family: "Cascadia Mono", Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 12.5px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -799,6 +799,175 @@
     font-size: 20px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- Underline Tabs ---------- */
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px 10px;
+    margin-bottom: -1px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      color 120ms ease,
+      border-color 120ms ease;
+  }
+  .tab:hover {
+    color: var(--ink);
+  }
+  .tab[aria-selected="true"],
+  .tab.is-active {
+    border-bottom-color: var(--highlight);
+    color: var(--ink);
+  }
+
+  /* ---------- Theme Swatch Cards (Settings & Welcome) ---------- */
+  .theme-card {
+    display: grid;
+    gap: 8px;
+    align-content: start;
+    padding: 12px;
+    border: 1.5px solid var(--rule);
+    border-radius: 10px;
+    background: var(--board);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .theme-card:hover {
+    border-color: var(--rule-strong);
+  }
+  .theme-card.is-active {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+  }
+  .theme-card-preview {
+    display: flex;
+    height: 18px;
+    border-radius: 5px;
+    overflow: hidden;
+    border: 1px solid rgb(128 128 128 / 0.25);
+  }
+  .theme-card-preview > span {
+    flex: 1;
+  }
+  .theme-card-mini-ui {
+    display: flex;
+    height: 54px;
+    border-radius: 7px;
+    overflow: hidden;
+    border: 1px solid rgb(128 128 128 / 0.28);
+  }
+  .theme-mini-rail {
+    width: 28%;
+    padding: 6px;
+    display: grid;
+    gap: 4px;
+    align-content: start;
+  }
+  .theme-mini-bar {
+    height: 5px;
+    border-radius: 2px;
+  }
+  .theme-mini-bar.is-dim {
+    opacity: 0.35;
+    width: 75%;
+  }
+  .theme-mini-board {
+    flex: 1;
+    margin: 4px;
+    padding: 6px;
+    border-radius: 5px;
+    display: grid;
+    gap: 5px;
+    align-content: start;
+  }
+  .theme-mini-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .theme-mini-title {
+    width: 48%;
+    height: 5px;
+    border-radius: 2px;
+  }
+  .theme-mini-cta {
+    width: 22%;
+    height: 7px;
+    border-radius: 2px;
+  }
+  .theme-mini-magnets {
+    display: flex;
+    gap: 4px;
+  }
+  .theme-mini-magnets > span {
+    flex: 1;
+    height: 14px;
+    border-radius: 3px;
+  }
+  .theme-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .theme-card-desc {
+    color: var(--ink-2);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  /* ---------- Compact Filter Pills ---------- */
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+    padding: 3px 10px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: var(--board);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pill:hover {
+    color: var(--ink);
+    background: var(--board-2);
+  }
+  .pill[aria-pressed="true"],
+  .pill.is-active {
+    border-color: var(--highlight);
+    background: var(--highlight);
+    color: var(--on-highlight);
   }
 }
 

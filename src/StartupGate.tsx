@@ -11,7 +11,7 @@ import {
   type StartupReport,
 } from "./lib/startup";
 
-/** First launch: nothing is saved until the manager creates the database. */
+/** First launch: nothing is saved until the manager creates their local workspace. */
 function CreateDatabase({
   report,
   onCreated,
@@ -37,26 +37,33 @@ function CreateDatabase({
         className="startup-card startup-first-launch"
         aria-labelledby="startup-title"
       >
-        <div className="brand">
-          <img src="./icon.svg" alt="" width="30" height="30" />
-          <p className="brand-name">Shift Happens</p>
+        <div className="startup-brand-row">
+          <div className="brand">
+            <img src="./icon.svg" alt="" width="34" height="34" />
+            <div>
+              <p className="brand-name">Shift Happens</p>
+              <p className="startup-tagline">
+                Private, local-first hospital staff scheduling
+              </p>
+            </div>
+          </div>
+          <span className="tag tag-ok">Offline only</span>
         </div>
-        <h1 id="startup-title">Welcome to Shift Happens</h1>
-        <p>
-          Your staff, shifts, and schedules are saved in a database on this
-          computer. There isn't one yet, so create it to get started.
+
+        <h1 id="startup-title">Set up your scheduling workspace</h1>
+        <p className="startup-copy">
+          Everything you enter stays safely on this computer—with no cloud
+          accounts, no internet connection, and no patient information. Creating
+          your workspace sets up local storage with ready-to-use shift
+          templates, positions, and holidays, then opens a quick Welcome Guide.
         </p>
-        {report.database_path && (
-          <p className="fine-print">
-            It will be saved at{" "}
-            <span className="literal">{report.database_path}</span>
-          </p>
-        )}
+
         {error && (
           <p className="notice notice-error" role="alert">
             {error}
           </p>
         )}
+
         <div className="startup-actions">
           <button
             type="button"
@@ -64,13 +71,26 @@ function CreateDatabase({
             disabled={creating}
             onClick={() => void create()}
           >
-            {creating ? "Creating the database…" : "Create database"}
+            {creating ? "Creating your workspace…" : "Create workspace"}
           </button>
         </div>
+
         <p className="fine-print rule-top">
-          Moving from another computer? Create the database, then restore your
-          backup file from <strong>Backup</strong>.
+          <strong>Moving from another computer?</strong> Select{" "}
+          <strong>Create workspace</strong> first, then open{" "}
+          <strong>Backup</strong> in the sidebar to restore your saved backup
+          file.
         </p>
+
+        {report.database_path && (
+          <details className="startup-path-details">
+            <summary>Storage location details</summary>
+            <p className="fine-print">
+              Local workspace file:{" "}
+              <span className="literal">{report.database_path}</span>
+            </p>
+          </details>
+        )}
       </section>
     </main>
   );
@@ -103,6 +123,20 @@ export function StartupGate() {
     );
   if (report?.needs_creation)
     return <CreateDatabase report={report} onCreated={setReport} />;
+
+  // Deduplicate reasons that repeat the top-level classification label.
+  const distinctReasons = report
+    ? Array.from(
+        new Set(
+          report.reasons
+            .map((reason) => classificationLabels[reason])
+            .filter(
+              (label) => label !== classificationLabels[report.classification],
+            ),
+        ),
+      )
+    : [];
+
   return (
     <main className="startup-screen" tabIndex={-1}>
       <section className="startup-card" aria-labelledby="startup-title">
@@ -112,35 +146,28 @@ export function StartupGate() {
         </div>
         <h1 id="startup-title">
           {report || error
-            ? "Shift Happens couldn't open your data"
+            ? "Shift Happens couldn't open your workspace"
             : "Opening Shift Happens…"}
         </h1>
         {!report && !error && (
           <p className="status-line" role="status">
-            Checking your data before opening.
+            Checking your local workspace before opening.
           </p>
         )}
         {error && (
           <p className="notice notice-error" role="alert">
-            {error} Close and reopen Shift Happens.
+            {error} Close and reopen Shift Happens to try again.
           </p>
         )}
         {report && (
           <>
             <div className="notice notice-error" role="alert">
-              {report.error && (
-                <p>
-                  {report.error.message}
-                  {report.error.context.stage
-                    ? ` (during ${report.error.context.stage.replaceAll("_", " ")})`
-                    : ""}
-                </p>
-              )}
+              {report.error && <p>{report.error.message}</p>}
               {report.error?.context.recovery_path && (
                 <p className="literal">{report.error.context.recovery_path}</p>
               )}
-              {report.reasons.map((reason) => (
-                <p key={reason}>{classificationLabels[reason]}</p>
+              {distinctReasons.map((label) => (
+                <p key={label}>{label}</p>
               ))}
               {report.pre_migration_backup.error && (
                 <p>{report.pre_migration_backup.error.message}</p>
@@ -149,20 +176,22 @@ export function StartupGate() {
             <dl className="facts rule-top">
               <dt>Version</dt>
               <dd>{report.version}</dd>
-              <dt>Database file</dt>
+              <dt>Workspace file</dt>
               <dd className="literal">
                 {report.database_path ?? "The data folder couldn't be found."}
               </dd>
               <dt>Status</dt>
               <dd>{classificationLabels[report.classification]}</dd>
-              <dt>Backup before upgrade</dt>
-              <dd>
-                {report.pre_migration_backup.status === "success"
-                  ? "Saved and checked"
-                  : report.pre_migration_backup.status === "failed"
-                    ? "Failed — upgrade did not run"
-                    : "Not needed"}
-              </dd>
+              {report.pre_migration_backup.status !== "not_attempted" && (
+                <>
+                  <dt>Pre-upgrade backup</dt>
+                  <dd>
+                    {report.pre_migration_backup.status === "success"
+                      ? "Saved and verified"
+                      : "Failed — upgrade did not run"}
+                  </dd>
+                </>
+              )}
               {report.pre_migration_backup.path && (
                 <>
                   <dt>Backup file</dt>
@@ -173,9 +202,9 @@ export function StartupGate() {
               )}
             </dl>
             <p className="fine-print rule-top">
-              Shift Happens stopped so your data wouldn&rsquo;t be changed. You
-              can save a safety copy or restore from a backup below, or close
-              the app and keep these files for support.
+              Shift Happens paused so your existing data would not be modified.
+              You can save a safety copy or restore from a previous backup
+              below, or close the app and share these details with IT support.
             </p>
             {report.warnings.map((warning, index) => (
               <p className="notice notice-warn" key={index}>

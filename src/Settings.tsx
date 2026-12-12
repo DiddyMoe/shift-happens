@@ -1,4 +1,5 @@
 import { useRef, useState, type SubmitEvent } from "react";
+import { Link, useSearchParams } from "react-router";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
@@ -17,6 +18,7 @@ import {
   type ThemePreference,
   type Weekday,
 } from "./lib/ipc";
+import { THEME_CATEGORIES, THEMES } from "./lib/themes";
 import { Confirmation, LoadError, RecordFeedback } from "./RecordControls";
 
 const weekdays: readonly Weekday[] = [
@@ -28,29 +30,30 @@ const weekdays: readonly Weekday[] = [
   "friday",
   "saturday",
 ];
-const themes: readonly ThemePreference[] = ["dark", "light", "system"];
 const capitalized = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);
+
 const labels: Record<SettingView["key"], string> = {
   workweek_start_weekday: "Workweek starts on",
   two_week_period_anchor_date: "Two-week pay period start",
   max_consecutive_workdays: "Consecutive workday limit",
   quick_turnaround_rule_enabled: "Minimum rest rule",
   minimum_rest_minutes_between_shifts: "Minimum rest between shifts (hours)",
-  theme_preference: "Theme",
+  theme_preference: "Color theme",
+  welcome_completed: "Welcome Guide completed",
   holiday_rotation_start_year: "Holiday rotation start year",
   weekly_overtime_threshold_minutes: "Weekly overtime threshold",
-  local_workplace_time_policy: "Time policy",
+  local_workplace_time_policy: "Clock time policy",
   local_date_format: "Date format",
   local_time_format: "Time format",
   local_datetime_format: "Date and time format",
   current_schedule_id: "Current schedule",
 };
+
 /** The longest rest the backend accepts: 48 h. */
 const maxRestMinutes = 2880;
-// Editable settings are grouped by topic. Every other setting (except the
-// current schedule, which is chosen on Schedules) is listed as a read-only fact.
-const settingGroups: readonly {
+
+const ruleGroups: readonly {
   title: string;
   keys: readonly SettingView["key"][];
 }[] = [
@@ -59,21 +62,25 @@ const settingGroups: readonly {
     keys: ["workweek_start_weekday", "two_week_period_anchor_date"],
   },
   {
-    title: "Rest rules",
+    title: "Rest and consecutive-day rules",
     keys: [
       "max_consecutive_workdays",
       "quick_turnaround_rule_enabled",
       "minimum_rest_minutes_between_shifts",
     ],
   },
-  {
-    title: "Appearance",
-    keys: ["theme_preference"],
-  },
 ];
-const groupedKeys = new Set(settingGroups.flatMap((group) => group.keys));
-function isReadOnlyFact(setting: SettingView): boolean {
-  return setting.key !== "current_schedule_id" && !groupedKeys.has(setting.key);
+
+const managedSeparately = new Set<SettingView["key"]>([
+  "current_schedule_id",
+  "theme_preference",
+  "welcome_completed",
+  "holiday_rotation_start_year",
+  ...ruleGroups.flatMap((group) => group.keys),
+]);
+
+function isSystemDefaultFact(setting: SettingView): boolean {
+  return !managedSeparately.has(setting.key);
 }
 
 function displayValue(setting: SettingView): string {
@@ -88,15 +95,13 @@ function displayValue(setting: SettingView): string {
     setting.key === "local_workplace_time_policy" &&
     value.value === "wall_clock"
   )
-    return "Wall clock (no daylight-saving change)";
+    return "Scheduled wall-clock time (no daylight-saving shift)";
   return String(value.value);
 }
 
-/** Durations are edited in hours; every other setting edits its raw value. */
 const inHours = (setting: SettingView) =>
   setting.key === "minimum_rest_minutes_between_shifts";
 
-/** The text an editor starts from for a saved value. */
 function draftText(setting: SettingView): string {
   const value = setting.value;
   if (value === null) return "";
@@ -107,6 +112,7 @@ function draftText(setting: SettingView): string {
 
 type Parsed =
   { ok: true; value: SettingValue | null } | { ok: false; message: string };
+
 function parseDraft(setting: SettingView, draft: string): Parsed {
   switch (setting.value_type) {
     case "integer": {
@@ -139,18 +145,21 @@ function parseDraft(setting: SettingView, draft: string): Parsed {
     case "string":
       return { ok: true, value: { kind: "string", value: draft } };
     case "schedule_id":
-      return { ok: false, message: "This setting is chosen on Schedules." };
+      return { ok: false, message: "This setting is chosen on All schedules." };
   }
 }
+
 const sameValue = (a: SettingValue | null, b: SettingValue | null) =>
   a === null || b === null ? a === b : a.value === b.value;
 
 function SettingForm({
   setting,
   reload,
+  dimmed = false,
 }: {
   setting: SettingView;
   reload: () => void;
+  dimmed?: boolean;
 }) {
   const [current, setCurrent] = useState(setting);
   const [draft, setDraft] = useState(() => draftText(setting));
@@ -163,16 +172,15 @@ function SettingForm({
   const editable = current.editable && isManagerSettingKey(current.key);
   const id = `setting-${current.key}`;
   const parsed = parseDraft(current, draft);
-  // Save and Cancel only appear once this setting has an unsaved change.
   const changed = !parsed.ok || !sameValue(parsed.value, current.value);
-  // Save and Cancel hide once the draft matches the saved value, so focus
-  // goes back to the setting's own control.
+
   const focusControl = () =>
     focusAfterRender(() =>
       form.current?.querySelector<HTMLElement>(
-        ".set-item-control input, .set-item-control select, .set-item-control [aria-pressed='true']",
+        ".set-item-control input, .set-item-control select",
       ),
     );
+
   function edit(text: string) {
     setDraft(text);
     setFeedback(null);
@@ -192,6 +200,7 @@ function SettingForm({
       onFailure: () => setAnchorChange(null),
     });
   }
+
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editable || busy) return;
@@ -199,8 +208,6 @@ function SettingForm({
       setFeedback({ message: parsed.message, stale: false, failed: true });
       return;
     }
-    // Moving an existing pay-period start shifts every two-week period, so it
-    // is confirmed; setting it for the first time is not.
     if (
       current.key === "two_week_period_anchor_date" &&
       current.value !== null &&
@@ -213,22 +220,20 @@ function SettingForm({
   }
 
   return (
-    <form ref={form} className="set-item" onSubmit={submit} aria-busy={busy}>
+    <form
+      ref={form}
+      className={`set-item${dimmed ? " is-dimmed" : ""}`}
+      onSubmit={submit}
+      aria-busy={busy}
+    >
       <div className="set-item-head">
-        {editable && current.key === "theme_preference" ? (
-          // The theme choice is a button group, which a <label> cannot name.
-          <span id={`${id}-label`} className="set-label">
-            {labels[current.key]}
-          </span>
-        ) : (
-          <label htmlFor={editable ? id : undefined}>
-            {labels[current.key]}
-          </label>
-        )}
+        <label htmlFor={editable ? id : undefined}>{labels[current.key]}</label>
         {!editable && <span className="tag tag-muted">Read-only</span>}
       </div>
       <p id={`${id}-description`} className="field-help">
-        {current.description}
+        {current.key === "quick_turnaround_rule_enabled"
+          ? "Check minimum rest between shifts during automatic draft generation (manual overrides are still allowed)."
+          : current.description}
       </p>
       {!editable ? (
         <p className="set-value">{displayValue(current)}</p>
@@ -260,26 +265,6 @@ function SettingForm({
                 </option>
               ))}
             </select>
-          ) : current.key === "theme_preference" ? (
-            <div
-              id={id}
-              className="segmented"
-              role="group"
-              aria-labelledby={`${id}-label`}
-              aria-describedby={`${id}-description`}
-            >
-              {themes.map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-pressed={draft === v}
-                  disabled={busy}
-                  onClick={() => edit(v)}
-                >
-                  {capitalized(v)}
-                </button>
-              ))}
-            </div>
           ) : current.value_type === "date" ? (
             <input
               id={id}
@@ -335,7 +320,7 @@ function SettingForm({
                 focusControl();
               }}
             >
-              Cancel changes
+              Cancel
             </button>
           </div>
         </div>
@@ -343,9 +328,9 @@ function SettingForm({
       {current.key === "two_week_period_anchor_date" &&
         current.value === null && (
           <p className="notice notice-warn">
-            Set the first day of any two-week pay period. Until it&rsquo;s set,
-            schedules for employees with two-week minimums or maximums
-            can&rsquo;t be generated. Your payroll contact can confirm the date.
+            Enter the first day of any two-week pay period (your payroll office
+            can confirm the date). Schedules for staff with two-week minimums or
+            maximums require this before generating.
           </p>
         )}
       <RecordFeedback
@@ -364,9 +349,9 @@ function SettingForm({
           onCancel={() => setAnchorChange(null)}
         >
           <p>
-            Changing the pay-period start changes overtime and two-week rule
-            calculations for every employee. Only change it to match a permanent
-            change in your hospital&rsquo;s pay period.
+            Changing this date shifts overtime and two-week hour calculations
+            for every employee. Update it only to match a permanent change in
+            your hospital&rsquo;s pay calendar.
           </p>
         </Confirmation>
       )}
@@ -374,67 +359,295 @@ function SettingForm({
   );
 }
 
-export function Settings() {
+type SettingsTab = "appearance" | "rules" | "welcome";
+
+export function Settings({
+  theme,
+  onSelectTheme,
+  welcomeCompleted,
+  onToggleWelcomeOnStartup,
+  onOpenWelcome,
+}: {
+  theme: ThemePreference;
+  onSelectTheme: (theme: ThemePreference) => void;
+  welcomeCompleted: boolean;
+  onToggleWelcomeOnStartup: (showOnStartup: boolean) => void;
+  onOpenWelcome: () => void;
+}) {
+  const [params, setParams] = useSearchParams();
+  const tabParam = params.get("tab");
+  const activeTab: SettingsTab =
+    tabParam === "rules" || tabParam === "welcome" || tabParam === "appearance"
+      ? tabParam
+      : "appearance";
+
+  function setTab(next: SettingsTab) {
+    const updated = new URLSearchParams(params);
+    if (next === "appearance") updated.delete("tab");
+    else updated.set("tab", next);
+    setParams(updated, { replace: true });
+  }
+
   const settings = useCommandQuery("settings", getSettings);
-  // A setting saved elsewhere (for example the theme) is shown here too.
   useOtherScreenChanges(settings.reload);
   const data = settings.data;
+
+  const restEnabled =
+    data?.find((s) => s.key === "quick_turnaround_rule_enabled")?.value
+      ?.value !== false;
+  const holidayYearSetting = data?.find(
+    (s) => s.key === "holiday_rotation_start_year",
+  );
+
   return (
-    <section className="page page-narrow" aria-labelledby="page-title">
+    <section className="page" aria-labelledby="page-title">
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Settings</h1>
           <p className="page-lede">
-            Rules used to build and check schedules, and the app theme. Set
-            these to match your hospital policy and state law.
+            Customize your color theme, scheduling rules, and Welcome Guide so
+            Shift Happens fits your department.
           </p>
         </div>
       </header>
-      {settings.error ? (
-        <LoadError message={settings.error} onRetry={settings.reload} />
-      ) : data === null ? (
-        <p className="status-line" role="status">
-          Loading saved settings…
-        </p>
-      ) : (
-        <>
-          {settingGroups.map((group) => {
-            const rows = group.keys.flatMap((key) =>
-              data.filter((setting) => setting.key === key),
-            );
+
+      <div className="tabs" role="tablist" aria-label="Settings sections">
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "appearance"}
+          onClick={() => setTab("appearance")}
+        >
+          Appearance &amp; Themes ({THEMES.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "rules"}
+          onClick={() => setTab("rules")}
+        >
+          Scheduling rules
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "welcome"}
+          onClick={() => setTab("welcome")}
+        >
+          Welcome &amp; System
+        </button>
+      </div>
+
+      {activeTab === "appearance" && (
+        <div className="set-themes">
+          <div className="set-themes-intro">
+            <p className="muted">
+              Select any palette below to apply and save it immediately across
+              every screen. Shift magnets automatically keep WCAG AA text
+              contrast on every theme.
+            </p>
+            <span className="tag tag-ok">Saves automatically</span>
+          </div>
+
+          {THEME_CATEGORIES.map((category) => {
+            const group = THEMES.filter((item) => item.category === category);
             return (
-              rows.length > 0 && (
-                <section key={group.title} className="set-group">
-                  <h2>{group.title}</h2>
-                  {rows.map((setting) => (
-                    // A newer saved revision starts the form fresh.
-                    <SettingForm
-                      key={`${setting.key}:${setting.revision}`}
-                      setting={setting}
-                      reload={settings.reload}
-                    />
-                  ))}
-                </section>
-              )
+              <section key={category} className="set-theme-group">
+                <h2>{category}</h2>
+                <div className="theme-gallery">
+                  {group.map((item) => {
+                    const active = theme === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`theme-card${active ? " is-active" : ""}`}
+                        aria-pressed={active}
+                        onClick={() => onSelectTheme(item.id)}
+                      >
+                        <div
+                          className="theme-card-mini-ui"
+                          style={{ background: item.swatches[0] }}
+                          aria-hidden="true"
+                        >
+                          <div
+                            className="theme-mini-rail"
+                            style={{ background: item.swatches[0] }}
+                          >
+                            <span
+                              className="theme-mini-bar"
+                              style={{ background: item.swatches[3] }}
+                            />
+                            <span
+                              className="theme-mini-bar is-dim"
+                              style={{ background: item.swatches[2] }}
+                            />
+                            <span
+                              className="theme-mini-bar is-dim"
+                              style={{ background: item.swatches[2] }}
+                            />
+                          </div>
+                          <div
+                            className="theme-mini-board"
+                            style={{ background: item.swatches[1] }}
+                          >
+                            <div className="theme-mini-head">
+                              <span
+                                className="theme-mini-title"
+                                style={{ background: item.swatches[2] }}
+                              />
+                              <span
+                                className="theme-mini-cta"
+                                style={{ background: item.swatches[3] }}
+                              />
+                            </div>
+                            <div className="theme-mini-magnets">
+                              <span style={{ background: "#dbeafe" }} />
+                              <span style={{ background: "#ccfbf1" }} />
+                              <span style={{ background: "#fde68a" }} />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="theme-card-meta">
+                          <strong>{item.name}</strong>
+                          <span className="cluster">
+                            {item.badge && (
+                              <span className="tag">{item.badge}</span>
+                            )}
+                            {active && (
+                              <span className="tag tag-current">Active</span>
+                            )}
+                          </span>
+                        </div>
+                        <span className="theme-card-desc">
+                          {item.description}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
             );
           })}
-          {data.some(isReadOnlyFact) && (
+        </div>
+      )}
+
+      {activeTab === "rules" && (
+        <div className="set-narrow">
+          {settings.error ? (
+            <LoadError message={settings.error} onRetry={settings.reload} />
+          ) : data === null ? (
+            <p className="status-line" role="status">
+              Loading saved settings…
+            </p>
+          ) : (
+            ruleGroups.map((group) => {
+              const rows = group.keys.flatMap((key) =>
+                data.filter((setting) => setting.key === key),
+              );
+              return (
+                rows.length > 0 && (
+                  <section key={group.title} className="set-group">
+                    <h2>{group.title}</h2>
+                    {rows.map((setting) => (
+                      <SettingForm
+                        key={`${setting.key}:${setting.revision}`}
+                        setting={setting}
+                        reload={settings.reload}
+                        dimmed={
+                          setting.key ===
+                            "minimum_rest_minutes_between_shifts" &&
+                          !restEnabled
+                        }
+                      />
+                    ))}
+                  </section>
+                )
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {activeTab === "welcome" && (
+        <div className="set-narrow">
+          <section className="panel set-welcome-card">
+            <div className="set-welcome-head">
+              <div>
+                <h2>Welcome Guide</h2>
+                <p className="field-help">
+                  Replay the interactive tour, review your live setup checklist,
+                  or pick a starter theme anytime. The guide automatically stays
+                  in sync with your app layout.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onOpenWelcome}
+              >
+                Open Welcome Guide
+              </button>
+            </div>
+            <label className="set-welcome-toggle">
+              <input
+                type="checkbox"
+                checked={!welcomeCompleted}
+                onChange={(e) => onToggleWelcomeOnStartup(e.target.checked)}
+              />
+              <span>
+                Show the Welcome Guide automatically next time Shift Happens
+                opens
+              </span>
+            </label>
+          </section>
+
+          {holidayYearSetting && (
             <section className="set-group">
-              <h2>Read-only settings</h2>
-              <dl className="facts set-readonly">
-                {data.filter(isReadOnlyFact).map((setting) => (
-                  <div key={setting.key}>
-                    <dt>{labels[setting.key]}</dt>
-                    <dd>
-                      {displayValue(setting)}
-                      <span className="field-help">{setting.description}</span>
-                    </dd>
-                  </div>
-                ))}
-              </dl>
+              <div className="set-link-row">
+                <div>
+                  <h2>Holiday rotation start year</h2>
+                  <p className="field-help">
+                    Currently set to{" "}
+                    <strong className="display">
+                      {displayValue(holidayYearSetting)}
+                    </strong>
+                    . Manage holiday dates and alternating sets on the Holidays
+                    screen.
+                  </p>
+                </div>
+                <Link className="btn" to="/holidays">
+                  Open Holidays
+                </Link>
+              </div>
             </section>
           )}
-        </>
+
+          {data && data.some(isSystemDefaultFact) && (
+            <section className="set-group">
+              <details>
+                <summary>System defaults (read-only)</summary>
+                <dl className="facts set-readonly">
+                  {data.filter(isSystemDefaultFact).map((setting) => (
+                    <div key={setting.key}>
+                      <dt>{labels[setting.key]}</dt>
+                      <dd>
+                        {displayValue(setting)}
+                        <span className="field-help">
+                          {setting.description}
+                        </span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            </section>
+          )}
+        </div>
       )}
     </section>
   );

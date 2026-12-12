@@ -4,6 +4,7 @@ import {
   howTo,
   monthlySteps,
   privacy,
+  scheduleLabels,
   setupSteps,
   shortcuts,
 } from "./lib/help";
@@ -11,10 +12,10 @@ import { SetupChecklist } from "./schedule/SetupChecklist";
 
 const sections = [
   { key: "start", label: "Getting started" },
-  { key: "how", label: "How to" },
+  { key: "how", label: "How-to guides" },
+  { key: "labels", label: "Schedule labels" },
   { key: "keys", label: "Keyboard shortcuts" },
-  { key: "privacy", label: "Data and privacy" },
-  { key: "about", label: "About" },
+  { key: "privacy", label: "Data & privacy" },
 ] as const;
 type Section = (typeof sections)[number]["key"];
 
@@ -60,78 +61,191 @@ function ShortcutTable() {
   );
 }
 
-/** Help's sections, one at a time, chosen from the list beside them. */
-export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
+/** Searchable Help modal content synced via appManifest.ts. */
+export function HelpContent({
+  onNavigate,
+  onOpenWelcome,
+}: {
+  onNavigate: () => void;
+  onOpenWelcome?: () => void;
+}) {
   const [section, setSection] = useState<Section>("start");
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+
+  const matchingHowTo = query
+    ? howTo.filter((t) =>
+        `${t.title} ${t.text.join(" ")}`.toLowerCase().includes(query),
+      )
+    : howTo;
+  const matchingLabels = query
+    ? scheduleLabels.filter((l) =>
+        `${l.term} ${l.meaning}`.toLowerCase().includes(query),
+      )
+    : scheduleLabels;
+  const matchingShortcuts = query
+    ? shortcuts.filter((s) =>
+        `${s.keys} ${s.action}`.toLowerCase().includes(query),
+      )
+    : shortcuts;
+  const matchingPrivacy = query
+    ? privacy.filter((p) =>
+        `${p.title} ${p.text}`.toLowerCase().includes(query),
+      )
+    : privacy;
+
   const label = sections.find((s) => s.key === section)?.label;
+
   return (
     <div className="help-body">
       <nav className="help-nav" aria-label="Help sections">
-        <ul>
-          {sections.map((s) => (
-            <li key={s.key}>
-              <button
-                type="button"
-                className="help-nav-item"
-                aria-current={section === s.key ? "true" : undefined}
-                onClick={() => setSection(s.key)}
-              >
-                {s.label}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      <section className="help-section" aria-labelledby="help-section-title">
-        <h3 id="help-section-title">{label}</h3>
-        {section === "start" && (
-          <>
-            <p>
-              Set things up once, then build, check, and finalize each schedule
-              period. Each item links to its screen.
-            </p>
-            <SetupChecklist
-              variant="full"
-              refresh={0}
-              heading="Setup status"
-              level={4}
-              onNavigate={onNavigate}
-            />
-            <h4>Each schedule period</h4>
-            <Steps steps={monthlySteps} onNavigate={onNavigate} />
-          </>
+        <input
+          type="search"
+          aria-label="Search help"
+          placeholder="Search help…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {!query && (
+          <ul>
+            {sections.map((s) => (
+              <li key={s.key}>
+                <button
+                  type="button"
+                  className="help-nav-item"
+                  aria-current={section === s.key ? "true" : undefined}
+                  onClick={() => setSection(s.key)}
+                >
+                  {s.label}
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
-        {section === "how" &&
-          howTo.map((topic) => (
-            <section key={topic.title} className="help-topic">
-              <h4>{topic.title}</h4>
-              {topic.text.map((paragraph) => (
-                <p key={paragraph}>{paragraph}</p>
-              ))}
-            </section>
-          ))}
-        {section === "keys" && <ShortcutTable />}
-        {section === "privacy" &&
-          privacy.map((topic) => (
-            <section key={topic.title} className="help-topic">
-              <h4>{topic.title}</h4>
-              <p>{topic.text}</p>
-            </section>
-          ))}
-        {section === "about" && (
+      </nav>
+
+      <section className="help-section" aria-labelledby="help-section-title">
+        {query ? (
           <>
-            <p>
-              Shift Happens {__APP_VERSION__} is an administrative
-              staff-scheduling planning tool. It doesn&rsquo;t use patient data
-              and isn&rsquo;t a medical device.
-            </p>
-            <p>
-              <Link to="/about" onClick={onNavigate}>
-                Open About
-              </Link>{" "}
-              for the data folder, database health, limitations, and third-party
-              notices.
-            </p>
+            <h3 id="help-section-title">
+              Search results for &ldquo;{search}&rdquo;
+            </h3>
+            {matchingHowTo.length === 0 &&
+              matchingLabels.length === 0 &&
+              matchingShortcuts.length === 0 &&
+              matchingPrivacy.length === 0 && (
+                <p className="muted">No help topics matched that search.</p>
+              )}
+            {matchingHowTo.map((topic) => (
+              <section key={topic.title} className="help-topic">
+                <h4>{topic.title}</h4>
+                {topic.text.map((paragraph) => (
+                  <p key={paragraph}>{paragraph}</p>
+                ))}
+              </section>
+            ))}
+            {matchingLabels.length > 0 && (
+              <section className="help-topic">
+                <h4>Schedule labels</h4>
+                <dl className="facts">
+                  {matchingLabels.map((item) => (
+                    <div key={item.term}>
+                      <dt>{item.term}</dt>
+                      <dd>{item.meaning}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            )}
+            {matchingShortcuts.length > 0 && (
+              <section className="help-topic">
+                <h4>Keyboard shortcuts</h4>
+                <table className="help-keys">
+                  <tbody>
+                    {matchingShortcuts.map((shortcut) => (
+                      <tr key={shortcut.keys}>
+                        <th scope="row">
+                          <kbd>{shortcut.keys}</kbd>
+                        </th>
+                        <td>{shortcut.action}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+            {matchingPrivacy.map((topic) => (
+              <section key={topic.title} className="help-topic">
+                <h4>{topic.title}</h4>
+                <p>{topic.text}</p>
+              </section>
+            ))}
+          </>
+        ) : (
+          <>
+            <h3 id="help-section-title">{label}</h3>
+            {section === "start" && (
+              <>
+                <p>
+                  Configure your department once, then build, review, and
+                  finalize each schedule period. Select any step below to jump
+                  directly to its screen.
+                </p>
+                {onOpenWelcome && (
+                  <p>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={onOpenWelcome}
+                    >
+                      Replay interactive Welcome Guide
+                    </button>
+                  </p>
+                )}
+                <SetupChecklist
+                  variant="full"
+                  refresh={0}
+                  heading="Live setup status"
+                  level={4}
+                  onNavigate={onNavigate}
+                />
+                <h4>Each schedule period</h4>
+                <Steps steps={monthlySteps} onNavigate={onNavigate} />
+              </>
+            )}
+            {section === "how" &&
+              howTo.map((topic) => (
+                <section key={topic.title} className="help-topic">
+                  <h4>{topic.title}</h4>
+                  {topic.text.map((paragraph) => (
+                    <p key={paragraph}>{paragraph}</p>
+                  ))}
+                </section>
+              ))}
+            {section === "labels" && (
+              <>
+                <dl className="facts">
+                  {scheduleLabels.map((item) => (
+                    <div key={item.term}>
+                      <dt>{item.term}</dt>
+                      <dd>{item.meaning}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="fine-print" style={{ marginTop: "16px" }}>
+                  Hours shown on the board and in exports reflect planned
+                  scheduled hours, not payroll clock-ins.
+                </p>
+              </>
+            )}
+            {section === "keys" && <ShortcutTable />}
+            {section === "privacy" &&
+              privacy.map((topic) => (
+                <section key={topic.title} className="help-topic">
+                  <h4>{topic.title}</h4>
+                  <p>{topic.text}</p>
+                </section>
+              ))}
           </>
         )}
       </section>
@@ -150,17 +264,17 @@ export function HelpQuickReference() {
       <Steps steps={monthlySteps} />
       <h3>Keyboard shortcuts</h3>
       <ShortcutTable />
-      <h3>What the labels mean</h3>
-      {howTo
-        .filter((topic) => topic.title === "What the labels mean")
-        .flatMap((topic) => topic.text)
-        .map((paragraph) => (
-          <p key={paragraph}>{paragraph}</p>
-        ))}
+      <h3>Schedule labels</h3>
+      {scheduleLabels.map((item) => (
+        <p key={item.term}>
+          <strong>{item.term}:</strong> {item.meaning}
+        </p>
+      ))}
       <h3>Data and privacy</h3>
       <p>
-        Data stays on this computer. Keep notes free of patient and medical
-        details, and keep backups and printouts in hospital-approved places.
+        Data stays on this computer with no cloud sync. Keep notes free of
+        patient and medical details, and store backups and printouts in
+        hospital-approved locations.
       </p>
     </div>
   );

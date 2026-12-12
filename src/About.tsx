@@ -14,13 +14,46 @@ function HealthPanel({
   error: string;
   onRetry: () => void;
 }) {
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [copiedInfo, setCopiedInfo] = useState(false);
+
   if (error) return <LoadError message={error} onRetry={onRetry} />;
   if (health === null)
     return (
       <p className="status-line" role="status">
-        Reading database health…
+        Checking workspace health…
       </p>
     );
+
+  function copyPath() {
+    if (!health) return;
+    void navigator.clipboard
+      ?.writeText(health.path)
+      .then(() => {
+        setCopiedPath(true);
+        window.setTimeout(() => setCopiedPath(false), 1800);
+      })
+      .catch(() => {});
+  }
+
+  function copyDiagnostics() {
+    if (!health) return;
+    const summary = [
+      `Shift Happens v${__APP_VERSION__}`,
+      `Health: ${health.health}`,
+      `Schema current: ${health.migrations.current ? "yes" : "no"}`,
+      `Database path: ${health.path}`,
+      `SQLite: ${health.engine.version} (${health.journal_mode}, ${health.synchronous})`,
+    ].join("\n");
+    void navigator.clipboard
+      ?.writeText(summary)
+      .then(() => {
+        setCopiedInfo(true);
+        window.setTimeout(() => setCopiedInfo(false), 1800);
+      })
+      .catch(() => {});
+  }
+
   return (
     <>
       <dl className="facts">
@@ -29,10 +62,10 @@ function HealthPanel({
           <span
             className={`tag ${health.health === "ok" ? "tag-ok" : "tag-danger"}`}
           >
-            {health.health === "ok" ? "OK" : "Needs attention"}
+            {health.health === "ok" ? "Healthy" : "Needs attention"}
           </span>
         </dd>
-        <dt>Database schema</dt>
+        <dt>Schema</dt>
         <dd>
           <span
             className={`tag ${health.migrations.current ? "tag-ok" : "tag-warn"}`}
@@ -40,9 +73,17 @@ function HealthPanel({
             {health.migrations.current ? "Up to date" : "Needs attention"}
           </span>
         </dd>
-        <dt>Database file</dt>
+        <dt>Workspace file</dt>
         <dd className="literal">{health.path}</dd>
       </dl>
+      <div className="cluster set-note">
+        <button type="button" className="btn btn-sm" onClick={copyPath}>
+          {copiedPath ? "Path copied" : "Copy file path"}
+        </button>
+        <button type="button" className="btn btn-sm" onClick={copyDiagnostics}>
+          {copiedInfo ? "Support info copied" : "Copy support info"}
+        </button>
+      </div>
       <details className="set-technical">
         <summary>Technical details</summary>
         <dl className="facts">
@@ -66,21 +107,14 @@ function HealthPanel({
           <dd className="literal">{health.engine.source_id}</dd>
         </dl>
         <p className="fine-print set-note">
-          Read-only inspection of the live database, including its committed WAL
-          data.
+          Read-only health check of the active local SQLite workspace.
         </p>
       </details>
     </>
   );
 }
 
-export function About({
-  openHelp,
-  startup,
-}: {
-  openHelp: () => void;
-  startup: StartupReport;
-}) {
+export function About({ startup }: { startup: StartupReport }) {
   const health = useCommandQuery("database-health", getDatabaseHealth);
   return (
     <section className="page page-narrow" aria-labelledby="page-title">
@@ -88,13 +122,9 @@ export function About({
         <div className="page-heading">
           <h1 id="page-title">About</h1>
           <p className="page-lede">
-            This copy of Shift Happens and its local database.
+            App version, local workspace health, intended use, and open-source
+            licenses.
           </p>
-        </div>
-        <div className="page-actions">
-          <button type="button" className="btn" onClick={openHelp}>
-            Help
-          </button>
         </div>
       </header>
       {startup.warnings.map((warning, index) => (
@@ -113,7 +143,7 @@ export function About({
               <dd className="display">{startup.version}</dd>
             </>
           )}
-          <dt>Database at startup</dt>
+          <dt>Startup status</dt>
           <dd>
             {startup.classification === "pending"
               ? "Upgraded to this version"
@@ -121,7 +151,7 @@ export function About({
           </dd>
           {startup.pre_migration_backup.status === "success" && (
             <>
-              <dt>Backup saved before the upgrade</dt>
+              <dt>Pre-upgrade backup</dt>
               <dd className="literal">{startup.pre_migration_backup.path}</dd>
             </>
           )}
@@ -130,15 +160,15 @@ export function About({
       <section className="set-group">
         <h2>Intended use</h2>
         <p className="set-intended-use">
-          Shift Happens is an administrative staff-scheduling planning tool. It
-          doesn&rsquo;t use patient data, doesn&rsquo;t give clinical
-          recommendations, and isn&rsquo;t a medical device. Your
-          hospital&rsquo;s official scheduling, timekeeping, and payroll systems
-          remain the system of record.
+          Shift Happens is an administrative staff-scheduling tool for one
+          department manager. It holds no patient data, offers no clinical
+          advice, and is not a medical device. Your hospital&rsquo;s official
+          scheduling, timekeeping, and payroll systems remain the system of
+          record.
         </p>
       </section>
       <section className="set-group">
-        <h2>Database</h2>
+        <h2>Workspace health</h2>
         <HealthPanel
           health={health.data}
           error={health.error}
@@ -156,8 +186,8 @@ export function About({
       <section className="set-group">
         <h2>Open-source software</h2>
         <p className="set-intended-use">
-          Shift Happens is built with open-source packages, each used under its
-          own license.
+          Shift Happens is built with open-source packages, each licensed under
+          its own terms.
         </p>
         <ThirdPartyNotices />
       </section>

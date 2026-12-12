@@ -89,15 +89,15 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       title: "Settings",
       path: "/settings",
       detail: anchor
-        ? "Workweek and two-week pay period start are set."
+        ? "Workweek and two-week pay period start are configured."
         : anchorRequired
-          ? "Two-week rules need a two-week pay period start date."
-          : "Set your workweek and two-week pay period start date.",
+          ? "Set your two-week pay period start date before generating."
+          : "Choose your workweek start and two-week pay period date.",
       state: anchor ? "ok" : anchorRequired ? "blocking" : "warn",
       tag: anchor
         ? "Ready"
         : anchorRequired
-          ? "Blocks generation"
+          ? "Required"
           : "Pay period not set",
     },
     {
@@ -106,10 +106,10 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       path: "/employees",
       detail:
         employeeCount > 0
-          ? `${employeeCount} active ${employeeCount === 1 ? "employee" : "employees"}.`
-          : "Add employees; until then every slot is generated open.",
+          ? `${employeeCount} active ${employeeCount === 1 ? "employee" : "employees"} ready to schedule.`
+          : "Add your staff so generated drafts can assign shifts automatically.",
       state: employeeCount > 0 ? "ok" : "warn",
-      tag: employeeCount > 0 ? "Ready" : "None active",
+      tag: employeeCount > 0 ? "Ready" : "Add staff",
     },
     {
       key: "shift_templates",
@@ -117,8 +117,8 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       path: "/shift-templates",
       detail:
         templateCount > 0
-          ? `${templateCount} active ${templateCount === 1 ? "template" : "templates"}.`
-          : "Add the shifts your coverage uses.",
+          ? `${templateCount} active shift ${templateCount === 1 ? "template" : "templates"} ready.`
+          : "Add the shift times your department schedules.",
       state: templateCount > 0 ? "ok" : "warn",
       tag: templateCount > 0 ? "Ready" : "None active",
     },
@@ -127,10 +127,10 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       title: "Coverage defaults",
       path: "/positions-coverage",
       detail: coverageBlocked
-        ? (ready.error?.message ?? "Coverage needs attention.")
-        : `${defaultCount} of 7 weekdays have a default coverage template.`,
+        ? (ready.error?.message ?? "Review daily coverage settings.")
+        : `${defaultCount} of 7 weekdays have default staffing coverage.`,
       state: coverageBlocked ? "blocking" : defaultCount < 7 ? "warn" : "ok",
-      tag: coverageBlocked ? "Blocks generation" : `${defaultCount}/7`,
+      tag: coverageBlocked ? "Required" : `${defaultCount}/7 days`,
     },
     {
       key: "holidays",
@@ -138,8 +138,8 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       path: "/holidays",
       detail:
         collisionCount === 0
-          ? "No holiday collisions in the coming year."
-          : `${collisionCount} ${collisionCount === 1 ? "date has" : "dates have"} colliding holidays in the coming year.`,
+          ? "No overlapping holidays in the coming year."
+          : `${collisionCount} ${collisionCount === 1 ? "date has" : "dates have"} overlapping holidays in the coming year.`,
       state:
         blocker === "holiday_collision"
           ? "blocking"
@@ -148,10 +148,10 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
             : "ok",
       tag:
         blocker === "holiday_collision"
-          ? "Blocks generation"
+          ? "Required"
           : collisionCount === 0
-            ? "No collisions"
-            : `${collisionCount} ${collisionCount === 1 ? "collision" : "collisions"}`,
+            ? "Ready"
+            : `${collisionCount} ${collisionCount === 1 ? "overlap" : "overlaps"}`,
     },
   ];
 }

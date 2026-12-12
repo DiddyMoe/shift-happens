@@ -1,5 +1,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { describeError, describeWarnings } from "./errors";
+import type { ThemePreference } from "./themes";
+
+export type { ThemePreference };
 
 export type ErrorCode =
   | "database_busy"
@@ -153,7 +156,6 @@ export type Weekday =
   | "thursday"
   | "friday"
   | "saturday";
-export type ThemePreference = "dark" | "light" | "system";
 export type SettingValue =
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "integer"; readonly value: number }
@@ -168,7 +170,8 @@ export type ManagerSettingKey =
   | "max_consecutive_workdays"
   | "quick_turnaround_rule_enabled"
   | "minimum_rest_minutes_between_shifts"
-  | "theme_preference";
+  | "theme_preference"
+  | "welcome_completed";
 export type SettingKey =
   | ManagerSettingKey
   | "holiday_rotation_start_year"
@@ -332,6 +335,7 @@ export function isManagerSettingKey(key: SettingKey): key is ManagerSettingKey {
     key === "max_consecutive_workdays" ||
     key === "quick_turnaround_rule_enabled" ||
     key === "minimum_rest_minutes_between_shifts" ||
-    key === "theme_preference"
+    key === "theme_preference" ||
+    key === "welcome_completed"
   );
 }

@@ -157,6 +157,15 @@ pub const REGISTRY: &[SettingDefinition] = &[
         description: "App color theme",
     },
     SettingDefinition {
+        key: "welcome_completed",
+        value_type: ValueType::Boolean,
+        default: Some("false"),
+        nullable: false,
+        editable: true,
+        owner: SettingOwner::Settings,
+        description: "Hide the Welcome Guide on startup once you have seen it",
+    },
+    SettingDefinition {
         key: "weekly_overtime_threshold_minutes",
         value_type: ValueType::Integer,
         default: Some("2400"),
@@ -277,7 +286,28 @@ impl SettingDefinition {
                 (1..=MAX_IPC_INTEGER).contains(v)
             }
             ("theme_preference", SettingValue::String(v)) => {
-                matches!(v.as_str(), "dark" | "light" | "system")
+                matches!(
+                    v.as_str(),
+                    "dark"
+                        | "light"
+                        | "system"
+                        | "clinical-calm"
+                        | "paper-sepia"
+                        | "catppuccin-latte"
+                        | "rose-pine-dawn"
+                        | "solarized-light"
+                        | "everforest-light"
+                        | "nord"
+                        | "catppuccin-mocha"
+                        | "tokyo-night"
+                        | "gruvbox-dark"
+                        | "rose-pine"
+                        | "solarized-dark"
+                        | "dracula"
+                        | "high-contrast-dark"
+                        | "high-contrast-light"
+                        | "colorblind-safe"
+                )
             }
             ("local_workplace_time_policy", SettingValue::String(v)) => {
                 v == LOCAL_WORKPLACE_TIME_POLICY
@@ -288,7 +318,8 @@ impl SettingDefinition {
             ("current_schedule_id", SettingValue::ScheduleId(v)) => !v.trim().is_empty(),
             ("two_week_period_anchor_date", SettingValue::Date(v)) => LocalDate::parse(v).is_ok(),
             ("workweek_start_weekday", SettingValue::Weekday(_))
-            | ("quick_turnaround_rule_enabled", SettingValue::Boolean(_)) => true,
+            | ("quick_turnaround_rule_enabled", SettingValue::Boolean(_))
+            | ("welcome_completed", SettingValue::Boolean(_)) => true,
             _ => false,
         };
         if valid { Ok(()) } else { Err(invalid(self)) }

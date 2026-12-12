@@ -1,0 +1,373 @@
+/**
+ * Single Source of Truth (SSoT) for Shift Happens navigation, feature metadata,
+ * Welcome Guide tour cards, Help topics, Command Palette actions, and printable
+ * quick-reference content.
+ *
+ * Update routes, labels, or feature summaries here once and Sidebar, Welcome,
+ * Help (F1), Printable Quick Reference, and Ctrl+K Quick Jump stay in sync.
+ */
+
+export const managerRoutes = [
+  {
+    path: "/",
+    key: "schedule",
+    label: "Schedule",
+    shortLabel: "Schedule",
+    group: "workspace",
+    detail:
+      "Generate drafts, edit shifts on the board, review issues, finalize, print, and export",
+  },
+  {
+    path: "/schedules",
+    key: "schedules",
+    label: "All schedules",
+    shortLabel: "All schedules",
+    group: "workspace",
+    detail: "Search, compare, open, set current, and archive saved schedules",
+  },
+  {
+    path: "/employees",
+    key: "employees",
+    label: "Employees",
+    shortLabel: "Employees",
+    group: "people",
+    detail:
+      "Staff profiles, hour targets, weekend and holiday rotations, and all restrictions",
+  },
+  {
+    path: "/availability-pto",
+    key: "availability_pto",
+    label: "Availability & PTO",
+    shortLabel: "Availability & PTO",
+    group: "people",
+    detail: "When staff can work and their requested or approved time off",
+  },
+  {
+    path: "/shift-templates",
+    key: "shift_templates",
+    label: "Shift templates",
+    shortLabel: "Shift templates",
+    group: "setup",
+    detail:
+      "Shift hours, paid time, night and recovery flags, and board magnet colors",
+  },
+  {
+    path: "/positions-coverage",
+    key: "positions_coverage",
+    label: "Positions & coverage",
+    shortLabel: "Positions & coverage",
+    group: "setup",
+    detail: "Department roles and how many staff each day or holiday needs",
+  },
+  {
+    path: "/holidays",
+    key: "holidays",
+    label: "Holidays",
+    shortLabel: "Holidays",
+    group: "setup",
+    detail:
+      "Holiday dates, alternating group rotation, and custom holiday staffing",
+  },
+  {
+    path: "/backup",
+    key: "backup",
+    label: "Backup",
+    shortLabel: "Backup",
+    group: "utility",
+    detail: "Save a complete verified backup file or restore from one",
+  },
+  {
+    path: "/settings",
+    key: "settings",
+    label: "Settings",
+    shortLabel: "Settings",
+    group: "utility",
+    detail:
+      "Color themes, workweek and pay-period rules, rest limits, and Welcome Guide",
+  },
+  {
+    path: "/about",
+    key: "about",
+    label: "About",
+    shortLabel: "About",
+    group: "footer",
+    detail: "App version, local database health, intended use, and licenses",
+  },
+] as const;
+
+export type ManagerRoute = (typeof managerRoutes)[number];
+export type ManagerRouteKey = ManagerRoute["key"];
+
+/** Addresses of screens merged into Schedule, kept so old links still work. */
+export const legacyRoutes = [
+  "/schedule-editor",
+  "/validation",
+  "/generate-schedule",
+] as const;
+
+export const routeByKey: Record<ManagerRouteKey, ManagerRoute> =
+  Object.fromEntries(
+    managerRoutes.map((route) => [route.key, route]),
+  ) as Record<ManagerRouteKey, ManagerRoute>;
+
+export const navGroups: readonly {
+  readonly label: string | null;
+  readonly keys: readonly ManagerRouteKey[];
+}[] = [
+  { label: null, keys: ["schedule", "schedules"] },
+  { label: "People", keys: ["employees", "availability_pto"] },
+  {
+    label: "Setup",
+    keys: ["shift_templates", "positions_coverage", "holidays"],
+  },
+];
+
+export const utilityKeys: readonly ManagerRouteKey[] = ["backup", "settings"];
+
+/**
+ * Welcome Guide workspace tour cards, explicitly anchored to live routes in
+ * `managerRoutes` so layout and naming updates stay accurate automatically.
+ */
+export const welcomeTourAreas: readonly {
+  readonly id: string;
+  readonly title: string;
+  readonly routeKeys: readonly ManagerRouteKey[];
+  readonly summary: string;
+}[] = [
+  {
+    id: "schedule",
+    title: "Schedule & Board",
+    routeKeys: ["schedule", "schedules"],
+    summary:
+      "Generate a monthly or custom draft, view shifts by staff or position, jump between weeks, review rule issues, and finalize when you are ready to print or export.",
+  },
+  {
+    id: "people",
+    title: "Employees & Availability",
+    routeKeys: ["employees", "availability_pto"],
+    summary:
+      "Keep staff profiles, hour limits, rotations, and every restriction organized in clear tabs, alongside employee availability and time-off requests.",
+  },
+  {
+    id: "setup",
+    title: "Shifts, Coverage & Holidays",
+    routeKeys: ["shift_templates", "positions_coverage", "holidays"],
+    summary:
+      "Customize shift hours, board colors, daily staffing targets, and alternating holiday sets. Ready-to-use defaults are already pre-loaded for you.",
+  },
+  {
+    id: "settings",
+    title: "Themes, Rules & Backups",
+    routeKeys: ["settings", "backup"],
+    summary:
+      "Choose from 19 accessible color themes, configure workweek and rest rules, reopen this Welcome Guide anytime, and save verified local backups.",
+  },
+];
+
+/** One-time setup steps, aligned between Help and the printed quick reference. */
+export const setupSteps = [
+  {
+    path: routeByKey.settings.path,
+    title: "Check settings",
+    detail:
+      "Set your workweek start, two-week pay period start, rest limits, and preferred color theme.",
+  },
+  {
+    path: routeByKey.employees.path,
+    title: "Add employees",
+    detail:
+      "Enter each staff member's hour targets, eligible shifts, rotations, and restrictions.",
+  },
+  {
+    path: routeByKey.shift_templates.path,
+    title: "Review shift templates",
+    detail:
+      "Confirm shift times, paid hours, night or recovery flags, and board colors.",
+  },
+  {
+    path: routeByKey.positions_coverage.path,
+    title: "Review positions & coverage",
+    detail:
+      "Verify department roles and make sure every weekday has a default coverage template.",
+  },
+  {
+    path: routeByKey.availability_pto.path,
+    title: "Enter availability & PTO",
+    detail:
+      "Record when staff can work and log time off. Approved PTO blocks shifts; requested PTO adds a warning.",
+  },
+  {
+    path: routeByKey.holidays.path,
+    title: "Review holidays",
+    detail:
+      "Check yearly holiday dates, group rotations, and any date collisions before drafting.",
+  },
+] as const;
+
+/** Routine workflow for each schedule period. */
+export const monthlySteps = [
+  {
+    path: "/?open=generate",
+    title: "Generate a draft",
+    detail:
+      "Open Generate on Schedule to fill a calendar month or custom date range automatically.",
+  },
+  {
+    path: "/",
+    title: "Adjust the board",
+    detail:
+      "Click any shift magnet to compare eligible staff, reassign or open the shift, add a note, or lock it.",
+  },
+  {
+    path: "/?open=issues",
+    title: "Review issues",
+    detail:
+      "Open Issues to inspect errors and warnings. Checks refresh automatically as you edit.",
+  },
+  {
+    path: "/",
+    title: "Finalize",
+    detail:
+      "Fix any blocking errors, review remaining warnings, and finalize to mark the schedule ready to share.",
+  },
+  {
+    path: "/",
+    title: "Print or export",
+    detail:
+      "Print a clean landscape summary directly or export to Excel (.xlsx) or PDF.",
+  },
+  {
+    path: routeByKey.backup.path,
+    title: "Save a backup",
+    detail:
+      "Keep a verified copy of your data on a hospital-approved network drive or encrypted device.",
+  },
+] as const;
+
+export const scheduleLabels = [
+  {
+    term: "Draft",
+    meaning: "Open for editing, generating, and rule checks.",
+  },
+  {
+    term: "Final",
+    meaning:
+      "Read-only for printing and sharing. You can reopen a final schedule as a draft anytime.",
+  },
+  {
+    term: "Archived",
+    meaning:
+      "Kept as a read-only historical record and hidden from your daily schedule switcher.",
+  },
+  {
+    term: "Current",
+    meaning: "The schedule that opens automatically when you start the app.",
+  },
+  {
+    term: "Most recent",
+    meaning: "Shown automatically when no schedule is marked as current.",
+  },
+] as const;
+
+export const howTo = [
+  {
+    title: "Build a draft schedule",
+    text: [
+      "Open Schedule and choose Generate to pick a calendar month or custom date range. Shift Happens suggests a draft name automatically and fills each required shift using your staff rules, availability, and rotations.",
+      "Automatic drafting never schedules two shifts for the same person on one day, breaks your minimum rest or recovery settings, or exceeds your consecutive-day limit. Whenever no eligible staff member fits within those rules, the shift stays open so you can review it directly.",
+      "An open shift simply means automatic drafting could not assign someone without breaking a rule. Click the shift on the board to compare candidates and assign it manually; Shift Happens warns you before saving if a manual assignment triggers overtime or exceeds a limit. Minimum rest checks apply during automatic generation, not manual overrides.",
+    ],
+  },
+  {
+    title: "Review and fix issues",
+    text: [
+      "Open Issues in the Schedule command bar to review every rule check for the active schedule. Blocking errors—such as approved PTO conflicts or employee restrictions—must be resolved before you can finalize. Warnings—such as open shifts, overtime, or unmet preferences—can be confirmed and accepted when finalizing.",
+      "Click any issue to jump straight to that shift on the board. When you finish editing, Shift Happens refreshes the checks automatically.",
+    ],
+  },
+  {
+    title: "Finalize or reopen a schedule",
+    text: [
+      "Choose Finalize when you are ready to lock a schedule for sharing. Shift Happens checks your rules automatically and lets you confirm any remaining warnings or open shifts in a single step.",
+      "If staffing needs change later, choose Reopen as draft to make edits and finalize again.",
+    ],
+  },
+  {
+    title: "Cover a last-minute call-off",
+    text: [
+      "If the schedule is final, choose Reopen as draft first. Click the shift on the board to open the assignment drawer, where you can see each staff member's availability status and projected weekly hours before assigning.",
+      "If assigning someone causes overtime or exceeds their hour limit, Shift Happens displays each warning so you can confirm before saving. Approved PTO and employee restrictions still block ineligible assignments.",
+      "Record the absence by adding approved PTO in Availability & PTO, then finalize the schedule again.",
+    ],
+  },
+  {
+    title: "Print or export",
+    text: [
+      "Print opens a paper preview where you can choose a compact summary table or include the full shift detail log. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
+      "Use Excel if staff names include non-Latin scripts; PDF supports Latin letters and standard punctuation.",
+    ],
+  },
+  {
+    title: "Back up and restore",
+    text: [
+      "Use Backup to save a single verified copy of all your staff, rules, and schedules. Saving a backup after finalizing each period—and storing it on a department network drive—protects your work if a computer fails.",
+      "Restoring from a backup replaces your current data after automatically saving a safety copy first, then restarts Shift Happens.",
+    ],
+  },
+  {
+    title: "Archive or delete a schedule",
+    text: [
+      "Archiving removes an older schedule from your everyday switcher while keeping it available to view, print, or export under All schedules.",
+      "Deleting permanently removes a draft that was never finalized, such as a test run. Once a schedule has been finalized, it is retained as a workplace record and can only be archived.",
+    ],
+  },
+  {
+    title: "Customize appearance & Welcome Guide",
+    text: [
+      "Shift Happens includes 19 color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from Settings → Appearance & Themes or the quick Theme button in the sidebar footer.",
+      "To revisit the first-time walkthrough or check your setup progress, open Settings → Welcome & System and select Open Welcome Guide.",
+    ],
+  },
+] as const;
+
+export const shortcuts = [
+  { keys: "Ctrl+K", action: "Open Quick Jump (screens, actions, and themes)" },
+  { keys: "Ctrl+B", action: "Collapse or expand the navigation sidebar" },
+  { keys: "F1", action: "Open Help and Quick Reference" },
+  { keys: "Ctrl+Z", action: "Undo the last shift edit (Schedule)" },
+  { keys: "Ctrl+Y or Ctrl+Shift+Z", action: "Redo a shift edit (Schedule)" },
+  { keys: "Ctrl+P", action: "Open Print preview for the active schedule" },
+  { keys: "Escape", action: "Close the open dialog, drawer, or menu" },
+  { keys: "Tab / Shift+Tab", action: "Move focus between controls" },
+  { keys: "Alt+Left / Alt+Right", action: "Navigate back or forward" },
+] as const;
+
+export const privacy = [
+  {
+    title: "Local-only storage",
+    text: "All staff, rules, and schedules remain on this computer inside your Windows user profile. Shift Happens requires no accounts, makes no network connections, and sends no telemetry. You can inspect or copy the exact storage path on About.",
+  },
+  {
+    title: "No patient or medical details",
+    text: "Shift and schedule notes are strictly for administrative staffing context. Never enter patient details, diagnoses, or medical leave reasons—those belong in your hospital's clinical and HR systems.",
+  },
+  {
+    title: "Protecting your files",
+    text: "Windows account sign-in and full-disk encryption (such as BitLocker) protect your local data, so always lock your computer (Windows+L) when stepping away. Saved backups, exports, and printouts are standard unencrypted files—store them only in hospital-approved locations.",
+  },
+  {
+    title: "Record retention",
+    text: "Finalized schedules cannot be deleted—only archived—so your department keeps an accurate scheduling record. Follow your hospital's retention policy (federal wage-and-hour guidelines typically expect work schedules to be kept for at least two years).",
+  },
+] as const;
+
+export const limitations = [
+  "Designed for one department manager on one Windows computer, with no employee self-service, cloud sync, or automatic updates.",
+  "Hour totals, minimums, maximums, and overtime reflect only the open schedule, not shifts worked elsewhere. Period minimums are enforced in full only when the schedule covers the entire period.",
+  "Rest, recovery, overlap, and consecutive-day checks evaluate shifts inside the active schedule and cannot see shifts before its first day or after its last day.",
+  "Shift Happens is an administrative planning aid and supplements—rather than replaces—your hospital's official scheduling, timekeeping, and payroll systems.",
+] as const;
+
+/** Shared scheduling-notes compliance reminder used across forms. */
+export const NOTES_PLACEHOLDER =
+  "Scheduling notes only — do not enter patient or medical details.";

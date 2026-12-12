@@ -1,4 +1,4 @@
-import type { ThemePreference } from "./ipc";
+import { isThemePreference, type ThemePreference } from "./themes";
 
 // The saved theme lives in the database, which loads after the first paint.
 // Remembering the last one locally lets that first paint use it too.
@@ -7,8 +7,7 @@ const KEY = "shifthappens.theme";
 export function rememberedTheme(): ThemePreference {
   try {
     const value = window.localStorage.getItem(KEY);
-    if (value === "dark" || value === "light" || value === "system")
-      return value;
+    if (isThemePreference(value)) return value;
   } catch {
     // Unavailable storage just means the default theme until settings load.
   }
@@ -25,10 +24,11 @@ export function rememberTheme(theme: ThemePreference) {
 
 /** Sets the page theme; "system" follows Windows' light or dark mode. */
 export function applyTheme(theme: ThemePreference) {
-  document.documentElement.dataset.theme =
+  const resolved =
     theme === "system"
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
         ? "dark"
         : "light"
       : theme;
+  document.documentElement.dataset.theme = resolved;
 }
