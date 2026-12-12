@@ -29,3 +29,5 @@
 *.crt
 .DS_Store
 Thumbs.db
+/reports/
+/research_notes/
