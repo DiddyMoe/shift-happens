@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { Link } from "react-router";
 import { LoadError } from "../RecordControls";
 import { RecordStatusTag } from "../components/RecordStatusTag";
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
 import type { Holiday, HolidayData } from "../lib/holidays";
 import type { CoverageTemplate } from "../lib/positionsCoverage";
 import { HolidayDateFields } from "./HolidayDateFields";
@@ -77,6 +78,7 @@ export function HolidayForm({
             Name
             <input
               required
+              maxLength={240}
               value={data.name}
               onChange={(e) => onChange({ ...data, name: e.target.value })}
             />
@@ -197,7 +199,8 @@ export function HolidayForm({
           <span className="visually-hidden">Notes</span>
           <textarea
             rows={3}
-            placeholder="Scheduling notes only — no patient or medical details."
+            maxLength={8000}
+            placeholder={NOTES_PLACEHOLDER}
             value={data.notes ?? ""}
             onChange={(e) =>
               onChange({ ...data, notes: e.target.value || null })

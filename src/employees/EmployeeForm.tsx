@@ -80,6 +80,7 @@ const minimumRuleOf = (data: EmployeeData): MinimumRule =>
 export function EmployeeForm({
   initial,
   employee,
+  section = "profile",
   busy,
   headingRef,
   onSave,
@@ -89,6 +90,7 @@ export function EmployeeForm({
 }: {
   initial: EmployeeData;
   employee: Employee | null;
+  section?: "profile" | "eligibility";
   busy: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onSave: (data: EmployeeData) => void;
@@ -205,80 +207,85 @@ export function EmployeeForm({
           <p>{typeError}</p>
         </div>
       )}
-      <DetailsSection
-        data={data}
-        change={change}
-        onType={(type) => {
-          void changeType(type);
-        }}
-        saved={employee !== null}
-        disabled={locked}
-      />
-      <HoursSection
-        data={data}
-        setData={setData}
-        minimumRule={minimumRule}
-        onMinimumRule={chooseMinimumRule}
-        onMinimumEdit={() => setCustomized((c) => ({ ...c, minimum: true }))}
-        onAvailabilityEdit={() =>
-          setCustomized((c) => ({ ...c, availability: true }))
-        }
-        disabled={locked}
-      />
-      <fieldset className="form-section" disabled={locked}>
-        <legend>Can be scheduled for</legend>
-        <div className="stack">
-          {schedulableFor.map((group) => (
-            <div key={group[0][0]} className="checks checks-compact">
-              {group.map(([key, label]) => (
-                <label key={key}>
-                  <input
-                    type="checkbox"
-                    checked={data[key]}
-                    onChange={(e) => {
-                      if (key === "can_work_weekdays")
-                        setCustomized((c) => ({ ...c, weekdays: true }));
-                      change(key, e.target.checked);
-                    }}
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          ))}
-        </div>
-        {!data.can_work_weekdays && (
-          <p className="field-help">
-            On weekdays they&rsquo;re only scheduled where their entered
-            availability covers the whole shift.
-          </p>
-        )}
-      </fieldset>
-      <fieldset className="form-section" disabled={locked}>
-        <legend>Preferences</legend>
-        <div className="fields">
-          <LabelSelect
-            label="Preferred time of day"
-            labels={preferenceLabels}
-            value={data.preferred_time_of_day ?? "none"}
-            onChange={(time) =>
-              change("preferred_time_of_day", time === "none" ? null : time)
-            }
-          />
-        </div>
-      </fieldset>
-      <RotationSection data={data} change={change} disabled={locked} />
-      <fieldset className="form-section" disabled={locked}>
-        <legend>Notes</legend>
-        <textarea
-          aria-label="Notes"
-          rows={3}
-          maxLength={8000}
-          placeholder={notesPlaceholder}
-          value={data.notes ?? ""}
-          onChange={(e) => change("notes", e.target.value || null)}
+      <div hidden={section !== "profile"}>
+        <DetailsSection
+          data={data}
+          change={change}
+          onType={(type) => {
+            void changeType(type);
+          }}
+          typeChanged={
+            employee !== null &&
+            data.employment_type !== employee.employment_type
+          }
+          isNew={employee === null}
+          disabled={locked}
         />
-      </fieldset>
+        <HoursSection
+          data={data}
+          setData={setData}
+          minimumRule={minimumRule}
+          onMinimumRule={chooseMinimumRule}
+          onMinimumEdit={() => setCustomized((c) => ({ ...c, minimum: true }))}
+          onAvailabilityEdit={() =>
+            setCustomized((c) => ({ ...c, availability: true }))
+          }
+          disabled={locked}
+        />
+        <fieldset className="form-section" disabled={locked}>
+          <legend>Notes</legend>
+          <textarea
+            aria-label="Notes"
+            rows={3}
+            maxLength={8000}
+            placeholder={notesPlaceholder}
+            value={data.notes ?? ""}
+            onChange={(e) => change("notes", e.target.value || null)}
+          />
+        </fieldset>
+      </div>
+      <div hidden={section !== "eligibility"}>
+        <fieldset className="form-section" disabled={locked}>
+          <legend>Scheduling eligibility &amp; preferences</legend>
+          <div className="stack">
+            {schedulableFor.map((group) => (
+              <div key={group[0][0]} className="checks checks-compact">
+                {group.map(([key, label]) => (
+                  <label key={key}>
+                    <input
+                      type="checkbox"
+                      checked={data[key]}
+                      onChange={(e) => {
+                        if (key === "can_work_weekdays")
+                          setCustomized((c) => ({ ...c, weekdays: true }));
+                        change(key, e.target.checked);
+                      }}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            ))}
+          </div>
+          {!data.can_work_weekdays && (
+            <p className="field-help">
+              On weekdays, this employee is scheduled only when entered
+              availability covers the full shift.
+            </p>
+          )}
+          <div className="fields" style={{ marginTop: "14px" }}>
+            <LabelSelect
+              label="Preferred time of day"
+              labels={preferenceLabels}
+              value={data.preferred_time_of_day ?? "none"}
+              onChange={(time) =>
+                change("preferred_time_of_day", time === "none" ? null : time)
+              }
+            />
+          </div>
+        </fieldset>
+        <RotationSection data={data} change={change} disabled={locked} />
+      </div>
       {!archived && (
         <div className="form-actions">
           <button
@@ -287,6 +294,14 @@ export function EmployeeForm({
             disabled={busy || typeBusy}
           >
             {busy ? "Saving…" : "Save employee"}
+          </button>
+          <button
+            className="btn btn-quiet"
+            type="button"
+            disabled={busy || typeBusy}
+            onClick={onClose}
+          >
+            Cancel
           </button>
           {employee && (
             <>
@@ -319,17 +334,19 @@ function DetailsSection({
   data,
   change,
   onType,
-  saved,
+  typeChanged,
+  isNew,
   disabled,
 }: {
   data: EmployeeData;
   change: Change;
   onType: (type: EmploymentType) => void;
-  saved: boolean;
+  typeChanged: boolean;
+  isNew: boolean;
   disabled: boolean;
 }) {
   const helpId = useId();
-  const prn = data.employment_type === "prn";
+  const prn = data.employment_type === "prn" && isNew;
   return (
     <fieldset className="form-section" disabled={disabled}>
       <legend>Details</legend>
@@ -356,7 +373,7 @@ function DetailsSection({
           labels={employmentLabels}
           value={data.employment_type}
           onChange={onType}
-          describedBy={saved || prn ? helpId : undefined}
+          describedBy={typeChanged || prn ? helpId : undefined}
         />
         <LabelSelect
           label="Status"
@@ -365,12 +382,13 @@ function DetailsSection({
           onChange={(status) => change("active_status", status)}
         />
       </div>
-      {(saved || prn) && (
+      {(typeChanged || prn) && (
         <div id={helpId} className="emp-help">
-          {saved && (
+          {typeChanged && (
             <p className="field-help">
-              Changing the type keeps this employee&rsquo;s hour rules. Save,
-              then use Reset to defaults to apply the new type&rsquo;s rules.
+              Existing hour rules stay unchanged when switching type. Save
+              first, then choose <strong>Reset to defaults</strong> to apply the
+              new type&rsquo;s defaults.
             </p>
           )}
           {prn && <p className="field-help">{prnExplanation}</p>}

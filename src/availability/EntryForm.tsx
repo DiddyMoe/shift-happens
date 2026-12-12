@@ -18,7 +18,7 @@ import {
 import { useRevealOnMount } from "../lib/reveal";
 import { intervalPreview } from "./intervalPreview";
 
-const lengthLabels = { full: "Full day", partial: "Partial day" };
+const lengthLabels = { full: "All day", partial: "Specific hours" };
 
 function nativeTime(value: string | null) {
   const parsed = parseLocalTime(value ?? "");
@@ -179,7 +179,7 @@ export function EntryForm({
             />
           </label>
           <LabelSelect
-            label="Length"
+            label="Hours"
             labels={lengthLabels}
             value={data.is_full_day ? "full" : "partial"}
             describedBy={lengthHelpId}

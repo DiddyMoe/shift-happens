@@ -2,27 +2,23 @@ import { HowItWorks } from "../RecordControls";
 import type { RotationPreview as Rotation } from "../lib/holidays";
 import { groupLabel } from "./labels";
 
-/** Which employee group works each holiday set in the year. */
+/** Which employee group works each holiday set in the chosen year. */
 export function RotationPreview({ rotation }: { rotation: Rotation }) {
   return (
     <section aria-labelledby="rotation-title">
-      <h2 id="rotation-title">Rotation for {rotation.year}</h2>
-      <dl className="facts">
-        <div>
-          <dt>Set A</dt>
-          <dd>Employee group {groupLabel(rotation.set_a_group)}</dd>
-        </div>
-        <div>
-          <dt>Set B</dt>
-          <dd>Employee group {groupLabel(rotation.set_b_group)}</dd>
-        </div>
-      </dl>
-      <HowItWorks label="How the rotation works">
+      <h2 id="rotation-title">{rotation.year} rotation</h2>
+      <p className="hol-rotation-summary">
+        <strong>Group {groupLabel(rotation.set_a_group)}</strong> works{" "}
+        <strong>Set A</strong> holidays ·{" "}
+        <strong>Group {groupLabel(rotation.set_b_group)}</strong> works{" "}
+        <strong>Set B</strong> holidays
+      </p>
+      <HowItWorks label="How yearly rotation works">
         <p>
-          Groups swap every year, counting from{" "}
-          <span className="display">{rotation.start_year}</span>. Holidays with
-          no set don&rsquo;t need a particular group, and employees with no
-          group match neither set.
+          Holiday groups alternate every year starting from{" "}
+          <span className="display">{rotation.start_year}</span>. Holidays
+          without a set are open to any staff member, and employees without a
+          holiday group do not belong to Set A or Set B.
         </p>
       </HowItWorks>
     </section>

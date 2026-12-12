@@ -56,14 +56,14 @@ export function HolidayDateFields({
     date: string | null;
     error: string;
   } | null>(null);
-  // The date check validates the whole holiday, so a blank new form waits
-  // for a name instead of opening with an error.
-  const unnamed = data.name.trim() === "";
+  // Always preview the date rule immediately, using a placeholder name if new.
   useEffect(() => {
-    if (unnamed) return;
     let canceled = false;
     const timer = window.setTimeout(() => {
-      previewHolidayDate(data, year)
+      const payload = data.name.trim()
+        ? data
+        : { ...data, name: "Holiday preview" };
+      previewHolidayDate(payload, year)
         .then(readCommandResult)
         .then(
           (value) => {
@@ -90,7 +90,7 @@ export function HolidayDateFields({
       canceled = true;
       window.clearTimeout(timer);
     };
-  }, [data, year, unnamed]);
+  }, [data, year]);
   function changeKind(kind: DateKind) {
     onChange({
       ...data,
@@ -105,9 +105,7 @@ export function HolidayDateFields({
     });
   }
   const current =
-    !unnamed && preview?.input === data && preview.year === year
-      ? preview
-      : null;
+    preview?.input === data && preview.year === year ? preview : null;
   return (
     <>
       <div className="fields">
@@ -228,10 +226,8 @@ export function HolidayDateFields({
       ) : (
         <div className="notice notice-info" role="status">
           <p>
-            {unnamed ? (
-              <>Add a name to see the date in {year}.</>
-            ) : !current ? (
-              <>Finding the date in {year}…</>
+            {!current ? (
+              <>Calculating the date in {year}…</>
             ) : current.date ? (
               <>
                 In {year}: <strong className="display">{current.date}</strong>

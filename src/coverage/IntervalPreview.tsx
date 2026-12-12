@@ -68,7 +68,7 @@ export function IntervalPreview({
     <div className="panel-quiet pc-preview">
       <div className="toolbar">
         <label>
-          Operational date
+          Preview operational date
           <input
             type="date"
             min="0001-01-01"
@@ -78,14 +78,6 @@ export function IntervalPreview({
             onChange={(e) => setDate(e.target.value)}
           />
         </label>
-        <button
-          type="button"
-          className="btn btn-quiet"
-          disabled={busy}
-          onClick={preview.reload}
-        >
-          Refresh preview
-        </button>
       </div>
       {preview.error ? (
         <div className="notice notice-error" role="alert">

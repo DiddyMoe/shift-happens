@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   Confirmation,
@@ -72,6 +73,10 @@ const templateRestrictions: RestrictionTarget<
 };
 
 export function ShiftTemplates() {
+  const [params] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<"templates" | "restrictions">(
+    () => (params.get("employee") ? "restrictions" : "templates"),
+  );
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [search, setSearch] = useState("");
   // The list follows the search box after a pause in typing, not per key.
@@ -170,169 +175,202 @@ export function ShiftTemplates() {
           </p>
         </div>
         <div className="page-actions">
-          <button
-            className="btn btn-primary"
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              setFeedback(null);
-              open(null, newTemplate);
-            }}
-          >
-            Add template
-          </button>
+          {activeTab === "templates" && (
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setFeedback(null);
+                open(null, newTemplate);
+              }}
+            >
+              Add template
+            </button>
+          )}
         </div>
       </header>
-      <div className="toolbar">
-        <label className="grow">
-          Search name or label
-          <input
-            type="search"
-            maxLength={240}
-            disabled={busy}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <RecordFilterSelect
-          label="Template status"
-          value={filter}
-          disabled={busy}
-          onChange={setFilter}
-        />
+      <div className="tabs" role="tablist" aria-label="Shift template sections">
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "templates"}
+          onClick={() => setActiveTab("templates")}
+        >
+          Shift templates{rows ? ` (${rows.length})` : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "restrictions"}
+          onClick={() => setActiveTab("restrictions")}
+        >
+          Staff template restrictions
+        </button>
       </div>
-      <div className="split">
-        <div className="split-list">
-          {list.error ? (
-            <div className="tpl-list-state">
-              <LoadError message={list.error} onRetry={list.reload} />
-            </div>
-          ) : rows === null ? (
-            <div className="tpl-list-state">
-              <p className="status-line" role="status">
-                Loading templates…
-              </p>
-            </div>
-          ) : (
-            <>
-              <p ref={listHeading} tabIndex={-1} className="split-list-header">
-                <span>
-                  {rows.length === 0
-                    ? "No templates match these filters"
-                    : rows.length === 1
-                      ? "1 template"
-                      : `${rows.length} templates`}
-                </span>
-              </p>
-              {rows.length > 0 && (
-                <ul
-                  className={`record-list tpl-list${list.loading ? " is-refreshing" : ""}`}
-                  aria-label="Shift templates"
-                  aria-busy={list.loading}
-                >
-                  {rows.map((row) => {
-                    const selected = selection?.row?.id === row.id;
-                    const overnight = row.end_time < row.start_time;
-                    return (
-                      <li key={row.id}>
-                        <button
-                          className={`record-item${selected ? " is-selected" : ""}`}
-                          type="button"
-                          disabled={busy}
-                          aria-current={selected ? "true" : undefined}
-                          onClick={() => {
-                            setFeedback(null);
-                            open(row, templateData(row));
-                          }}
-                        >
-                          <span className="record-title">
-                            <span
-                              className="swatch tpl-chip"
-                              style={colorStyle("--swatch", row.color_hex)}
-                              aria-hidden="true"
-                            />
-                            <span className="tpl-item-name">
-                              {row.display_label ?? row.name}
-                            </span>
-                            <RecordStatusTag record={row} />
-                          </span>
-                          {row.display_label && (
-                            <span className="record-meta">{row.name}</span>
-                          )}
-                          <span className="record-meta tpl-item-meta">
-                            <span className="display">
-                              {row.start_time}–{row.end_time}
-                            </span>
-                            , {row.time_of_day},{" "}
-                            <span className="display">
-                              {formatHours(row.paid_minutes)}
-                            </span>{" "}
-                            paid
-                          </span>
-                          {(overnight ||
-                            row.requires_recovery_after_shift ||
-                            row.is_night_shift) && (
-                            <span className="cluster tpl-item-flags">
-                              {overnight && (
-                                <span className="tag">Overnight</span>
-                              )}
-                              {row.is_night_shift && (
-                                <span className="tag">Night</span>
-                              )}
-                              {row.requires_recovery_after_shift && (
-                                <span className="tag">Recovery after</span>
-                              )}
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </>
-          )}
-        </div>
-        <div className="split-detail">
-          <RecordFeedback
-            feedback={feedback}
-            busy={busy}
-            onReload={() => {
-              void reloadSelected();
-            }}
-          />
-          {selection ? (
-            <ShiftTemplateForm
-              key={editorEpoch}
-              headingRef={detailHeading}
-              initial={selection.data}
-              row={selection.row}
-              busy={busy}
-              onSave={(data) => {
-                void save(data);
-              }}
-              onClose={() => {
-                setSelection(null);
-                setFeedback(null);
-                focusOn("list");
-              }}
-              onArchive={() => {
-                if (selection.row)
-                  setConfirmation({ kind: "archive", row: selection.row });
-              }}
+      {activeTab === "templates" ? (
+        <>
+          <div className="toolbar">
+            <label className="grow">
+              Search name or label
+              <input
+                type="search"
+                maxLength={240}
+                disabled={busy}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <RecordFilterSelect
+              label="Status"
+              value={filter}
+              disabled={busy}
+              onChange={setFilter}
             />
-          ) : (
-            <div className="split-empty">
-              <h2>Choose a template</h2>
-              <p>Select a template to edit, or add one.</p>
+          </div>
+          <div className="split">
+            <div className="split-list">
+              {list.error ? (
+                <div className="tpl-list-state">
+                  <LoadError message={list.error} onRetry={list.reload} />
+                </div>
+              ) : rows === null ? (
+                <div className="tpl-list-state">
+                  <p className="status-line" role="status">
+                    Loading templates…
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <p
+                    ref={listHeading}
+                    tabIndex={-1}
+                    className="split-list-header"
+                  >
+                    <span>
+                      {rows.length === 0
+                        ? "No templates match these filters"
+                        : rows.length === 1
+                          ? "1 template"
+                          : `${rows.length} templates`}
+                    </span>
+                  </p>
+                  {rows.length > 0 && (
+                    <ul
+                      className={`record-list tpl-list${list.loading ? " is-refreshing" : ""}`}
+                      aria-label="Shift templates"
+                      aria-busy={list.loading}
+                    >
+                      {rows.map((row) => {
+                        const selected = selection?.row?.id === row.id;
+                        const overnight = row.end_time < row.start_time;
+                        return (
+                          <li key={row.id}>
+                            <button
+                              className={`record-item${selected ? " is-selected" : ""}`}
+                              type="button"
+                              disabled={busy}
+                              aria-current={selected ? "true" : undefined}
+                              onClick={() => {
+                                setFeedback(null);
+                                open(row, templateData(row));
+                              }}
+                            >
+                              <span className="record-title">
+                                <span
+                                  className="swatch tpl-chip"
+                                  style={colorStyle("--swatch", row.color_hex)}
+                                  aria-hidden="true"
+                                />
+                                <span className="tpl-item-name">
+                                  {row.display_label ?? row.name}
+                                </span>
+                                <RecordStatusTag record={row} />
+                              </span>
+                              {row.display_label && (
+                                <span className="record-meta">{row.name}</span>
+                              )}
+                              <span className="record-meta tpl-item-meta">
+                                <span className="display">
+                                  {row.start_time}–{row.end_time}
+                                </span>
+                                , {row.time_of_day},{" "}
+                                <span className="display">
+                                  {formatHours(row.paid_minutes)}
+                                </span>{" "}
+                                paid
+                              </span>
+                              {(overnight ||
+                                row.requires_recovery_after_shift ||
+                                row.is_night_shift) && (
+                                <span className="cluster tpl-item-flags">
+                                  {overnight && (
+                                    <span className="tag">Overnight</span>
+                                  )}
+                                  {row.is_night_shift && (
+                                    <span className="tag">Night</span>
+                                  )}
+                                  {row.requires_recovery_after_shift && (
+                                    <span className="tag">Recovery after</span>
+                                  )}
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>
+              )}
             </div>
-          )}
-        </div>
-      </div>
-      <RestrictionsPanel
-        target={templateRestrictions}
-        sourceRefresh={version}
-      />
+            <div className="split-detail">
+              <RecordFeedback
+                feedback={feedback}
+                busy={busy}
+                onReload={() => {
+                  void reloadSelected();
+                }}
+              />
+              {selection ? (
+                <ShiftTemplateForm
+                  key={editorEpoch}
+                  headingRef={detailHeading}
+                  initial={selection.data}
+                  row={selection.row}
+                  busy={busy}
+                  onSave={(data) => {
+                    void save(data);
+                  }}
+                  onClose={() => {
+                    setSelection(null);
+                    setFeedback(null);
+                    focusOn("list");
+                  }}
+                  onArchive={() => {
+                    if (selection.row)
+                      setConfirmation({ kind: "archive", row: selection.row });
+                  }}
+                />
+              ) : (
+                <div className="split-empty">
+                  <h2>Select a shift template</h2>
+                  <p>
+                    Choose a template from the list to edit, or add a new one.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      ) : (
+        <RestrictionsPanel
+          target={templateRestrictions}
+          sourceRefresh={version}
+        />
+      )}
       {confirmation && (
         <Confirmation
           title={

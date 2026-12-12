@@ -1,9 +1,10 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { LabelSelect } from "../employees/LabelSelect";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useRecordMutation } from "../hooks/useRecordMutation";
+import { trapDialogFocus } from "../lib/dialogFocus";
 import {
   archiveEntry,
   availabilityLabels,
@@ -79,9 +80,17 @@ export function EntryPanel({
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const formHeading = useRef<HTMLHeadingElement>(null);
+  const drawerRef = useRef<HTMLDialogElement>(null);
   const focusAfterRender = useFocusAfterRender();
-  const title = kind === "availability" ? "Availability" : "PTO";
+  const title = kind === "availability" ? "Availability" : "Time off (PTO)";
   const noun = kind === "availability" ? "availability" : "PTO";
+
+  useEffect(() => {
+    const modal = drawerRef.current;
+    if (!modal) return;
+    if (draft && !modal.open) modal.showModal();
+    else if (!draft && modal.open) modal.close();
+  }, [draft]);
   const employeeName = (id: string) =>
     employees.find((e) => e.id === id)?.display_name ?? "Employee unavailable";
 
@@ -309,7 +318,7 @@ export function EntryPanel({
                     </td>
                     <td>
                       {row.is_full_day ? (
-                        "Full day"
+                        "All day"
                       ) : (
                         <span className="cluster avail-window">
                           <span className="display">
@@ -340,6 +349,16 @@ export function EntryPanel({
                           {row.end_date}
                         </span>
                       </button>
+                      {!row.archived_at && (
+                        <button
+                          className="btn btn-sm"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmation(row)}
+                        >
+                          Archive
+                        </button>
+                      )}
                     </td>
                   </tr>
                 );
@@ -348,22 +367,35 @@ export function EntryPanel({
           </table>
         </div>
       )}
-      {draft && (
-        <EntryForm
-          key={formKey}
-          noun={noun}
-          row={draft.row}
-          initial={draft.data}
-          employees={employees}
-          busy={busy}
-          headingRef={formHeading}
-          onSave={save}
-          onCancel={close}
-          onArchive={() => {
-            if (draft.row) setConfirmation(draft.row);
-          }}
-        />
-      )}
+      <dialog
+        ref={drawerRef}
+        className="sheet"
+        aria-label={draft?.row ? `Edit ${noun} entry` : `New ${noun} entry`}
+        onKeyDown={trapDialogFocus}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!busy) close();
+        }}
+      >
+        {draft && (
+          <div className="sheet-body">
+            <EntryForm
+              key={formKey}
+              noun={noun}
+              row={draft.row}
+              initial={draft.data}
+              employees={employees}
+              busy={busy}
+              headingRef={formHeading}
+              onSave={save}
+              onCancel={close}
+              onArchive={() => {
+                if (draft.row) setConfirmation(draft.row);
+              }}
+            />
+          </div>
+        )}
+      </dialog>
       {confirmation && (
         <Confirmation
           title={`Archive ${noun} entry?`}

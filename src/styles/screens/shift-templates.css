@@ -76,7 +76,42 @@
   }
   .tpl-color-field {
     flex: 1 1 260px;
-    max-width: 420px;
+    max-width: 440px;
+    display: grid;
+    gap: 10px;
+  }
+  .tpl-palette-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .tpl-palette-label {
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .tpl-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .tpl-swatch-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1.5px solid var(--magnet-edge);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: transform 100ms ease;
+  }
+  .tpl-swatch-btn:hover {
+    transform: scale(1.08);
+  }
+  .tpl-swatch-btn.is-active {
+    box-shadow:
+      0 0 0 2px var(--board),
+      0 0 0 4px var(--highlight);
   }
   .tpl-color-row {
     display: flex;

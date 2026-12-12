@@ -1,5 +1,6 @@
 import { useState, type RefObject } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
 import { formatHours, hoursText } from "../lib/duration";
 import type { TimeOfDay } from "../lib/employees";
 import {
@@ -88,7 +89,7 @@ export function ShiftTemplateForm({
         </div>
       </div>
       {archived && (
-        <p className="notice notice-warn">
+        <p className="notice notice-info">
           This template is archived and can&rsquo;t be edited.
         </p>
       )}
@@ -165,10 +166,10 @@ export function ShiftTemplateForm({
         </div>
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
-        <legend>Category and flags</legend>
+        <legend>Time of day &amp; scheduling rules</legend>
         <div className="fields">
           <label>
-            Category
+            Time of day
             <select
               value={data.time_of_day}
               onChange={(e) => {
@@ -195,7 +196,7 @@ export function ShiftTemplateForm({
                 change("requires_recovery_after_shift", e.target.checked)
               }
             />
-            Requires recovery after shift
+            Require recovery day after shift
           </label>
           <label>
             <input
@@ -203,9 +204,13 @@ export function ShiftTemplateForm({
               checked={data.is_night_shift}
               onChange={(e) => change("is_night_shift", e.target.checked)}
             />
-            Marked as night shift
+            Count as night shift
           </label>
         </div>
+        <p className="field-help">
+          Night shifts check employee night-shift eligibility; recovery prevents
+          scheduling another shift immediately afterward during generation.
+        </p>
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Board color</legend>
@@ -223,7 +228,7 @@ export function ShiftTemplateForm({
           <textarea
             rows={3}
             maxLength={8000}
-            placeholder="Scheduling notes only — no patient or medical details."
+            placeholder={NOTES_PLACEHOLDER}
             value={data.notes ?? ""}
             onChange={(e) => change("notes", e.target.value || null)}
           />
@@ -237,6 +242,14 @@ export function ShiftTemplateForm({
             disabled={busy || !timesValid}
           >
             {busy ? "Saving…" : "Save template"}
+          </button>
+          <button
+            className="btn btn-quiet"
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Cancel
           </button>
           {row && (
             <>

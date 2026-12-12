@@ -111,6 +111,9 @@ export function Employees() {
   );
   // A save that finishes after you left and came back shows in the list.
   useOtherScreenChanges(list.reload);
+  const [detailTab, setDetailTab] = useState<
+    "profile" | "eligibility" | "restrictions"
+  >("profile");
   const [selection, setSelection] = useState<{
     employee: Employee | null;
     draft: EmployeeData;
@@ -133,6 +136,9 @@ export function Employees() {
 
   function open(employee: Employee | null, draft: EmployeeData) {
     setSelection({ employee, draft });
+    setDetailTab((prev) =>
+      !employee && prev === "restrictions" ? "profile" : prev,
+    );
     setFormKey((k) => k + 1);
     setFeedback(null);
   }
@@ -240,7 +246,8 @@ export function Employees() {
         <div className="page-heading">
           <h1 id="page-title">Employees</h1>
           <p className="page-lede">
-            Who can be scheduled, their hours, and what they can&rsquo;t work.
+            Staff profiles, hour targets, rotations, and scheduling
+            restrictions.
           </p>
         </div>
         <div className="page-actions">
@@ -344,36 +351,78 @@ export function Employees() {
         <div className="split-detail">
           {selection ? (
             <>
-              <EmployeeForm
-                key={formKey}
-                initial={selection.draft}
-                employee={selection.employee}
-                busy={busy}
-                headingRef={heading}
-                onSave={save}
-                onClose={close}
-                onArchive={() => {
-                  if (selection.employee)
-                    setConfirmation({
-                      kind: "archive",
-                      employee: selection.employee,
-                    });
-                }}
-                onReset={() => {
-                  if (selection.employee) previewReset(selection.employee);
-                }}
-              />
-              {selection.employee && (
-                <EmployeeRestrictions
-                  key={selection.employee.id}
+              <div
+                className="tabs"
+                role="tablist"
+                aria-label="Employee sections"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab"
+                  aria-selected={detailTab === "profile"}
+                  onClick={() => setDetailTab("profile")}
+                >
+                  Profile &amp; Hours
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab"
+                  aria-selected={detailTab === "eligibility"}
+                  onClick={() => setDetailTab("eligibility")}
+                >
+                  Eligibility &amp; Rotation
+                </button>
+                {selection.employee && (
+                  <button
+                    type="button"
+                    role="tab"
+                    className="tab"
+                    aria-selected={detailTab === "restrictions"}
+                    onClick={() => setDetailTab("restrictions")}
+                  >
+                    Restrictions
+                  </button>
+                )}
+              </div>
+              {detailTab !== "restrictions" ? (
+                <EmployeeForm
+                  key={formKey}
+                  initial={selection.draft}
                   employee={selection.employee}
+                  section={detailTab}
+                  busy={busy}
+                  headingRef={heading}
+                  onSave={save}
+                  onClose={close}
+                  onArchive={() => {
+                    if (selection.employee)
+                      setConfirmation({
+                        kind: "archive",
+                        employee: selection.employee,
+                      });
+                  }}
+                  onReset={() => {
+                    if (selection.employee) previewReset(selection.employee);
+                  }}
                 />
+              ) : (
+                selection.employee && (
+                  <EmployeeRestrictions
+                    key={selection.employee.id}
+                    employee={selection.employee}
+                  />
+                )
               )}
             </>
           ) : (
             <div className="split-empty">
-              <h2>Choose an employee</h2>
-              <p>Select an employee to edit, or add one.</p>
+              <h2>Select an employee</h2>
+              <p>
+                Choose a staff member from the list to view or edit their
+                profile, or add a new employee.
+              </p>
             </div>
           )}
         </div>

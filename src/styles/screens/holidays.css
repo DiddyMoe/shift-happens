@@ -1,7 +1,19 @@
 @layer components {
-  /* A four-digit year needs less room than the other filters. */
-  .toolbar > label.hol-year-field {
-    flex: 0 1 130px;
+  .hol-year-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .hol-year-stepper input {
+    width: 82px;
+    text-align: center;
+    font-family: var(--font-display);
+    font-weight: 600;
+  }
+  .hol-rotation-summary {
+    font-size: 14px;
+    line-height: 1.5;
+    margin-bottom: 8px;
   }
 
   /* Yearly overview: rotation facts beside the collision check. */

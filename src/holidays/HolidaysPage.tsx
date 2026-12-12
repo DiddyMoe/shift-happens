@@ -168,10 +168,19 @@ export function Holidays() {
         </div>
       </header>
       <div className="toolbar">
-        <label className="hol-year-field">
-          Year
+        <div className="hol-year-stepper" role="group" aria-label="Year">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || !validYear || year <= 1}
+            aria-label="Previous year"
+            onClick={() => setYearText(String(year - 1))}
+          >
+            ‹
+          </button>
           <input
             type="number"
+            aria-label="Year"
             min="1"
             max="9999"
             step="1"
@@ -179,9 +188,18 @@ export function Holidays() {
             disabled={busy}
             onChange={(e) => setYearText(e.target.value)}
           />
-        </label>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || !validYear || year >= 9999}
+            aria-label="Next year"
+            onClick={() => setYearText(String(year + 1))}
+          >
+            ›
+          </button>
+        </div>
         <RecordFilterSelect
-          label="Holiday status"
+          label="Status"
           value={filter}
           onChange={setFilter}
         />
@@ -224,9 +242,10 @@ export function Holidays() {
           </select>
         </label>
         <label className="grow">
-          Search names
+          Search
           <input
             type="search"
+            placeholder="Search holidays…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -299,8 +318,10 @@ export function Holidays() {
                 />
               ) : (
                 <div className="split-empty">
-                  <h2>No holiday selected</h2>
-                  <p>Choose a holiday to edit, or add one.</p>
+                  <h2>Select a holiday</h2>
+                  <p>
+                    Choose a holiday from the list to edit, or add a new one.
+                  </p>
                 </div>
               )}
             </div>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router";
 import { LoadError } from "./RecordControls";
 import {
   RestrictionsPanel,
@@ -40,8 +41,14 @@ const positionRestrictions: RestrictionTarget<Position, PositionRestriction> = {
   targetOf: (row) => row.shift_position_id,
 };
 
+type TabKey = "positions" | "coverage" | "restrictions";
+
 export function PositionsCoverage() {
-  // Bumped after each change here, so every section works from fresh records.
+  const [params] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<TabKey>(() =>
+    params.get("employee") ? "restrictions" : "coverage",
+  );
+  // Bumped after each change here, so every tab works from fresh records.
   const [version, setVersion] = useState(0);
   const key = String(version);
   const positions = useCommandQuery(key, () => listPositions());
@@ -49,44 +56,80 @@ export function PositionsCoverage() {
   const shifts = useCommandQuery(key, () => listShiftTemplates("all"));
   const error = positions.error || templates.error || shifts.error;
   const refreshSources = () => setVersion((v) => v + 1);
+
   return (
     <section className="page" aria-labelledby="page-title">
       <header className="page-header">
         <div className="page-heading">
-          <h1 id="page-title">Positions and coverage</h1>
+          <h1 id="page-title">Positions &amp; coverage</h1>
           <p className="page-lede">
-            The positions people work, and how many people each day needs.
+            Manage department roles, daily staffing targets, and staff position
+            restrictions.
           </p>
         </div>
       </header>
-      {/* A failed refresh keeps the last records, and any open edits, on
-          screen; Try again reloads the records without discarding edits. */}
+
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label="Positions and coverage sections"
+      >
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "coverage"}
+          onClick={() => setActiveTab("coverage")}
+        >
+          Daily coverage
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "positions"}
+          onClick={() => setActiveTab("positions")}
+        >
+          Positions{positions.data ? ` (${positions.data.length})` : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "restrictions"}
+          onClick={() => setActiveTab("restrictions")}
+        >
+          Staff position restrictions
+        </button>
+      </div>
+
       {error && <LoadError message={error} onRetry={refreshSources} />}
-      {!positions.data || !templates.data || !shifts.data ? (
+
+      {activeTab === "restrictions" ? (
+        <RestrictionsPanel
+          target={positionRestrictions}
+          sourceRefresh={version}
+        />
+      ) : !positions.data || !templates.data || !shifts.data ? (
         !error && (
           <p className="status-line" role="status">
             Loading positions and coverage…
           </p>
         )
+      ) : activeTab === "positions" ? (
+        <PositionsSection
+          positions={positions.data}
+          refreshSources={refreshSources}
+        />
       ) : (
-        <>
-          <PositionsSection
-            positions={positions.data}
-            refreshSources={refreshSources}
-          />
-          <CoverageTemplates
-            positions={positions.data}
-            templates={templates.data}
-            shifts={shifts.data}
-            sourceRefresh={version}
-            refreshSources={refreshSources}
-          />
-        </>
+        <CoverageTemplates
+          positions={positions.data}
+          templates={templates.data}
+          shifts={shifts.data}
+          sourceRefresh={version}
+          refreshSources={refreshSources}
+        />
       )}
-      <RestrictionsPanel
-        target={positionRestrictions}
-        sourceRefresh={version}
-      />
     </section>
   );
 }
