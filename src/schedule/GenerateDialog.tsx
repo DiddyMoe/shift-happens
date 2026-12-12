@@ -26,6 +26,30 @@ import {
 } from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
 
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+function suggestedMonthName(ym: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(ym);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const label = MONTH_NAMES[monthIndex];
+  return label ? `${label} ${year}` : "";
+}
+
 function inclusiveEnd(endExclusive: string): string {
   const parsed = parseLocalDate(endExclusive);
   if (!parsed.ok) return displayLocalDate(endExclusive);
@@ -176,7 +200,10 @@ export function GenerateDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [month, setMonth] = useState(currentLocalCalendarMonth);
   const [mode, setMode] = useState<"month" | "custom">("month");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() =>
+    suggestedMonthName(currentLocalCalendarMonth()),
+  );
+  const [nameEdited, setNameEdited] = useState(false);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [makeCurrent, setMakeCurrent] = useState(true);
@@ -342,7 +369,7 @@ export function GenerateDialog({
             </p>
             <dl className="counts">
               <div>
-                <dt>slots</dt>
+                <dt>shifts</dt>
                 <dd>{result.assignment_count}</dd>
               </div>
               <div>
@@ -435,13 +462,16 @@ export function GenerateDialog({
               <legend className="visually-hidden">Draft details</legend>
               <div className="stack gen-fields">
                 <label>
-                  Name
+                  Schedule name
                   <input
                     required
                     autoFocus
                     value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    placeholder="Name this draft"
+                    onChange={(event) => {
+                      setName(event.target.value);
+                      setNameEdited(true);
+                    }}
+                    placeholder="e.g., May 2026"
                   />
                 </label>
                 <div className="gen-mode">
@@ -492,7 +522,13 @@ export function GenerateDialog({
                       max="9999-12"
                       required
                       value={month}
-                      onChange={(event) => setMonth(event.target.value)}
+                      onChange={(event) => {
+                        const nextMonth = event.target.value;
+                        setMonth(nextMonth);
+                        if (!nameEdited) {
+                          setName(suggestedMonthName(nextMonth));
+                        }
+                      }}
                     />
                   </label>
                 ) : (
@@ -601,10 +637,10 @@ export function GenerateDialog({
                       <span className="display">
                         {shownReady.planned_slot_count}
                       </span>{" "}
-                      required slots.
+                      required shifts.
                     </p>
                     <Link className="gen-check-link" to="/positions-coverage">
-                      Positions and coverage
+                      Positions &amp; coverage
                     </Link>
                   </li>
                   <li>
@@ -622,7 +658,7 @@ export function GenerateDialog({
                       </span>{" "}
                       active employees.
                       {shownReady.active_employee_count === 0 &&
-                        " All slots will be open until employees are added."}
+                        " All shifts will stay open until employees are added."}
                     </p>
                     <Link className="gen-check-link" to="/employees">
                       Employees
@@ -639,11 +675,17 @@ export function GenerateDialog({
                         )}
                       </div>
                       <p className="gen-check-detail">
-                        Starts on:{" "}
-                        <span className="display">
-                          {shownReady.two_week_anchor_date}
-                        </span>
-                        .
+                        {shownReady.two_week_anchor_date ? (
+                          <>
+                            Starts on{" "}
+                            <span className="display">
+                              {shownReady.two_week_anchor_date}
+                            </span>
+                            .
+                          </>
+                        ) : (
+                          "Not configured yet."
+                        )}
                       </p>
                       <Link className="gen-check-link" to="/settings">
                         Settings
@@ -669,31 +711,28 @@ export function GenerateDialog({
           </div>
         </form>
       )}
-      <div className="gen-scope">
-        <HowItWorks label="How draft generation works">
-          <p>
-            Hours, minimums, maximums, and overtime count only this schedule —
-            not other schedules or external payroll systems. If minimum targets
-            exceed available shifts, some targets may go unmet.
-          </p>
-          <p>
-            Overlap, rest, recovery, and consecutive-day checks only see shifts
-            inside these dates. Shift lengths use clock time with no
-            daylight-saving adjustment.
-          </p>
-          <p>
-            Generation never gives anyone a second shift on the same day, less
-            than the minimum rest or recovery time, or more consecutive workdays
-            than the limit. Shifts that can&rsquo;t be filled within those rules
-            stay open, and you can adjust or assign them manually afterward.
-          </p>
-          <p>
-            Requested PTO, overtime, and preferences are avoided when possible.
-            If none can be avoided, the best available employee is assigned with
-            a warning.
-          </p>
-        </HowItWorks>
-      </div>
+      {!result && (
+        <div className="gen-scope">
+          <HowItWorks label="How draft generation works">
+            <p>
+              Hours, minimums, maximums, and overtime count only this schedule—
+              not other schedules or external payroll systems. If minimum
+              targets exceed available shifts, some targets may remain unmet.
+            </p>
+            <p>
+              Overlap, rest, recovery, and consecutive-day checks evaluate
+              shifts inside these dates using scheduled clock time (with no
+              daylight-saving adjustment).
+            </p>
+            <p>
+              Automatic drafting never schedules two shifts on the same day,
+              violates minimum rest or recovery settings, or exceeds consecutive
+              workday limits. Any shift that cannot be filled within those rules
+              stays open so you can review and assign it manually.
+            </p>
+          </HowItWorks>
+        </div>
+      )}
       <div className="dialog-actions">
         {result ? (
           <>

@@ -30,41 +30,74 @@ the [README](../README.md).
 
 ### Navigation
 
+All routes, sidebar groups, Welcome Guide tour cards, Help topics, and Quick
+Jump commands derive from a single source of truth (`src/lib/appManifest.ts`),
+keeping onboarding and documentation aligned whenever features or layouts
+change.
+
+- **Collapsible sidebar & Quick Jump:** The left sidebar collapses to a compact
+  icon rail (`Ctrl+B`) to maximize space for wide schedules. **Quick Jump**
+  (`Ctrl+K`) searches screens, quick actions, and all 19 color themes from the
+  keyboard.
+- **Welcome Guide (`WelcomeModal`):** Automatically opens for first-time users
+  (`welcome_completed = false` or right after workspace creation) with a curated
+  starter theme picker, an auto-synced workspace tour, a live setup checklist,
+  and keyboard shortcuts. Managers can reopen it anytime from **Settings →
+  Welcome & System**, the sidebar footer, **Help**, or `Ctrl+K`.
 - **Schedule (`/`):** Main workspace for viewing, editing, checking, exporting,
   printing, and finalizing a schedule.
   - Opens the saved **Current** schedule, or falls back to the most recent
-    non-archived schedule (labeled **Most recent**) without changing the saved
+    non-archived schedule (labeled **Most recent**) without modifying the saved
     setting. If the saved current schedule is missing or archived, a banner lets
     you clear it.
-  - **Board:** Displays one workweek at a time with operational dates across and
-    either **By employee** (open shifts first) or **By position** down. Selecting
-    a shift opens its detail sheet.
-  - **Toolbar:** Undo/Redo (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), **Issues**
-    (live side panel), **Export…**, **Print…** (`Ctrl+P`), **Finalize…**,
-    **More** (set/clear current, rename/notes, reopen as draft, archive, delete),
-    and **Generate…** (create a new draft for a calendar month or custom range).
-  - When no non-archived schedules exist, the screen displays a live setup
-    checklist computed from saved data.
-- **All schedules (`/schedules`):** Lists every schedule (including archived),
-  with name search and status filters. Legacy routes (`/schedule-editor`,
-  `/validation`, `/generate-schedule`) redirect into `/`.
-- **People:** **Employees** (`/employees`) and **Availability and PTO**
-  (`/availability-pto`).
-- **Setup:** **Shift templates** (`/shift-templates`), **Positions and
-  coverage** (`/positions-coverage`), and **Holidays** (`/holidays`).
-- **Utilities:** **Backup** (`/backup`) and **Settings** (`/settings`) pinned to
-  the sidebar footer, plus **Help** (`F1`, with a one-page printable quick
-  reference) and **About** (`/about`).
+  - **Board:** Displays one workweek at a time with a **Week jump** selector,
+    **Today** button, staff/position search filter, and **Hide unscheduled**
+    toggle. The **Open shifts** row appears automatically whenever open shifts
+    exist. Magnets show subtle badges for locks, notes, and validation issues.
+  - **Command bar & drawers:** Unified header and action bar with Undo/Redo
+    (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), **Issues** (tabbed Findings + Rule
+    Guide drawer with severity pills and manual **Recheck**), **Export…**,
+    **Print…** (`Ctrl+P`, with a Summary table / Full shift log toggle),
+    pre-validated single-step **Finalize…**, direct **Reopen as draft…** on
+    final schedules, **More** menu, and **Generate…** (auto-suggests draft names
+    for calendar months).
+  - Clicking any shift opens the **Assignment Drawer** with searchable candidate
+    cards displaying availability status, weekly hours, and overtime before
+    clicking.
+- **All schedules (`/schedules`):** URL-synced status tabs (**Active**,
+  **Drafts**, **Final**, **Archived**, **All**), name search, clickable rows,
+  and inline **Open**, **Set current**, and **Archive** actions. Legacy routes
+  (`/schedule-editor`, `/validation`, `/generate-schedule`) redirect into `/`.
+- **People:** **Employees** (`/employees`, with 3 detail tabs: **Profile &
+  Hours**, **Eligibility & Rotation**, and **Restrictions**) and **Availability
+  & PTO** (`/availability-pto`, with searchable active-staff filter, separate
+  **Availability** and **Time off (PTO)** tabs, inline archive, and a slide-over
+  entry drawer).
+- **Setup:** **Shift templates** (`/shift-templates`, tabbed with **Staff
+  template restrictions**, plus a 12-swatch curated magnet color palette and
+  reset button), **Positions & coverage** (`/positions-coverage`, separated into
+  **Daily coverage**, **Positions**, and **Staff position restrictions** tabs),
+  and **Holidays** (`/holidays`, with year stepper, paired yearly rotation
+  summary, and immediate live date preview).
+- **Utilities:** **Backup** (`/backup`), **Settings** (`/settings`, tabbed into
+  **Appearance & Themes** with a 19-theme visual gallery, **Scheduling rules**,
+  and **Welcome & System**), **Quick Theme Switcher** popover, **Welcome
+  Guide**, searchable **Help** (`F1`, with a one-page printable quick
+  reference), and **About** (`/about`, with one-click copy path and copy support
+  info).
 
 ### UI conventions
 
 - **Time units:** Durations are stored and calculated in whole minutes, and
-  entered/displayed in decimal hours (for example, `7.5 h`). Exports retain the
+  entered or displayed in decimal hours (for example, `7.5 h`). Exports retain
   minute columns alongside formatted `H:MM` text.
-- **Styling:** `src/styles/` holds theme tokens (dark default, light, system),
-  base/component/shell/board styles, per-screen styles, and print styles. Fonts
-  use Windows system faces (Bahnschrift and Segoe UI Variable) so nothing is
-  fetched or bundled for the UI.
+- **Themes & styling:** `src/styles/tokens.css` and `src/lib/themes.ts` define
+  19 curated color themes (`system`, `dark`, `light`, 6 low-glare clinical and
+  light themes, 7 focused dark themes, and 3 accessibility themes including WCAG
+  AAA high-contrast and Okabe-Ito colorblind-safe). `magnetStyle()` always
+  explicitly pairs custom shift colors with WCAG AA text ink so board magnets
+  stay legible across every theme. Fonts use native Windows system faces
+  (Bahnschrift and Segoe UI Variable).
 - **Finalization celebration:** Shown briefly only after a backend-confirmed,
   zero-error, zero-warning finalization. Reduced-motion mode uses a static
   display, and the outcome is always stated in text.
@@ -188,10 +221,12 @@ A new version opens the same database only while these stay the same:
 
 - **Identifier:** The data folder is Tauri's app-local data directory,
   `%LOCALAPPDATA%\<identifier>` (`app_local_data_dir()` in
-  `src-tauri/src/lib.rs`). Tauri also keeps the WebView's storage there, which
-  holds the theme and other display preferences. A new identifier means a new,
-  empty data folder. The product name, program file name, and install folder
-  don't affect it.
+  `src-tauri/src/lib.rs`). Tauri also stores WebView `localStorage` there, which
+  caches the theme for instant first paint alongside lightweight UI conveniences
+  (sidebar collapse state, board view mode, and dismissed setup banner); the
+  authoritative theme and Welcome Guide settings live in SQLite `app_settings`.
+  A new identifier means a new, empty data folder. The product name, program
+  file name, and install folder do not affect it.
 - **File names:** `shift-happens.sqlite` (`DATABASE_FILENAME` in
   `src-tauri/src/database.rs`), `shift-happens.lock`, and the
   `migration-backups`, `restore-backups`, and `restore-staging` folders next to
@@ -320,7 +355,7 @@ and development launches:
    - Current databases run `PRAGMA quick_check`; pending upgrades run full
      `integrity_check` and `foreign_key_check`.
 5. **New database:** On first launch in the GUI, nothing is created until the
-   manager clicks **Create database** (`create_database`), which claims the
+   manager clicks **Create workspace** (`create_database`), which claims the
    absent file set with OS create-new semantics. (CLI development initialization
    creates it directly.)
 6. **Pending upgrade:** Creates a verified pre-migration backup in
@@ -364,7 +399,7 @@ offered. Instead, the manager can:
 
 ### Settings
 
-Six settings are editable by the manager (each guarded by optimistic-locking
+Seven settings are editable by the manager (each guarded by optimistic-locking
 revision checks):
 
 1. `workweek_start_weekday` (default `sunday`)
@@ -373,7 +408,14 @@ revision checks):
 3. `max_consecutive_workdays` (default `5`, range `1–31`)
 4. `quick_turnaround_rule_enabled` (default `true`)
 5. `minimum_rest_minutes_between_shifts` (default `600` = 10 h, range `0–2880`)
-6. `theme_preference` (`dark`, `light`, or `system`)
+6. `theme_preference` (default `dark`; 19 supported themes: `system`, `dark`,
+   `light`, `clinical-calm`, `paper-sepia`, `catppuccin-latte`,
+   `rose-pine-dawn`, `solarized-light`, `everforest-light`, `nord`,
+   `catppuccin-mocha`, `tokyo-night`, `gruvbox-dark`, `rose-pine`,
+   `solarized-dark`, `dracula`, `high-contrast-dark`, `high-contrast-light`, and
+   `colorblind-safe`)
+7. `welcome_completed` (default `false`; opens the Welcome Guide automatically
+   on first launch until dismissed or toggled in Settings)
 
 Read-only settings expose the holiday rotation start year (`2026`), weekly
 overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
@@ -433,10 +475,11 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
 
 ## Positions and coverage
 
-- **Built-in defaults:** 9 positions and 7 weekday default templates (42 items
-  total: 6 on Mon/Tue/Thu/Fri, 7 on Wed, 6 on Sat using T8, 5 on Sun using T12
-  and omitting T5). Wednesday Midnight is operational Wednesday but actual
-  Thursday `0015–0700` (offsets `1, 1`); Wednesday T5 crosses midnight (`0, 1`).
+- **Built-in defaults:** Nine department positions and seven default weekday
+  coverage templates (42 items total across Monday through Sunday, including
+  weekday, weekend, and overnight coverage). Overnight shifts record explicit
+  day offsets so shifts crossing midnight or starting just after midnight stay
+  linked to their operational day.
 - **Day offsets:** Each coverage item stores explicit start/end day offsets
   (`0, 0` same day, `0, 1` ends next day, `1, 1` starts next day), sort order,
   and required count (`1–100`). Elapsed time must match the linked shift
@@ -575,30 +618,29 @@ If no qualifying employee remains at that step, the slot stays open.
 
 ### Fill order
 
-Slots are filled one operational date at a time. Within a date, the slot the
-fewest employees could ever take (capabilities, restrictions, PTO, and
-availability, before workload) goes first, so a scarce skill such as ORTHO &
-OR claims its qualified people before a shift anyone can work takes them for
-the day. Ties keep planned slot order. Warnings are still listed in planned
-slot order.
+Shifts are filled one operational day at a time. Within each day, the generator
+assigns the most constrained shifts first—those with the fewest eligible staff
+based on skills, restrictions, PTO, and availability. That ensures specialized
+roles (such as ORTHO & OR) claim qualified staff before general shifts assign
+them elsewhere. Ties follow the planned coverage order.
 
-### Candidate ranking (ascending lexicographic order)
+### Candidate ranking (priority order)
 
-1. Recovery deficit minutes, then recovery pair count _(always 0 in generation)_
-2. Rest deficit minutes, then rest pair count _(always 0 in generation)_
-3. Consecutive-workday excess days _(always 0 in generation)_
-4. Requested PTO overlap (none first), then projected weekly overtime excess
-5. Minimum target class (unmet complete period → none/partial → met complete
-   period)
-6. Preferred availability (overlap → none → unmet), then preferred time of day
-   (match → none → mismatch)
-7. Projected minimum completion (basis points, capped at 10,000)
-8. Projected workweek paid minutes, whole-schedule paid minutes, whole-schedule
-   assignment count
-9. Soft-rule completeness, normalized display name, employee ID
+Because hard exclusions already filter out rest, recovery, and consecutive-day
+violations before ranking, eligible candidates are compared in this priority
+order:
 
-Preferences therefore outrank hour balancing and give way only to requested
-PTO, overtime, and someone still short of their minimum.
+1. Avoids requested PTO overlap, then lowest projected weekly overtime
+2. Minimum target status (unmet complete period first, then no minimum or
+   partial period, then already met)
+3. Preferred availability match, then preferred time of day match
+4. Lowest projected minimum completion ratio
+5. Lowest projected workweek paid minutes, schedule paid minutes, and shift
+   count
+6. Soft-rule completeness, display name (alphabetical), and employee ID
+
+Preferences therefore outrank hour balancing and yield only to requested PTO,
+overtime, and staff who still need shifts to reach their minimum target.
 
 ### Bounds
 
@@ -718,8 +760,8 @@ that closes its SQLite transaction before formatting or file I/O.
 
 ### Command-line utilities
 
-The Windows executable exposes four local CLI operations (close other running
-instances first):
+The Windows executable exposes five local CLI operations (plus a debug-only
+development database initializer; close other running instances first):
 
 ```powershell
 # Inspect bundled SQLite linkage and migration checksums (opens no user data)

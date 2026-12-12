@@ -2,12 +2,13 @@ import { displayLocalDate } from "./lib/localDate";
 import { displayLocalDateTime } from "./lib/localDateTime";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Confirmation } from "./RecordControls";
-import { unreachableResult } from "./lib/ipc";
+import { readCommandResult, unreachableResult } from "./lib/ipc";
 import { errorText } from "./lib/recordFeedback";
 import type { Schedule } from "./lib/schedules";
 import { factEntries } from "./lib/findings";
 import {
   finalizeSchedule,
+  validateSchedule,
   type FinalizationOutcome,
   type Finding,
   type ValidationResult,
@@ -55,9 +56,12 @@ function Findings({ findings }: { findings: readonly Finding[] }) {
     </ul>
   );
 }
-/** Finalize for one plan. `children` places the Finalize… button (null when
- * the plan cannot be finalized) inside the plan's action row; outcome
- * messages and the confirmation render below that row. */
+
+/**
+ * Single-step pre-validated Finalize for one schedule. Clicking Finalize checks
+ * rules upfront so managers see either blocking errors immediately or a single
+ * unified confirmation dialog with any warnings already listed.
+ */
 export function Finalization({
   schedule,
   disabled = false,
@@ -75,17 +79,20 @@ export function Finalization({
   onValidation?: ((result: ValidationResult) => void) | undefined;
   children: (finalizeButton: ReactNode) => ReactNode;
 }) {
+  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const sequence = useRef(0);
   const [review, setReview] = useState<{
     schedule: Schedule;
+    validation: ValidationResult | null;
     outcome: FinalizationOutcome | null;
   } | null>(null);
   const [blocked, setBlocked] = useState<ValidationResult | null>(null);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
+
   useEffect(
     () => () => {
       sequence.current += 1;
@@ -97,15 +104,52 @@ export function Finalization({
     const timer = window.setTimeout(() => setCelebrate(false), 3500);
     return () => window.clearTimeout(timer);
   }, [celebrate]);
+
+  async function beginFinalize() {
+    if (inFlight.current || disabled) return;
+    const captured = schedule;
+    const serial = ++sequence.current;
+    inFlight.current = true;
+    setChecking(true);
+    setMessage("");
+    setFailed(false);
+    setBlocked(null);
+    try {
+      const validation = readCommandResult(await validateSchedule(captured.id));
+      if (sequence.current !== serial) return;
+      onValidation?.(validation);
+      if (!validation.complete || validation.error_count > 0) {
+        setBlocked(validation);
+        setFailed(true);
+        setMessage(
+          validation.error_count > 0
+            ? `Resolve ${plural(validation.error_count, "blocking error", "blocking errors")} before finalizing.`
+            : "Rule checks could not finish, so finalizing is paused.",
+        );
+        return;
+      }
+      setReview({ schedule: captured, validation, outcome: null });
+    } catch (error) {
+      if (sequence.current === serial) {
+        setFailed(true);
+        setMessage(errorText(error));
+      }
+    } finally {
+      inFlight.current = false;
+      if (sequence.current === serial) setChecking(false);
+    }
+  }
+
   async function submit() {
     if (!review || inFlight.current || disabled) return;
     const captured = review.schedule;
-    const ids =
-      review.outcome === null
-        ? null
-        : (review.outcome.validation?.findings
-            .filter((f) => f.severity === "warning")
-            .map((f) => f.id) ?? []);
+    const activeValidation =
+      review.outcome?.validation ?? review.validation ?? null;
+    const ids = activeValidation
+      ? activeValidation.findings
+          .filter((f) => f.severity === "warning")
+          .map((f) => f.id)
+      : null;
     const serial = ++sequence.current;
     inFlight.current = true;
     setBusy(true);
@@ -127,7 +171,9 @@ export function Finalization({
           setReview(null);
           setMessage(
             [
-              `${captured.name} ${validation?.warning_count ? "was finalized with warnings" : "was finalized"} (${plural(validation?.error_count ?? 0, "error", "errors")}, ${plural(validation?.warning_count ?? 0, "warning", "warnings")}, ${plural(value.open_shift_count, "open shift", "open shifts")}).`,
+              validation?.warning_count
+                ? `${captured.name} was finalized with ${plural(validation.warning_count, "warning", "warnings")}.`
+                : `${captured.name} is now finalized and ready to share.`,
               extra,
             ]
               .filter(Boolean)
@@ -153,10 +199,11 @@ export function Finalization({
           onChanged(result.data.schedule);
           break;
         case "requires_confirmation":
-          setReview({ schedule: result.data.schedule, outcome: result.data });
-          setMessage(
-            "Review the current warnings below, then confirm to finalize.",
-          );
+          setReview({
+            schedule: result.data.schedule,
+            validation: result.data.validation,
+            outcome: result.data,
+          });
           if (result.data.validation) onValidation?.(result.data.validation);
           break;
         case "blocked":
@@ -209,21 +256,31 @@ export function Finalization({
       if (sequence.current === serial) setBusy(false);
     }
   }
+
   const finalizeButton = schedule.status === "draft" &&
     !schedule.archived_at && (
       <button
         type="button"
         className="btn btn-primary"
-        disabled={disabled || busy || review !== null}
-        onClick={() => setReview({ schedule, outcome: null })}
+        disabled={disabled || busy || checking || review !== null}
+        onClick={() => void beginFinalize()}
       >
-        Finalize…
+        {checking ? "Checking rules…" : "Finalize…"}
       </button>
     );
+
+  const reviewValidation =
+    review?.outcome?.validation ?? review?.validation ?? null;
+  const reviewWarnings =
+    reviewValidation?.findings.filter((f) => f.severity === "warning") ?? [];
+  const reviewOpenCount =
+    review?.outcome?.open_shift_count ??
+    reviewWarnings.filter((f) => f.code === "open_shift").length;
+
   return (
     <div className="finalization-panel">
       {children(finalizeButton || null)}
-      {message && (
+      {message && !review && (
         <p
           className={`notice ${failed ? "notice-error" : "notice-success"}`}
           role={failed ? "alert" : "status"}
@@ -242,8 +299,10 @@ export function Finalization({
       )}
       {blocked && (
         <div className="finalize-blocked">
-          <h3>Fix these errors before finalizing</h3>
-          <Findings findings={blocked.findings} />
+          <h3>Resolve these errors before finalizing</h3>
+          <Findings
+            findings={blocked.findings.filter((f) => f.severity === "error")}
+          />
           {onShowIssues && (
             <p className="cluster">
               <button
@@ -252,7 +311,7 @@ export function Finalization({
                 aria-haspopup="dialog"
                 onClick={onShowIssues}
               >
-                Show issues
+                Open Issues drawer
               </button>
             </p>
           )}
@@ -261,20 +320,17 @@ export function Finalization({
       {review && (
         <Confirmation
           title={
-            review.outcome === null
-              ? "Finalize this schedule?"
-              : "Confirm warnings and finalize?"
+            reviewWarnings.length > 0
+              ? "Review warnings and finalize?"
+              : "Finalize this schedule?"
           }
           busy={busy}
           onConfirm={() => void submit()}
-          onCancel={() => {
-            setReview(null);
-            setMessage("Finalization canceled.");
-          }}
+          onCancel={() => setReview(null)}
           confirmLabel={
-            review.outcome === null
-              ? "Finalize schedule"
-              : "Confirm and finalize"
+            reviewWarnings.length > 0
+              ? "Confirm & finalize"
+              : "Finalize schedule"
           }
           busyLabel="Finalizing…"
         >
@@ -287,29 +343,28 @@ export function Finalization({
             )
           </p>
           <p>
-            Finalizing locks this schedule until you reopen it. Open shifts stay
-            open. Shift Happens checks your current rules before saving.
+            Finalizing marks this schedule read-only for printing and sharing.
+            You can reopen it as a draft anytime if staffing changes.
           </p>
-          {review.outcome !== null && (
+          {reviewWarnings.length === 0 ? (
+            <p className="notice notice-success">
+              Rule check passed with 0 errors and 0 warnings.
+            </p>
+          ) : (
             <>
               <p>
                 <strong>
+                  {plural(reviewOpenCount, "open shift", "open shifts")},{" "}
                   {plural(
-                    review.outcome.open_shift_count,
-                    "open shift",
-                    "open shifts",
-                  )}
-                  ,{" "}
-                  {plural(
-                    review.outcome.validation?.warning_count ?? 0,
-                    "warning",
-                    "warnings",
+                    reviewWarnings.length,
+                    "total warning",
+                    "total warnings",
                   )}
                   .
                 </strong>{" "}
-                Confirming accepts all warnings and open shifts listed below.
+                Confirming accepts the items below and finalizes the schedule.
               </p>
-              <Findings findings={review.outcome.validation?.findings ?? []} />
+              <Findings findings={reviewWarnings} />
             </>
           )}
         </Confirmation>

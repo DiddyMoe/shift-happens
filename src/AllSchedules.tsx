@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useSearchParams } from "react-router";
-import { LoadError } from "./RecordControls";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { Confirmation, LoadError, RecordFeedback } from "./RecordControls";
 import { readCommandResult } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
-import { errorText } from "./lib/recordFeedback";
 import {
+  errorText,
+  mutationFeedback,
+  type Feedback,
+} from "./lib/recordFeedback";
+import {
+  archiveSchedule,
   getCurrentSchedule,
   listSchedules,
   type CurrentSchedule,
@@ -12,32 +17,44 @@ import {
   type ScheduleFilter,
 } from "./lib/schedules";
 import { PlanTags } from "./schedule/PlanTags";
+import { useCurrentSelection } from "./schedule/useCurrentSelection";
 
 type IndexFilter = Exclude<ScheduleFilter, "current">;
 const filters: readonly { value: IndexFilter; label: string }[] = [
-  { value: "non_archived", label: "Draft and final" },
-  { value: "draft", label: "Draft" },
+  { value: "non_archived", label: "Active" },
+  { value: "draft", label: "Drafts" },
   { value: "final", label: "Final" },
   { value: "archived", label: "Archived" },
   { value: "all", label: "All" },
 ];
 
-/** Every saved plan. Opening one shows it in the Schedule workspace, where
- * its actions live. An old `?id=` link opens that plan there directly. */
+function friendlyDate(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime())
+    ? iso
+    : parsed.toLocaleDateString(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+}
+
+/** Every saved schedule. Opening one shows it in the Schedule workspace. */
 export function AllSchedules() {
   const [params] = useSearchParams();
   const legacyId = params.get("id");
   if (legacyId)
     return <Navigate replace to={`/?id=${encodeURIComponent(legacyId)}`} />;
-  return <ScheduleIndex initialFilter={params.get("show")} />;
+  return <ScheduleIndex />;
 }
 
-function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
-  const [filter, setFilter] = useState<IndexFilter>(
-    () =>
-      filters.find((item) => item.value === initialFilter)?.value ??
-      "non_archived",
-  );
+function ScheduleIndex() {
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const urlFilter = params.get("show");
+  const filter: IndexFilter =
+    filters.find((item) => item.value === urlFilter)?.value ?? "non_archived";
+
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [loaded, setLoaded] = useState<{
@@ -46,6 +63,18 @@ function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
     current: CurrentSchedule;
   } | null>(null);
   const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Schedule | null>(null);
+  const [archiving, setArchiving] = useState(false);
+
+  const selection = useCurrentSelection(
+    loaded?.current.setting_revision ?? null,
+    (result, changed) => {
+      setFeedback(result);
+      if (changed) setRefresh((v) => v + 1);
+    },
+  );
+
   useEffect(() => {
     function completed(event: Event) {
       const { origin, status } = (
@@ -58,6 +87,7 @@ function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
     return () =>
       window.removeEventListener("shifthappens:operation", completed);
   }, []);
+
   useEffect(() => {
     let canceled = false;
     Promise.all([listSchedules(filter), getCurrentSchedule()]).then(
@@ -82,28 +112,65 @@ function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
       canceled = true;
     };
   }, [filter, refresh]);
+
+  function setFilter(next: IndexFilter) {
+    const updated = new URLSearchParams(params);
+    if (next === "non_archived") updated.delete("show");
+    else updated.set("show", next);
+    setParams(updated, { replace: true });
+  }
+
+  async function confirmArchive() {
+    if (!archiveTarget || archiving) return;
+    setArchiving(true);
+    setFeedback(null);
+    try {
+      const result = await archiveSchedule(
+        archiveTarget.id,
+        archiveTarget.revision,
+      );
+      mutationFeedback(
+        result,
+        () => {
+          setArchiveTarget(null);
+          setRefresh((v) => v + 1);
+        },
+        setFeedback,
+        `Archived ${archiveTarget.name}.`,
+      );
+      if (result.status !== "success" && result.status !== "no_change") {
+        setArchiveTarget(null);
+      }
+    } catch (e) {
+      setArchiveTarget(null);
+      setFeedback({ message: errorText(e), stale: false, failed: true });
+    } finally {
+      setArchiving(false);
+    }
+  }
+
   const current = loaded?.current;
   const query = search.trim().toLowerCase();
   const rows = loaded?.rows.filter((s) => s.name.toLowerCase().includes(query));
-  // Another filter's rows stay visible (dimmed) until this one loads.
   const stale = loaded !== null && loaded.filter !== filter;
   const currentId = current?.kind === "current" ? current.schedule.id : null;
+
   return (
     <section className="page" aria-labelledby="page-title">
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">All schedules</h1>
           <p className="page-lede">
-            Every saved schedule. Open one to edit, check, finalize, or export
-            it.
+            Open, compare, set as current, or archive your saved schedules.
           </p>
         </div>
         <div className="page-actions">
-          <Link className="btn" to="/?open=generate">
-            Generate…
+          <Link className="btn btn-primary" to="/?open=generate">
+            Generate schedule…
           </Link>
         </div>
       </header>
+
       {current?.kind === "stale_setting" && (
         <p className="notice notice-warn">
           <span>
@@ -112,29 +179,44 @@ function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
           </span>
         </p>
       )}
+
+      <RecordFeedback
+        feedback={feedback}
+        busy={selection.busy || archiving}
+        onReload={() => {
+          setFeedback(null);
+          setRefresh((v) => v + 1);
+        }}
+        reloadLabel="Reload schedules"
+      />
+
+      <div className="tabs" role="tablist" aria-label="Filter schedules">
+        {filters.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            role="tab"
+            aria-selected={filter === item.value}
+            className="tab"
+            onClick={() => setFilter(item.value)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       <div className="toolbar">
         <label className="grow">
-          Find by name
+          Search schedules
           <input
             type="search"
+            placeholder="Filter by schedule name…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <label>
-          Show
-          <select
-            value={filter}
-            onChange={(e) => setFilter(e.target.value as IndexFilter)}
-          >
-            {filters.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
+
       {error && (
         <LoadError message={error} onRetry={() => setRefresh((v) => v + 1)} />
       )}
@@ -144,13 +226,16 @@ function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
         </p>
       )}
       {rows && rows.length === 0 && !stale && (
-        <p className="muted all-empty">
-          {query
-            ? "No schedules match this name."
-            : filter === "non_archived" || filter === "all"
-              ? "No schedules yet. Use Generate… to create a draft."
-              : "No schedules match this filter."}
-        </p>
+        <div className="empty">
+          <h2>No schedules found</h2>
+          <p>
+            {query
+              ? "No schedules match that name."
+              : filter === "non_archived" || filter === "all"
+                ? "Generate a new draft schedule to get started."
+                : "No schedules match this category."}
+          </p>
+        </div>
       )}
       {rows && rows.length > 0 && (
         <div
@@ -168,33 +253,102 @@ function ScheduleIndex({ initialFilter }: { initialFilter: string | null }) {
                 <th scope="col">Schedule</th>
                 <th scope="col">Dates</th>
                 <th scope="col">Status</th>
+                <th scope="col">Updated</th>
+                <th scope="col" className="actions">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((schedule) => (
-                <tr key={schedule.id}>
-                  <td>
-                    <Link to={`/?id=${encodeURIComponent(schedule.id)}`}>
-                      {schedule.name}
-                    </Link>
-                  </td>
-                  <td className="display all-dates">
-                    {displayLocalDate(schedule.start_date)} to{" "}
-                    {displayLocalDate(schedule.end_date)}
-                  </td>
-                  <td>
-                    <span className="cluster all-tags">
-                      <PlanTags
-                        schedule={schedule}
-                        current={schedule.id === currentId}
-                      />
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {rows.map((schedule) => {
+                const isCurr = schedule.id === currentId;
+                const archived = schedule.archived_at !== null;
+                return (
+                  <tr
+                    key={schedule.id}
+                    className="all-row-clickable"
+                    onClick={(event) => {
+                      if (
+                        (event.target as HTMLElement).closest("a, button") !==
+                        null
+                      )
+                        return;
+                      void navigate(`/?id=${encodeURIComponent(schedule.id)}`);
+                    }}
+                  >
+                    <td>
+                      <Link to={`/?id=${encodeURIComponent(schedule.id)}`}>
+                        {schedule.name}
+                      </Link>
+                    </td>
+                    <td className="display all-dates">
+                      {displayLocalDate(schedule.start_date)} to{" "}
+                      {displayLocalDate(schedule.end_date)}
+                    </td>
+                    <td>
+                      <span className="cluster all-tags">
+                        <PlanTags schedule={schedule} current={isCurr} />
+                      </span>
+                    </td>
+                    <td className="muted">
+                      {friendlyDate(schedule.updated_at)}
+                    </td>
+                    <td className="actions">
+                      <Link
+                        className="btn btn-sm"
+                        to={`/?id=${encodeURIComponent(schedule.id)}`}
+                      >
+                        Open
+                      </Link>
+                      {!archived && !isCurr && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={selection.busy || archiving}
+                          onClick={() => selection.set(schedule.id)}
+                        >
+                          Set current
+                        </button>
+                      )}
+                      {!archived && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={selection.busy || archiving}
+                          onClick={() => setArchiveTarget(schedule)}
+                        >
+                          Archive
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
+      )}
+
+      {archiveTarget && (
+        <Confirmation
+          title={`Archive ${archiveTarget.name}?`}
+          confirmLabel="Archive schedule"
+          busyLabel="Archiving…"
+          danger
+          busy={archiving}
+          onConfirm={() => void confirmArchive()}
+          onCancel={() => setArchiveTarget(null)}
+        >
+          <p>
+            <strong>{archiveTarget.name}</strong> (
+            <span className="display">
+              {displayLocalDate(archiveTarget.start_date)} to{" "}
+              {displayLocalDate(archiveTarget.end_date)}
+            </span>
+            ) will move to <strong>Archived</strong> as a read-only record.
+            Archiving cannot be undone.
+          </p>
+        </Confirmation>
       )}
     </section>
   );

@@ -1,12 +1,18 @@
 import { useState, type FormEvent } from "react";
 import { useModalDialog } from "../hooks/useModalDialog";
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import { displayLocalDate } from "../lib/localDate";
 import type { Schedule } from "../lib/schedules";
 import { PlanTags } from "./PlanTags";
 
-/** A plan's name, notes and record dates. A draft's name and notes can be
- * edited here; final and archived plans are shown read-only. */
+function friendlyTimestamp(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+}
+
+/** A schedule's name, notes, and record history. Draft names and notes are
+ * editable here; final and archived schedules are shown read-only. */
 export function PlanDetailsDialog({
   schedule,
   isCurrent,
@@ -48,7 +54,7 @@ export function PlanDetailsDialog({
         {editable ? (
           <div className="stack">
             <label>
-              Name
+              Schedule name
               <input
                 required
                 maxLength={120}
@@ -61,15 +67,15 @@ export function PlanDetailsDialog({
               Notes
               <textarea
                 maxLength={4000}
-                placeholder="Scheduling notes only — no patient or medical details."
+                placeholder={NOTES_PLACEHOLDER}
                 value={notes}
                 disabled={busy}
                 onChange={(e) => setNotes(e.target.value)}
               />
             </label>
             <p className="field-help">
-              Dates and the settings saved when this schedule was created
-              can&rsquo;t be changed.
+              Date ranges stay fixed once a schedule is created. Generate a new
+              draft if you need different dates.
             </p>
           </div>
         ) : (
@@ -92,13 +98,13 @@ export function PlanDetailsDialog({
           {displayLocalDate(schedule.end_date)}
         </dd>
         <dt>Created</dt>
-        <dd className="display">{schedule.created_at}</dd>
-        <dt>Updated</dt>
-        <dd className="display">{schedule.updated_at}</dd>
+        <dd>{friendlyTimestamp(schedule.created_at)}</dd>
+        <dt>Last updated</dt>
+        <dd>{friendlyTimestamp(schedule.updated_at)}</dd>
         {schedule.archived_at && (
           <>
             <dt>Archived</dt>
-            <dd className="display">{schedule.archived_at}</dd>
+            <dd>{friendlyTimestamp(schedule.archived_at)}</dd>
           </>
         )}
       </dl>

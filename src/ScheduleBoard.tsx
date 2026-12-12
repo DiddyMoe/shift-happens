@@ -82,20 +82,46 @@ function LockIcon() {
   );
 }
 
+function NoteIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 12 12" aria-hidden="true">
+      <rect
+        x="1.8"
+        y="1.8"
+        width="8.4"
+        height="8.4"
+        rx="1.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M3.6 4.5h4.8M3.6 6.8h3.4"
+        stroke="currentColor"
+        strokeWidth="1.15"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function Magnet({
   assignment,
   view,
   selected,
   disabled,
+  issueSeverity,
   onSelect,
 }: {
   assignment: Assignment;
   view: BoardView;
   selected: boolean;
   disabled?: boolean | undefined;
+  issueSeverity?: "error" | "warning" | undefined;
   onSelect?: ((assignment: Assignment) => void) | undefined;
 }) {
   const open = isOpen(assignment);
+  const hasNote = Boolean(assignment.notes?.trim());
   const title =
     view === "employees"
       ? positionLabel(assignment)
@@ -106,8 +132,14 @@ export function Magnet({
     positionLabel(assignment),
     `${assignment.shift_name_snapshot} ${shiftClock(assignment)}`,
     `${dayNames[weekdayOf(assignment.schedule_date)] ?? ""} ${assignment.schedule_date}`,
-    open ? "open slot" : employeeLabel(assignment),
+    open ? "open shift" : employeeLabel(assignment),
     assignment.locked ? "locked" : null,
+    hasNote ? "has note" : null,
+    issueSeverity === "error"
+      ? "has error"
+      : issueSeverity === "warning"
+        ? "has warning"
+        : null,
   ]
     .filter(Boolean)
     .join(", ");
@@ -115,7 +147,18 @@ export function Magnet({
     <>
       <span className="magnet-title">
         <span>{title}</span>
-        {assignment.locked && <LockIcon />}
+        <span className="magnet-badges" aria-hidden="true">
+          {issueSeverity && (
+            <span
+              className={`magnet-issue-dot is-${issueSeverity}`}
+              title={
+                issueSeverity === "error" ? "Blocking error" : "Rule warning"
+              }
+            />
+          )}
+          {hasNote && <NoteIcon />}
+          {assignment.locked && <LockIcon />}
+        </span>
       </span>
       <span className="magnet-time">{shiftClock(assignment)}</span>
     </>
@@ -150,8 +193,8 @@ function weekdayOf(date: string): number {
 
 /**
  * The schedule as a magnetic staffing board: one week at a time, rows are
- * employees (with open slots on top) or positions, columns are operational
- * dates. Read-only unless `onSelect` is supplied.
+ * employees (with open shifts pinned on top whenever any exist) or positions,
+ * columns are operational dates. Read-only unless `onSelect` is supplied.
  */
 export function ScheduleBoard({
   assignments,
@@ -160,6 +203,7 @@ export function ScheduleBoard({
   weekStart,
   selectedId = "",
   focusDate,
+  issueMap,
   onSelect,
   disabled = false,
   label,
@@ -171,11 +215,15 @@ export function ScheduleBoard({
   selectedId?: string;
   /** A date to show first, for example a selected assignment's date. */
   focusDate?: string | null;
+  /** Highest validation severity by assignment ID for subtle board badges. */
+  issueMap?: ReadonlyMap<string, "error" | "warning"> | undefined;
   onSelect?: (assignment: Assignment) => void;
   disabled?: boolean;
   label: string;
 }) {
   const [view, setView] = useState<BoardView>(savedView);
+  const [filterText, setFilterText] = useState("");
+  const [hideEmpty, setHideEmpty] = useState(false);
   const today = localToday();
   const range = useMemo(() => {
     const start = parseLocalDate(startDate);
@@ -228,15 +276,31 @@ export function ScheduleBoard({
   const shownWeek = range
     ? Math.min(Math.max(weekOf(anchor) ?? 0, 0), range.weeks - 1)
     : 0;
-  const moveWeek = (step: number) => {
+  const jumpToWeek = (weekIndex: number) => {
     if (!range) return;
-    // The first week's anchor is the schedule's first date.
+    const clamped = Math.min(Math.max(weekIndex, 0), range.weeks - 1);
     const value = addLocalDays(
       range.startDay,
-      Math.max((shownWeek + step) * 7 - range.back, 0),
+      Math.max(clamped * 7 - range.back, 0),
     );
     if (value.ok) setAnchor(formatLocalDate(value.value));
   };
+  const moveWeek = (step: number) => jumpToWeek(shownWeek + step);
+
+  const weekOptions = useMemo(() => {
+    if (!range) return [];
+    const list: { index: number; label: string }[] = [];
+    for (let w = 0; w < range.weeks; w += 1) {
+      const firstDay = addLocalDays(range.startDay, w * 7 - range.back);
+      const lastDay = addLocalDays(range.startDay, w * 7 + 6 - range.back);
+      const a = firstDay.ok ? formatLocalDate(firstDay.value) : range.start;
+      const b = lastDay.ok ? formatLocalDate(lastDay.value) : range.end;
+      list.push({ index: w, label: `Week ${w + 1} · ${a} to ${b}` });
+    }
+    return list;
+  }, [range]);
+
+  const todayInRange = today >= startDate && today <= endDate;
 
   const days = useMemo(() => {
     if (!range) return [];
@@ -262,7 +326,7 @@ export function ScheduleBoard({
     const map = new Map<string, Row>();
     const openRow: Row = {
       key: "open",
-      label: "Open slots",
+      label: "Open shifts",
       open: true,
       order: -1,
       items: [],
@@ -294,12 +358,24 @@ export function ScheduleBoard({
       const b = sortKey(y.label);
       return a < b ? -1 : a > b ? 1 : x.key < y.key ? -1 : 1;
     });
-    const all = view === "employees" ? [openRow, ...sorted] : sorted;
-    return all.map((row) => ({
-      ...row,
-      weekItems: row.items.filter((a) => visible.has(a.schedule_date)),
-    }));
-  }, [assignments, view, days]);
+    // Auto-hide the Open shifts row when the schedule has zero open shifts.
+    const all =
+      view === "employees" && openRow.items.length > 0
+        ? [openRow, ...sorted]
+        : sorted;
+    const query = filterText.trim().toLowerCase();
+    return all
+      .map((row) => ({
+        ...row,
+        weekItems: row.items.filter((a) => visible.has(a.schedule_date)),
+      }))
+      .filter((row) => {
+        if (hideEmpty && row.weekItems.length === 0) return false;
+        if (query && !row.open && !row.label.toLowerCase().includes(query))
+          return false;
+        return true;
+      });
+  }, [assignments, view, days, filterText, hideEmpty]);
 
   const holidays = useMemo(() => {
     const names = new Map<string, string>();
@@ -312,7 +388,7 @@ export function ScheduleBoard({
   if (!range)
     return (
       <p className="notice notice-error" role="alert">
-        This schedule's date range could not be read.
+        This schedule&rsquo;s date range could not be read.
       </p>
     );
 
@@ -340,7 +416,7 @@ export function ScheduleBoard({
         <div className="week-pager">
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm"
             disabled={shownWeek === 0}
             onClick={() => moveWeek(-1)}
             aria-label="Previous week"
@@ -356,15 +432,27 @@ export function ScheduleBoard({
               />
             </svg>
           </button>
-          <p className="week-label" aria-live="polite">
-            <span className="visually-hidden">
-              Week {shownWeek + 1} of {range.weeks}:{" "}
-            </span>
-            {first} to {last}
-          </p>
+          {range.weeks > 1 ? (
+            <select
+              className="week-select"
+              aria-label="Choose week"
+              value={shownWeek}
+              onChange={(e) => jumpToWeek(Number(e.target.value))}
+            >
+              {weekOptions.map((opt) => (
+                <option key={opt.index} value={opt.index}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <p className="week-label" aria-live="polite">
+              {first} to {last}
+            </p>
+          )}
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm"
             disabled={shownWeek >= range.weeks - 1}
             onClick={() => moveWeek(1)}
             aria-label="Next week"
@@ -380,38 +468,66 @@ export function ScheduleBoard({
               />
             </svg>
           </button>
-          {range.weeks > 1 && (
-            <span className="board-week-count">
-              Week {shownWeek + 1} of {range.weeks}
-            </span>
+          {todayInRange && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAnchor(today)}
+            >
+              Today
+            </button>
           )}
         </div>
-        <div className="segmented" role="group" aria-label="Board rows">
-          {(
-            [
-              ["employees", "By employee"],
-              ["positions", "By position"],
-            ] as const
-          ).map(([value, text]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={view === value}
-              onClick={() => {
-                setView(value);
-                saveView(value);
-              }}
-            >
-              {text}
-            </button>
-          ))}
+
+        <div className="board-controls">
+          <input
+            type="search"
+            className="board-filter-input"
+            aria-label={
+              view === "employees" ? "Filter staff" : "Filter positions"
+            }
+            placeholder={
+              view === "employees" ? "Filter staff…" : "Filter positions…"
+            }
+            value={filterText}
+            onChange={(e) => setFilterText(e.target.value)}
+          />
+          <label className="board-hide-empty">
+            <input
+              type="checkbox"
+              checked={hideEmpty}
+              onChange={(e) => setHideEmpty(e.target.checked)}
+            />
+            <span>Hide unscheduled</span>
+          </label>
+          <div className="segmented" role="group" aria-label="Board rows">
+            {(
+              [
+                ["employees", "By staff"],
+                ["positions", "By position"],
+              ] as const
+            ).map(([value, text]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={view === value}
+                onClick={() => {
+                  setView(value);
+                  saveView(value);
+                }}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
+
       <div className="board-wrap" tabIndex={0} aria-label={label} role="region">
         <table className="board-table">
           <caption className="visually-hidden">
             {label}, {first} to {last},{" "}
-            {view === "employees" ? "rows by employee" : "rows by position"}
+            {view === "employees" ? "rows by staff" : "rows by position"}
           </caption>
           <colgroup>
             <col className="board-row-col" />
@@ -422,7 +538,7 @@ export function ScheduleBoard({
           <thead>
             <tr>
               <th scope="col" className="board-corner">
-                {view === "employees" ? "Employee" : "Position"}
+                {view === "employees" ? "Staff" : "Position"}
               </th>
               {days.map((d) => (
                 <th
@@ -484,6 +600,7 @@ export function ScheduleBoard({
                               view={view}
                               selected={a.id === selectedId}
                               disabled={disabled}
+                              issueSeverity={issueMap?.get(a.id)}
                               onSelect={onSelect}
                             />
                           ))}
@@ -497,8 +614,15 @@ export function ScheduleBoard({
           </tbody>
         </table>
       </div>
-      {assignments.length === 0 && (
+      {assignments.length === 0 ? (
         <p className="status-line">This schedule has no shifts.</p>
+      ) : (
+        rows.length === 0 && (
+          <p className="status-line">
+            No rows match your current filter. Clear the filter or show
+            unscheduled rows.
+          </p>
+        )
       )}
     </div>
   );

@@ -3,16 +3,34 @@
   .page-workspace > .notice {
     margin: 0 0 16px;
   }
+  .ws-header {
+    padding-bottom: 12px;
+    margin-bottom: 14px;
+  }
   .ws-heading {
     display: grid;
     flex: 1 1 360px;
-    gap: 6px;
+    gap: 5px;
     min-width: 0;
   }
-  .ws-kind {
+  .ws-title-row {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .ws-kind {
+    display: inline-flex;
+    flex-wrap: wrap;
     gap: 6px;
+  }
+  .ws-notes-link {
+    font-size: 13px;
+  }
+  .ws-readonly-hint {
+    color: var(--ink-3);
+    font-size: 12.5px;
+    font-weight: 600;
   }
   /* The plan name takes focus after switching plans; it is a landing point,
      not a control, so it draws no ring. */
@@ -246,11 +264,19 @@
   .iss-has-warnings dd {
     color: var(--warn);
   }
+  .iss-tabs {
+    padding: 0 18px;
+    margin-bottom: 0;
+  }
+  .iss-filter-block {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
   .iss-filters {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 10px;
-    margin-bottom: 8px;
   }
   .iss-section {
     margin-top: 20px;

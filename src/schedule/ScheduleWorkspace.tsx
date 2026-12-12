@@ -191,7 +191,9 @@ export function ScheduleWorkspace() {
       {error && (
         <LoadError message={error} onRetry={() => setRefresh((v) => v + 1)} />
       )}
-      {loaded && resolvedId && <SetupChecklist variant="banner" refresh={0} />}
+      {loaded && resolvedId && (
+        <SetupChecklist variant="banner" refresh={refresh} />
+      )}
       {resolvedId ? (
         <PlanWorkspace
           key={resolvedId}
@@ -228,8 +230,8 @@ export function ScheduleWorkspace() {
               </h1>
               {loaded && (
                 <p className="page-lede">
-                  No schedules yet. Finish setting up below, then generate a
-                  draft.
+                  No schedules yet. Review your setup checklist below, then
+                  generate your first draft.
                 </p>
               )}
             </div>

@@ -27,14 +27,33 @@
   .magnet-title {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 4px;
     min-width: 0;
     font-weight: 650;
   }
-  .magnet-title > span {
+  .magnet-title > span:first-child {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .magnet-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: 0 0 auto;
+  }
+  .magnet-issue-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    border: 1px solid rgb(0 0 0 / 0.35);
+  }
+  .magnet-issue-dot.is-error {
+    background: var(--danger);
+  }
+  .magnet-issue-dot.is-warning {
+    background: var(--warn);
   }
   .magnet-time {
     font-family: var(--font-display);
@@ -45,10 +64,9 @@
     opacity: var(--magnet-muted, 0.8);
   }
   .magnet .icon {
-    width: 12px;
-    height: 12px;
-    margin-left: auto;
-    opacity: var(--magnet-muted, 0.75);
+    width: 11px;
+    height: 11px;
+    opacity: var(--magnet-muted, 0.78);
   }
   /* An open slot is an empty, outlined space where a magnet belongs. */
   .magnet.is-open {
@@ -86,8 +104,40 @@
     gap: 6px;
   }
   .week-pager .btn {
-    min-width: 32px;
-    padding-inline: 8px;
+    min-width: 30px;
+    padding-inline: 7px;
+  }
+  .week-select {
+    width: auto;
+    min-height: 28px;
+    padding: 3px 26px 3px 9px;
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .board-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .board-filter-input {
+    width: 164px;
+    min-height: 30px;
+    padding: 4px 9px;
+    font-size: 13px;
+  }
+  .board-hide-empty {
+    display: inline-flex;
+    flex-direction: row !important;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-2);
+    cursor: pointer;
+    user-select: none;
   }
   .board-week-count {
     margin-left: 6px;
@@ -331,6 +381,87 @@
   }
   .finding-list .facts {
     font-size: 12.5px;
+  }
+
+  /* Candidate cards inside AssignmentSheet */
+  .cand-search {
+    margin-bottom: 10px;
+  }
+  .cand-list {
+    display: grid;
+    gap: 6px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 2px;
+  }
+  .cand-card {
+    display: grid;
+    gap: 4px;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1.5px solid var(--rule);
+    border-radius: 8px;
+    background: var(--board-2);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .cand-card:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+  }
+  .cand-card.is-selected {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+  }
+  .cand-card:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .cand-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13.5px;
+  }
+  .cand-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 10px;
+    color: var(--ink-2);
+    font-size: 12px;
+  }
+  .sheet-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 0 4px;
+  }
+  .sheet-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sheet-metric {
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--board-2);
+  }
+  .sheet-metric-label {
+    display: block;
+    color: var(--ink-3);
+    font-size: 11.5px;
+  }
+  .sheet-metric-val {
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 600;
   }
 
   @keyframes sheet-in {

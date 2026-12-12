@@ -40,6 +40,28 @@ interface Confirmation {
   path: string;
   token: string;
 }
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatLocalTimestamp(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+}
+
+function diagnosticSummary(d: ExportDiagnostic): string {
+  const prefix = d.row ? `Shift ${d.row}: ` : "";
+  if (d.code === "formula_prefix_escaped") {
+    return `${prefix}Leading spreadsheet symbol in ${d.field} was formatted as plain text for safety.`;
+  }
+  if (d.code === "text_truncated") {
+    return `${prefix}Long text in ${d.field} was shortened to fit the file format.`;
+  }
+  return `${prefix}${d.field} (${d.code.replaceAll("_", " ")}).`;
+}
+
 function Diagnostics({
   values,
   omitted,
@@ -50,20 +72,23 @@ function Diagnostics({
   if (!values.length && !omitted) return null;
   return (
     <div className="notice notice-warn export-controls" role="status">
-      <p>Export notes (your saved schedule was not changed):</p>
+      <p>Export formatting notes (your saved schedule was not changed):</p>
       <ul className="bullets">
         {values.map((d, i) => (
-          <li key={i}>
-            {d.row ? `Shift ${d.row}: ` : ""}
-            {d.field}, {d.code.replaceAll("_", " ")}
-          </li>
+          <li key={i}>{diagnosticSummary(d)}</li>
         ))}
       </ul>
-      {omitted > 0 && <p>{omitted} more notes not shown.</p>}
+      {omitted > 0 && <p>{omitted} additional notes not shown.</p>}
     </div>
   );
 }
-function Preview({ snapshot }: { snapshot: ExportSnapshot }) {
+function Preview({
+  snapshot,
+  includeDetails,
+}: {
+  snapshot: ExportSnapshot;
+  includeDetails: boolean;
+}) {
   return (
     <article
       className="schedule-print-preview"
@@ -73,15 +98,11 @@ function Preview({ snapshot }: { snapshot: ExportSnapshot }) {
         <h2>{snapshot.schedule_name}</h2>
         <p>
           {displayLocalDate(snapshot.start_date)} to{" "}
-          {displayLocalDate(snapshot.end_date)}
+          {displayLocalDate(snapshot.end_date)} ·{" "}
+          {snapshot.status === "final" ? "Final" : "Draft"}
+          {snapshot.archived_at ? " (Archived)" : ""}
         </p>
-        <p>
-          Status: {snapshot.status}
-          {snapshot.archived_at ? " (archived)" : ""}
-        </p>
-        <p>
-          Revision {snapshot.revision} · Prepared {snapshot.exported_at_utc}
-        </p>
+        <p>Prepared {formatLocalTimestamp(snapshot.exported_at_utc)}</p>
       </header>
       {!snapshot.rows.length && <p>No shifts in this schedule.</p>}
       <div
@@ -111,35 +132,37 @@ function Preview({ snapshot }: { snapshot: ExportSnapshot }) {
           </tbody>
         </table>
       </div>
-      <section className="schedule-print-details">
-        <h2>Assignment details</h2>
-        <h3>Schedule notes</h3>
-        <p className="literal-text">
-          {snapshot.schedule_notes || "No schedule notes."}
-        </p>
-        {snapshot.rows.map((row, index) => (
-          <section key={row.detail_key} className="print-assignment-detail">
-            <h3>
-              Detail {index + 1}: {cellText(row.cells[0])} /{" "}
-              {cellText(row.cells[4])} / {cellText(row.cells[5])}
-            </h3>
-            <dl>
-              {row.cells.map((cell, i) => (
-                <div key={i}>
-                  <dt>{exportHeaders[i]}</dt>
-                  <dd>{cellText(cell)}</dd>
-                </div>
-              ))}
-              {row.details.map((field, i) => (
-                <div key={`detail-${i}`}>
-                  <dt>{field.label}</dt>
-                  <dd>{field.value}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ))}
-      </section>
+      {includeDetails && (
+        <section className="schedule-print-details">
+          <h2>Assignment details</h2>
+          <h3>Schedule notes</h3>
+          <p className="literal-text">
+            {snapshot.schedule_notes || "No schedule notes."}
+          </p>
+          {snapshot.rows.map((row, index) => (
+            <section key={row.detail_key} className="print-assignment-detail">
+              <h3>
+                Shift {index + 1}: {cellText(row.cells[0])} /{" "}
+                {cellText(row.cells[4])} / {cellText(row.cells[5])}
+              </h3>
+              <dl>
+                {row.cells.map((cell, i) => (
+                  <div key={i}>
+                    <dt>{exportHeaders[i]}</dt>
+                    <dd>{cellText(cell)}</dd>
+                  </div>
+                ))}
+                {row.details.map((field, i) => (
+                  <div key={`detail-${i}`}>
+                    <dt>{field.label}</dt>
+                    <dd>{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </section>
+      )}
     </article>
   );
 }
@@ -292,6 +315,7 @@ function ExportDialog({
   const [warnings, setWarnings] = useState<readonly AppError[]>([]);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [file, setFile] = useState<ExportFile | null>(null);
+  const [copiedPath, setCopiedPath] = useState(false);
   // Results that arrive after the dialog closes are discarded.
   const sequence = useRef(0);
   useLayoutEffect(() => {
@@ -309,8 +333,9 @@ function ExportDialog({
     switch (result.status) {
       case "success":
         setFile(result.data);
+        setCopiedPath(false);
         setWarnings(result.warnings ?? []);
-        setNotice("Export saved and checked.");
+        setNotice("Export saved and verified.");
         break;
       case "requires_overwrite":
         setConfirmation({
@@ -438,23 +463,32 @@ function ExportDialog({
         )}
         {file && (
           <div className="out-result">
-            <h3>{label(file.format)} file saved</h3>
+            <div className="cluster">
+              <h3>{label(file.format)} file saved</h3>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(file.destination_path)
+                    .then(() => setCopiedPath(true))
+                    .catch(() => setCopiedPath(false));
+                }}
+              >
+                {copiedPath ? "Path copied" : "Copy path"}
+              </button>
+            </div>
             <dl className="facts">
               <dt>File</dt>
               <dd className="literal">{file.destination_path}</dd>
               <dt>Size</dt>
-              <dd>
-                <span className="display">
-                  {file.file_size_bytes.toLocaleString()}
-                </span>{" "}
-                bytes
-              </dd>
+              <dd>{formatFileSize(file.file_size_bytes)}</dd>
               <dt>Shifts</dt>
               <dd className="display">
                 {file.assignment_count.toLocaleString()}
               </dd>
-              <dt>Saved (UTC)</dt>
-              <dd className="display">{file.exported_at_utc}</dd>
+              <dt>Saved</dt>
+              <dd>{formatLocalTimestamp(file.exported_at_utc)}</dd>
             </dl>
             <Diagnostics
               values={file.diagnostics}
@@ -518,6 +552,7 @@ function PrintDialog({
   const [failure, setFailure] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [includeDetails, setIncludeDetails] = useState(false);
   useEffect(() => {
     let alive = true;
     buildPrintDto(schedule.id)
@@ -566,6 +601,22 @@ function PrintDialog({
           <Subject schedule={schedule} />
         </div>
         <div className="cluster">
+          <div className="segmented" role="group" aria-label="Print layout">
+            <button
+              type="button"
+              aria-pressed={!includeDetails}
+              onClick={() => setIncludeDetails(false)}
+            >
+              Summary table
+            </button>
+            <button
+              type="button"
+              aria-pressed={includeDetails}
+              onClick={() => setIncludeDetails(true)}
+            >
+              Full shift log
+            </button>
+          </div>
           <button type="button" className="btn" onClick={onClose}>
             Close
           </button>
@@ -600,7 +651,7 @@ function PrintDialog({
               values={preview.diagnostics}
               omitted={preview.omitted_diagnostic_count}
             />
-            <Preview snapshot={preview} />
+            <Preview snapshot={preview} includeDetails={includeDetails} />
           </>
         )}
       </div>

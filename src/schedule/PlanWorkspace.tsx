@@ -292,6 +292,17 @@ export function PlanWorkspace({
         names.set(assignment.assigned_employee_id, employeeLabel(assignment));
     return names;
   }, [detail]);
+  const issueMap = useMemo(() => {
+    const map = new Map<string, "error" | "warning">();
+    for (const f of issues.result?.findings ?? []) {
+      const ids = [f.assignment_id, f.counterpart_assignment_id];
+      for (const id of ids) {
+        if (!id) continue;
+        if (f.severity === "error" || !map.has(id)) map.set(id, f.severity);
+      }
+    }
+    return map;
+  }, [issues.result]);
   /** After a plan-level change, keep this plan open even if the workspace's
    * default plan changes, then refresh the plan list. */
   function planChanged() {
@@ -759,6 +770,16 @@ export function PlanWorkspace({
             onOpenChange={setOutput}
             primary={final ? "print" : undefined}
           />
+          {final && (
+            <button
+              type="button"
+              className="btn"
+              disabled={disabled || !detail}
+              onClick={() => setLifecycle({ kind: "reopen", schedule: plan })}
+            >
+              Reopen as draft…
+            </button>
+          )}
           {finalizeButton}
           <PlanMenu
             schedule={plan}
@@ -780,20 +801,22 @@ export function PlanWorkspace({
     <>
       <header className="page-header ws-header">
         <div className="ws-heading">
-          {(kind || plan) && (
-            <p className="ws-kind">
-              {kind === "current" && (
-                <span className="tag tag-current">Current</span>
-              )}
-              {kind === "most_recent" && (
-                <span className="tag">Most recent</span>
-              )}
-              {plan && <PlanTags schedule={plan} current={false} />}
-            </p>
-          )}
-          <h1 id="page-title" ref={title} tabIndex={-1} className="ws-title">
-            {plan?.name ?? "Schedule"}
-          </h1>
+          <div className="ws-title-row">
+            <h1 id="page-title" ref={title} tabIndex={-1} className="ws-title">
+              {plan?.name ?? "Schedule"}
+            </h1>
+            {(kind || plan) && (
+              <span className="ws-kind">
+                {kind === "current" && (
+                  <span className="tag tag-current">Current</span>
+                )}
+                {kind === "most_recent" && (
+                  <span className="tag">Most recent</span>
+                )}
+                {plan && <PlanTags schedule={plan} current={false} />}
+              </span>
+            )}
+          </div>
           {plan && (
             <p className="ws-facts">
               <span className="display">
@@ -807,6 +830,24 @@ export function PlanWorkspace({
                   <span className="display">{openShifts}</span>{" "}
                   {openShifts === 1 ? "open shift" : "open shifts"}
                 </span>
+              )}
+              {detail && (
+                <button
+                  type="button"
+                  className="btn-link ws-notes-link"
+                  disabled={disabled}
+                  onClick={() =>
+                    setLifecycle({ kind: "details", schedule: plan })
+                  }
+                >
+                  {readOnly ? "Details & notes" : "Rename & notes"}
+                </button>
+              )}
+              {final && (
+                <span className="ws-readonly-hint">Read-only (Final)</span>
+              )}
+              {detail?.schedule.archived_at && (
+                <span className="ws-readonly-hint">Read-only (Archived)</span>
               )}
             </p>
           )}
@@ -899,17 +940,6 @@ export function PlanWorkspace({
               are safe.
             </p>
           )}
-          {final && (
-            <p className="notice notice-info">
-              This final schedule is read-only. Choose More › Reopen as draft to
-              make changes.
-            </p>
-          )}
-          {detail.schedule.archived_at && (
-            <p className="notice notice-info">
-              This archived schedule is read-only.
-            </p>
-          )}
           {detail.rows.length > 0 ? (
             <ScheduleBoard
               assignments={detail.rows}
@@ -918,6 +948,7 @@ export function PlanWorkspace({
               weekStart={weekStart}
               selectedId={sheetVisible ? selectedId : ""}
               focusDate={sheetVisible ? (row?.schedule_date ?? null) : null}
+              issueMap={issueMap}
               disabled={disabled}
               label={`${detail.schedule.name} shifts`}
               onSelect={(item) => {
