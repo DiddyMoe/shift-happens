@@ -13,6 +13,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 export function Popover({
   label,
   ariaLabel,
+  title,
   className = "btn",
   disabled = false,
   panelLabel,
@@ -21,6 +22,7 @@ export function Popover({
 }: {
   label: ReactNode;
   ariaLabel?: string | undefined;
+  title?: string | undefined;
   className?: string | undefined;
   disabled?: boolean | undefined;
   /** Names the panel for assistive technology. */
@@ -66,6 +68,7 @@ export function Popover({
         className={className}
         disabled={disabled}
         aria-label={ariaLabel}
+        title={title}
         aria-expanded={expanded}
         aria-controls={id}
         popoverTarget={id}

@@ -30,8 +30,17 @@ export function WelcomeModal({
   onClose,
 }: WelcomeModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const [step, setStep] = useState<number>(1);
+
+  useEffect(() => {
+    if (!open) return;
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    const titleEl =
+      dialogRef.current?.querySelector<HTMLElement>("#welcome-title");
+    titleEl?.focus();
+  }, [step, open]);
   const [setupItems, setSetupItems] = useState<readonly SetupItem[] | null>(
     null,
   );
@@ -88,6 +97,7 @@ export function WelcomeModal({
 
   return (
     <dialog
+      closedby="any"
       ref={dialogRef}
       className="welcome-dialog"
       aria-labelledby="welcome-title"
@@ -123,7 +133,7 @@ export function WelcomeModal({
             </button>
           </header>
 
-          <div className="welcome-body">
+          <div ref={bodyRef} className="welcome-body">
             {step === 1 && (
               <div className="welcome-pane">
                 <div className="welcome-hero">
@@ -135,7 +145,9 @@ export function WelcomeModal({
                     className="welcome-icon"
                   />
                   <div>
-                    <h2 id="welcome-title">Welcome to Shift Happens</h2>
+                    <h2 id="welcome-title" tabIndex={-1}>
+                      Welcome to Shift Happens
+                    </h2>
                     <p className="welcome-lede">
                       Build clear, fair hospital staff schedules right on this
                       computer. Everything stays private and offline—no cloud
@@ -174,25 +186,47 @@ export function WelcomeModal({
                           onClick={() => onSelectTheme(id)}
                         >
                           <div
-                            className="theme-card-preview"
+                            className="theme-card-mini-ui"
+                            style={{ background: def.swatches[0] }}
                             aria-hidden="true"
                           >
-                            <span
-                              className="theme-swatch-wall"
+                            <div
+                              className="theme-mini-rail"
                               style={{ background: def.swatches[0] }}
-                            />
-                            <span
-                              className="theme-swatch-board"
+                            >
+                              <span
+                                className="theme-mini-bar"
+                                style={{ background: def.swatches[3] }}
+                              />
+                              <span
+                                className="theme-mini-bar is-dim"
+                                style={{ background: def.swatches[2] }}
+                              />
+                              <span
+                                className="theme-mini-bar is-dim"
+                                style={{ background: def.swatches[2] }}
+                              />
+                            </div>
+                            <div
+                              className="theme-mini-board"
                               style={{ background: def.swatches[1] }}
-                            />
-                            <span
-                              className="theme-swatch-ink"
-                              style={{ background: def.swatches[2] }}
-                            />
-                            <span
-                              className="theme-swatch-accent"
-                              style={{ background: def.swatches[3] }}
-                            />
+                            >
+                              <div className="theme-mini-head">
+                                <span
+                                  className="theme-mini-title"
+                                  style={{ background: def.swatches[2] }}
+                                />
+                                <span
+                                  className="theme-mini-cta"
+                                  style={{ background: def.swatches[3] }}
+                                />
+                              </div>
+                              <div className="theme-mini-magnets">
+                                <span style={{ background: "#dbeafe" }} />
+                                <span style={{ background: "#ccfbf1" }} />
+                                <span style={{ background: "#fde68a" }} />
+                              </div>
+                            </div>
                           </div>
                           <div className="theme-card-meta">
                             <strong>{def.name}</strong>
@@ -214,7 +248,9 @@ export function WelcomeModal({
             {step === 2 && (
               <div className="welcome-pane">
                 <div>
-                  <h2 id="welcome-title">How Shift Happens is organized</h2>
+                  <h2 id="welcome-title" tabIndex={-1}>
+                    How Shift Happens is organized
+                  </h2>
                   <p className="welcome-lede">
                     Every area below matches your current navigation sidebar so
                     you always know where to manage staff, rules, and schedules.
@@ -241,7 +277,9 @@ export function WelcomeModal({
             {step === 3 && (
               <div className="welcome-pane">
                 <div>
-                  <h2 id="welcome-title">Your live setup checklist</h2>
+                  <h2 id="welcome-title" tabIndex={-1}>
+                    Your live setup checklist
+                  </h2>
                   <p className="welcome-lede">
                     Shift Happens pre-loads common shift templates, positions,
                     daily coverage, and holidays. Finish any remaining items
@@ -310,7 +348,9 @@ export function WelcomeModal({
             {step === 4 && (
               <div className="welcome-pane">
                 <div>
-                  <h2 id="welcome-title">You&rsquo;re ready to schedule</h2>
+                  <h2 id="welcome-title" tabIndex={-1}>
+                    You&rsquo;re ready to schedule
+                  </h2>
                   <p className="welcome-lede">
                     Keep these keyboard shortcuts nearby to move quickly. You
                     can reopen this Welcome Guide anytime from{" "}

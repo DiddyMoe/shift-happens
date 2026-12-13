@@ -2,7 +2,7 @@
   /* ---------- Page frame ---------- */
   .page {
     width: 100%;
-    max-width: 1240px;
+    min-height: 100%;
     margin: 0 auto;
     padding: 28px 32px 40px;
   }
@@ -105,7 +105,7 @@
   /* ---------- Master / detail ---------- */
   .split {
     display: grid;
-    grid-template-columns: minmax(230px, 300px) minmax(0, 1fr);
+    grid-template-columns: clamp(230px, 24%, 410px) minmax(0, 1fr);
     align-items: start;
     min-height: 360px;
     border: 1px solid var(--rule);

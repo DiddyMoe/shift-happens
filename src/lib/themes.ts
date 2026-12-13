@@ -55,7 +55,7 @@ export const THEMES: readonly ThemeDefinition[] = [
     category: "Adaptive",
     description: "Matches your Windows light or dark mode automatically.",
     badge: "Auto",
-    swatches: ["#0f1820", "#16222c", "#e3e8eb", "#f4d35e"],
+    swatches: ["#0f1820", "#fdfdfc", "#16202a", "#f4d35e"],
     colorScheme: "system",
   },
   {
@@ -208,7 +208,7 @@ export const THEMES: readonly ThemeDefinition[] = [
     description:
       "Okabe-Ito blue, teal, and vermilion palette safe for all CVD types.",
     badge: "CVD Safe · AAA",
-    swatches: ["#e6ecf2", "#fafcfe", "#0072b2", "#b34700"],
+    swatches: ["#e6ecf2", "#fafcfe", "#0d1b2a", "#8f3700"],
     colorScheme: "light",
   },
 ];
@@ -219,19 +219,8 @@ export const WELCOME_CURATED_THEME_IDS: readonly ThemePreference[] = [
   "clinical-calm",
   "paper-sepia",
   "nord",
-  "catppuccin-mocha",
-  "colorblind-safe",
-];
-
-/** Compact quick-pick set shown in the sidebar theme popover. */
-export const QUICK_THEME_IDS: readonly ThemePreference[] = [
-  "system",
-  "dark",
-  "light",
-  "clinical-calm",
-  "paper-sepia",
-  "nord",
-  "catppuccin-mocha",
+  "high-contrast-dark",
+  "high-contrast-light",
   "colorblind-safe",
 ];
 

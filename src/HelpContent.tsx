@@ -64,7 +64,6 @@ function ShortcutTable() {
 /** Searchable Help modal content synced via appManifest.ts. */
 export function HelpContent({
   onNavigate,
-  onOpenWelcome,
 }: {
   onNavigate: () => void;
   onOpenWelcome?: () => void;
@@ -73,6 +72,16 @@ export function HelpContent({
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
 
+  const matchingSetup = query
+    ? setupSteps.filter((s) =>
+        `${s.title} ${s.detail}`.toLowerCase().includes(query),
+      )
+    : setupSteps;
+  const matchingMonthly = query
+    ? monthlySteps.filter((s) =>
+        `${s.title} ${s.detail}`.toLowerCase().includes(query),
+      )
+    : monthlySteps;
   const matchingHowTo = query
     ? howTo.filter((t) =>
         `${t.title} ${t.text.join(" ")}`.toLowerCase().includes(query),
@@ -106,22 +115,32 @@ export function HelpContent({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {!query && (
-          <ul>
-            {sections.map((s) => (
-              <li key={s.key}>
-                <button
-                  type="button"
-                  className="help-nav-item"
-                  aria-current={section === s.key ? "true" : undefined}
-                  onClick={() => setSection(s.key)}
-                >
-                  {s.label}
-                </button>
-              </li>
-            ))}
-          </ul>
+        {query && (
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            onClick={() => setSearch("")}
+          >
+            Clear search
+          </button>
         )}
+        <ul>
+          {sections.map((s) => (
+            <li key={s.key}>
+              <button
+                type="button"
+                className="help-nav-item"
+                aria-current={!query && section === s.key ? "true" : undefined}
+                onClick={() => {
+                  setSearch("");
+                  setSection(s.key);
+                }}
+              >
+                {s.label}
+              </button>
+            </li>
+          ))}
+        </ul>
       </nav>
 
       <section className="help-section" aria-labelledby="help-section-title">
@@ -130,12 +149,26 @@ export function HelpContent({
             <h3 id="help-section-title">
               Search results for &ldquo;{search}&rdquo;
             </h3>
-            {matchingHowTo.length === 0 &&
+            {matchingSetup.length === 0 &&
+              matchingMonthly.length === 0 &&
+              matchingHowTo.length === 0 &&
               matchingLabels.length === 0 &&
               matchingShortcuts.length === 0 &&
               matchingPrivacy.length === 0 && (
                 <p className="muted">No help topics matched that search.</p>
               )}
+            {matchingSetup.length > 0 && (
+              <section className="help-topic">
+                <h4>Initial setup steps</h4>
+                <Steps steps={matchingSetup} onNavigate={onNavigate} />
+              </section>
+            )}
+            {matchingMonthly.length > 0 && (
+              <section className="help-topic">
+                <h4>Each schedule period</h4>
+                <Steps steps={matchingMonthly} onNavigate={onNavigate} />
+              </section>
+            )}
             {matchingHowTo.map((topic) => (
               <section key={topic.title} className="help-topic">
                 <h4>{topic.title}</h4>
@@ -191,17 +224,6 @@ export function HelpContent({
                   finalize each schedule period. Select any step below to jump
                   directly to its screen.
                 </p>
-                {onOpenWelcome && (
-                  <p>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={onOpenWelcome}
-                    >
-                      Replay interactive Welcome Guide
-                    </button>
-                  </p>
-                )}
                 <SetupChecklist
                   variant="full"
                   refresh={0}
@@ -232,7 +254,7 @@ export function HelpContent({
                     </div>
                   ))}
                 </dl>
-                <p className="fine-print" style={{ marginTop: "16px" }}>
+                <p className="fine-print help-footnote">
                   Hours shown on the board and in exports reflect planned
                   scheduled hours, not payroll clock-ins.
                 </p>

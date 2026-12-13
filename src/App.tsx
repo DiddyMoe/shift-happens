@@ -5,7 +5,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -15,8 +14,8 @@ import {
   Route,
   Routes,
   useLocation,
-  useNavigate,
 } from "react-router";
+import { Popover } from "./Popover";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import { errorText } from "./lib/recordFeedback";
 import { HelpContent, HelpQuickReference } from "./HelpContent";
@@ -24,7 +23,7 @@ import { applyTheme, rememberTheme, rememberedTheme } from "./lib/theme";
 import {
   getThemeDefinition,
   isThemePreference,
-  QUICK_THEME_IDS,
+  THEMES,
   type ThemePreference,
 } from "./lib/themes";
 import { Backup } from "./Backup";
@@ -302,12 +301,24 @@ function NavIcon({ routeKey }: { routeKey: ManagerRouteKey }) {
 function NavItems({
   keys,
   collapsed,
+  scheduleBadge,
 }: {
   keys: readonly ManagerRouteKey[];
   collapsed: boolean;
+  scheduleBadge?: { openShifts: number; errors: number } | undefined;
 }) {
   return keys.map((key) => {
     const route = managerRoutes.find((item) => item.key === key);
+    const badgeCount =
+      route?.key === "schedule" && scheduleBadge
+        ? scheduleBadge.errors > 0
+          ? scheduleBadge.errors
+          : scheduleBadge.openShifts
+        : 0;
+    const badgeTone =
+      route?.key === "schedule" && scheduleBadge && scheduleBadge.errors > 0
+        ? "is-error"
+        : "is-warn";
     return (
       route && (
         <li key={route.key}>
@@ -320,6 +331,24 @@ function NavItems({
           >
             <NavIcon routeKey={route.key} />
             {!collapsed && <span className="nav-label">{route.label}</span>}
+            {!collapsed && badgeCount > 0 && (
+              <span
+                className={`nav-badge ${badgeTone}`}
+                title={
+                  scheduleBadge && scheduleBadge.errors > 0
+                    ? `${scheduleBadge.errors} blocking errors`
+                    : `${scheduleBadge?.openShifts ?? 0} open shifts`
+                }
+              >
+                {badgeCount}
+              </span>
+            )}
+            {collapsed && badgeCount > 0 && (
+              <span
+                className={`nav-badge-dot ${badgeTone}`}
+                aria-hidden="true"
+              />
+            )}
           </NavLink>
         </li>
       )
@@ -431,8 +460,6 @@ function RailToggleIcon({ collapsed }: { collapsed: boolean }) {
 export function App({ startup }: { startup: StartupReport }) {
   const main = useRef<HTMLElement>(null);
   const help = useRef<HTMLDialogElement>(null);
-  const themePopRef = useRef<HTMLDivElement>(null);
-  const navigate = useNavigate();
   const { pathname } = useLocation();
 
   const [themeError, setThemeError] = useState("");
@@ -446,18 +473,55 @@ export function App({ startup }: { startup: StartupReport }) {
   const [settingsVersion, setSettingsVersion] = useState(0);
   const [operationNotice, setOperationNotice] = useState("");
   const [themeToast, setThemeToast] = useState("");
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(readCollapsed);
+  const [userCollapsed, setUserCollapsed] = useState(readCollapsed);
+  const [dockOpen, setDockOpen] = useState(false);
+  const [manualDockToggle, setManualDockToggle] = useState(false);
+  const [foldWidth, setFoldWidth] = useState(
+    () =>
+      window.matchMedia("(min-width:1080px) and (max-width:1380px)").matches,
+  );
+  const autoFolded = dockOpen && foldWidth && !manualDockToggle;
+  const sidebarCollapsed = userCollapsed || autoFolded;
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width:1080px) and (max-width:1380px)");
+    const resize = () => setFoldWidth(mq.matches);
+    function dock(event: Event) {
+      const open = (event as CustomEvent<boolean>).detail;
+      setDockOpen(open);
+      if (!open) setManualDockToggle(false);
+    }
+    mq.addEventListener("change", resize);
+    window.addEventListener("shifthappens:dock-state", dock);
+    return () => {
+      mq.removeEventListener("change", resize);
+      window.removeEventListener("shifthappens:dock-state", dock);
+    };
+  }, []);
   const [cmdkOpen, setCmdkOpen] = useState(false);
-  const [themePopOpen, setThemePopOpen] = useState(false);
+  const themeDialog = useRef<HTMLDialogElement>(null);
+  const [scheduleBadge, setScheduleBadge] = useState<{
+    openShifts: number;
+    errors: number;
+  }>({ openShifts: 0, errors: 0 });
 
-  const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      saveCollapsed(next);
-      return next;
-    });
+  useEffect(() => {
+    function onBadge(event: Event) {
+      const detail = (
+        event as CustomEvent<{ openShifts: number; errors: number }>
+      ).detail;
+      if (detail) setScheduleBadge(detail);
+    }
+    window.addEventListener("shifthappens:schedule-badge", onBadge);
+    return () =>
+      window.removeEventListener("shifthappens:schedule-badge", onBadge);
   }, []);
 
+  const toggleSidebar = useCallback(() => {
+    const next = !sidebarCollapsed;
+    if (dockOpen) setManualDockToggle(true);
+    setUserCollapsed(next);
+    saveCollapsed(next);
+  }, [sidebarCollapsed, dockOpen]);
   useEffect(() => {
     let canceled = false;
     void getSettings()
@@ -512,28 +576,6 @@ export function App({ startup }: { startup: StartupReport }) {
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
   }, [theme]);
-
-  // Close the compact theme popover on outside click or Escape.
-  useEffect(() => {
-    if (!themePopOpen) return;
-    function onPointerDown(event: globalThis.MouseEvent) {
-      if (
-        themePopRef.current &&
-        !themePopRef.current.contains(event.target as Node)
-      ) {
-        setThemePopOpen(false);
-      }
-    }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setThemePopOpen(false);
-    }
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [themePopOpen]);
 
   const selectTheme = useCallback(
     (next: ThemePreference) => {
@@ -691,7 +733,7 @@ export function App({ startup }: { startup: StartupReport }) {
   }
   const openWelcome = useCallback(() => {
     if (help.current?.open) help.current.close();
-    setThemePopOpen(false);
+
     setCmdkOpen(false);
     setWelcomeOpen(true);
   }, []);
@@ -748,21 +790,6 @@ export function App({ startup }: { startup: StartupReport }) {
     ),
     about: <About startup={startup} />,
   };
-
-  // The backdrop belongs to the dialog element, so a press counts as outside
-  // only when it lands beyond the dialog box. Requiring both the press and the
-  // release outside keeps a text selection dragged past the edge from closing.
-  const helpPressOutside = useRef(false);
-  function outsideHelp(event: MouseEvent<HTMLDialogElement>) {
-    const box = event.currentTarget.getBoundingClientRect();
-    return (
-      event.target === event.currentTarget &&
-      (event.clientX < box.left ||
-        event.clientX > box.right ||
-        event.clientY < box.top ||
-        event.clientY > box.bottom)
-    );
-  }
 
   const activeThemeDef = getThemeDefinition(theme);
 
@@ -834,7 +861,11 @@ export function App({ startup }: { startup: StartupReport }) {
                       : undefined
                   }
                 >
-                  <NavItems keys={group.keys} collapsed={sidebarCollapsed} />
+                  <NavItems
+                    keys={group.keys}
+                    collapsed={sidebarCollapsed}
+                    scheduleBadge={scheduleBadge}
+                  />
                 </ul>
               </div>
             ))}
@@ -843,123 +874,97 @@ export function App({ startup }: { startup: StartupReport }) {
             </ul>
           </nav>
 
-          <div className="sidebar-footer" ref={themePopRef}>
-            <button
-              type="button"
-              className="nav-link sidebar-footer-btn"
-              onClick={() => setThemePopOpen((o) => !o)}
-              aria-expanded={themePopOpen}
-              title={
-                sidebarCollapsed
-                  ? `Theme: ${activeThemeDef.name}`
-                  : "Switch color theme"
-              }
-            >
-              <PaletteIcon />
-              {!sidebarCollapsed && (
-                <span className="nav-label">Theme: {activeThemeDef.name}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              className="nav-link sidebar-footer-btn"
-              onClick={openWelcome}
-              title={sidebarCollapsed ? "Welcome Guide" : undefined}
-            >
-              <WelcomeIcon />
-              {!sidebarCollapsed && (
-                <span className="nav-label">Welcome Guide</span>
-              )}
-            </button>
-            <button
-              type="button"
-              className="nav-link sidebar-footer-btn"
-              onClick={openHelp}
-              title={sidebarCollapsed ? "Help (F1)" : undefined}
-            >
-              <HelpIcon />
-              {!sidebarCollapsed && (
-                <>
-                  <span className="nav-label">Help</span>
-                  <span className="nav-shortcut">F1</span>
-                </>
-              )}
-            </button>
-            <NavLink
-              to="/about"
-              end
-              title={
-                sidebarCollapsed
-                  ? `About · Version ${__APP_VERSION__}`
-                  : undefined
-              }
-              className={({ isActive }) =>
-                `nav-link sidebar-about-link${isActive ? " active" : ""}`
-              }
-            >
-              <NavIcon routeKey="about" />
-              {!sidebarCollapsed && (
-                <span className="nav-label">About · v{__APP_VERSION__}</span>
-              )}
-            </NavLink>
-
-            {themePopOpen && (
-              <div
-                className="theme-popover"
-                role="dialog"
-                aria-label="Quick theme switcher"
+          <div className="sidebar-footer">
+            <div className="sidebar-utility-dock">
+              <button
+                type="button"
+                className="nav-link sidebar-dock-btn"
+                onClick={() => themeDialog.current?.showModal()}
+                aria-haspopup="dialog"
+                aria-label={`Choose theme, currently ${activeThemeDef.name}`}
+                title={`Theme: ${activeThemeDef.name}`}
               >
-                <div className="theme-popover-head">
-                  <strong>Quick theme switch</strong>
-                  <button
-                    type="button"
-                    className="btn btn-quiet btn-sm"
-                    onClick={() => setThemePopOpen(false)}
-                    aria-label="Close theme switcher"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <div className="theme-popover-grid">
-                  {QUICK_THEME_IDS.map((id) => {
-                    const def = getThemeDefinition(id);
-                    const active = theme === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`theme-pop-item${active ? " is-active" : ""}`}
-                        aria-pressed={active}
-                        onClick={() => {
-                          selectTheme(id);
-                          setThemePopOpen(false);
-                        }}
-                      >
-                        <span
-                          className="theme-pop-dot"
-                          style={{
-                            background: def.swatches[1],
-                            borderColor: def.swatches[3],
-                          }}
-                          aria-hidden="true"
-                        />
-                        <span>{def.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <PaletteIcon />
+                {!sidebarCollapsed && (
+                  <span className="nav-label">{activeThemeDef.name}</span>
+                )}
+              </button>
+              <Popover
+                label={<HelpIcon />}
+                className="nav-link sidebar-dock-icon"
+                ariaLabel="Help, Welcome Guide, and About"
+                title="Help, Welcome Guide & About (F1)"
+                panelLabel="Help and app info"
+                panelClassName="menu sidebar-help-popover"
+              >
+                <button type="button" className="menu-item" onClick={openHelp}>
+                  <HelpIcon />
+                  <span style={{ marginLeft: 8, flex: 1 }}>
+                    Help &amp; Quick Reference
+                  </span>
+                  <kbd>F1</kbd>
+                </button>
                 <button
                   type="button"
-                  className="btn btn-sm theme-pop-all"
-                  onClick={() => {
-                    setThemePopOpen(false);
-                    void navigate("/settings?tab=appearance");
-                  }}
+                  className="menu-item"
+                  onClick={openWelcome}
                 >
-                  Browse all 19 themes →
+                  <WelcomeIcon />
+                  <span style={{ marginLeft: 8 }}>Welcome Guide</span>
+                </button>
+                <hr className="menu-sep" />
+                <NavLink to="/about" className="menu-item">
+                  <NavIcon routeKey="about" />
+                  <span style={{ marginLeft: 8 }}>
+                    About · v{__APP_VERSION__}
+                  </span>
+                </NavLink>
+              </Popover>
+            </div>
+            {!sidebarCollapsed && (
+              <p className="sidebar-version">v{__APP_VERSION__}</p>
+            )}
+
+            <dialog
+              ref={themeDialog}
+              closedby="any"
+              className="dialog theme-modal"
+              aria-labelledby="theme-title"
+              onKeyDown={trapDialogFocus}
+            >
+              <div className="theme-modal-head">
+                <h2 id="theme-title">Choose a theme</h2>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => themeDialog.current?.close()}
+                >
+                  Done
                 </button>
               </div>
-            )}
+              <div className="theme-modal-grid">
+                {THEMES.map((def) => (
+                  <button
+                    key={def.id}
+                    type="button"
+                    className="theme-pop-item"
+                    aria-pressed={theme === def.id}
+                    onClick={() => selectTheme(def.id)}
+                    title={def.description}
+                  >
+                    <span className="theme-bars" aria-hidden="true">
+                      {def.swatches.map((color, i) => (
+                        <span key={i} style={{ background: color }} />
+                      ))}
+                    </span>
+                    <strong>
+                      {def.name} {theme === def.id && "✓"}
+                    </strong>
+                    <small>{def.badge ?? def.category}</small>
+                  </button>
+                ))}
+              </div>
+            </dialog>
           </div>
         </aside>
 
@@ -1037,18 +1042,11 @@ export function App({ startup }: { startup: StartupReport }) {
 
       <dialog
         ref={help}
+        closedby="any"
         className="help-dialog"
         aria-labelledby="help-title"
         onKeyDown={trapDialogFocus}
         onClose={() => setHelpOpen(false)}
-        onMouseDown={(event) => {
-          helpPressOutside.current = outsideHelp(event);
-        }}
-        onClick={(event) => {
-          if (helpPressOutside.current && outsideHelp(event))
-            help.current?.close();
-          helpPressOutside.current = false;
-        }}
       >
         <header className="help-header">
           <h2 id="help-title">Help</h2>

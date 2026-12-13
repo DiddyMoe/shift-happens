@@ -40,6 +40,7 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -168,6 +169,14 @@ export function CommandPalette({
   const safeIndex =
     filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
 
+  useEffect(() => {
+    if (!open) return;
+    const activeEl = listRef.current?.querySelector<HTMLElement>(
+      `[data-cmdk-index="${safeIndex}"]`,
+    );
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [open, safeIndex]);
+
   function handleKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -193,6 +202,7 @@ export function CommandPalette({
 
   return (
     <dialog
+      closedby="any"
       ref={dialogRef}
       className="cmdk-dialog"
       aria-label="Quick Jump"
@@ -201,9 +211,6 @@ export function CommandPalette({
         event.preventDefault();
         onClose();
       }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
     >
       {open && (
         <div className="cmdk-shell">
@@ -211,6 +218,15 @@ export function CommandPalette({
             <input
               ref={inputRef}
               type="search"
+              role="combobox"
+              aria-label="Jump to a screen, action, or color theme"
+              aria-expanded="true"
+              aria-controls="cmdk-listbox"
+              aria-activedescendant={
+                filtered[safeIndex]
+                  ? `cmdk-opt-${filtered[safeIndex].id}`
+                  : undefined
+              }
               className="cmdk-input"
               placeholder="Jump to a screen, action, or color theme…"
               value={query}
@@ -228,6 +244,8 @@ export function CommandPalette({
             </button>
           </div>
           <div
+            ref={listRef}
+            id="cmdk-listbox"
             className="cmdk-list"
             role="listbox"
             aria-label="Matching commands"
@@ -237,23 +255,35 @@ export function CommandPalette({
                 No matching screens, actions, or themes.
               </p>
             ) : (
-              filtered.map((item, index) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="option"
-                  aria-selected={index === safeIndex}
-                  className={`cmdk-item${index === safeIndex ? " is-active" : ""}`}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={item.run}
-                >
-                  <div className="cmdk-item-main">
-                    <strong>{item.label}</strong>
-                    <span className="cmdk-item-detail">{item.detail}</span>
+              filtered.map((item, index) => {
+                const showGroup =
+                  index === 0 || filtered[index - 1]?.group !== item.group;
+                return (
+                  <div key={item.id}>
+                    {showGroup && (
+                      <div className="cmdk-group-label" aria-hidden="true">
+                        {item.group}
+                      </div>
+                    )}
+                    <button
+                      id={`cmdk-opt-${item.id}`}
+                      data-cmdk-index={index}
+                      type="button"
+                      role="option"
+                      aria-selected={index === safeIndex}
+                      className={`cmdk-item${index === safeIndex ? " is-active" : ""}`}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={item.run}
+                    >
+                      <div className="cmdk-item-main">
+                        <strong>{item.label}</strong>
+                        <span className="cmdk-item-detail">{item.detail}</span>
+                      </div>
+                      <span className="tag">{item.group}</span>
+                    </button>
                   </div>
-                  <span className="tag">{item.group}</span>
-                </button>
-              ))
+                );
+              })
             )}
           </div>
           <footer className="cmdk-footer">
