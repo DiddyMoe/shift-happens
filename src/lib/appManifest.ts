@@ -322,6 +322,13 @@ export const howTo = [
     ],
   },
   {
+    title: "Archive or delete an employee",
+    text: [
+      "Archiving keeps a former staff member on past schedules but leaves them out of new ones.",
+      "Deleting permanently removes an employee who isn't on any schedule, such as a duplicate or someone added by mistake, along with their availability, time off, and restrictions. Anyone on a finalized schedule is kept as a record and can only be archived. If they're on a draft schedule, take them off it or delete the draft first.",
+    ],
+  },
+  {
     title: "Customize appearance & Welcome Guide",
     text: [
       "Shift Happens includes 19 color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from Settings → Appearance & Themes or the quick Theme button in the sidebar footer.",

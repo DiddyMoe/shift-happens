@@ -6,8 +6,9 @@ use crate::{
         UpdateRestrictionRequest,
     },
     employees::{
-        self, CreateEmployeeRequest, Employee, EmploymentDefaults, EmploymentType, IdRequest,
-        ListEmployeesRequest, ResetDefaultsPreview, RevisionRequest, UpdateEmployeeRequest,
+        self, CreateEmployeeRequest, DeleteEmployeeRequest, Employee, EmployeeDeletion,
+        EmploymentDefaults, EmploymentType, IdRequest, ListEmployeesRequest, ResetDefaultsPreview,
+        RevisionRequest, UpdateEmployeeRequest,
     },
     error::CommandResult,
     generation, holidays, position_restrictions, positions, schedule_assignments, schedules,
@@ -445,6 +446,16 @@ async fn archive_employee(
     logged(
         "archive_employee",
         employees::archive_employee(&state.pool, state.clock.as_ref(), request).await,
+    )
+}
+#[tauri::command]
+async fn delete_employee(
+    state: tauri::State<'_, AppState>,
+    request: DeleteEmployeeRequest,
+) -> Result<CommandResult<EmployeeDeletion>, ()> {
+    logged(
+        "delete_employee",
+        employees::delete_employee(&state.pool, request).await,
     )
 }
 #[tauri::command]
@@ -1400,6 +1411,7 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         list_employees,
         update_employee,
         archive_employee,
+        delete_employee,
         preview_employment_defaults,
         reset_employment_defaults,
         create_employee_restriction,

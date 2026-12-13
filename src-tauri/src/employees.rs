@@ -691,6 +691,144 @@ pub async fn archive_employee(
     }.await)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteEmployeeRequest {
+    pub id: String,
+    pub expected_revision: i64,
+    pub confirmed: bool,
+}
+/// The preview (`requires_confirmation`) and the committed deletion share one shape.
+/// The counts are the employee's own records that are deleted with them.
+#[derive(Serialize)]
+pub struct EmployeeDeletion {
+    pub id: String,
+    pub display_name: String,
+    pub availability_count: i64,
+    pub pto_count: i64,
+    pub restriction_count: i64,
+}
+/// Records that describe only this employee go with them: (count, delete) per table.
+const EMPLOYEE_OWNED_TABLES: [(&str, &str); 5] = [
+    (
+        "SELECT count(*) FROM availability_entries WHERE employee_id=?",
+        "DELETE FROM availability_entries WHERE employee_id=?",
+    ),
+    (
+        "SELECT count(*) FROM pto_entries WHERE employee_id=?",
+        "DELETE FROM pto_entries WHERE employee_id=?",
+    ),
+    (
+        "SELECT count(*) FROM employee_restrictions WHERE employee_id=?",
+        "DELETE FROM employee_restrictions WHERE employee_id=?",
+    ),
+    (
+        "SELECT count(*) FROM employee_shift_template_restrictions WHERE employee_id=?",
+        "DELETE FROM employee_shift_template_restrictions WHERE employee_id=?",
+    ),
+    (
+        "SELECT count(*) FROM employee_position_restrictions WHERE employee_id=?",
+        "DELETE FROM employee_position_restrictions WHERE employee_id=?",
+    ),
+];
+/// Deletes an employee with no schedule history. Anyone on a schedule that was
+/// ever finalized stays as a record (archive instead); anyone on a draft must be
+/// taken off it, or the draft deleted, first. Shifts keep the FK to employees.
+pub async fn delete_employee(
+    pool: &SqlitePool,
+    request: DeleteEmployeeRequest,
+) -> CommandResult<EmployeeDeletion> {
+    async fn delete(
+        pool: &SqlitePool,
+        request: DeleteEmployeeRequest,
+    ) -> AppResult<CommandResult<EmployeeDeletion>> {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let employee = read_employee(&mut tx, &request.id).await?;
+        check_revision(&employee.id, employee.revision, request.expected_revision)?;
+        let retained: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM schedule_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE a.assigned_employee_id=? AND (s.status<>'draft' OR s.finalized_once<>0))",
+        )
+        .bind(&employee.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if retained {
+            let mut error = AppError::new(
+                ErrorCode::FinalizedScheduleRetained,
+                "This employee is on a schedule that was finalized, so they are kept as a record. Archive the employee instead.",
+            );
+            error.context.id = Some(employee.id);
+            return Err(error);
+        }
+        let drafts: Vec<(String, String)> = sqlx::query_as(
+            "SELECT DISTINCT s.id, s.name FROM schedule_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE a.assigned_employee_id=? ORDER BY s.name, s.id",
+        )
+        .bind(&employee.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if !drafts.is_empty() {
+            let mut error = AppError::new(
+                ErrorCode::ActiveDependencies,
+                "Take this employee off their draft schedules, or delete those drafts, before deleting the employee.",
+            );
+            error.context.id = Some(employee.id);
+            error.context.dependency_count = i64::try_from(drafts.len()).ok();
+            let (ids, names) = drafts.into_iter().unzip();
+            error.context.dependency_ids = Some(ids);
+            error.context.dependency_names = Some(names);
+            return Err(error);
+        }
+        let mut counts = [0_i64; EMPLOYEE_OWNED_TABLES.len()];
+        for (count, (count_sql, _)) in counts.iter_mut().zip(EMPLOYEE_OWNED_TABLES) {
+            *count = sqlx::query_scalar(count_sql)
+                .bind(&employee.id)
+                .fetch_one(&mut *tx)
+                .await?;
+        }
+        let deletion = EmployeeDeletion {
+            id: employee.id.clone(),
+            display_name: employee.data.display_name.clone(),
+            availability_count: counts[0],
+            pto_count: counts[1],
+            restriction_count: counts[2] + counts[3] + counts[4],
+        };
+        if !request.confirmed {
+            tx.rollback().await?;
+            return Ok(CommandResult::RequiresConfirmation { data: deletion });
+        }
+        for (count, (_, delete_sql)) in counts.iter().zip(EMPLOYEE_OWNED_TABLES) {
+            let removed = sqlx::query(delete_sql)
+                .bind(&employee.id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            if i64::try_from(removed).ok() != Some(*count) {
+                return Err(stored_employee_error());
+            }
+        }
+        let deleted = sqlx::query("DELETE FROM employees WHERE id=? AND revision=?")
+            .bind(&employee.id)
+            .bind(employee.revision)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if deleted != 1 {
+            return Err(AppError::new(
+                ErrorCode::StaleRevision,
+                "Reload this employee before deleting them.",
+            ));
+        }
+        tx.commit().await?;
+        Ok(CommandResult::Success {
+            data: deletion,
+            warnings: Vec::new(),
+        })
+    }
+    match delete(pool, request).await {
+        Ok(result) => result,
+        Err(error) => Err(error).into(),
+    }
+}
+
 // Shared source-record helpers used by positions and coverage configuration.
 pub fn normalize_optional_label(value: Option<String>) -> AppResult<Option<String>> {
     value

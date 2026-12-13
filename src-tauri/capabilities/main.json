@@ -37,6 +37,7 @@
     "allow-list-employees",
     "allow-update-employee",
     "allow-archive-employee",
+    "allow-delete-employee",
     "allow-preview-employment-defaults",
     "allow-reset-employment-defaults",
     "allow-create-employee-restriction",

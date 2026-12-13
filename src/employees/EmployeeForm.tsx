@@ -84,6 +84,7 @@ export function EmployeeForm({
   onSave,
   onClose,
   onArchive,
+  onDelete,
   onReset,
   onSwitchSection,
   onDirtyChange,
@@ -96,6 +97,7 @@ export function EmployeeForm({
   onSave: (data: EmployeeData) => void;
   onClose: () => void;
   onArchive: () => void;
+  onDelete: () => void;
   onReset: () => void;
   onSwitchSection?: ((section: "profile" | "eligibility") => void) | undefined;
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
@@ -413,8 +415,29 @@ export function EmployeeForm({
               >
                 Archive employee
               </button>
+              <button
+                className="btn btn-danger"
+                type="button"
+                disabled={busy || typeBusy}
+                onClick={onDelete}
+              >
+                Delete employee
+              </button>
             </>
           )}
+        </div>
+      )}
+      {archived && (
+        <div className="form-actions">
+          <span className="spacer" />
+          <button
+            className="btn btn-danger"
+            type="button"
+            disabled={busy}
+            onClick={onDelete}
+          >
+            Delete employee
+          </button>
         </div>
       )}
     </form>

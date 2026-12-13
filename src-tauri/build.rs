@@ -63,6 +63,7 @@ fn main() {
             "list_employees",
             "update_employee",
             "archive_employee",
+            "delete_employee",
             "preview_employment_defaults",
             "reset_employment_defaults",
             "create_employee_restriction",

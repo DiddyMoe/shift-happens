@@ -9,6 +9,7 @@ import { formatHours } from "../lib/duration";
 import {
   archiveEmployee,
   createEmployee,
+  deleteEmployee,
   employeeData,
   employmentLabels,
   getEmployee,
@@ -20,6 +21,7 @@ import {
   updateEmployee,
   type Employee,
   type EmployeeData,
+  type EmployeeDeletion,
   type EmploymentDefaults,
   type EmploymentType,
   type RecordFilter,
@@ -183,6 +185,7 @@ export function Employees() {
   const busy = mutation.busy || reading;
   const [confirmation, setConfirmation] = useState<
     | { kind: "archive"; employee: Employee }
+    | { kind: "delete"; employee: Employee; preview: EmployeeDeletion }
     | { kind: "reset"; preview: ResetPreview }
     | null
   >(null);
@@ -340,6 +343,25 @@ export function Employees() {
         show(saved);
         setConfirmation(null);
         focusAfterRender(() => heading.current);
+      },
+      onFailure: () => setConfirmation(null),
+    });
+  }
+  function previewDelete(employee: Employee) {
+    void read(async () => {
+      const result = await deleteEmployee(employee, false);
+      if (result.status === "requires_confirmation")
+        setConfirmation({ kind: "delete", employee, preview: result.data });
+      else mutationFeedback(result, () => {}, setFeedback, "");
+    });
+  }
+  function remove(employee: Employee) {
+    void run(() => deleteEmployee(employee, true), {
+      success: `${employee.display_name} deleted.`,
+      onSuccess: () => {
+        setConfirmation(null);
+        closeImmediate();
+        list.reload();
       },
       onFailure: () => setConfirmation(null),
     });
@@ -598,6 +620,9 @@ export function Employees() {
                         employee: selection.employee,
                       });
                   }}
+                  onDelete={() => {
+                    if (selection.employee) previewDelete(selection.employee);
+                  }}
                   onReset={() => {
                     if (selection.employee) previewReset(selection.employee);
                   }}
@@ -652,6 +677,19 @@ export function Employees() {
             new schedules. Archiving can&rsquo;t be undone. Past schedules keep
             their copy.
           </p>
+        </Confirmation>
+      )}
+      {confirmation?.kind === "delete" && (
+        <Confirmation
+          title={`Delete ${confirmation.preview.display_name}?`}
+          confirmLabel="Delete employee"
+          busyLabel="Deleting…"
+          danger
+          busy={busy}
+          onConfirm={() => remove(confirmation.employee)}
+          onCancel={() => setConfirmation(null)}
+        >
+          <p>{deletionSummary(confirmation.preview)}</p>
         </Confirmation>
       )}
       {confirmation?.kind === "reset" && (
@@ -719,4 +757,21 @@ export function Employees() {
       )}
     </section>
   );
+}
+
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
+function deletionSummary(preview: EmployeeDeletion): string {
+  const parts = [
+    [preview.availability_count, "availability entry", "availability entries"],
+    [preview.pto_count, "time off entry", "time off entries"],
+    [preview.restriction_count, "restriction", "restrictions"],
+  ] as const;
+  const owned = parts
+    .filter(([count]) => count > 0)
+    .map(([count, one, many]) => plural(count, one, many));
+  const last = owned.pop();
+  const list = owned.length ? `${owned.join(", ")} and ${last}` : last;
+  return `${preview.display_name}${list ? ` and their ${list}` : ""} will be permanently deleted. This can’t be undone.`;
 }

@@ -452,6 +452,14 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
 - **Archiving:** Archiving sets a record inactive permanently (no unarchive) and
   keeps historical references intact. All mutations require the expected
   revision; normalized no-change saves keep metadata unchanged.
+- **Deleting an employee (`delete_employee`):** Permanently removes an employee
+  (active, inactive, or archived) who is on no schedule, together with their
+  availability, PTO, and restrictions, after a preview (`confirmed: false`)
+  that counts them. Anyone on a schedule that was ever finalized is retained
+  (`finalized_schedule_retained`; archive instead), matching schedule deletion.
+  Anyone on a draft is blocked with the draft names (`active_dependencies`)
+  until they are taken off it or the draft is deleted. Shift rows keep their
+  `ON DELETE RESTRICT` foreign key, so storage enforces the same rule.
 
 ---
 

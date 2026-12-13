@@ -214,6 +214,22 @@ export const archiveEmployee = (e: Employee) =>
   desktopInvoke<Employee>("archive_employee", {
     request: { id: e.id, expected_revision: e.revision },
   });
+/** The preview (`requires_confirmation`, nothing changed) and the committed
+ * deletion (`success`) share this shape; the counts are deleted with them. */
+export interface EmployeeDeletion {
+  readonly id: string;
+  readonly display_name: string;
+  readonly availability_count: number;
+  readonly pto_count: number;
+  readonly restriction_count: number;
+}
+/** Call with `confirmed: false` first for the preview, then `true` to delete.
+ * Anyone on a schedule is blocked: finalized schedules keep them as a record
+ * (archive instead), and drafts are named so they can be taken off them. */
+export const deleteEmployee = (e: Employee, confirmed: boolean) =>
+  desktopInvoke<EmployeeDeletion>("delete_employee", {
+    request: { id: e.id, expected_revision: e.revision, confirmed },
+  });
 export const previewEmploymentDefaults = (e: Employee) =>
   desktopInvoke<ResetPreview>("preview_employment_defaults", {
     request: { id: e.id, expected_revision: e.revision },
