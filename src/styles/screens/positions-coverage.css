@@ -74,4 +74,222 @@
   .pc-preview .toolbar {
     margin-bottom: 0;
   }
+
+  /* ---------- 7-Day Weekly Coverage Blueprint Matrix ---------- */
+  .cov-matrix-wrap {
+    display: grid;
+    gap: 12px;
+  }
+  .cov-matrix-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .cov-matrix-scroll {
+    overflow: auto;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board);
+  }
+  .cov-matrix-table {
+    width: 100%;
+    min-width: 1020px;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    font-size: 12.5px;
+  }
+  .cov-matrix-table col.cov-pos-col {
+    width: 212px;
+  }
+  .cov-matrix-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 8px 8px;
+    border-bottom: 1.5px solid var(--rule-strong);
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    text-align: left;
+  }
+  .cov-matrix-table thead th.cov-corner {
+    left: 0;
+    z-index: 4;
+  }
+  .cov-day-short {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .cov-day-tpl {
+    display: block;
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cov-matrix-table tbody th.cov-pos-head {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    padding: 8px 10px;
+    border-right: 1px solid var(--rule-strong);
+    border-bottom: 1px solid var(--rule);
+    background: var(--board);
+    text-align: left;
+    vertical-align: top;
+  }
+  .cov-pos-cell {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .cov-pos-name {
+    display: block;
+    font-weight: 650;
+  }
+  .cov-pos-sub {
+    display: block;
+    color: var(--ink-3);
+    font-size: 11.5px;
+    font-weight: 400;
+  }
+  .cov-reorder {
+    display: inline-flex;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .cov-reorder .btn {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0 5px;
+    font-size: 12.5px;
+  }
+  .cov-matrix-table tbody td {
+    padding: 5px;
+    border-right: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    vertical-align: top;
+  }
+  .cov-matrix-table .is-weekend {
+    background: var(--weekend);
+  }
+  .cov-cell-items {
+    display: grid;
+    gap: 5px;
+  }
+  .cov-shift-pill {
+    --card-accent: var(--magnet-accent-dark, var(--marker));
+    display: grid;
+    gap: 4px;
+    padding: 5px 6px;
+    border: 1px solid var(--rule);
+    border-left: 3.5px solid var(--card-accent);
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--card-accent) 12%, var(--board-2));
+    color: var(--ink);
+  }
+  :root[data-theme="light"] .cov-shift-pill,
+  :root[data-theme="clinical-calm"] .cov-shift-pill,
+  :root[data-theme="paper-sepia"] .cov-shift-pill,
+  :root[data-theme="catppuccin-latte"] .cov-shift-pill,
+  :root[data-theme="rose-pine-dawn"] .cov-shift-pill,
+  :root[data-theme="solarized-light"] .cov-shift-pill,
+  :root[data-theme="everforest-light"] .cov-shift-pill,
+  :root[data-theme="high-contrast-light"] .cov-shift-pill,
+  :root[data-theme="colorblind-safe"] .cov-shift-pill {
+    --card-accent: var(--magnet-accent-light, var(--marker));
+  }
+  .cov-pill-info {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .cov-pill-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cov-pill-offset {
+    font-size: 11px;
+    color: var(--ink-2);
+    flex-shrink: 0;
+  }
+  .cov-stepper {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .cov-step-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--rule-strong);
+    border-radius: 4px;
+    background: var(--board);
+    color: var(--ink);
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .cov-step-btn:hover:not(:disabled) {
+    border-color: var(--highlight);
+  }
+  .cov-step-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .cov-step-val {
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .cov-add-btn {
+    width: 100%;
+    min-height: 26px;
+    padding: 3px 6px;
+    border: 1px dashed var(--rule-strong);
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cov-add-btn:hover:not(:disabled) {
+    border-color: var(--marker);
+    color: var(--ink);
+    background: var(--board-2);
+  }
+  .cov-matrix-table tfoot th,
+  .cov-matrix-table tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    padding: 7px 8px;
+    border-top: 1.5px solid var(--rule-strong);
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cov-matrix-table tfoot th {
+    left: 0;
+    z-index: 4;
+    text-align: left;
+    border-right: 1px solid var(--rule-strong);
+  }
 }

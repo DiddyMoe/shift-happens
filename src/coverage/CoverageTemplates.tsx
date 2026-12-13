@@ -26,6 +26,7 @@ import {
   type DayType,
   type Position,
 } from "../lib/positionsCoverage";
+import { CoverageBlueprintMatrix } from "./CoverageBlueprintMatrix";
 import { CoverageItemsTable } from "./CoverageItemsTable";
 import { CoverageTemplateForm } from "./CoverageTemplateForm";
 
@@ -37,55 +38,77 @@ type Sources = {
   refreshSources: () => void;
 };
 export function CoverageTemplates(props: Sources) {
+  const [viewMode, setViewMode] = useState<"matrix" | "templates">("matrix");
   const [day, setDay] = useState<DayType>("monday");
   return (
-    <section className="section rule-top" aria-labelledby="coverage-title">
+    <section className="section" aria-labelledby="coverage-title">
       <header className="section-header">
         <div>
-          <h2 id="coverage-title">Coverage</h2>
+          <h2 id="coverage-title">Daily coverage</h2>
           <p className="section-lede">
             How many people each operational day needs, by position and shift.
           </p>
           <HowItWorks label="How coverage works">
             <p>
-              Each weekday uses its default template. To change a day&rsquo;s
-              coverage, add an alternative, give it items, then set it as the
-              default.
+              Each weekday uses its default template. Edit headcounts directly
+              in the weekly matrix, or switch to{" "}
+              <strong>Templates &amp; holidays</strong> to manage alternative
+              day templates and holiday custom templates.
             </p>
             <p>
               An item&rsquo;s timing places its shift on the operational day or
               the next, so a night shift can end the next morning.
             </p>
-            <p>
-              Holiday custom templates are used only by holidays that choose
-              them on the Holidays screen.
-            </p>
           </HowItWorks>
         </div>
-      </header>
-      <div className="pc-day-row">
-        <span className="pc-day-label" id="pc-day-choice-label">
-          Operational day
-        </span>
-        <div
-          className="segmented pc-days"
-          role="group"
-          aria-labelledby="pc-day-choice-label"
-        >
-          {dayTypes.map((d) => (
-            <button
-              key={d}
-              type="button"
-              className={d === "holiday_custom" ? "pc-day-holiday" : undefined}
-              aria-pressed={d === day}
-              onClick={() => setDay(d)}
-            >
-              {dayLabels[d]}
-            </button>
-          ))}
+        <div className="segmented" role="group" aria-label="Coverage view mode">
+          <button
+            type="button"
+            aria-pressed={viewMode === "matrix"}
+            onClick={() => setViewMode("matrix")}
+          >
+            Weekly matrix
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === "templates"}
+            onClick={() => setViewMode("templates")}
+          >
+            Templates &amp; holidays
+          </button>
         </div>
-      </div>
-      <DayCoverage day={day} {...props} />
+      </header>
+      {viewMode === "matrix" ? (
+        <CoverageBlueprintMatrix {...props} />
+      ) : (
+        <>
+          <div className="pc-day-row">
+            <span className="pc-day-label" id="pc-day-choice-label">
+              Operational day
+            </span>
+            <div
+              className="segmented pc-days"
+              role="group"
+              aria-labelledby="pc-day-choice-label"
+            >
+              {dayTypes.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={
+                    d === "holiday_custom" ? "pc-day-holiday" : undefined
+                  }
+                  aria-pressed={d === day}
+                  onClick={() => setDay(d)}
+                >
+                  {dayLabels[d]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <DayCoverage day={day} {...props} />
+        </>
+      )}
     </section>
   );
 }

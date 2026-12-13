@@ -45,9 +45,15 @@ type TabKey = "positions" | "coverage" | "restrictions";
 
 export function PositionsCoverage() {
   const [params] = useSearchParams();
+  const employeeParam = params.get("employee");
   const [activeTab, setActiveTab] = useState<TabKey>(() =>
-    params.get("employee") ? "restrictions" : "coverage",
+    employeeParam ? "restrictions" : "coverage",
   );
+  const [seenEmployee, setSeenEmployee] = useState(employeeParam);
+  if (employeeParam !== seenEmployee) {
+    setSeenEmployee(employeeParam);
+    if (employeeParam) setActiveTab("restrictions");
+  }
   // Bumped after each change here, so every tab works from fresh records.
   const [version, setVersion] = useState(0);
   const key = String(version);
@@ -56,9 +62,14 @@ export function PositionsCoverage() {
   const shifts = useCommandQuery(key, () => listShiftTemplates("all"));
   const error = positions.error || templates.error || shifts.error;
   const refreshSources = () => setVersion((v) => v + 1);
+  const activePosCount =
+    positions.data?.filter((p) => p.archived_at === null).length ?? null;
 
   return (
-    <section className="page" aria-labelledby="page-title">
+    <section
+      className={`page${activeTab === "coverage" ? " page-wide" : ""}`}
+      aria-labelledby="page-title"
+    >
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Positions &amp; coverage</h1>
@@ -90,7 +101,7 @@ export function PositionsCoverage() {
           aria-selected={activeTab === "positions"}
           onClick={() => setActiveTab("positions")}
         >
-          Positions{positions.data ? ` (${positions.data.length})` : ""}
+          Positions{activePosCount !== null ? ` (${activePosCount})` : ""}
         </button>
         <button
           type="button"
