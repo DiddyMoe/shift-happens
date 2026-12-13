@@ -765,18 +765,6 @@
   .finalization-panel .notice {
     margin: 0;
   }
-  .finalize-blocked {
-    display: grid;
-    gap: 10px;
-    padding: 14px 16px;
-    border: 1px solid color-mix(in oklab, var(--danger) 40%, transparent);
-    border-radius: 10px;
-    background: var(--danger-soft);
-  }
-  .finalize-blocked .finding-list > li {
-    background: var(--board);
-  }
-
   /* Summary stat line: a short row of labelled counts. */
   .counts {
     display: flex;
