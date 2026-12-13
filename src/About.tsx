@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useCommandQuery } from "./hooks/useCommandQuery";
 import { getDatabaseHealth, type DatabaseHealth } from "./lib/ipc";
 import { limitations } from "./lib/help";
@@ -8,51 +8,80 @@ import { LoadError } from "./RecordControls";
 function HealthPanel({
   health,
   error,
+  startup,
   onRetry,
 }: {
   health: DatabaseHealth | null;
   error: string;
+  startup: StartupReport;
   onRetry: () => void;
 }) {
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedInfo, setCopiedInfo] = useState(false);
 
-  if (error) return <LoadError message={error} onRetry={onRetry} />;
+  useEffect(() => {
+    if (!copiedPath) return;
+    const timer = window.setTimeout(() => setCopiedPath(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copiedPath]);
+
+  useEffect(() => {
+    if (!copiedInfo) return;
+    const timer = window.setTimeout(() => setCopiedInfo(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copiedInfo]);
+
+  function copyPath() {
+    if (!health) return;
+    void navigator.clipboard
+      ?.writeText(health.path)
+      .then(() => setCopiedPath(true))
+      .catch(() => setCopiedPath(false));
+  }
+
+  function copyDiagnostics() {
+    const summary = health
+      ? [
+          `Shift Happens v${__APP_VERSION__}`,
+          `Health: ${health.health}`,
+          `Schema current: ${health.migrations.current ? "yes" : "no"}`,
+          `Database path: ${health.path}`,
+          `SQLite: ${health.engine.version} (${health.journal_mode}, ${health.synchronous})`,
+        ].join("\n")
+      : [
+          `Shift Happens v${__APP_VERSION__}`,
+          `Startup classification: ${startup.classification}`,
+          `Database path: ${startup.database_path ?? "unavailable"}`,
+          `Health check error: ${error || "not loaded"}`,
+        ].join("\n");
+    void navigator.clipboard
+      ?.writeText(summary)
+      .then(() => setCopiedInfo(true))
+      .catch(() => setCopiedInfo(false));
+  }
+
+  if (error) {
+    return (
+      <>
+        <LoadError message={error} onRetry={onRetry} />
+        <div className="cluster set-note">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={copyDiagnostics}
+          >
+            {copiedInfo ? "Support info copied" : "Copy support info"}
+          </button>
+        </div>
+      </>
+    );
+  }
   if (health === null)
     return (
       <p className="status-line" role="status">
         Checking workspace health…
       </p>
     );
-
-  function copyPath() {
-    if (!health) return;
-    void navigator.clipboard
-      ?.writeText(health.path)
-      .then(() => {
-        setCopiedPath(true);
-        window.setTimeout(() => setCopiedPath(false), 1800);
-      })
-      .catch(() => {});
-  }
-
-  function copyDiagnostics() {
-    if (!health) return;
-    const summary = [
-      `Shift Happens v${__APP_VERSION__}`,
-      `Health: ${health.health}`,
-      `Schema current: ${health.migrations.current ? "yes" : "no"}`,
-      `Database path: ${health.path}`,
-      `SQLite: ${health.engine.version} (${health.journal_mode}, ${health.synchronous})`,
-    ].join("\n");
-    void navigator.clipboard
-      ?.writeText(summary)
-      .then(() => {
-        setCopiedInfo(true);
-        window.setTimeout(() => setCopiedInfo(false), 1800);
-      })
-      .catch(() => {});
-  }
 
   return (
     <>
@@ -172,6 +201,7 @@ export function About({ startup }: { startup: StartupReport }) {
         <HealthPanel
           health={health.data}
           error={health.error}
+          startup={startup}
           onRetry={health.reload}
         />
       </section>
@@ -216,9 +246,12 @@ function ThirdPartyNotices() {
     >
       <summary>Third-party notices</summary>
       {error ? (
-        <p className="notice notice-error" role="alert">
-          {error}
-        </p>
+        <div className="notice notice-error" role="alert">
+          <p>{error}</p>
+          <button type="button" className="btn btn-sm" onClick={load}>
+            Try again
+          </button>
+        </div>
       ) : text === null ? (
         <p className="status-line" role="status">
           Loading notices…
