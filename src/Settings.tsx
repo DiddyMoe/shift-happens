@@ -18,8 +18,19 @@ import {
   type ThemePreference,
   type Weekday,
 } from "./lib/ipc";
+import {
+  applyShiftCardStyle,
+  rememberedShiftCardStyle,
+  type ShiftCardStyle,
+} from "./lib/theme";
 import { THEME_CATEGORIES, THEMES } from "./lib/themes";
-import { Confirmation, LoadError, RecordFeedback } from "./RecordControls";
+import { useTablistKeys } from "./hooks/useTablistKeys";
+import {
+  Confirmation,
+  HowItWorks,
+  LoadError,
+  RecordFeedback,
+} from "./RecordControls";
 
 const weekdays: readonly Weekday[] = [
   "sunday",
@@ -240,22 +251,35 @@ function SettingForm({
       ) : (
         <div className="set-item-control">
           {current.value_type === "boolean" ? (
-            <label>
-              <input
-                id={id}
-                type="checkbox"
-                checked={draft === "true"}
-                disabled={busy}
-                aria-describedby={`${id}-description`}
-                onChange={(e) => edit(String(e.target.checked))}
-              />
-              Enabled
-            </label>
+            <div className="cluster" style={{ gap: 10 }}>
+              <label>
+                <input
+                  id={id}
+                  type="checkbox"
+                  checked={draft === "true"}
+                  disabled={busy}
+                  aria-describedby={`${id}-description`}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setDraft(String(next));
+                    save({ kind: "boolean", value: next });
+                  }}
+                />
+                {draft === "true" ? "Enabled" : "Disabled"}
+              </label>
+              <span className="tag tag-muted">
+                {busy
+                  ? "Saving…"
+                  : feedback && !feedback.failed
+                    ? "✓ Saved"
+                    : "Auto-saves"}
+              </span>
+            </div>
           ) : current.value_type === "weekday" ? (
             <select
               id={id}
               value={draft}
-              disabled={busy}
+              disabled={busy || dimmed}
               aria-describedby={`${id}-description`}
               onChange={(e) => edit(e.target.value)}
             >
@@ -270,7 +294,7 @@ function SettingForm({
               id={id}
               type="date"
               value={draft}
-              disabled={busy}
+              disabled={busy || dimmed}
               aria-describedby={`${id}-description`}
               min="0001-01-01"
               max="9999-12-31"
@@ -282,7 +306,7 @@ function SettingForm({
               type="number"
               inputMode="decimal"
               value={draft}
-              disabled={busy}
+              disabled={busy || dimmed}
               aria-describedby={`${id}-description`}
               min={0}
               max={maxRestMinutes / 60}
@@ -294,7 +318,7 @@ function SettingForm({
               id={id}
               type="number"
               value={draft}
-              disabled={busy}
+              disabled={busy || dimmed}
               aria-describedby={`${id}-description`}
               min={1}
               max={31}
@@ -302,27 +326,31 @@ function SettingForm({
               onChange={(e) => edit(e.target.value)}
             />
           )}
-          <div className="cluster" hidden={!changed && !busy}>
-            <button
-              type="submit"
-              className="btn btn-primary btn-sm"
-              disabled={busy || !changed || feedback?.stale === true}
-            >
-              {busy ? "Saving…" : "Save"}
-            </button>
-            <button
-              type="button"
-              className="btn btn-quiet btn-sm"
-              disabled={busy || !changed}
-              onClick={() => {
-                setDraft(draftText(current));
-                if (!feedback?.stale) setFeedback(null);
-                focusControl();
-              }}
-            >
-              Cancel
-            </button>
-          </div>
+          {current.value_type !== "boolean" && (
+            <div className="cluster" hidden={!changed && !busy}>
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={
+                  busy || dimmed || !changed || feedback?.stale === true
+                }
+              >
+                {busy ? "Saving…" : "Save"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                disabled={busy || !changed}
+                onClick={() => {
+                  setDraft(draftText(current));
+                  if (!feedback?.stale) setFeedback(null);
+                  focusControl();
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       )}
       {current.key === "two_week_period_anchor_date" &&
@@ -338,6 +366,7 @@ function SettingForm({
         busy={busy}
         onReload={reload}
         reloadLabel="Reload saved settings"
+        errorsOnly={current.value_type === "boolean"}
       />
       {anchorChange && (
         <Confirmation
@@ -359,7 +388,12 @@ function SettingForm({
   );
 }
 
-type SettingsTab = "appearance" | "rules" | "welcome";
+type SettingsTab = "rules" | "appearance" | "welcome";
+const SETTINGS_TABS: readonly SettingsTab[] = [
+  "rules",
+  "appearance",
+  "welcome",
+];
 
 export function Settings({
   theme,
@@ -375,18 +409,22 @@ export function Settings({
   onOpenWelcome: () => void;
 }) {
   const [params, setParams] = useSearchParams();
+  const [cardStyle, setCardStyle] = useState<ShiftCardStyle>(
+    rememberedShiftCardStyle,
+  );
   const tabParam = params.get("tab");
   const activeTab: SettingsTab =
     tabParam === "rules" || tabParam === "welcome" || tabParam === "appearance"
       ? tabParam
-      : "appearance";
+      : "rules";
 
   function setTab(next: SettingsTab) {
     const updated = new URLSearchParams(params);
-    if (next === "appearance") updated.delete("tab");
+    if (next === "rules") updated.delete("tab");
     else updated.set("tab", next);
     setParams(updated, { replace: true });
   }
+  const onTabKeyDown = useTablistKeys(SETTINGS_TABS, activeTab, setTab);
 
   const settings = useCommandQuery("settings", getSettings);
   useOtherScreenChanges(settings.reload);
@@ -405,22 +443,18 @@ export function Settings({
         <div className="page-heading">
           <h1 id="page-title">Settings</h1>
           <p className="page-lede">
-            Customize your color theme, scheduling rules, and Welcome Guide so
-            Shift Happens fits your department.
+            Configure scheduling rules, appearance, shift card style, and
+            onboarding so Shift Happens fits your department.
           </p>
         </div>
       </header>
 
-      <div className="tabs" role="tablist" aria-label="Settings sections">
-        <button
-          type="button"
-          role="tab"
-          className="tab"
-          aria-selected={activeTab === "appearance"}
-          onClick={() => setTab("appearance")}
-        >
-          Appearance &amp; Themes ({THEMES.length})
-        </button>
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label="Settings sections"
+        onKeyDown={onTabKeyDown}
+      >
         <button
           type="button"
           role="tab"
@@ -429,6 +463,15 @@ export function Settings({
           onClick={() => setTab("rules")}
         >
           Scheduling rules
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tab"
+          aria-selected={activeTab === "appearance"}
+          onClick={() => setTab("appearance")}
+        >
+          Appearance &amp; Themes ({THEMES.length})
         </button>
         <button
           type="button"
@@ -443,11 +486,52 @@ export function Settings({
 
       {activeTab === "appearance" && (
         <div className="set-themes">
+          <section className="panel" style={{ marginBottom: 18 }}>
+            <div className="set-themes-intro" style={{ marginBottom: 10 }}>
+              <div>
+                <h2 style={{ fontSize: 16, marginBottom: 4 }}>
+                  Board shift card style
+                </h2>
+                <p className="field-help" style={{ margin: 0 }}>
+                  Choose calm tinted cards with a crisp color accent bar
+                  (recommended for low eye strain in dark &amp; clinical themes)
+                  or classic solid-fill magnets.
+                </p>
+              </div>
+              <div
+                className="segmented"
+                role="group"
+                aria-label="Board shift card style"
+              >
+                <button
+                  type="button"
+                  aria-pressed={cardStyle === "tinted"}
+                  onClick={() => {
+                    setCardStyle("tinted");
+                    applyShiftCardStyle("tinted");
+                  }}
+                >
+                  Tinted cards (Recommended)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={cardStyle === "solid"}
+                  onClick={() => {
+                    setCardStyle("solid");
+                    applyShiftCardStyle("solid");
+                  }}
+                >
+                  Classic solid magnets
+                </button>
+              </div>
+            </div>
+          </section>
+
           <div className="set-themes-intro">
             <p className="muted">
               Select any palette below to apply and save it immediately across
-              every screen. Shift magnets automatically keep WCAG AA text
-              contrast on every theme.
+              every screen. Shift cards automatically keep WCAG AA text contrast
+              on every theme.
             </p>
             <span className="tag tag-ok">Saves automatically</span>
           </div>
@@ -629,8 +713,7 @@ export function Settings({
 
           {data && data.some(isSystemDefaultFact) && (
             <section className="set-group">
-              <details>
-                <summary>System defaults (read-only)</summary>
+              <HowItWorks label="System defaults (read-only)">
                 <dl className="facts set-readonly">
                   {data.filter(isSystemDefaultFact).map((setting) => (
                     <div key={setting.key}>
@@ -644,7 +727,7 @@ export function Settings({
                     </div>
                   ))}
                 </dl>
-              </details>
+              </HowItWorks>
             </section>
           )}
         </div>
