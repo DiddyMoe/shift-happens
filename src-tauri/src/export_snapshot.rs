@@ -111,6 +111,8 @@ pub struct ExportDiagnostic {
 }
 #[derive(Serialize)]
 pub struct ExportSnapshot {
+    pub staff_copy: bool,
+    pub assignment_count: usize,
     pub schedule_id: String,
     pub schedule_name: String,
     pub start_date: String,
@@ -127,10 +129,23 @@ pub struct ExportSnapshot {
     pub xlsx_available: bool,
 }
 impl ExportSnapshot {
+    pub fn workbook_columns(&self) -> &'static [usize] {
+        if self.staff_copy {
+            &[0, 1, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        } else {
+            &[
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+            ]
+        }
+    }
     pub fn metadata(&self) -> [String; 6] {
         [
             format!("Schedule: {}", self.schedule_name),
-            format!("ID: {}", self.schedule_id),
+            if self.staff_copy {
+                "Staff copy".to_owned()
+            } else {
+                format!("ID: {}", self.schedule_id)
+            },
             format!("Range: {} to {}", self.start_date, self.end_date),
             format!(
                 "Status: {} | Archived: {}",
@@ -368,6 +383,8 @@ async fn load(
     schedule_id: &str,
     format: ExportFormat,
     clock: &dyn MetadataClock,
+    staff_copy: bool,
+    sample: bool,
 ) -> AppResult<ExportSnapshot> {
     let mut budget = TextBudget {
         used: 0,
@@ -431,6 +448,8 @@ async fn load(
     }
     let timestamp = budget.derived(clock_timestamp(clock)?)?;
     let mut snapshot = ExportSnapshot {
+        staff_copy,
+        assignment_count: count,
         schedule_id: id,
         schedule_name: name,
         start_date,
@@ -443,7 +462,7 @@ async fn load(
         },
         revision: integer(&s, "revision")?,
         exported_at_utc: timestamp,
-        schedule_notes: notes,
+        schedule_notes: if staff_copy { String::new() } else { notes },
         rows: Vec::new(),
         diagnostics: Vec::new(),
         omitted_diagnostic_count: 0,
@@ -455,8 +474,8 @@ async fn load(
         && snapshot.schedule_id.encode_utf16().count() + "ID: ".len() <= XLSX_CELL_LIMIT;
     // Row IDs are integers, never an unbounded legacy text projection. Fetch one
     // row at a time, in the canonical order, and stop immediately at any limit.
-    let ids: Vec<i64> = sqlx::query_scalar("SELECT rowid FROM schedule_assignments WHERE schedule_id=? ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id LIMIT 100000")
-        .bind(schedule_id).fetch_all(&mut **tx).await?;
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT rowid FROM schedule_assignments WHERE schedule_id=? ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id LIMIT ?")
+        .bind(schedule_id).bind(if sample {8} else {100000}).fetch_all(&mut **tx).await?;
     let numeric = [
         "coverage_sort_order_snapshot",
         "coverage_required_count_snapshot",
@@ -481,17 +500,27 @@ async fn load(
         ROW_TEXT.join(","),
         numeric.join(",")
     );
+    let lengths = ROW_TEXT
+        .iter()
+        .map(|c| format!("coalesce(length(CAST({c} AS BLOB)),0)"))
+        .collect::<Vec<_>>()
+        .join("+");
+    let size_sql =
+        format!("SELECT {lengths} FROM schedule_assignments WHERE schedule_id=?1 AND rowid=?2");
     for (index, id) in ids.into_iter().enumerate() {
-        preflight_lengths(
-            tx,
-            "schedule_assignments",
-            ROW_TEXT,
-            "schedule_id=?1 AND rowid=?2",
-            id,
-            schedule_id,
-            &budget,
-        )
-        .await?;
+        let size: i64 = sqlx::QueryBuilder::<Sqlite>::new("")
+            .push(&size_sql)
+            .build_query_scalar()
+            .bind(schedule_id)
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
+        let bytes = budget
+            .used
+            .saturating_add(usize::try_from(size).map_err(|_| structural())?);
+        if bytes > TEXT_BUDGET {
+            return Err(text_limit(bytes));
+        }
         let r = sqlx::QueryBuilder::<Sqlite>::new("")
             .push(&sql)
             .build()
@@ -499,7 +528,19 @@ async fn load(
             .bind(id)
             .fetch_one(&mut **tx)
             .await?;
-        let row = build_row(tx, &r, index + 1, &snapshot, &mut budget, &mut diagnostics).await?;
+        let mut row =
+            build_row(tx, &r, index + 1, &snapshot, &mut budget, &mut diagnostics).await?;
+        if staff_copy {
+            // Remove internal fields before rendering, font inspection or serialization.
+            row.details.clear();
+            row.detail_key.clear();
+            row.compact[9].clear();
+            for (column, cell) in row.cells.iter_mut().enumerate() {
+                if !snapshot.workbook_columns().contains(&column) {
+                    *cell = ExportCell::Text(String::new());
+                }
+            }
+        }
         if row
             .cells
             .iter()
@@ -867,12 +908,14 @@ pub async fn read_snapshot(
     schedule_id: &str,
     format: ExportFormat,
     clock: &dyn MetadataClock,
+    staff_copy: bool,
+    sample: bool,
 ) -> AppResult<ExportSnapshot> {
     crate::text::normalize_required_text(schedule_id)?;
     let mut connection = database::open_validation_reader(paths).await?;
     let loaded = async {
         let mut tx = connection.begin().await?;
-        let result = load(&mut tx, schedule_id, format, clock).await;
+        let result = load(&mut tx, schedule_id, format, clock, staff_copy, sample).await;
         tx.rollback().await?;
         result
     }

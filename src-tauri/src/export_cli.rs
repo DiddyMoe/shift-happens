@@ -53,6 +53,8 @@ async fn run(
         clock.clone(),
         destinations.clone(),
         ExportRequest {
+            staff_copy: false,
+            expected_revision: None,
             schedule_id: schedule_id.clone(),
             destination_path: Some(destination),
             overwrite_token: None,
@@ -89,6 +91,8 @@ async fn run(
                     clock,
                     destinations,
                     ExportRequest {
+                        staff_copy: false,
+                        expected_revision: None,
                         schedule_id,
                         destination_path: Some(destination_path),
                         overwrite_token: Some(overwrite_token),

@@ -57,7 +57,7 @@ change.
   - **Command bar & drawers:** Unified header and action bar with Undo/Redo
     (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), **Issues** (tabbed Findings + Rule
     Guide drawer with severity pills and manual **Recheck**), **Export…**,
-    **Print…** (`Ctrl+P`, with a Summary table / Full shift log toggle),
+    **Print…** (`Ctrl+P`, with a wall grid, summary and full shift log),
     pre-validated single-step **Finalize…**, direct **Reopen as draft…** on
     final schedules, **More** menu, and **Generate…** (auto-suggests draft names
     for calendar months).
@@ -751,6 +751,13 @@ never swapped in place:
 
 Excel, PDF, and Print share one bounded read-only snapshot (`export_snapshot.rs`)
 that closes its SQLite transaction before formatting or file I/O.
+
+Interactive file export defaults to **Staff copy**. The backend omits internal
+IDs, notes and editing history. Staff Excel uses 14 columns and staff PDF uses
+a nine-column summary without assignment detail pages. The dialog samples up
+to eight shifts and checks the reviewed schedule revision on export. The
+table below describes **Manager detail**, also used by the CLI. Both audiences
+share the file limits. Print preview defaults to the staff wall grid.
 
 | Format          | Row limit                 | Text limit | Notes                                                                                                                                                                                                                                                                            |
 | --------------- | ------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

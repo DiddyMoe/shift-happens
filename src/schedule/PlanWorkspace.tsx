@@ -1186,6 +1186,7 @@ export function PlanWorkspace({
           </button>
           <ScheduleOutputActions
             schedule={plan}
+            weekStart={policy.workweekStart}
             disabled={disabled}
             open={output}
             onOpenChange={setOutput}

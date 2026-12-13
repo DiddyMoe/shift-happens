@@ -52,7 +52,8 @@ pub fn write(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppResult
             .write_string_with_format(row as u32, 0, value, &normal)
             .map_err(|_| generation_error())?;
     }
-    for (column, value) in HEADERS.iter().enumerate() {
+    for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
+        let value = &HEADERS[idx];
         worksheet
             .write_string_with_format(TABLE_HEADER_ROW, column as u16, *value, &heading)
             .map_err(|_| generation_error())?;
@@ -63,19 +64,19 @@ pub fn write(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppResult
     worksheet
         .set_freeze_panes(TABLE_HEADER_ROW + 1, 0)
         .map_err(|_| generation_error())?;
-    for (column, width) in [
+    let widths = [
         14, 16, 24, 14, 26, 12, 24, 36, 15, 24, 24, 28, 12, 16, 14, 16, 10, 14, 18, 60,
-    ]
-    .iter()
-    .enumerate()
-    {
+    ];
+    for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
+        let width = &widths[idx];
         worksheet
             .set_column_width(column as u16, *width)
             .map_err(|_| generation_error())?;
     }
     for (index, row) in snapshot.rows.iter().enumerate() {
         let row_number = TABLE_HEADER_ROW + 1 + index as u32;
-        for (column, cell) in row.cells.iter().enumerate() {
+        for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
+            let cell = &row.cells[idx];
             // Explicit literal string API never recognizes formulas or URLs.
             match cell {
                 ExportCell::Text(value) => {
@@ -122,7 +123,8 @@ pub fn validate(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppRes
             return Err(validation_error());
         }
     }
-    for (column, value) in HEADERS.iter().enumerate() {
+    for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
+        let value = &HEADERS[idx];
         if range.get_value((TABLE_HEADER_ROW, column as u32))
             != Some(&Data::String((*value).to_owned()))
         {
@@ -130,12 +132,13 @@ pub fn validate(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppRes
         }
     }
     if range.height() != TABLE_HEADER_ROW as usize + 1 + snapshot.rows.len()
-        || range.width() != HEADERS.len()
+        || range.width() != snapshot.workbook_columns().len()
     {
         return Err(validation_error());
     }
     for (index, row) in snapshot.rows.iter().enumerate() {
-        for (column, cell) in row.cells.iter().enumerate() {
+        for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
+            let cell = &row.cells[idx];
             let observed = range.get_value((TABLE_HEADER_ROW + 1 + index as u32, column as u32));
             let matches = match cell {
                 ExportCell::Text(value) if value.is_empty() => {

@@ -13,11 +13,17 @@ use std::{path::PathBuf, sync::Arc};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrintRequest {
+    pub preview_format: Option<ExportFormat>,
+    #[serde(default)]
+    pub staff_copy: bool,
     pub schedule_id: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportRequest {
+    #[serde(default)]
+    pub staff_copy: bool,
+    pub expected_revision: Option<i64>,
     pub schedule_id: String,
     pub destination_path: Option<String>,
     pub overwrite_token: Option<String>,
@@ -39,8 +45,15 @@ pub async fn print_snapshot(
     clock: &dyn MetadataClock,
     request: PrintRequest,
 ) -> CommandResult<ExportSnapshot> {
-    match export_snapshot::read_snapshot(paths, &request.schedule_id, ExportFormat::Print, clock)
-        .await
+    match export_snapshot::read_snapshot(
+        paths,
+        &request.schedule_id,
+        request.preview_format.unwrap_or(ExportFormat::Print),
+        clock,
+        request.staff_copy,
+        request.preview_format.is_some(),
+    )
+    .await
     {
         Ok(data) => CommandResult::Success {
             data,
@@ -59,13 +72,30 @@ pub async fn export(
     let Some(destination) = request.destination_path else {
         return CommandResult::Canceled;
     };
-    let snapshot =
-        match export_snapshot::read_snapshot(paths, &request.schedule_id, format, clock.as_ref())
-            .await
-        {
-            Ok(snapshot) => snapshot,
-            Err(error) => return CommandResult::Failure { error },
+    let snapshot = match export_snapshot::read_snapshot(
+        paths,
+        &request.schedule_id,
+        format,
+        clock.as_ref(),
+        request.staff_copy,
+        false,
+    )
+    .await
+    {
+        Ok(snapshot) => snapshot,
+        Err(error) => return CommandResult::Failure { error },
+    };
+    if request
+        .expected_revision
+        .is_some_and(|r| r != snapshot.revision)
+    {
+        return CommandResult::Failure {
+            error: AppError::new(
+                ErrorCode::StaleRevision,
+                "This schedule changed. Refresh the preview before exporting.",
+            ),
         };
+    }
     // read_snapshot has already rolled back AND closed the dedicated connection.
     // This closure owns no pool, connection, transaction, SQL row or database borrow.
     let source = paths.main.clone();

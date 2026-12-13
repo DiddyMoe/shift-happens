@@ -17,10 +17,11 @@ export function useOtherScreenChanges(onChange: () => void) {
   useEffect(() => {
     const opened = performance.now();
     function completed(event: Event) {
-      const { origin, started, status } = (
+      const { command, origin, started, status } = (
         event as CustomEvent<OperationDetail>
       ).detail;
       if (
+        !command.startsWith("export_") &&
         status === "success" &&
         (origin !== window.location.hash || started < opened)
       )

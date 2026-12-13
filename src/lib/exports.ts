@@ -21,6 +21,8 @@ export interface ExportRow {
   readonly details: readonly DetailField[];
 }
 export interface ExportSnapshot {
+  readonly assignment_count: number;
+  readonly staff_copy: boolean;
   readonly schedule_id: string;
   readonly schedule_name: string;
   readonly start_date: string;
@@ -87,10 +89,20 @@ export const buildPrintDto = (scheduleId: string) =>
   desktopInvoke<ExportSnapshot>("build_print_dto", {
     request: { schedule_id: scheduleId },
   });
+export const previewExport = (
+  schedule_id: string,
+  preview_format: ExportFormat,
+  staff_copy: boolean,
+) =>
+  desktopInvoke<ExportSnapshot>("build_print_dto", {
+    request: { schedule_id, preview_format, staff_copy },
+  });
 export const exportSchedule = (
   scheduleId: string,
   format: ExportFormat,
   destinationPath: string | null,
+  staffCopy: boolean,
+  expectedRevision: number,
   overwriteToken: string | null = null,
 ) =>
   desktopInvoke<ExportFile>(
@@ -98,6 +110,8 @@ export const exportSchedule = (
     {
       request: {
         schedule_id: scheduleId,
+        staff_copy: staffCopy,
+        expected_revision: expectedRevision,
         destination_path: destinationPath,
         overwrite_token: overwriteToken,
       },

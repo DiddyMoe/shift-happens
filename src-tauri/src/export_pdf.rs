@@ -26,6 +26,13 @@ use unicode_script::{Script, UnicodeScript};
 
 const FONT: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
 const WIDTHS: [f32; 10] = [60., 54., 62., 42., 63., 115., 96., 101., 40., 87.];
+fn widths(snapshot: &ExportSnapshot) -> &'static [f32] {
+    if snapshot.staff_copy {
+        &[62., 57., 70., 43., 77., 105., 106., 150., 50.]
+    } else {
+        &WIDTHS
+    }
+}
 const MARGIN: f32 = 36.;
 const BODY_BOTTOM: f32 = 60.;
 const BODY_TOP: f32 = 456.;
@@ -360,7 +367,7 @@ fn new_page(snapshot: &ExportSnapshot, font: &PdfFont, table: bool) -> Page {
     }
     if table {
         let mut x = MARGIN;
-        for (header, width) in COMPACT_HEADERS.iter().zip(WIDTHS) {
+        for (header, width) in COMPACT_HEADERS.iter().zip(widths(snapshot)) {
             for (index, text) in compact_lines(font, header, width - 6., 9., 2)
                 .into_iter()
                 .enumerate()
@@ -428,70 +435,84 @@ pub fn layout(snapshot: &ExportSnapshot, font: &PdfFont) -> AppResult<PdfLayout>
         run(&mut pages[0], MARGIN, y, 10., "No assignments".to_owned());
     }
     for row in &snapshot.rows {
-        if y - 32. < BODY_BOTTOM {
+        let cells = row
+            .compact
+            .iter()
+            .zip(widths(snapshot))
+            .map(|(text, width)| {
+                compact_lines(
+                    font,
+                    text,
+                    width - 6.,
+                    9.,
+                    if snapshot.staff_copy { 30 } else { 2 },
+                )
+            })
+            .collect::<Vec<_>>();
+        let height = (cells.iter().map(Vec::len).max().unwrap_or(2).max(2) as f32 + 1.) * 12.;
+        if y - height + 4. < BODY_BOTTOM {
             add_page(&mut pages, snapshot, font, true)?;
             y = BODY_TOP;
         }
         let page = pages.last_mut().expect("a main page exists");
         let mut x = MARGIN;
-        for (text, width) in row.compact.iter().zip(WIDTHS) {
-            for (index, text) in compact_lines(font, text, width - 6., 9., 2)
-                .into_iter()
-                .enumerate()
-            {
+        for (lines, width) in cells.into_iter().zip(widths(snapshot)) {
+            for (index, text) in lines.into_iter().enumerate() {
                 run(page, x + 3., y - index as f32 * 12., 9., text);
             }
             x += width;
         }
-        y -= 36.;
+        y -= height;
         page.rules.push(y + 10.);
     }
-    add_page(&mut pages, snapshot, font, false)?;
-    y = BODY_TOP;
-    detail_text(&mut pages, snapshot, font, &mut y, "Schedule metadata")?;
-    for value in snapshot.metadata() {
-        detail_text(&mut pages, snapshot, font, &mut y, &value)?;
-    }
-    detail_text(&mut pages, snapshot, font, &mut y, "Schedule Notes:")?;
-    detail_text(&mut pages, snapshot, font, &mut y, &snapshot.schedule_notes)?;
-    for (index, row) in snapshot.rows.iter().enumerate() {
-        if y < BODY_BOTTOM + 3. * LINE {
-            add_page(&mut pages, snapshot, font, false)?;
-            y = BODY_TOP;
+    if !snapshot.staff_copy {
+        add_page(&mut pages, snapshot, font, false)?;
+        y = BODY_TOP;
+        detail_text(&mut pages, snapshot, font, &mut y, "Schedule metadata")?;
+        for value in snapshot.metadata() {
+            detail_text(&mut pages, snapshot, font, &mut y, &value)?;
         }
-        y -= LINE;
-        pages
-            .last_mut()
-            .expect("a detail page exists")
-            .detail_keys
-            .push(row.detail_key.clone());
-        let label = format!(
-            "Detail {} - {} / {} / {}",
-            index + 1,
-            row.cells[0].text(),
-            row.cells[4].text(),
-            row.cells[5].text()
-        );
-        detail_text(&mut pages, snapshot, font, &mut y, &label)?;
-        // Short facts share a wrapped paragraph; full notes get their own block.
-        // This keeps ordinary schedules practical to print without discarding
-        // any secondary field or any visibly truncated main-table value.
-        let facts = HEADERS[..19]
-            .iter()
-            .zip(&row.cells[..19])
-            .map(|(header, cell)| format!("{header}: {}", cell.text()))
-            .collect::<Vec<_>>()
-            .join(" | ");
-        detail_text(&mut pages, snapshot, font, &mut y, &facts)?;
-        let secondary = row
-            .details
-            .iter()
-            .map(|field| format!("{}: {}", field.label, field.value))
-            .collect::<Vec<_>>()
-            .join(" | ");
-        detail_text(&mut pages, snapshot, font, &mut y, &secondary)?;
-        detail_text(&mut pages, snapshot, font, &mut y, "Notes:")?;
-        detail_text(&mut pages, snapshot, font, &mut y, &row.cells[19].text())?;
+        detail_text(&mut pages, snapshot, font, &mut y, "Schedule Notes:")?;
+        detail_text(&mut pages, snapshot, font, &mut y, &snapshot.schedule_notes)?;
+        for (index, row) in snapshot.rows.iter().enumerate() {
+            if y < BODY_BOTTOM + 3. * LINE {
+                add_page(&mut pages, snapshot, font, false)?;
+                y = BODY_TOP;
+            }
+            y -= LINE;
+            pages
+                .last_mut()
+                .expect("a detail page exists")
+                .detail_keys
+                .push(row.detail_key.clone());
+            let label = format!(
+                "Detail {} - {} / {} / {}",
+                index + 1,
+                row.cells[0].text(),
+                row.cells[4].text(),
+                row.cells[5].text()
+            );
+            detail_text(&mut pages, snapshot, font, &mut y, &label)?;
+            // Short facts share a wrapped paragraph; full notes get their own block.
+            // This keeps ordinary schedules practical to print without discarding
+            // any secondary field or any visibly truncated main-table value.
+            let facts = HEADERS[..19]
+                .iter()
+                .zip(&row.cells[..19])
+                .map(|(header, cell)| format!("{header}: {}", cell.text()))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            detail_text(&mut pages, snapshot, font, &mut y, &facts)?;
+            let secondary = row
+                .details
+                .iter()
+                .map(|field| format!("{}: {}", field.label, field.value))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            detail_text(&mut pages, snapshot, font, &mut y, &secondary)?;
+            detail_text(&mut pages, snapshot, font, &mut y, "Notes:")?;
+            detail_text(&mut pages, snapshot, font, &mut y, &row.cells[19].text())?;
+        }
     }
     let total = pages.len();
     for (index, page) in pages.iter_mut().enumerate() {
