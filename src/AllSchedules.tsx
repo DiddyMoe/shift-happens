@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { Confirmation, LoadError, RecordFeedback } from "./RecordControls";
+import { useTablistKeys } from "./hooks/useTablistKeys";
 import { readCommandResult } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
 import {
@@ -119,6 +120,11 @@ function ScheduleIndex() {
     else updated.set("show", next);
     setParams(updated, { replace: true });
   }
+  const onTabKeyDown = useTablistKeys(
+    filters.map((f) => f.value),
+    filter,
+    setFilter,
+  );
 
   async function confirmArchive() {
     if (!archiveTarget || archiving) return;
@@ -190,31 +196,50 @@ function ScheduleIndex() {
         reloadLabel="Reload schedules"
       />
 
-      <div className="tabs" role="tablist" aria-label="Filter schedules">
-        {filters.map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            role="tab"
-            aria-selected={filter === item.value}
-            className="tab"
-            onClick={() => setFilter(item.value)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="toolbar">
-        <label className="grow">
-          Search schedules
+      <div className="tabs-bar">
+        <div
+          className="tabs"
+          role="tablist"
+          aria-label="Filter schedules"
+          onKeyDown={onTabKeyDown}
+        >
+          {filters.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              role="tab"
+              aria-selected={filter === item.value}
+              className="tab"
+              onClick={() => setFilter(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="tabs-bar-controls">
           <input
             type="search"
+            className="all-search-input"
+            aria-label="Search schedules"
             placeholder="Filter by schedule name…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-        </label>
+          {query && loaded && (
+            <>
+              <span className="fine-print display">
+                {rows?.length ?? 0} of {loaded.rows.length}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => setSearch("")}
+              >
+                Clear
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -235,6 +260,20 @@ function ScheduleIndex() {
                 ? "Generate a new draft schedule to get started."
                 : "No schedules match this category."}
           </p>
+          <div className="cluster" style={{ marginTop: 12 }}>
+            {query && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setSearch("")}
+              >
+                Clear search
+              </button>
+            )}
+            <Link className="btn btn-primary" to="/?open=generate">
+              Generate schedule…
+            </Link>
+          </div>
         </div>
       )}
       {rows && rows.length > 0 && (
