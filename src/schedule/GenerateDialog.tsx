@@ -41,6 +41,23 @@ const MONTH_NAMES = [
   "December",
 ] as const;
 
+function nextCalendarMonth(ym: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(ym);
+  if (!match) return ym;
+  let year = Number(match[1]);
+  let month = Number(match[2]) + 1;
+  if (month > 12) {
+    month = 1;
+    year += 1;
+  }
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
+}
+
+function localToday(): string {
+  const now = new Date();
+  return `${String(now.getFullYear()).padStart(4, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 function suggestedMonthName(ym: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(ym);
   if (!match) return "";
@@ -119,7 +136,7 @@ function FatalDetails({ error }: { error: AppError }) {
         </p>
       ) : null}
       {error.code === "two_week_anchor_required" ? (
-        <Link className="btn btn-sm" to="/settings">
+        <Link className="btn btn-sm" to="/settings?tab=rules">
           Set two-week pay period start in Settings
         </Link>
       ) : error.code === "holiday_collision" ? (
@@ -134,7 +151,7 @@ function FatalDetails({ error }: { error: AppError }) {
           <Link className="btn btn-sm" to="/employees">
             Review employee rules
           </Link>
-          <Link className="btn btn-sm" to="/settings">
+          <Link className="btn btn-sm" to="/settings?tab=rules">
             Review settings
           </Link>
         </div>
@@ -198,6 +215,7 @@ export function GenerateDialog({
   onClose: (next: "draft" | "issues" | null) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [month, setMonth] = useState(currentLocalCalendarMonth);
   const [mode, setMode] = useState<"month" | "custom">("month");
   const [name, setName] = useState(() =>
@@ -325,18 +343,23 @@ export function GenerateDialog({
         }),
       );
       if (!mounted.current) return;
-      if (outcome.error) setFatal(outcome.error);
-      else {
+      if (outcome.error) {
+        setFatal(outcome.error);
+        setRefresh((v) => v + 1);
+      } else {
         setResult(outcome.data);
         onCreated(outcome.data);
+        queueMicrotask(() => titleRef.current?.focus());
       }
     } catch (error) {
-      if (mounted.current) setMessage(errorText(error));
+      if (mounted.current) {
+        setMessage(errorText(error));
+        setRefresh((v) => v + 1);
+      }
     } finally {
       submitting.current = false;
       if (mounted.current) {
         setBusy(false);
-        setRefresh((v) => v + 1);
       }
     }
   }
@@ -345,8 +368,30 @@ export function GenerateDialog({
       (w) => w.code !== "generation_warning_output_limit_exceeded",
     ) ?? [];
   const pageCount = Math.ceil(details.length / 50);
+  function applyPreset(preset: "next_month" | "2w" | "4w") {
+    if (preset === "next_month") {
+      const next = nextCalendarMonth(currentLocalCalendarMonth());
+      setMode("month");
+      setMonth(next);
+      if (!nameEdited) setName(suggestedMonthName(next));
+      return;
+    }
+    const todayParsed = parseLocalDate(localToday());
+    if (!todayParsed.ok) return;
+    const span = preset === "2w" ? 13 : 27;
+    const endRes = addLocalDays(todayParsed.value, span);
+    if (!endRes.ok) return;
+    const s = formatLocalDate(todayParsed.value);
+    const e = formatLocalDate(endRes.value);
+    setMode("custom");
+    setCustomStart(s);
+    setCustomEnd(e);
+    if (!nameEdited) setName(`${s} to ${e}`);
+  }
+
   return (
     <dialog
+      closedby="any"
       ref={dialog}
       className="dialog gen-dialog"
       aria-labelledby="gen-title"
@@ -356,7 +401,19 @@ export function GenerateDialog({
         if (!busy) onClose(result ? "draft" : null);
       }}
     >
-      <h2 id="gen-title">{result ? "Draft created" : "Generate a draft"}</h2>
+      <div className="detail-header" style={{ marginBottom: 14 }}>
+        <h2 id="gen-title" ref={titleRef} tabIndex={-1}>
+          {result ? "Draft created" : "Generate a draft"}
+        </h2>
+        <button
+          type="button"
+          className="btn btn-quiet btn-sm"
+          disabled={busy}
+          onClick={() => onClose(result ? "draft" : null)}
+        >
+          Close
+        </button>
+      </div>
       {result ? (
         <section className="gen-result" aria-label="Generation result">
           <div className="notice notice-success" role="status">
@@ -478,39 +535,60 @@ export function GenerateDialog({
                   <span className="gen-mode-label" id="gen-mode-label">
                     Dates
                   </span>
-                  <div
-                    className="segmented"
-                    role="group"
-                    aria-labelledby="gen-mode-label"
-                  >
-                    {(
-                      [
-                        ["month", "Calendar month"],
-                        ["custom", "Custom range"],
-                      ] as const
-                    ).map(([value, text]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={mode === value}
-                        onClick={() => {
-                          setMode(value);
-                          // A blank custom range starts from the chosen month,
-                          // so it only needs adjusting rather than filling in.
-                          if (
-                            value === "custom" &&
-                            !customStart &&
-                            !customEnd &&
-                            monthRange.ok
-                          ) {
-                            setCustomStart(monthRange.value.start_date);
-                            setCustomEnd(monthRange.value.end_date);
-                          }
-                        }}
-                      >
-                        {text}
-                      </button>
-                    ))}
+                  <div className="cluster" style={{ gap: 6 }}>
+                    <div
+                      className="segmented"
+                      role="group"
+                      aria-labelledby="gen-mode-label"
+                    >
+                      {(
+                        [
+                          ["month", "Calendar month"],
+                          ["custom", "Custom range"],
+                        ] as const
+                      ).map(([value, text]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={mode === value}
+                          onClick={() => {
+                            setMode(value);
+                            if (
+                              value === "custom" &&
+                              !customStart &&
+                              !customEnd &&
+                              monthRange.ok
+                            ) {
+                              setCustomStart(monthRange.value.start_date);
+                              setCustomEnd(monthRange.value.end_date);
+                            }
+                          }}
+                        >
+                          {text}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => applyPreset("next_month")}
+                    >
+                      Next month
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => applyPreset("2w")}
+                    >
+                      Next 2 weeks
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => applyPreset("4w")}
+                    >
+                      Next 4 weeks
+                    </button>
                   </div>
                 </div>
                 {mode === "month" ? (
@@ -541,7 +619,13 @@ export function GenerateDialog({
                         max="9999-12-31"
                         required
                         value={customStart}
-                        onChange={(event) => setCustomStart(event.target.value)}
+                        onChange={(event) => {
+                          const s = event.target.value;
+                          setCustomStart(s);
+                          if (!nameEdited && s && customEnd) {
+                            setName(`${s} to ${customEnd}`);
+                          }
+                        }}
                       />
                     </label>
                     <label>
@@ -552,7 +636,13 @@ export function GenerateDialog({
                         max="9999-12-31"
                         required
                         value={customEnd}
-                        onChange={(event) => setCustomEnd(event.target.value)}
+                        onChange={(event) => {
+                          const e = event.target.value;
+                          setCustomEnd(e);
+                          if (!nameEdited && customStart && e) {
+                            setName(`${customStart} to ${e}`);
+                          }
+                        }}
                       />
                     </label>
                   </div>
@@ -599,6 +689,9 @@ export function GenerateDialog({
           <div className="gen-readiness panel-quiet" aria-live="polite">
             <div className="gen-readiness-header">
               <h3>Readiness</h3>
+              {readinessStale && (
+                <span className="fine-print">Rechecking…</span>
+              )}
             </div>
             {validRange && !shownReadiness && (
               <p className="status-line" role="status">
@@ -610,8 +703,8 @@ export function GenerateDialog({
             )}
             <div
               className={readinessStale ? "is-refreshing" : undefined}
-              inert={readinessStale}
-              aria-busy={readinessStale}
+              inert={readinessStale || busy}
+              aria-busy={readinessStale || busy}
             >
               {shownReadiness?.error && (
                 <FatalDetails error={shownReadiness.error} />
@@ -638,6 +731,8 @@ export function GenerateDialog({
                         {shownReady.planned_slot_count}
                       </span>{" "}
                       required shifts.
+                      {shownReady.planned_slot_count === 0 &&
+                        " Add shifts to your daily coverage templates before generating."}
                     </p>
                     <Link className="gen-check-link" to="/positions-coverage">
                       Positions &amp; coverage
@@ -687,7 +782,7 @@ export function GenerateDialog({
                           "Not configured yet."
                         )}
                       </p>
-                      <Link className="gen-check-link" to="/settings">
+                      <Link className="gen-check-link" to="/settings?tab=rules">
                         Settings
                       </Link>
                     </li>
