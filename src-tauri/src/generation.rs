@@ -417,22 +417,20 @@ pub(crate) fn evaluate(
     if overlap {
         exclusions.push(ExclusionReason::EmployeeAssignmentOverlap);
     }
-    let mut gaps = Vec::with_capacity(2);
-    if let Some(prior) = prior
-        && let Some(gap) = gap_fact(prior, slot_index, &inputs.slots, inputs)?
-    {
-        gaps.push(gap);
-    }
-    if let Some(next) = next
-        && let Some(gap) = gap_fact(slot_index, next, &inputs.slots, inputs)?
-    {
-        gaps.push(gap);
-    }
     let mut recovery_deficit = 0;
     let mut recovery_pairs = 0;
     let mut rest_deficit = 0;
     let mut rest_pairs = 0;
-    for gap in &gaps {
+    for (a, b) in [
+        prior.map(|p| (p, slot_index)),
+        next.map(|n| (slot_index, n)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let Some(gap) = gap_fact(a, b, &inputs.slots, inputs)? else {
+            continue;
+        };
         if gap.recovery {
             recovery_deficit = add(recovery_deficit, gap.deficit)?;
             recovery_pairs = add(recovery_pairs, 1)?;
@@ -490,7 +488,7 @@ pub(crate) fn evaluate(
     let minimum_incomplete =
         manual && e.minimum_period == RulePeriod::TwoWeek && inputs.policy.anchor.is_none();
     if e.minimum_period != RulePeriod::None && !minimum_incomplete {
-        let period = inputs.policy.period(slot.date, e.minimum_period)?;
+        let period = slot.period(e.minimum_period)?;
         if period.start >= start && period.end_exclusive.days_since(end) <= 1 {
             let current = state.total(slot, e.minimum_period)?;
             let projected = current.projected(s.shift_paid_minutes_snapshot)?;
@@ -736,7 +734,13 @@ struct Selection {
 // takes them for the day. Ties keep planned slot order.
 fn fill_order(inputs: &RuleInputs) -> AppResult<Vec<usize>> {
     let mut keyed = Vec::with_capacity(inputs.slots.len());
-    for (index, slot) in inputs.slots.iter().enumerate() {
+    // Headcount copies of one coverage item have identical static eligibility.
+    // Workload still changes after each assignment and is evaluated separately.
+    for group in inputs.slots.chunk_by(|a, b| {
+        a.date == b.date
+            && a.slot.structure().coverage_item_id == b.slot.structure().coverage_item_id
+    }) {
+        let slot = &group[0];
         let mut eligible = 0usize;
         for employee in &inputs.employees {
             let (exclusions, _) = crate::scheduling_rules::evaluate_slot(
@@ -748,7 +752,8 @@ fn fill_order(inputs: &RuleInputs) -> AppResult<Vec<usize>> {
                 eligible += 1;
             }
         }
-        keyed.push((slot.date, eligible, index));
+        let first = keyed.len();
+        keyed.extend((first..first + group.len()).map(|index| (slot.date, eligible, index)));
     }
     keyed.sort_unstable();
     Ok(keyed.into_iter().map(|(_, _, index)| index).collect())

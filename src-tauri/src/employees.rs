@@ -2,9 +2,7 @@ use crate::{
     error::{AppError, AppResult, CommandResult, ErrorCode},
     local_values::{LocalDate, Weekday},
     metadata::{MetadataClock, clock_timestamp, parse_metadata_instant},
-    text::{
-        compare_text_with_ids, normalize_notes, normalize_required_text, stable_text_order_key,
-    },
+    text::{normalize_notes, normalize_required_text, stable_text_order_key},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
@@ -440,9 +438,7 @@ pub async fn list_employees(
                 .any(|v| stable_text_order_key(v).contains(&search))
         });
     }
-    employees.sort_by(|a, b| {
-        compare_text_with_ids(&a.data.display_name, &a.id, &b.data.display_name, &b.id)
-    });
+    employees.sort_by_cached_key(|e| (stable_text_order_key(&e.data.display_name), e.id.clone()));
     Ok(employees)
 }
 

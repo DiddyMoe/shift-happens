@@ -263,10 +263,8 @@ pub async fn candidates(pool: &SqlitePool, request: CandidatesRequest) -> AppRes
                 analysis,
             });
         }
-        candidates.sort_by(|a, b| {
-            (stable_text_order_key(&a.display_name), &a.employee_id)
-                .cmp(&(stable_text_order_key(&b.display_name), &b.employee_id))
-        });
+        // Stable sort preserves the query's ID order for identical names.
+        candidates.sort_by_cached_key(|c| stable_text_order_key(&c.display_name));
         Ok(Candidates {
             schedule_id: schedule.id,
             assignment_id: row.id,

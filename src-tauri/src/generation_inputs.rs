@@ -247,6 +247,15 @@ pub(crate) struct PlannedSlot {
     pub two_week: Option<LocalDateRange>,
     pub holiday_group: Option<employees::HolidayGroup>,
 }
+impl PlannedSlot {
+    pub(crate) fn period(&self, rule: RulePeriod) -> AppResult<&LocalDateRange> {
+        match rule {
+            RulePeriod::Week => Ok(&self.week),
+            RulePeriod::TwoWeek => self.two_week.as_ref().ok_or_else(arithmetic_error),
+            RulePeriod::None => Err(arithmetic_error()),
+        }
+    }
+}
 #[derive(Serialize)]
 pub struct PartialMinimumPeriod {
     pub period: RulePeriod,
@@ -824,42 +833,33 @@ pub(crate) async fn preflight(
                 .or_default()
                 .push(r.id);
         }
-        let operational_dates: BTreeSet<_> = slots.iter().map(|s| s.date).collect();
-        let mut partial: BTreeMap<(&str, LocalDate, LocalDate), (RulePeriod, BTreeSet<&str>)> =
-            BTreeMap::new();
-        for employee in &employees {
-            if employee.data.minimum_period == RulePeriod::None {
+        // Period boundaries are shared across staff. Only the first and last
+        // operational dates can belong to an incomplete period.
+        let mut partial_minimum_periods = Vec::new();
+        for rule in [RulePeriod::TwoWeek, RulePeriod::Week] {
+            let employee_count = employees
+                .iter()
+                .filter(|e| e.data.minimum_period == rule)
+                .count() as i64;
+            if employee_count == 0 {
                 continue;
             }
-            for &date in &operational_dates {
-                let period = policy.period(date, employee.data.minimum_period)?;
-                if period.start < start || period.end_exclusive.days_since(end) > 1 {
-                    let key = (
-                        if employee.data.minimum_period == RulePeriod::Week {
-                            "week"
-                        } else {
-                            "two_week"
-                        },
-                        period.start,
-                        period.end_exclusive,
-                    );
-                    partial
-                        .entry(key)
-                        .or_insert_with(|| (employee.data.minimum_period, BTreeSet::new()))
-                        .1
-                        .insert(&employee.id);
+            let mut previous = None;
+            for slot in [slots.first(), slots.last()].into_iter().flatten() {
+                let period = slot.period(rule)?;
+                if previous != Some(period.start)
+                    && (period.start < start || period.end_exclusive.days_since(end) > 1)
+                {
+                    partial_minimum_periods.push(PartialMinimumPeriod {
+                        period: rule,
+                        start_date: period.start.format(),
+                        end_exclusive: period.end_exclusive.format(),
+                        employee_count,
+                    });
+                    previous = Some(period.start);
                 }
             }
         }
-        let partial_minimum_periods = partial
-            .into_iter()
-            .map(|((_, start, end), (period, ids))| PartialMinimumPeriod {
-                period,
-                start_date: start.format(),
-                end_exclusive: end.format(),
-                employee_count: ids.len() as i64,
-            })
-            .collect();
         let readiness = GenerationReadiness {
             active_employee_count: employees.len(),
             planned_slot_count: slots.len(),

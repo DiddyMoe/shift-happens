@@ -453,6 +453,14 @@ impl Sources {
     }
 }
 impl Replacement {
+    // load() reads all retained employees in binary ID order.
+    fn employee_index(&self, id: &str) -> Option<usize> {
+        self.rules
+            .employees
+            .binary_search_by(|e| e.id.as_str().cmp(id))
+            .ok()
+    }
+
     fn finding(
         &self,
         operation: &str,
@@ -604,7 +612,7 @@ impl Replacement {
             return Ok(None);
         }
         let slot = &self.rules.slots[self.index];
-        let period = self.rules.policy.period(slot.date, e.minimum_period)?;
+        let period = slot.period(e.minimum_period)?;
         let empty = Workload::default();
         let state = self.workloads.get(&employee.id).unwrap_or(&empty);
         let removed = state.total(slot, e.minimum_period)?;
@@ -678,7 +686,7 @@ impl Replacement {
                 .editable
                 .assigned_employee_id
                 .as_ref()
-                .and_then(|id| self.rules.employees.iter().find(|e| &e.id == id))
+                .and_then(|id| self.employee_index(id).map(|i| &self.rules.employees[i]))
         {
             let empty = Workload::default();
             let state = self.workloads.get(&source.id).unwrap_or(&empty);
@@ -700,10 +708,8 @@ impl Replacement {
         }
         if let Some(target) = target {
             let employee_index = self
-                .rules
-                .employees
-                .iter()
-                .position(|e| e.id == target && active(e));
+                .employee_index(target)
+                .filter(|&i| active(&self.rules.employees[i]));
             if let Some(employee_index) = employee_index {
                 let employee = &self.rules.employees[employee_index];
                 let empty = Workload::default();
@@ -1109,7 +1115,9 @@ impl Replacement {
         ] {
             if let Some(emp_id) = orig_emp
                 && new_target_on_lost != Some(emp_id)
-                && let Some(emp) = self.rules.employees.iter().find(|e| e.id == emp_id)
+                && let Some(emp) = self
+                    .employee_index(emp_id)
+                    .map(|i| &self.rules.employees[i])
                 && let Some(p) = self.net_minimum_for_swap(emp, lost_idx, gained_idx)?
                 && p.complete
                 && p.shortfall_after > p.shortfall_before

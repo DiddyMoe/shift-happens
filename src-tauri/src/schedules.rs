@@ -228,7 +228,11 @@ async fn list_in_transaction(
     tx: &mut Transaction<'_, Sqlite>,
     filter: ScheduleFilter,
 ) -> AppResult<Vec<Schedule>> {
-    let (current_id, _) = current_setting(tx).await?;
+    let current_id = if matches!(filter, ScheduleFilter::Current) {
+        current_setting(tx).await?.0
+    } else {
+        None
+    };
     let (archive, status, only_current) = match filter {
         ScheduleFilter::NonArchived => (Some(false), None, false),
         ScheduleFilter::Draft => (Some(false), Some(ScheduleStatus::Draft), false),
