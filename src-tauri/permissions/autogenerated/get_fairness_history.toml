@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-fairness-history"
+description = "Enables the get_fairness_history command without any pre-configured scope."
+commands.allow = ["get_fairness_history"]
+
+[[permission]]
+identifier = "deny-get-fairness-history"
+description = "Denies the get_fairness_history command without any pre-configured scope."
+commands.deny = ["get_fairness_history"]

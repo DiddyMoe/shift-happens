@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { useTablistKeys } from "../hooks/useTablistKeys";
 import type { EntryFilters } from "../lib/availabilityPto";
 import { employmentLabels, listEmployees } from "../lib/employees";
 import { LoadError, RecordFilterSelect } from "../RecordControls";
@@ -21,6 +22,11 @@ export function AvailabilityPto() {
   const [activeTab, setActiveTab] = useState<"availability" | "pto">(
     "availability",
   );
+  const onTabKeyDown = useTablistKeys(
+    ["availability", "pto"] as const,
+    activeTab,
+    setActiveTab,
+  );
   const [staffSearch, setStaffSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
   const [filters, setFilters] = useState<EntryFilters>({
@@ -33,13 +39,12 @@ export function AvailabilityPto() {
   const [seenEmployee, setSeenEmployee] = useState(initialEmployee);
   if (initialEmployee !== seenEmployee) {
     setSeenEmployee(initialEmployee);
-    if (initialEmployee) {
-      setFilters((f) =>
-        f.employee_id === initialEmployee
-          ? f
-          : { ...f, employee_id: initialEmployee },
-      );
-    }
+    setStaffSearch("");
+    setFilters((f) =>
+      f.employee_id === initialEmployee
+        ? f
+        : { ...f, employee_id: initialEmployee },
+    );
   }
 
   const list = employees.data;
@@ -102,11 +107,13 @@ export function AvailabilityPto() {
             className="btn"
             to={
               chosen
-                ? `/employees?employee=${encodeURIComponent(chosen.id)}`
+                ? `/employees?employee=${encodeURIComponent(chosen.id)}${chosen.archived_at ? "&show=archived" : ""}`
                 : "/employees"
             }
           >
-            {chosen ? `Edit ${chosen.display_name} →` : "Manage employees"}
+            {chosen
+              ? `${chosen.archived_at ? "View" : "Edit"} ${chosen.display_name} →`
+              : "Manage employees"}
           </Link>
         </div>
       </header>
@@ -283,6 +290,7 @@ export function AvailabilityPto() {
                     className="tabs"
                     role="tablist"
                     aria-label="Availability and PTO sections"
+                    onKeyDown={onTabKeyDown}
                   >
                     <button
                       type="button"

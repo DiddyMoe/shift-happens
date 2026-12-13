@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getSettings, readCommandResult, type Weekday } from "./ipc";
-import type { Employee, RulePeriod } from "./employees";
+import type { Employee } from "./employees";
 import {
   addLocalDays,
   formatLocalDate,
@@ -227,11 +227,84 @@ export interface StaffWindowMetrics {
   readonly underMinimum: boolean;
 }
 
-/**
- * Computes Y-axis hours, overtime, and target bar metrics for each staff member
- * across the currently visible board window (`visibleDates`), strictly bucketing
- * by `assignment.schedule_date` and summing `shift_paid_minutes_snapshot`.
- */
+// Resolve periods once per operational date, including days with no assignments.
+// Complete periods count toward minimums even when someone worked zero shifts.
+function periodCalendar(
+  dates: readonly string[],
+  policy: SchedulingPolicy,
+  start: string,
+  end: string,
+) {
+  const weeks = new Map<string, PeriodRange>();
+  const twoWeeks = new Map<string, PeriodRange>();
+  const byDate = new Map<
+    string,
+    { week: PeriodRange | null; twoWeek: PeriodRange | null }
+  >();
+  function lookup(date: string) {
+    const cached = byDate.get(date);
+    if (cached) return cached;
+    const periods = {
+      week: workweekRange(date, policy.workweekStart),
+      twoWeek: policy.twoWeekAnchorDate
+        ? anchoredTwoWeekRange(
+            date,
+            policy.twoWeekAnchorDate,
+            policy.workweekStart,
+          )
+        : null,
+    };
+    byDate.set(date, periods);
+    return periods;
+  }
+  for (const date of dates) {
+    const { week, twoWeek } = lookup(date);
+    if (week) weeks.set(week.start, week);
+    if (twoWeek) twoWeeks.set(twoWeek.start, twoWeek);
+  }
+  const complete = (range: PeriodRange) => isPeriodComplete(range, start, end);
+  return {
+    lookup,
+    weeks,
+    completeWeeks: [...weeks.values()].filter(complete),
+    completeTwoWeeks: [...twoWeeks.values()].filter(complete),
+  };
+}
+
+type Totals = Map<string, { minutes: number; shifts: number }>;
+function recordShift(totals: Totals, period: PeriodRange, paid: number) {
+  const total = totals.get(period.start) ?? { minutes: 0, shifts: 0 };
+  total.minutes += paid;
+  total.shifts++;
+  totals.set(period.start, total);
+}
+
+function belowMinimum(
+  employee: Employee | undefined,
+  calendar: ReturnType<typeof periodCalendar>,
+  weekly?: Totals,
+  twoWeekly?: Totals,
+) {
+  if (
+    !employee ||
+    employee.active_status !== "active" ||
+    employee.archived_at !== null ||
+    employee.minimum_period === "none"
+  )
+    return false;
+  const weeklyRule = employee.minimum_period === "week";
+  const periods = weeklyRule
+    ? calendar.completeWeeks
+    : calendar.completeTwoWeeks;
+  const totals = weeklyRule ? weekly : twoWeekly;
+  return periods.some(({ start }) => {
+    const total = totals?.get(start);
+    return employee.minimum_paid_minutes !== null
+      ? (total?.minutes ?? 0) < employee.minimum_paid_minutes
+      : (total?.shifts ?? 0) < (employee.minimum_assignment_count ?? 0);
+  });
+}
+
 export function computeStaffWindowMetrics(
   assignments: readonly Assignment[],
   visibleDates: readonly string[],
@@ -240,149 +313,74 @@ export function computeStaffWindowMetrics(
   scheduleStart: string,
   scheduleEnd: string,
 ): ReadonlyMap<string, StaffWindowMetrics> {
-  const visibleSet = new Set(visibleDates);
-  const visibleWeekStarts = new Set<string>();
-  for (const d of visibleDates) {
-    const wk = workweekRange(d, policy.workweekStart);
-    if (wk) visibleWeekStarts.add(wk.start);
-  }
-  const weekCount = Math.max(1, visibleWeekStarts.size);
-
-  // Per-employee paid minutes per workweek (across the full schedule so edge weeks
-  // intersecting the visible window compute true weekly overtime!).
-  const weeklyPaidByEmp = new Map<string, Map<string, number>>();
-  const twoWeekPaidByEmp = new Map<string, Map<string, number>>();
-  const visiblePaidByEmp = new Map<string, number>();
-  const visibleCountByEmp = new Map<string, number>();
-
+  const visible = new Set(visibleDates);
+  const calendar = periodCalendar(
+    visibleDates,
+    policy,
+    scheduleStart,
+    scheduleEnd,
+  );
+  // An anchored fortnight can touch three workweeks but spans only two.
+  const weekCount = Math.max(1, visibleDates.length / 7);
+  const totals = new Map<
+    string,
+    { minutes: number; shifts: number; weekly: Totals; twoWeekly: Totals }
+  >();
   for (const a of assignments) {
-    if (a.open_shift || !a.assigned_employee_id) continue;
-    const empId = a.assigned_employee_id;
-    const mins = a.shift_paid_minutes_snapshot;
-    if (visibleSet.has(a.schedule_date)) {
-      visiblePaidByEmp.set(empId, (visiblePaidByEmp.get(empId) ?? 0) + mins);
-      visibleCountByEmp.set(empId, (visibleCountByEmp.get(empId) ?? 0) + 1);
+    const id = a.assigned_employee_id;
+    if (a.open_shift || !id) continue;
+    const paid = a.shift_paid_minutes_snapshot;
+    const staff = totals.get(id) ?? {
+      minutes: 0,
+      shifts: 0,
+      weekly: new Map(),
+      twoWeekly: new Map(),
+    };
+    if (visible.has(a.schedule_date)) {
+      staff.minutes += paid;
+      staff.shifts++;
     }
-    const wk = workweekRange(a.schedule_date, policy.workweekStart);
-    if (wk) {
-      let byWeek = weeklyPaidByEmp.get(empId);
-      if (!byWeek) {
-        byWeek = new Map();
-        weeklyPaidByEmp.set(empId, byWeek);
-      }
-      byWeek.set(wk.start, (byWeek.get(wk.start) ?? 0) + mins);
-    }
-    const tw = anchoredTwoWeekRange(
-      a.schedule_date,
-      policy.twoWeekAnchorDate,
-      policy.workweekStart,
-    );
-    if (tw) {
-      let byTw = twoWeekPaidByEmp.get(empId);
-      if (!byTw) {
-        byTw = new Map();
-        twoWeekPaidByEmp.set(empId, byTw);
-      }
-      byTw.set(tw.start, (byTw.get(tw.start) ?? 0) + mins);
-    }
+    // Include shifts outside the view for overtime and complete-period minimums.
+    const { week, twoWeek } = calendar.lookup(a.schedule_date);
+    if (week && calendar.weeks.has(week.start))
+      recordShift(staff.weekly, week, paid);
+    if (twoWeek && employeesById.get(id)?.minimum_period === "two_week")
+      recordShift(staff.twoWeekly, twoWeek, paid);
+    totals.set(id, staff);
   }
 
-  const allIds = new Set<string>([
-    ...employeesById.keys(),
-    ...visiblePaidByEmp.keys(),
-    ...weeklyPaidByEmp.keys(),
-  ]);
   const result = new Map<string, StaffWindowMetrics>();
-
-  for (const empId of allIds) {
-    const emp = employeesById.get(empId);
-    const visiblePaidMinutes = visiblePaidByEmp.get(empId) ?? 0;
-    const visibleShiftCount = visibleCountByEmp.get(empId) ?? 0;
-
-    // Weekly OT summed over every workweek touching the visible window.
+  for (const id of new Set([...employeesById.keys(), ...totals.keys()])) {
+    const emp = employeesById.get(id);
+    const staff = totals.get(id);
     let overtimeMinutes = 0;
-    const empWeeks = weeklyPaidByEmp.get(empId);
-    for (const wkStart of visibleWeekStarts) {
-      const paid = empWeeks?.get(wkStart) ?? 0;
-      if (paid > policy.weeklyOvertimeThresholdMinutes) {
-        overtimeMinutes += paid - policy.weeklyOvertimeThresholdMinutes;
-      }
+    for (const { minutes } of staff?.weekly.values() ?? []) {
+      overtimeMinutes += Math.max(
+        0,
+        minutes - policy.weeklyOvertimeThresholdMinutes,
+      );
     }
-
-    // Target paid minutes scaled cleanly to visible window.
-    let targetMinutes: number | null = null;
-    if (emp) {
-      if (emp.minimum_paid_minutes !== null && emp.minimum_period !== "none") {
-        targetMinutes =
-          emp.minimum_period === "week"
-            ? emp.minimum_paid_minutes * weekCount
-            : Math.round((emp.minimum_paid_minutes / 2) * weekCount);
-      } else if (
-        emp.maximum_paid_minutes !== null &&
-        emp.maximum_period !== "none"
-      ) {
-        targetMinutes =
-          emp.maximum_period === "week"
-            ? emp.maximum_paid_minutes * weekCount
-            : Math.round((emp.maximum_paid_minutes / 2) * weekCount);
-      }
-    }
-
-    // Minimum check applies ONLY to complete periods intersecting the visible window.
-    let underMinimum = false;
-    if (
-      emp &&
-      emp.active_status === "active" &&
-      emp.archived_at === null &&
-      emp.minimum_paid_minutes !== null &&
-      emp.minimum_period !== "none"
-    ) {
-      const periodKind: RulePeriod = emp.minimum_period;
-      if (periodKind === "week") {
-        for (const d of visibleDates) {
-          const wk = workweekRange(d, policy.workweekStart);
-          if (wk && isPeriodComplete(wk, scheduleStart, scheduleEnd)) {
-            const paid = empWeeks?.get(wk.start) ?? 0;
-            if (paid < emp.minimum_paid_minutes) {
-              underMinimum = true;
-              break;
-            }
-          }
-        }
-      } else if (periodKind === "two_week" && policy.twoWeekAnchorDate) {
-        const checked = new Set<string>();
-        const empTw = twoWeekPaidByEmp.get(empId);
-        for (const d of visibleDates) {
-          const tw = anchoredTwoWeekRange(
-            d,
-            policy.twoWeekAnchorDate,
-            policy.workweekStart,
-          );
-          if (
-            tw &&
-            !checked.has(tw.start) &&
-            isPeriodComplete(tw, scheduleStart, scheduleEnd)
-          ) {
-            checked.add(tw.start);
-            const paid = empTw?.get(tw.start) ?? 0;
-            if (paid < emp.minimum_paid_minutes) {
-              underMinimum = true;
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    result.set(empId, {
-      visiblePaidMinutes,
-      visibleShiftCount,
-      targetMinutes,
+    const target = emp?.minimum_paid_minutes ?? emp?.maximum_paid_minutes;
+    const period =
+      emp?.minimum_paid_minutes != null
+        ? emp.minimum_period
+        : emp?.maximum_period;
+    result.set(id, {
+      visiblePaidMinutes: staff?.minutes ?? 0,
+      visibleShiftCount: staff?.shifts ?? 0,
+      targetMinutes:
+        target == null
+          ? null
+          : Math.round((target * weekCount) / (period === "two_week" ? 2 : 1)),
       overtimeMinutes,
-      underMinimum,
+      underMinimum: belowMinimum(
+        emp,
+        calendar,
+        staff?.weekly,
+        staff?.twoWeekly,
+      ),
     });
   }
-
   return result;
 }
 
@@ -427,36 +425,18 @@ export function computeFairnessSummary(
   const empById = new Map<string, Employee>();
   for (const e of activeEmployees) empById.set(e.id, e);
 
-  // Enumerate all complete workweeks & complete two-week periods in the schedule.
-  const allWeeks = new Map<string, PeriodRange>();
-  const allTwoWeeks = new Map<string, PeriodRange>();
+  const dates: string[] = [];
   const startParsed = parseLocalDate(scheduleStart);
   const endParsed = parseLocalDate(scheduleEnd);
   if (startParsed.ok && endParsed.ok) {
     const span =
       localDateOrdinal(endParsed.value) - localDateOrdinal(startParsed.value);
-    for (let offset = 0; offset <= Math.min(span, 370); offset += 1) {
+    for (let offset = 0; offset <= Math.min(span, 369); offset++) {
       const cur = addLocalDays(startParsed.value, offset);
-      if (!cur.ok) break;
-      const iso = formatLocalDate(cur.value);
-      const wk = workweekRange(iso, policy.workweekStart);
-      if (wk) allWeeks.set(wk.start, wk);
-      if (policy.twoWeekAnchorDate) {
-        const tw = anchoredTwoWeekRange(
-          iso,
-          policy.twoWeekAnchorDate,
-          policy.workweekStart,
-        );
-        if (tw) allTwoWeeks.set(tw.start, tw);
-      }
+      if (cur.ok) dates.push(formatLocalDate(cur.value));
     }
   }
-  const completeWeeks = [...allWeeks.values()].filter((p) =>
-    isPeriodComplete(p, scheduleStart, scheduleEnd),
-  );
-  const completeTwoWeeks = [...allTwoWeeks.values()].filter((p) =>
-    isPeriodComplete(p, scheduleStart, scheduleEnd),
-  );
+  const calendar = periodCalendar(dates, policy, scheduleStart, scheduleEnd);
 
   let filledSlots = 0;
   let prefTotal = 0;
@@ -471,8 +451,8 @@ export function computeFairnessSummary(
     holidayShifts: number;
     prefChecked: number;
     prefHits: number;
-    byWeek: Map<string, number>;
-    byTwoWeek: Map<string, number>;
+    byWeek: Totals;
+    byTwoWeek: Totals;
   }
   const accMap = new Map<string, Acc>();
   const ensure = (id: string, name: string): Acc => {
@@ -511,7 +491,7 @@ export function computeFairnessSummary(
     acc.paidMinutes += a.shift_paid_minutes_snapshot;
     acc.shiftCount += 1;
     if (isWeekendOperationalDate(a.schedule_date)) acc.weekendShifts += 1;
-    if (a.shift_night_snapshot || a.shift_category_snapshot === "night") {
+    if (a.shift_night_snapshot) {
       acc.nightShifts += 1;
     }
     if (a.holiday_id) acc.holidayShifts += 1;
@@ -523,26 +503,10 @@ export function computeFairnessSummary(
         prefMatched += 1;
       }
     }
-    const wk = workweekRange(a.schedule_date, policy.workweekStart);
-    if (wk) {
-      acc.byWeek.set(
-        wk.start,
-        (acc.byWeek.get(wk.start) ?? 0) + a.shift_paid_minutes_snapshot,
-      );
-    }
-    if (policy.twoWeekAnchorDate) {
-      const tw = anchoredTwoWeekRange(
-        a.schedule_date,
-        policy.twoWeekAnchorDate,
-        policy.workweekStart,
-      );
-      if (tw) {
-        acc.byTwoWeek.set(
-          tw.start,
-          (acc.byTwoWeek.get(tw.start) ?? 0) + a.shift_paid_minutes_snapshot,
-        );
-      }
-    }
+    const { week, twoWeek } = calendar.lookup(a.schedule_date);
+    if (week) recordShift(acc.byWeek, week, a.shift_paid_minutes_snapshot);
+    if (twoWeek)
+      recordShift(acc.byTwoWeek, twoWeek, a.shift_paid_minutes_snapshot);
   }
 
   let totalOvertimeMinutes = 0;
@@ -553,46 +517,24 @@ export function computeFairnessSummary(
   for (const [empId, acc] of accMap) {
     const emp = empById.get(empId);
     let ot = 0;
-    for (const paid of acc.byWeek.values()) {
+    for (const { minutes: paid } of acc.byWeek.values()) {
       if (paid > policy.weeklyOvertimeThresholdMinutes) {
         ot += paid - policy.weeklyOvertimeThresholdMinutes;
       }
     }
     totalOvertimeMinutes += ot;
 
-    let targetMinutes: number | null = null;
-    let underMinimum = false;
-    if (
-      emp &&
-      emp.minimum_paid_minutes !== null &&
-      emp.minimum_period !== "none"
-    ) {
-      if (emp.minimum_period === "week") {
-        targetMinutes =
-          completeWeeks.length > 0
-            ? emp.minimum_paid_minutes * completeWeeks.length
-            : emp.minimum_paid_minutes * Math.max(1, allWeeks.size);
-        for (const p of completeWeeks) {
-          if ((acc.byWeek.get(p.start) ?? 0) < emp.minimum_paid_minutes) {
-            underMinimum = true;
-            break;
-          }
-        }
-      } else if (emp.minimum_period === "two_week") {
-        targetMinutes =
-          completeTwoWeeks.length > 0
-            ? emp.minimum_paid_minutes * completeTwoWeeks.length
-            : emp.minimum_paid_minutes;
-        for (const p of completeTwoWeeks) {
-          if ((acc.byTwoWeek.get(p.start) ?? 0) < emp.minimum_paid_minutes) {
-            underMinimum = true;
-            break;
-          }
-        }
-      }
-    }
+    const underMinimum = belowMinimum(emp, calendar, acc.byWeek, acc.byTwoWeek);
+    const periods =
+      emp?.minimum_period === "week"
+        ? calendar.completeWeeks
+        : calendar.completeTwoWeeks;
+    const targetMinutes =
+      emp?.minimum_paid_minutes != null && periods.length > 0
+        ? emp.minimum_paid_minutes * periods.length
+        : null;
 
-    if (!emp || emp.can_work_weekends) {
+    if (emp?.can_work_weekends) {
       minWeekends = Math.min(minWeekends, acc.weekendShifts);
       maxWeekends = Math.max(maxWeekends, acc.weekendShifts);
     }
@@ -624,7 +566,9 @@ export function computeFairnessSummary(
     filledSlots,
     coveragePct:
       assignments.length > 0
-        ? Math.round((filledSlots / assignments.length) * 100)
+        ? filledSlots === assignments.length
+          ? 100
+          : Math.min(99, Math.round((filledSlots / assignments.length) * 100))
         : 100,
     totalOvertimeMinutes,
     minWeekends: Number.isFinite(minWeekends) ? minWeekends : 0,
@@ -654,6 +598,7 @@ export function computeCandidateRestContext(
   const week = workweekRange(targetShift.schedule_date, weekStart);
   let workweekNightCount = Number(targetShift.shift_night_snapshot);
   let restBeforeMinutes: number | null = null;
+  let recoveryBefore = false;
   let restAfterMinutes: number | null = null;
   for (const a of allAssignments) {
     if (
@@ -673,9 +618,20 @@ export function computeCandidateRestContext(
     const to = wallClockMinutes(a.actual_end_datetime);
     if (start === null || end === null || from === null || to === null)
       continue;
-    if (from <= start)
-      restBeforeMinutes = Math.min(restBeforeMinutes ?? Infinity, start - to);
-    else restAfterMinutes = Math.min(restAfterMinutes ?? Infinity, from - end);
+    if (from <= start) {
+      const gap = start - to;
+      if (restBeforeMinutes === null || gap < restBeforeMinutes) {
+        restBeforeMinutes = gap;
+        recoveryBefore = a.shift_recovery_snapshot;
+      } else if (gap === restBeforeMinutes)
+        recoveryBefore ||= a.shift_recovery_snapshot;
+    } else
+      restAfterMinutes = Math.min(restAfterMinutes ?? Infinity, from - end);
   }
-  return { restBeforeMinutes, restAfterMinutes, workweekNightCount };
+  return {
+    restBeforeMinutes,
+    restAfterMinutes,
+    workweekNightCount,
+    recoveryBefore,
+  };
 }

@@ -442,7 +442,7 @@ pub async fn list_employees(
     Ok(employees)
 }
 
-async fn write_employee(
+pub(crate) async fn write_employee(
     tx: &mut Transaction<'_, Sqlite>,
     employee: &Employee,
     create: bool,
@@ -498,60 +498,7 @@ pub async fn create_employee(
     clock: &dyn MetadataClock,
     request: CreateEmployeeRequest,
 ) -> AppResult<Employee> {
-    let defaults = employment_defaults(request.employment_type);
-    let o = request.options;
-    let min = o.minimum.unwrap_or(MinimumRule {
-        minimum_paid_minutes: defaults.minimum_paid_minutes,
-        minimum_assignment_count: defaults.minimum_assignment_count,
-        minimum_period: defaults.minimum_period,
-    });
-    let max = o.maximum.unwrap_or(MaximumRule {
-        maximum_paid_minutes: None,
-        maximum_period: RulePeriod::None,
-    });
-    let weekend = o.weekend.unwrap_or(WeekendRule {
-        weekend_rotation_pattern: WeekendPattern::None,
-        weekend_rotation_anchor_date: None,
-    });
-    let data = EmployeeData {
-        first_name: request.first_name,
-        last_name: request.last_name,
-        display_name: request.display_name,
-        employment_type: request.employment_type,
-        active_status: o.active_status.unwrap_or(ActiveStatus::Active),
-        holiday_group: o.holiday_group.unwrap_or(HolidayGroup::None),
-        can_work_day_shift: o.can_work_day_shift.unwrap_or(true),
-        can_work_evening_shift: o.can_work_evening_shift.unwrap_or(true),
-        can_work_night_shift: o.can_work_night_shift.unwrap_or(false),
-        can_work_weekdays: o
-            .can_work_weekdays
-            .unwrap_or(request.employment_type != EmploymentType::Prn),
-        can_work_weekends: o.can_work_weekends.unwrap_or(true),
-        can_work_holidays: o.can_work_holidays.unwrap_or(true),
-        can_work_ortho_or: o.can_work_ortho_or.unwrap_or(false),
-        preferred_time_of_day: o.preferred_time_of_day,
-        requires_explicit_availability: o
-            .requires_explicit_availability
-            .unwrap_or(defaults.requires_explicit_availability),
-        minimum_paid_minutes: min.minimum_paid_minutes,
-        minimum_assignment_count: min.minimum_assignment_count,
-        minimum_period: min.minimum_period,
-        maximum_paid_minutes: max.maximum_paid_minutes,
-        maximum_period: max.maximum_period,
-        weekend_rotation_pattern: weekend.weekend_rotation_pattern,
-        weekend_rotation_anchor_date: weekend.weekend_rotation_anchor_date,
-        notes: o.notes,
-    }
-    .normalized()?;
-    let timestamp = clock_timestamp(clock)?;
-    let employee = Employee {
-        id: uuid::Uuid::new_v4().to_string(),
-        data,
-        created_at: timestamp.clone(),
-        updated_at: timestamp,
-        archived_at: None,
-        revision: 1,
-    };
+    let employee = new_employee(clock, employee_data(request)?)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     write_employee(&mut tx, &employee, true).await?;
     tx.commit().await?;
@@ -866,4 +813,65 @@ pub fn advance_source_metadata(
         })?;
     *updated_at = clock_timestamp(clock)?;
     Ok(())
+}
+
+pub(crate) fn employee_data(request: CreateEmployeeRequest) -> AppResult<EmployeeData> {
+    let defaults = employment_defaults(request.employment_type);
+    let o = request.options;
+    let min = o.minimum.unwrap_or(MinimumRule {
+        minimum_paid_minutes: defaults.minimum_paid_minutes,
+        minimum_assignment_count: defaults.minimum_assignment_count,
+        minimum_period: defaults.minimum_period,
+    });
+    let max = o.maximum.unwrap_or(MaximumRule {
+        maximum_paid_minutes: None,
+        maximum_period: RulePeriod::None,
+    });
+    let weekend = o.weekend.unwrap_or(WeekendRule {
+        weekend_rotation_pattern: WeekendPattern::None,
+        weekend_rotation_anchor_date: None,
+    });
+    EmployeeData {
+        first_name: request.first_name,
+        last_name: request.last_name,
+        display_name: request.display_name,
+        employment_type: request.employment_type,
+        active_status: o.active_status.unwrap_or(ActiveStatus::Active),
+        holiday_group: o.holiday_group.unwrap_or(HolidayGroup::None),
+        can_work_day_shift: o.can_work_day_shift.unwrap_or(true),
+        can_work_evening_shift: o.can_work_evening_shift.unwrap_or(true),
+        can_work_night_shift: o.can_work_night_shift.unwrap_or(false),
+        can_work_weekdays: o
+            .can_work_weekdays
+            .unwrap_or(request.employment_type != EmploymentType::Prn),
+        can_work_weekends: o.can_work_weekends.unwrap_or(true),
+        can_work_holidays: o.can_work_holidays.unwrap_or(true),
+        can_work_ortho_or: o.can_work_ortho_or.unwrap_or(false),
+        preferred_time_of_day: o.preferred_time_of_day,
+        requires_explicit_availability: o
+            .requires_explicit_availability
+            .unwrap_or(defaults.requires_explicit_availability),
+        minimum_paid_minutes: min.minimum_paid_minutes,
+        minimum_assignment_count: min.minimum_assignment_count,
+        minimum_period: min.minimum_period,
+        maximum_paid_minutes: max.maximum_paid_minutes,
+        maximum_period: max.maximum_period,
+        weekend_rotation_pattern: weekend.weekend_rotation_pattern,
+        weekend_rotation_anchor_date: weekend.weekend_rotation_anchor_date,
+        notes: o.notes,
+    }
+    .normalized()
+}
+
+pub(crate) fn new_employee(clock: &dyn MetadataClock, data: EmployeeData) -> AppResult<Employee> {
+    let timestamp = clock_timestamp(clock)?;
+    let employee = Employee {
+        id: uuid::Uuid::new_v4().to_string(),
+        data,
+        created_at: timestamp.clone(),
+        updated_at: timestamp,
+        archived_at: None,
+        revision: 1,
+    };
+    Ok(employee)
 }

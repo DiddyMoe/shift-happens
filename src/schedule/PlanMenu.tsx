@@ -13,6 +13,8 @@ export function PlanMenu({
   onSetCurrent,
   onClearCurrent,
   onDetails,
+  onChanges,
+  onCallOff,
   onArchive,
   onDelete,
 }: {
@@ -25,6 +27,8 @@ export function PlanMenu({
   onSetCurrent: () => void;
   onClearCurrent: () => void;
   onDetails: () => void;
+  onChanges: () => void;
+  onCallOff: () => void;
   onArchive: () => void;
   onDelete: () => void;
 }) {
@@ -56,6 +60,7 @@ export function PlanMenu({
       panelLabel="More schedule actions"
       panelClassName="menu"
     >
+      {!archived && item("Cover a call-off…", onCallOff, { dialog: true })}
       {onGenerate && (
         <>
           {item("Generate new draft…", onGenerate, { dialog: true })}
@@ -66,6 +71,8 @@ export function PlanMenu({
         (isCurrent
           ? item("Clear current", onClearCurrent)
           : item("Set as current", onSetCurrent))}
+      {schedule.finalized_once &&
+        item("Changes since last final…", onChanges, { dialog: true })}
       {draft
         ? item("Rename and notes…", onDetails, { dialog: true })
         : item("Schedule details…", onDetails, { dialog: true })}

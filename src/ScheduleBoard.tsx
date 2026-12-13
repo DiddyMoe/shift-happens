@@ -1,17 +1,21 @@
+import { useCommandQuery } from "./hooks/useCommandQuery";
+import { LoadError } from "./RecordControls";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useRef,
   useMemo,
   useState,
   type KeyboardEvent,
 } from "react";
-import { MenuChevron, Popover } from "./Popover";
 import {
-  listAvailability,
-  listPto,
-  type AvailabilityEntry,
-  type PtoEntry,
-} from "./lib/availabilityPto";
+  lastTouchedDate,
+  previousDate,
+  entryHours,
+} from "./availability/intervalPreview";
+import { MenuChevron, Popover } from "./Popover";
+import { listAvailability, listPto } from "./lib/availabilityPto";
 import {
   initials,
   boardShiftClock,
@@ -49,8 +53,14 @@ import {
   rememberedShiftCardStyle,
   type ShiftCardStyle,
 } from "./lib/theme";
-import { DayHandoffView } from "./schedule/DayHandoffView";
-import { FairnessView } from "./schedule/FairnessView";
+const DayHandoffView = lazy(() =>
+  import("./schedule/DayHandoffView").then((m) => ({
+    default: m.DayHandoffView,
+  })),
+);
+const FairnessView = lazy(() =>
+  import("./schedule/FairnessView").then((m) => ({ default: m.FairnessView })),
+);
 
 export type BoardView = "employees" | "positions" | "handoff" | "fairness";
 export type BoardHorizon = "1w" | "2w" | "4w";
@@ -539,6 +549,7 @@ export function ScheduleBoard({
   issueMap,
   onJumpToNextIssue,
   issueDetails,
+  coverageNotice,
   onSelect,
   onQuickAssign,
   onQuickOpen,
@@ -564,6 +575,7 @@ export function ScheduleBoard({
   issueMap?: ReadonlyMap<string, "error" | "warning"> | undefined;
   /** Detailed validation messages by assignment ID for hover previews. */
   issueDetails?: ReadonlyMap<string, BoardIssueDetail> | undefined;
+  coverageNotice?: string | undefined;
   onSelect?: (assignment: Assignment) => void;
   onQuickAssign?:
     ((assignment: Assignment, employeeId: string) => void) | undefined;
@@ -603,41 +615,32 @@ export function ScheduleBoard({
     useState<Assignment | null>(null);
 
   // Availability & PTO ghost overlay data
-  const [overlayData, setOverlayData] = useState<{
-    availability: readonly AvailabilityEntry[];
-    pto: readonly PtoEntry[];
-  } | null>(null);
-
-  useEffect(() => {
-    if (!showOverlay || view !== "employees") return;
-    let canceled = false;
-    async function load() {
-      try {
-        const filters = {
-          employee_id: null,
-          filter: "active" as const,
-          start_date: startDate,
-          end_date: endDate,
-        };
-        const [availRes, ptoRes] = await Promise.all([
-          listAvailability(filters, null),
-          listPto(filters, null),
-        ]);
-        if (!canceled) {
-          setOverlayData({
-            availability: readCommandResult(availRes),
-            pto: readCommandResult(ptoRes),
-          });
-        }
-      } catch {
-        // Ghost overlay is a visual aid; ignore transient read errors.
-      }
-    }
-    void load();
-    return () => {
-      canceled = true;
-    };
-  }, [showOverlay, view, startDate, endDate]);
+  const overlay = useCommandQuery(
+    showOverlay && view === "employees"
+      ? `overlay:${startDate}:${endDate}`
+      : null,
+    async () => {
+      const filters = {
+        employee_id: null,
+        filter: "active" as const,
+        start_date: previousDate(startDate),
+        end_date: endDate,
+      };
+      const [availability, pto] = await Promise.all([
+        listAvailability(filters, null),
+        listPto(filters, null),
+      ]);
+      return {
+        status: "success" as const,
+        data: {
+          availability: readCommandResult(availability),
+          pto: readCommandResult(pto),
+        },
+      };
+    },
+  );
+  const overlayData =
+    overlay.loading || overlay.stale || overlay.error ? null : overlay.data;
 
   // Fetch candidates once when dragging a shift to shade valid/warn/blocked rows
   useEffect(() => {
@@ -843,15 +846,18 @@ export function ScheduleBoard({
   }, [preview, horizon, selectedId, view]);
   const staffMetrics = useMemo(
     () =>
-      computeStaffWindowMetrics(
-        assignments,
-        visibleDateStrings,
-        employeesById,
-        policy,
-        startDate,
-        endDate,
-      ),
+      view !== "employees"
+        ? null
+        : computeStaffWindowMetrics(
+            assignments,
+            visibleDateStrings,
+            employeesById,
+            policy,
+            startDate,
+            endDate,
+          ),
     [
+      view,
       assignments,
       visibleDateStrings,
       employeesById,
@@ -881,10 +887,15 @@ export function ScheduleBoard({
             }
           : a,
       );
+    const affected = new Map<string, Employee>();
+    for (const id of [sourceKey, targetKey]) {
+      const employee = id && employeesById.get(id);
+      if (employee) affected.set(employee.id, employee);
+    }
     return computeStaffWindowMetrics(
       changes,
       visibleDateStrings,
-      employeesById,
+      affected,
       policy,
       startDate,
       endDate,
@@ -934,25 +945,31 @@ export function ScheduleBoard({
     const dateSet = new Set(visibleDateStrings);
     for (const entry of overlayData.pto) {
       if (entry.status !== "approved" && entry.status !== "requested") continue;
+      const lastDate = lastTouchedDate(entry);
       for (const d of dateSet) {
-        if (d >= entry.start_date && d <= entry.end_date) {
+        if (d >= entry.start_date && d <= lastDate) {
           put(
             entry.employee_id,
             d,
             entry.status === "approved"
-              ? { kind: "pto-approved", label: "PTO", title: "Approved PTO" }
+              ? {
+                  kind: "pto-approved",
+                  label: "PTO",
+                  title: `Approved PTO · ${entryHours(entry)}`,
+                }
               : {
                   kind: "pto-requested",
                   label: "PTO?",
-                  title: "Requested PTO (pending)",
+                  title: `Requested PTO (pending) · ${entryHours(entry)}`,
                 },
           );
         }
       }
     }
     for (const entry of overlayData.availability) {
+      const lastDate = lastTouchedDate(entry);
       for (const d of dateSet) {
-        if (d >= entry.start_date && d <= entry.end_date) {
+        if (d >= entry.start_date && d <= lastDate) {
           if (
             entry.entry_type === "hard_block" ||
             entry.entry_type === "unavailable"
@@ -996,6 +1013,7 @@ export function ScheduleBoard({
         slotTones: ("ok" | "warn" | "error")[];
       }
     >();
+    if (!gridView) return map;
     for (const d of visibleDateStrings) {
       map.set(d, {
         total: 0,
@@ -1029,10 +1047,10 @@ export function ScheduleBoard({
       }
     }
     return map;
-  }, [assignments, visibleDateStrings, issueDetails, issueMap]);
+  }, [gridView, assignments, visibleDateStrings, issueDetails, issueMap]);
 
-  const rows = useMemo(() => {
-    const visible = new Set(visibleDateStrings);
+  const boardRows = useMemo(() => {
+    if (view !== "employees" && view !== "positions") return [];
     const map = new Map<string, Row>();
     const openRow: Row = {
       key: "open",
@@ -1081,10 +1099,22 @@ export function ScheduleBoard({
       const b = sortKey(y.label);
       return a < b ? -1 : a > b ? 1 : x.key < y.key ? -1 : 1;
     });
-    const all =
-      view === "employees" && openRow.items.length > 0
-        ? [openRow, ...sorted]
-        : sorted;
+    return view === "employees" && openRow.items.length > 0
+      ? [openRow, ...sorted]
+      : sorted;
+  }, [assignments, activeEmployees, view]);
+
+  // Keyboard selection, filtering and replacement previews only need the
+  // visible window. Rebuild it when the page or assignments change.
+  const windowRows = useMemo(() => {
+    const visible = new Set(visibleDateStrings);
+    return boardRows.map((row) => ({
+      ...row,
+      items: row.items.filter((a) => visible.has(a.schedule_date)),
+    }));
+  }, [boardRows, visibleDateStrings]);
+
+  const rows = useMemo(() => {
     const query = filterText.trim().toLowerCase();
     const matchesQuick = (a: Assignment) => {
       if (quickFilter === "open") return isOpen(a);
@@ -1094,16 +1124,37 @@ export function ScheduleBoard({
     };
     const priority = (key: string) =>
       key === sourceKey ? 0 : key === targetKey ? 1 : 2;
-    return all
-      .sort((a, b) => priority(a.key) - priority(b.key))
-      .map((row) => ({
-        ...row,
-        weekItems: row.items.filter(
-          (a) =>
-            visible.has(a.schedule_date) &&
-            (priority(row.key) < 2 || a.id === selectedId || matchesQuick(a)),
-        ),
-      }))
+    const ordered =
+      sourceKey || targetKey
+        ? [...windowRows].sort((a, b) => priority(a.key) - priority(b.key))
+        : windowRows;
+    return ordered
+      .map((row) => {
+        const weekItems =
+          priority(row.key) < 2 || quickFilter === "all"
+            ? row.items
+            : row.items.filter((a) => a.id === selectedId || matchesQuick(a));
+        const byDate = new Map<string, Assignment[]>();
+        for (const item of weekItems) {
+          const group = byDate.get(item.schedule_date);
+          if (group) group.push(item);
+          else byDate.set(item.schedule_date, [item]);
+        }
+        for (const group of byDate.values())
+          group.sort((a, b) =>
+            a.actual_start_datetime !== b.actual_start_datetime
+              ? a.actual_start_datetime < b.actual_start_datetime
+                ? -1
+                : 1
+              : a.coverage_sort_order_snapshot !==
+                  b.coverage_sort_order_snapshot
+                ? a.coverage_sort_order_snapshot -
+                  b.coverage_sort_order_snapshot
+                : a.coverage_slot_index_snapshot -
+                  b.coverage_slot_index_snapshot,
+          );
+        return { ...row, weekItems, byDate };
+      })
       .filter((row) => {
         if (
           priority(row.key) < 2 ||
@@ -1117,10 +1168,7 @@ export function ScheduleBoard({
         return true;
       });
   }, [
-    assignments,
-    activeEmployees,
-    view,
-    visibleDateStrings,
+    windowRows,
     filterText,
     hideEmpty,
     selectedId,
@@ -1132,6 +1180,7 @@ export function ScheduleBoard({
   ]);
 
   const legendTemplates = useMemo(() => {
+    if (!showLegend || !gridView) return [];
     const seen = new Map<
       string,
       { name: string; clock: string; color: string | null }
@@ -1148,16 +1197,24 @@ export function ScheduleBoard({
       }
     }
     return [...seen.values()];
-  }, [assignments]);
+  }, [assignments, showLegend, gridView]);
 
   const holidays = useMemo(() => {
     const names = new Map<string, string>();
+    if (!gridView) return names;
     for (const a of assignments)
       if (a.holiday_name_snapshot && !names.has(a.schedule_date))
         names.set(a.schedule_date, a.holiday_name_snapshot);
     return names;
-  }, [assignments]);
+  }, [assignments, gridView]);
 
+  const blockerCount = useMemo(() => {
+    let errors = 0;
+    for (const value of issueMap?.values() ?? [])
+      if (value === "error") errors++;
+    return errors;
+  }, [issueMap]);
+  const warningCount = (issueMap?.size ?? 0) - blockerCount;
   if (!range)
     return (
       <p className="notice notice-error" role="alert">
@@ -1167,30 +1224,12 @@ export function ScheduleBoard({
 
   const first = days[0]?.date ?? "";
   const last = days.at(-1)?.date ?? "";
-  const cellItems = (row: { weekItems: Assignment[] }, date: string) =>
-    row.weekItems
-      .filter((a) => a.schedule_date === date)
-      .sort((a, b) =>
-        a.actual_start_datetime !== b.actual_start_datetime
-          ? a.actual_start_datetime < b.actual_start_datetime
-            ? -1
-            : 1
-          : a.coverage_sort_order_snapshot !== b.coverage_sort_order_snapshot
-            ? a.coverage_sort_order_snapshot - b.coverage_sort_order_snapshot
-            : a.coverage_slot_index_snapshot - b.coverage_slot_index_snapshot,
-      );
-  const openInWindow = assignments.filter(
-    (a) => isOpen(a) && a.schedule_date >= first && a.schedule_date <= last,
-  ).length;
-  const issuesInWindow = assignments.filter(
-    (a) =>
-      a.schedule_date >= first &&
-      a.schedule_date <= last &&
-      Boolean(issueMap?.has(a.id) || issueDetails?.has(a.id)),
-  ).length;
-  const severities = [...(issueMap?.values() ?? [])];
-  const blockerCount = severities.filter((v) => v === "error").length;
-  const warningCount = severities.length - blockerCount;
+  let openInWindow = 0;
+  let issuesInWindow = 0;
+  for (const day of dailyCoverage.values()) {
+    openInWindow += day.open;
+    issuesInWindow += day.errors + day.warnings;
+  }
   const hasBoardFilters =
     filterText.trim() !== "" || quickFilter !== "all" || hideEmpty;
 
@@ -1491,7 +1530,13 @@ export function ScheduleBoard({
               }}
               title="Show approved/requested PTO and availability overlays on empty cells"
             >
-              {showOverlay ? "✓ Availability" : "Availability"}
+              {overlay.loading
+                ? "Loading availability…"
+                : overlay.error
+                  ? "Availability unavailable"
+                  : showOverlay
+                    ? "✓ Availability"
+                    : "Availability"}
             </button>
           )}
           {gridView && (
@@ -1599,6 +1644,8 @@ export function ScheduleBoard({
                 aria-pressed={view === value}
                 onClick={() => {
                   setKeyboardSwapSource(null);
+                  if ((view === "positions") !== (value === "positions"))
+                    setFilterText("");
                   setView(value);
                   saveView(value);
                 }}
@@ -1609,6 +1656,13 @@ export function ScheduleBoard({
           </div>
         </div>
       </div>
+
+      {overlay.error && (
+        <LoadError
+          message={`Availability and PTO could not be displayed. ${overlay.error}`}
+          onRetry={overlay.reload}
+        />
+      )}
 
       {keyboardSwapSource && (
         <div className="notice notice-info board-swap-banner" role="status">
@@ -1633,38 +1687,47 @@ export function ScheduleBoard({
       )}
 
       {view === "handoff" ? (
-        <DayHandoffView
-          date={anchor}
-          days={days}
-          assignments={assignments}
-          issues={issueDetails}
-          selectedId={selectedId}
-          disabled={disabled}
-          onDate={setAnchor}
-          onSelect={(a) => {
-            setAnchor(a.schedule_date);
-            onSelect?.(a);
-          }}
-          onNext={
-            onJumpToNextIssue &&
-            (severities.length > 0 || assignments.some(isOpen))
-              ? () => onJumpToNextIssue("any")
-              : undefined
-          }
-        />
+        <Suspense fallback={<p role="status">Loading schedule view…</p>}>
+          {" "}
+          <DayHandoffView
+            date={anchor}
+            days={days}
+            assignments={assignments}
+            issues={issueDetails}
+            coverageNotice={coverageNotice}
+            selectedId={selectedId}
+            disabled={disabled}
+            onDate={setAnchor}
+            onSelect={(a) => {
+              setAnchor(a.schedule_date);
+              onSelect?.(a);
+            }}
+            onNext={
+              onJumpToNextIssue &&
+              (blockerCount + warningCount > 0 || assignments.some(isOpen))
+                ? () => onJumpToNextIssue("any")
+                : undefined
+            }
+          />
+        </Suspense>
       ) : view === "fairness" && fairnessSummary ? (
-        <FairnessView
-          summary={fairnessSummary}
-          startDate={startDate}
-          endDate={endDate}
-          totalDays={range.totalDays}
-          filterText={filterText}
-          onSelectStaff={(name) => {
-            setFilterText(name);
-            setView("employees");
-            saveView("employees");
-          }}
-        />
+        <Suspense fallback={<p role="status">Loading schedule view…</p>}>
+          {" "}
+          <FairnessView
+            summary={fairnessSummary}
+            startDate={startDate}
+            endDate={endDate}
+            totalDays={range.totalDays}
+            filterText={filterText}
+            onSelectStaff={(name) => {
+              setQuickFilter("all");
+              setHideEmpty(false);
+              setFilterText(name);
+              setView("employees");
+              saveView("employees");
+            }}
+          />
+        </Suspense>
       ) : (
         <>
           <div
@@ -1786,7 +1849,7 @@ export function ScheduleBoard({
                 {rows.map((row) => {
                   const original =
                     view === "employees" && !row.open
-                      ? staffMetrics.get(row.key)
+                      ? staffMetrics?.get(row.key)
                       : undefined;
                   const moving = row.key === sourceKey;
                   const receiving = row.key === targetKey;
@@ -1919,7 +1982,7 @@ export function ScheduleBoard({
                       {days.map((d, idx) => {
                         const isWeekStart =
                           horizon !== "1w" && idx > 0 && idx % 7 === 0;
-                        const items = cellItems(row, d.date);
+                        const items = row.byDate.get(d.date) ?? [];
                         const proposed =
                           receiving && previewDate === d.date ? preview : null;
                         const cellKey = `${row.key}|${d.date}`;

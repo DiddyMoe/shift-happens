@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-reopened-roster"
+description = "Enables the get_reopened_roster command without any pre-configured scope."
+commands.allow = ["get_reopened_roster"]
+
+[[permission]]
+identifier = "deny-get-reopened-roster"
+description = "Denies the get_reopened_roster command without any pre-configured scope."
+commands.deny = ["get_reopened_roster"]

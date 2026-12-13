@@ -28,6 +28,8 @@ pub mod metadata;
 pub mod position_restrictions;
 pub mod positions;
 mod restore;
+mod roster_import;
+mod roster_review;
 pub mod rule_facts;
 pub mod safe_destination;
 pub mod schedule_assignments;
@@ -43,6 +45,7 @@ pub mod template_restrictions;
 pub mod text;
 pub mod validation;
 mod validation_snapshot;
+mod week_copy;
 
 use tauri::Manager;
 

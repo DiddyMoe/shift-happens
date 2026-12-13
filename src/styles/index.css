@@ -15,4 +15,6 @@
 @import "./screens/schedule-output.css";
 @import "./screens/backup.css";
 @import "./screens/settings.css";
+@import "./screens/roster-review.css";
+@import "./screens/plan-review.css";
 @import "./print.css";

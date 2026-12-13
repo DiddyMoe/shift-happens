@@ -1,0 +1,117 @@
+@layer components {
+  .dialog.plan-review,
+  .dialog.export-audience {
+    width: min(960px, calc(100vw - 32px));
+  }
+  .dialog.plan-review[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    font-size: 14px;
+  }
+  .plan-review > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .plan-review > header h2 {
+    margin: 0;
+  }
+  .plan-review .review-fields {
+    display: grid;
+    gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  }
+  .review-fields label,
+  .plan-review > label {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .plan-review select,
+  .plan-review input:not([type="checkbox"], [type="radio"]) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .plan-review select,
+  .review-fields input {
+    width: 100%;
+  }
+  .plan-review input:is([type="checkbox"], [type="radio"]) {
+    margin-right: 7px;
+    vertical-align: middle;
+  }
+  .review-sources {
+    display: grid;
+    gap: 5px;
+    max-height: 135px;
+    overflow: auto;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 10px 14px;
+  }
+  .review-sources legend {
+    font-weight: 600;
+  }
+  .review-results .table-wrap {
+    max-height: min(39dvh, 440px);
+  }
+  .review-results .cluster {
+    margin-bottom: 8px;
+  }
+  .review-results thead th,
+  .export-sample thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  .plan-review .data-table td {
+    overflow-wrap: anywhere;
+  }
+  .plan-review .data-table td:first-child {
+    min-width: 110px;
+  }
+  .plan-review .data-table th {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .review-results .cand-rest {
+    margin: 0;
+  }
+  .export-audience .segmented {
+    margin-block: 14px 6px;
+  }
+  .export-audience .out-formats {
+    grid-template-columns: 1fr 1fr;
+    margin: 12px 0;
+  }
+  .export-audience .out-format {
+    padding: 8px;
+  }
+  .export-sample {
+    margin-block: 10px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .export-sample summary,
+  .plan-review summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .export-sample .table-wrap {
+    margin-block: 6px;
+    max-height: 24dvh;
+  }
+  .export-sample td {
+    white-space: pre;
+    max-width: 350px;
+    overflow: auto;
+  }
+  .export-sample details {
+    max-height: 18dvh;
+    overflow: auto;
+  }
+}

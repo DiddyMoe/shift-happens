@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { Confirmation, LoadError, RecordFeedback } from "./RecordControls";
+import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useTablistKeys } from "./hooks/useTablistKeys";
+import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
 import { readCommandResult } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
 import {
@@ -19,6 +21,20 @@ import {
 } from "./lib/schedules";
 import { PlanTags } from "./schedule/PlanTags";
 import { useCurrentSelection } from "./schedule/useCurrentSelection";
+
+const CompareDrafts = lazy(() =>
+  import("./schedule/CompareDrafts").then((m) => ({
+    default: m.CompareDrafts,
+  })),
+);
+const CopyWeek = lazy(() =>
+  import("./schedule/CopyWeek").then((m) => ({ default: m.CopyWeek })),
+);
+const FairnessHistory = lazy(() =>
+  import("./schedule/FairnessHistory").then((m) => ({
+    default: m.FairnessHistory,
+  })),
+);
 
 type IndexFilter = Exclude<ScheduleFilter, "current">;
 const filters: readonly { value: IndexFilter; label: string }[] = [
@@ -49,6 +65,26 @@ export function AllSchedules() {
   return <ScheduleIndex />;
 }
 
+function PlanPicker({
+  tool,
+  onClose,
+}: {
+  tool: "copy" | "compare";
+  onClose: () => void;
+}) {
+  const plans = useCommandQuery(tool, () =>
+    listSchedules(tool === "compare" ? "draft" : "all"),
+  );
+  if (plans.error)
+    return <LoadError message={plans.error} onRetry={plans.reload} />;
+  if (!plans.data) return <p role="status">Loading schedules…</p>;
+  return tool === "copy" ? (
+    <CopyWeek plans={plans.data} onClose={onClose} />
+  ) : (
+    <CompareDrafts plans={plans.data} onClose={onClose} />
+  );
+}
+
 function ScheduleIndex() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -56,6 +92,7 @@ function ScheduleIndex() {
   const filter: IndexFilter =
     filters.find((item) => item.value === urlFilter)?.value ?? "non_archived";
 
+  const [tool, setTool] = useState<"compare" | "copy" | "history" | null>(null);
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [loaded, setLoaded] = useState<{
@@ -76,18 +113,7 @@ function ScheduleIndex() {
     },
   );
 
-  useEffect(() => {
-    function completed(event: Event) {
-      const { origin, status } = (
-        event as CustomEvent<{ origin: string; status: string }>
-      ).detail;
-      if (status === "success" && origin !== window.location.hash)
-        setRefresh((value) => value + 1);
-    }
-    window.addEventListener("shifthappens:operation", completed);
-    return () =>
-      window.removeEventListener("shifthappens:operation", completed);
-  }, []);
+  useOtherScreenChanges(() => setRefresh((value) => value + 1));
 
   useEffect(() => {
     let canceled = false;
@@ -177,6 +203,26 @@ function ScheduleIndex() {
         </div>
       </header>
 
+      <div className="cluster review-tools">
+        <button className="btn" onClick={() => setTool("compare")}>
+          Compare drafts…
+        </button>
+        <button className="btn" onClick={() => setTool("copy")}>
+          Copy a week…
+        </button>
+        <button className="btn" onClick={() => setTool("history")}>
+          Fairness history…
+        </button>
+      </div>
+      {tool && (
+        <Suspense fallback={<p role="status">Loading schedule tools…</p>}>
+          {tool === "history" ? (
+            <FairnessHistory onClose={() => setTool(null)} />
+          ) : (
+            <PlanPicker tool={tool} onClose={() => setTool(null)} />
+          )}
+        </Suspense>
+      )}
       {current?.kind === "stale_setting" && (
         <p className="notice notice-warn">
           <span>

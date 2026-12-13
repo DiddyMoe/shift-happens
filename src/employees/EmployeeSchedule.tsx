@@ -1,5 +1,12 @@
 import { Link } from "react-router";
+import { useMemo } from "react";
+import {
+  entryHours,
+  lastTouchedDate,
+  previousDate,
+} from "../availability/intervalPreview";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import {
   availabilityLabels,
   listAvailability,
@@ -44,10 +51,40 @@ function AssignedShifts({
   onLeave: (to: string) => boolean;
 }) {
   const validation = useCommandQuery(
-    schedule.id + ":" + schedule.revision,
+    shifts.length ? schedule.id + ":" + schedule.revision : null,
     () => validateSchedule(schedule.id),
   );
-  const findings = validation.stale ? [] : (validation.data?.findings ?? []);
+  useOtherScreenChanges(validation.reload);
+  const checked =
+    shifts.length &&
+    !validation.stale &&
+    !validation.error &&
+    !validation.loading
+      ? validation.data
+      : null;
+  const tagsByShift = useMemo(() => {
+    const tags = new Map<string, Finding[]>();
+    if (!checked) return tags;
+    const employeeId = shifts[0]?.assigned_employee_id;
+    for (const shift of shifts) tags.set(shift.id, []);
+    for (const finding of checked.findings) {
+      if (finding.assignment_id) tags.get(finding.assignment_id)?.push(finding);
+      if (finding.counterpart_assignment_id)
+        tags.get(finding.counterpart_assignment_id)?.push(finding);
+      if (
+        finding.code !== "overtime_week_exceeded" ||
+        finding.employee_id !== employeeId
+      )
+        continue;
+      const { period_start: start, period_end_exclusive: end } =
+        finding.context;
+      if (typeof start !== "string" || typeof end !== "string") continue;
+      for (const shift of shifts)
+        if (shift.schedule_date >= start && shift.schedule_date < end)
+          tags.get(shift.id)?.push(finding);
+    }
+    return tags;
+  }, [checked, shifts]);
   return (
     <section>
       <header>
@@ -59,36 +96,16 @@ function AssignedShifts({
         <LoadError message={validation.error} onRetry={validation.reload} />
       )}
       {validation.loading && <p role="status">Checking shift rules…</p>}
-      {validation.data &&
-        (!validation.data.complete || validation.data.truncated) && (
-          <p className="notice notice-warn">
-            Some rule results are unavailable.
-          </p>
-        )}
+      {checked && (!checked.complete || checked.truncated) && (
+        <p className="notice notice-warn">Some rule results are unavailable.</p>
+      )}
       {!shifts.length ? (
         <p className="muted">No shifts scheduled for this employee.</p>
       ) : (
         <ul className="employee-shifts">
           {shifts.map((a) => {
             const to = `/?id=${encodeURIComponent(schedule.id)}&assignment=${encodeURIComponent(a.id)}`;
-            const tags = findings.filter((f) => {
-              if (
-                f.assignment_id === a.id ||
-                f.counterpart_assignment_id === a.id
-              )
-                return true;
-              // Overtime is reported for the employee's workweek, without an assignment id.
-              const { period_start: start, period_end_exclusive: end } =
-                f.context;
-              return (
-                f.code === "overtime_week_exceeded" &&
-                f.employee_id === a.assigned_employee_id &&
-                typeof start === "string" &&
-                typeof end === "string" &&
-                a.schedule_date >= start &&
-                a.schedule_date < end
-              );
-            });
+            const tags = tagsByShift.get(a.id) ?? [];
             return (
               <li key={a.id}>
                 <Link
@@ -150,7 +167,7 @@ export function EmployeeSchedule({
     const filters = {
       employee_id: employeeId,
       filter: "active" as const,
-      start_date: today,
+      start_date: previousDate(today),
       end_date: null,
     };
     const [availability, pto] = await Promise.all([
@@ -162,9 +179,12 @@ export function EmployeeSchedule({
       ...readCommandResult(pto).filter(
         (p) => p.status === "approved" || p.status === "requested",
       ),
-    ].sort((a, b) => a.start_date.localeCompare(b.start_date));
+    ]
+      .filter((entry) => lastTouchedDate(entry) >= today)
+      .sort((a, b) => a.start_date.localeCompare(b.start_date));
     return { status: "success" as const, data };
   });
+  useOtherScreenChanges(timeOff.reload);
   const to = "/availability-pto?employee=" + encodeURIComponent(employeeId);
   return (
     <div className="employee-schedule">
@@ -199,10 +219,7 @@ export function EmployeeSchedule({
                 {entry.end_date !== entry.start_date
                   ? " – " + entry.end_date
                   : ""}{" "}
-                ·{" "}
-                {entry.is_full_day
-                  ? "All day"
-                  : entry.start_time + "–" + entry.end_time}
+                · {entryHours(entry)}
               </li>
             ))}
             {timeOff.data.length > 4 && (

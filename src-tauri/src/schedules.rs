@@ -523,6 +523,22 @@ pub async fn reopen_schedule(
                 tx.rollback().await?;
                 return Ok((row, false, Vec::new()));
             }
+            // Capture the baseline in the same locked transaction as reopening.
+            // A failed status change must leave the previous baseline intact.
+            sqlx::query("DELETE FROM reopened_roster WHERE schedule_id=?")
+                .bind(&row.id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "INSERT INTO reopened_roster
+                (schedule_id,assignment_id,final_revision,employee_id,employee_name)
+                SELECT schedule_id,id,?,assigned_employee_id,employee_display_name_snapshot
+                FROM schedule_assignments WHERE schedule_id=?",
+            )
+            .bind(row.revision)
+            .bind(&row.id)
+            .execute(&mut *tx)
+            .await?;
             row.status = ScheduleStatus::Draft;
             advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             save_lifecycle(&mut tx, &row, request.expected_revision).await?;

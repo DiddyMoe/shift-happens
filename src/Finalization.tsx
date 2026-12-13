@@ -1,6 +1,15 @@
+import type { SchedulingPolicy } from "./lib/schedulingPolicy";
 import { displayLocalDate } from "./lib/localDate";
 import { displayLocalDateTime } from "./lib/localDateTime";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import { positionLabel, isOpen, boardShiftClock } from "./lib/board";
 import { readCommandResult, unreachableResult } from "./lib/ipc";
@@ -14,6 +23,12 @@ import {
   type Finding,
   type ValidationResult,
 } from "./lib/validation";
+
+const BoundaryReview = lazy(() =>
+  import("./schedule/BoundaryReview").then((m) => ({
+    default: m.BoundaryReview,
+  })),
+);
 
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
@@ -113,6 +128,9 @@ function Findings({
  */
 export function Finalization({
   schedule,
+  schedules,
+  policy,
+  unsavedNotes,
   disabled = false,
   onChanged,
   assignments,
@@ -123,6 +141,9 @@ export function Finalization({
   children,
 }: {
   schedule: Schedule;
+  schedules: readonly Schedule[];
+  policy: SchedulingPolicy;
+  unsavedNotes: ReadonlyMap<string, string>;
   disabled?: boolean;
   onChanged: (schedule: Schedule, historyUnavailable?: boolean) => void;
   assignments: readonly Assignment[];
@@ -142,6 +163,7 @@ export function Finalization({
     validation: ValidationResult | null;
     outcome: FinalizationOutcome | null;
   } | null>(null);
+  const [discardNotes, setDiscardNotes] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -175,6 +197,7 @@ export function Finalization({
     setMessage("");
     setFailed(false);
     setAcknowledged(false);
+    setDiscardNotes(false);
     try {
       const validation = readCommandResult(await validateSchedule(captured.id));
       if (sequence.current !== serial) return;
@@ -201,6 +224,7 @@ export function Finalization({
       !activeValidation.complete ||
       activeValidation.truncated ||
       activeValidation.error_count ||
+      (unsavedNotes.size && !discardNotes) ||
       (activeValidation.warning_count && !acknowledged)
     )
       return;
@@ -213,6 +237,7 @@ export function Finalization({
     setMessage("");
     setFailed(false);
     setAcknowledged(false);
+    setDiscardNotes(false);
     try {
       const result = await finalizeSchedule(
         captured.id,
@@ -336,9 +361,12 @@ export function Finalization({
   const errors =
     reviewValidation?.findings.filter((f) => f.severity === "error") ?? [];
   const openCount =
-    review?.outcome?.open_shift_count ?? assignments.filter(isOpen).length;
-  const rows = new Map(
-    review ? assignments.map((a) => [a.id, a] as const) : [],
+    review?.outcome?.open_shift_count ??
+    (review ? assignments.filter(isOpen).length : 0);
+  const reviewing = !!review;
+  const rows = useMemo(
+    () => new Map(reviewing ? assignments.map((a) => [a.id, a] as const) : []),
+    [reviewing, assignments],
   );
   const firstBlocker = errors.map((f) => assignmentFor(f, rows)).find(Boolean);
   const incomplete = !reviewValidation?.complete || reviewValidation.truncated;
@@ -398,6 +426,16 @@ export function Finalization({
               tabIndex={0}
               aria-label="Issue queue"
             >
+              <Suspense
+                fallback={<p role="status">Loading adjacent schedules…</p>}
+              >
+                <BoundaryReview
+                  schedule={schedule}
+                  schedules={schedules}
+                  assignments={assignments}
+                  policy={policy}
+                />
+              </Suspense>
               <h3>Blocking ({errorCount})</h3>
               {errors.length ? (
                 <Findings findings={errors} {...listProps} />
@@ -476,6 +514,30 @@ export function Finalization({
                       Finalizing makes this schedule read-only for printing and
                       sharing. You can reopen it as a draft anytime.
                     </p>
+                    {unsavedNotes.size > 0 && (
+                      <div className="notice notice-warn">
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => {
+                            const first = unsavedNotes.keys().next().value;
+                            if (first) jump(first);
+                          }}
+                        >
+                          Review unsaved notes ({unsavedNotes.size})
+                        </button>
+                        <label className="review-ack">
+                          <input
+                            type="checkbox"
+                            checked={discardNotes}
+                            disabled={busy}
+                            onChange={(e) => setDiscardNotes(e.target.checked)}
+                          />{" "}
+                          Discard unsaved notes when finalizing
+                        </label>
+                      </div>
+                    )}
                     {warningCount > 0 && (
                       <label className="review-ack">
                         <input
@@ -496,7 +558,10 @@ export function Finalization({
                       type="button"
                       className="btn btn-primary"
                       disabled={
-                        busy || disabled || (warningCount > 0 && !acknowledged)
+                        busy ||
+                        disabled ||
+                        (unsavedNotes.size > 0 && !discardNotes) ||
+                        (warningCount > 0 && !acknowledged)
                       }
                       onClick={() => void submit()}
                     >

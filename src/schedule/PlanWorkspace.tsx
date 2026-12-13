@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -9,6 +11,7 @@ import {
 } from "react";
 import { useSearchParams } from "react-router";
 import { Finalization } from "../Finalization";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useOutsideClick } from "../hooks/useOutsideClick";
 import { MenuChevron } from "../Popover";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
@@ -84,6 +87,13 @@ type Lifecycle =
   | { kind: "archive" | "reopen" | "details"; schedule: Schedule }
   | { kind: "delete"; schedule: Schedule; preview: ScheduleDeletion };
 
+const CallOff = lazy(() =>
+  import("./CallOff").then((m) => ({ default: m.CallOff })),
+);
+const RosterChanges = lazy(() =>
+  import("./RosterChanges").then((m) => ({ default: m.RosterChanges })),
+);
+
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
@@ -139,6 +149,9 @@ export function PlanWorkspace({
   onSwitch: () => void;
 }) {
   const [params, setParams] = useSearchParams();
+  const [callOff, setCallOff] = useState<string | null>(() =>
+    params.get("open") === "calloff" ? (params.get("assignment") ?? "") : null,
+  );
   const [linkedAssignmentId] = useState(() => params.get("assignment"));
   const linked = useRef(linkedAssignmentId);
   const [refresh, setRefresh] = useState(0);
@@ -159,10 +172,17 @@ export function PlanWorkspace({
     setCandidateId("");
     setHoverId("");
   }
-  const [noteDraft, setNoteDraft] = useState<{
-    id: string;
-    text: string;
-  } | null>(null);
+  // This workspace is keyed by schedule. Stepping away from a shift should
+  // preserve its draft without writing it to the schedule.
+  const [noteDrafts, setNoteDrafts] = useState(() => new Map<string, string>());
+  function updateDraft(id: string, text?: string) {
+    setNoteDrafts((previous) => {
+      const next = new Map(previous);
+      if (text === undefined) next.delete(id);
+      else next.set(id, text);
+      return next;
+    });
+  }
   const [loading, setLoading] = useState(true);
   const [candidateLoading, setCandidateLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -174,7 +194,7 @@ export function PlanWorkspace({
 
   // Inspector mode: null (closed), "shift" (assignment editor), or "issues".
   const [inspectorMode, setInspectorMode] = useState<"shift" | "issues" | null>(
-    () => (linkedAssignmentId ? "shift" : null),
+    () => (linkedAssignmentId && callOff === null ? "shift" : null),
   );
   const [sheetFor, setSheetFor] = useState<string | null>(linkedAssignmentId);
   const [stepContext, setStepContext] = useState<"open" | "issue" | "shift">(
@@ -182,6 +202,7 @@ export function PlanWorkspace({
   );
   const [issuesFocus, setIssuesFocus] = useState<string | null>(null);
   const [returnTo, setReturnTo] = useState<string | null>(null);
+  const [showChanges, setShowChanges] = useState(false);
   const [output, setOutput] = useState<OutputDialogKind | null>(null);
   const [titleFocus, setTitleFocus] = useState(0);
 
@@ -209,20 +230,10 @@ export function PlanWorkspace({
   const operation = useRef(0);
   const mutating = useRef(false);
 
-  useEffect(() => {
-    function completed(event: Event) {
-      const { origin, status } = (
-        event as CustomEvent<{ origin: string; status: string }>
-      ).detail;
-      if (status === "success" && origin !== window.location.hash) {
-        setCandidateRead(null);
-        setRefresh((value) => value + 1);
-      }
-    }
-    window.addEventListener("shifthappens:operation", completed);
-    return () =>
-      window.removeEventListener("shifthappens:operation", completed);
-  }, []);
+  useOtherScreenChanges(() => {
+    setCandidateRead(null);
+    setRefresh((value) => value + 1);
+  });
 
   useLayoutEffect(() => {
     operation.current += 1;
@@ -244,10 +255,14 @@ export function PlanWorkspace({
         ]);
         const schedule = readCommandResult(scheduleRes);
         const employees = readCommandResult(employeesRes);
-        const assignments = readCommandResult(
-          await listAssignments(scheduleId),
-        );
-        const history = readCommandResult(await getHistory(scheduleId));
+        if (canceled) return;
+        const [assignmentResult, historyResult] = await Promise.all([
+          listAssignments(scheduleId),
+          getHistory(scheduleId),
+        ]);
+        if (canceled) return;
+        const assignments = readCommandResult(assignmentResult);
+        const history = readCommandResult(historyResult);
         const latest = readCommandResult(await getSchedule(scheduleId));
         if (latest.revision !== schedule.revision)
           throw new Error(
@@ -294,7 +309,10 @@ export function PlanWorkspace({
   );
   const row = rowIndex >= 0 && detail ? detail.rows[rowIndex] : undefined;
 
+  const shiftOpen =
+    inspectorMode === "shift" && sheetFor !== null && row?.id === sheetFor;
   const candidateRead =
+    shiftOpen &&
     candidateSnapshot?.schedule_id === detail?.schedule.id &&
     candidateSnapshot?.assignment_id === row?.id &&
     candidateSnapshot?.assignment_revision === row?.revision &&
@@ -302,15 +320,14 @@ export function PlanWorkspace({
       ? candidateSnapshot
       : null;
   const savedNotes = row?.notes ?? "";
-  if (noteDraft && noteDraft.id === row?.id && noteDraft.text === savedNotes)
-    setNoteDraft(null);
   const notes =
-    noteDraft && noteDraft.id === row?.id ? noteDraft.text : savedNotes;
+    row && detail?.schedule.status === "draft" && !detail.schedule.archived_at
+      ? (noteDrafts.get(row.id) ?? savedNotes)
+      : savedNotes;
 
-  // Skip fetching candidates when schedule is read-only OR shift is locked!
   useEffect(() => {
     let canceled = false;
-    if (!row || !detail || detail.refresh !== refresh) return;
+    if (!shiftOpen || !row || !detail || detail.refresh !== refresh) return;
     const selectedRow = row;
     const selectedSchedule = detail.schedule;
     async function load() {
@@ -348,7 +365,7 @@ export function PlanWorkspace({
     return () => {
       canceled = true;
     };
-  }, [row, detail, refresh]);
+  }, [shiftOpen, row, detail, refresh]);
 
   const issues = useIssues(
     scheduleId,
@@ -403,9 +420,13 @@ export function PlanWorkspace({
     return map;
   }, [issueDetails]);
 
-  const openShifts = detail
-    ? detail.rows.filter((a) => a.open_shift).length
-    : initialOpenShifts;
+  const openShifts = useMemo(
+    () =>
+      detail
+        ? detail.rows.reduce((count, row) => count + Number(row.open_shift), 0)
+        : initialOpenShifts,
+    [detail, initialOpenShifts],
+  );
 
   // Broadcast live open-shift & error counts so the sidebar Schedule link can show a subtle badge.
   useEffect(() => {
@@ -418,6 +439,18 @@ export function PlanWorkspace({
       }),
     );
   }, [openShifts, issues.result?.error_count]);
+
+  // A different plan can become current while this board is closed.
+  useEffect(
+    () => () => {
+      window.dispatchEvent(
+        new CustomEvent("shifthappens:schedule-badge", {
+          detail: { openShifts: 0, errors: 0 },
+        }),
+      );
+    },
+    [],
+  );
 
   function planChanged() {
     if (!params.has("id")) setParams({ id: scheduleId }, { replace: true });
@@ -475,7 +508,6 @@ export function PlanWorkspace({
     if (target) selectStep(target);
   }
   function selectStep(target: Assignment) {
-    setNoteDraft(null);
     clearCandidate();
     setSelectedId(target.id);
     setSheetFor(target.id);
@@ -507,14 +539,35 @@ export function PlanWorkspace({
           failed: false,
         });
         if (request.kind === "edit" && request.payload.action.kind === "note")
-          setNoteDraft({
-            id: result.data.assignment.id,
-            text: result.data.assignment.notes ?? "",
-          });
+          updateDraft(result.data.assignment.id);
         clearCandidate();
         setSelectedId(result.data.assignment.id);
         if (inspectorMode === "shift") setSheetFor(result.data.assignment.id);
-        setRefresh((v) => v + 1);
+        // The transaction returns every changed slot, the schedule and its
+        // history. Slot dates and ordering are immutable. Keep the weekday
+        // label added by listAssignments and leave concurrent reloads intact.
+        setLoaded((current) => {
+          if (
+            !current ||
+            current.schedule.revision !==
+              request.payload.expected_schedule_revision
+          )
+            return current;
+          const { schedule, history, assignment, secondary_assignment } =
+            result.data;
+          const rows = current.rows.map((item) => {
+            const saved =
+              item.id === assignment.id
+                ? assignment
+                : item.id === secondary_assignment?.id
+                  ? secondary_assignment
+                  : null;
+            return saved
+              ? { ...saved, operational_day_label: item.operational_day_label }
+              : item;
+          });
+          return { ...current, schedule, history, rows };
+        });
         return;
       case "canceled":
       case "requires_overwrite":
@@ -751,6 +804,7 @@ export function PlanWorkspace({
       mutationFeedback(
         result,
         () => {
+          if (lifecycle?.kind === "archive") setNoteDrafts(new Map());
           setLifecycle(null);
           setRefresh((v) => v + 1);
           planChanged();
@@ -846,8 +900,6 @@ export function PlanWorkspace({
   const candidate = candidateRead?.candidates.find(
     (e) => e.employee_id === candidateId,
   );
-  const shiftOpen =
-    inspectorMode === "shift" && sheetFor !== null && row?.id === sheetFor;
   const proposed = hoverId
     ? candidateRead?.candidates.find((e) => e.employee_id === hoverId)
     : candidate;
@@ -941,7 +993,6 @@ export function PlanWorkspace({
             ? "issue"
             : "shift",
     );
-    setNoteDraft(null);
     setSelectedId(item.id);
     setSheetFor(item.id);
     setInspectorMode("shift");
@@ -1213,6 +1264,12 @@ export function PlanWorkspace({
             onGenerate={onGenerate}
             onSetCurrent={() => selection.set(scheduleId)}
             onClearCurrent={selection.clear}
+            onChanges={() => setShowChanges(true)}
+            onCallOff={() => {
+              setFeedback(null);
+              setInspectorMode(null);
+              setCallOff("");
+            }}
             onDetails={() => setLifecycle({ kind: "details", schedule: plan })}
             onArchive={() => setLifecycle({ kind: "archive", schedule: plan })}
             onDelete={() => void previewDelete(plan)}
@@ -1244,7 +1301,9 @@ export function PlanWorkspace({
       policy={policy}
       onAssignNext={stepPool.length > 1 ? assignNext : undefined}
       notes={notes}
-      onNotesChange={(text) => setNoteDraft({ id: row.id, text })}
+      onNotesChange={(text) =>
+        updateDraft(row.id, text === savedNotes ? undefined : text)
+      }
       feedback={feedback}
       onEdit={edit}
       onReload={reload}
@@ -1288,8 +1347,41 @@ export function PlanWorkspace({
 
   return (
     <>
+      {callOff !== null && detail && !detail.schedule.archived_at && (
+        <Suspense fallback={<p role="status">Loading replacements…</p>}>
+          <CallOff
+            initialShift={callOff}
+            schedule={detail.schedule}
+            rows={detail.rows}
+            policy={policy}
+            busy={disabled}
+            feedback={feedback}
+            onEdit={editFor}
+            onClose={() => setCallOff(null)}
+            onReview={(a) => {
+              setCallOff(null);
+              openShift(a);
+            }}
+            onReopen={() =>
+              setLifecycle({ kind: "reopen", schedule: detail.schedule })
+            }
+          />
+        </Suspense>
+      )}
+      {showChanges && detail && (
+        <Suspense fallback={<p role="status">Loading changes…</p>}>
+          <RosterChanges
+            schedule={detail.schedule}
+            assignments={detail.rows}
+            onClose={() => setShowChanges(false)}
+          />
+        </Suspense>
+      )}
       {detail ? (
         <Finalization
+          unsavedNotes={noteDrafts}
+          policy={policy}
+          schedules={schedules}
           schedule={detail.schedule}
           disabled={disabled}
           assignments={detail.rows}
@@ -1316,6 +1408,7 @@ export function PlanWorkspace({
               });
               return;
             }
+            setNoteDrafts(new Map());
             setFeedback(null);
             setLoaded((value) =>
               value?.schedule.id === schedule.id
@@ -1385,6 +1478,13 @@ export function PlanWorkspace({
                 issueMap={issueMap}
                 onJumpToNextIssue={jumpToIssue}
                 issueDetails={issueDetails}
+                coverageNotice={
+                  issues.status === "checking"
+                    ? "Checking rules… Coverage may change."
+                    : !result?.complete || result.truncated
+                      ? "Coverage is provisional. Open Issues to check for blocked assignments."
+                      : undefined
+                }
                 readOnly={readOnly}
                 disabled={disabled}
                 label={`${detail.schedule.name} shifts`}
@@ -1585,6 +1685,9 @@ export function PlanWorkspace({
             Archived in All schedules. Archiving cannot be undone.
             {isCurrent && " It also stops being the current schedule."}
           </p>
+          {noteDrafts.size > 0 && (
+            <p>Archiving will discard your unsaved shift notes.</p>
+          )}
         </Confirmation>
       )}
       {lifecycle?.kind === "delete" && (

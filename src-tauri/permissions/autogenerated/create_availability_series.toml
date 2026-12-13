@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-availability-series"
+description = "Enables the create_availability_series command without any pre-configured scope."
+commands.allow = ["create_availability_series"]
+
+[[permission]]
+identifier = "deny-create-availability-series"
+description = "Denies the create_availability_series command without any pre-configured scope."
+commands.deny = ["create_availability_series"]

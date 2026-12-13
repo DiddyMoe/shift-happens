@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useMemo, useEffect, useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { LabelSelect } from "../employees/LabelSelect";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import {
@@ -66,6 +67,7 @@ export function EntryPanel({
         ? listAvailability(filters, type || null)
         : listPto(filters, status || null),
   );
+  useOtherScreenChanges(entries.reload);
   const [draft, setDraft] = useState<{
     row: Entry | null;
     data: EntryDraft;
@@ -80,6 +82,7 @@ export function EntryPanel({
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const formHeading = useRef<HTMLHeadingElement>(null);
+  const closeRequest = useRef<(() => void) | null>(null);
   const drawerRef = useRef<HTMLDialogElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const title = kind === "availability" ? "Availability" : "Time off (PTO)";
@@ -91,8 +94,11 @@ export function EntryPanel({
     if (draft && !modal.open) modal.showModal();
     else if (!draft && modal.open) modal.close();
   }, [draft]);
-  const employeeName = (id: string) =>
-    employees.find((e) => e.id === id)?.display_name ?? "Employee unavailable";
+  const names = useMemo(
+    () => new Map(employees.map((e) => [e.id, e.display_name])),
+    [employees],
+  );
+  const employeeName = (id: string) => names.get(id) ?? "Employee unavailable";
 
   function choose(row: Entry | null) {
     const employee =
@@ -128,11 +134,18 @@ export function EntryPanel({
     setFeedback(null);
     focusAfterRender(() => heading.current);
   }
-  function save(data: EntryDraft) {
+  function save(data: EntryDraft, dates?: readonly string[]) {
     const row = draft?.row ?? null;
-    void run(() => saveEntry(row, data), {
-      success: `${title} entry saved.`,
+    void run(() => saveEntry(row, data, dates), {
+      success: dates
+        ? `Saved availability for ${dates.length} ${dates.length === 1 ? "date" : "dates"}.`
+        : `${title} entry saved.`,
       onSuccess: (saved) => {
+        if (dates) {
+          close();
+          entries.reload();
+          return;
+        }
         show(saved);
         focusAfterRender(() => formHeading.current, true);
       },
@@ -377,7 +390,7 @@ export function EntryPanel({
         onKeyDown={trapDialogFocus}
         onCancel={(event) => {
           event.preventDefault();
-          if (!busy) close();
+          if (!busy) closeRequest.current?.();
         }}
       >
         {draft && (
@@ -392,7 +405,7 @@ export function EntryPanel({
                 type="button"
                 className="btn btn-quiet btn-sm"
                 disabled={busy}
-                onClick={close}
+                onClick={() => closeRequest.current?.()}
               >
                 Close
               </button>
@@ -417,6 +430,7 @@ export function EntryPanel({
                 employees={employees}
                 busy={busy}
                 headingRef={formHeading}
+                closeRequest={closeRequest}
                 inDrawer
                 onSave={save}
                 onCancel={close}

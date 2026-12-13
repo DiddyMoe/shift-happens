@@ -1,0 +1,87 @@
+import { useState, type ReactNode } from "react";
+import { OutputDialog } from "../ScheduleOutput";
+export function ReviewDialog({
+  title,
+  onClose,
+  busy = false,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  busy?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <OutputDialog
+      className="dialog plan-review"
+      labelledBy="plan-review-title"
+      busy={busy}
+      onClose={onClose}
+    >
+      <header>
+        <h2 id="plan-review-title">{title}</h2>
+        <button className="btn btn-sm" disabled={busy} onClick={onClose}>
+          Close
+        </button>
+      </header>
+      {children}
+    </OutputDialog>
+  );
+}
+
+export function ReviewTable<T>({
+  headers,
+  rows,
+  render,
+}: {
+  headers: readonly string[];
+  rows: readonly T[];
+  render: (row: T) => ReactNode;
+}) {
+  const [page, setPage] = useState(0);
+  const last = Math.max(0, Math.ceil(rows.length / 50) - 1);
+  const current = Math.min(page, last);
+  return (
+    <div className="review-results">
+      {last > 0 && (
+        <div className="cluster">
+          <button
+            className="btn btn-sm"
+            disabled={!current}
+            onClick={() => setPage(current - 1)}
+          >
+            Previous
+          </button>
+          <span>
+            Page {current + 1} of {last + 1}
+          </span>
+          <button
+            className="btn btn-sm"
+            disabled={current === last}
+            onClick={() => setPage(current + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+      <div className="table-wrap" key={current}>
+        <table className="data-table">
+          <thead>
+            <tr>
+              {headers.map((h) => (
+                <th scope="col" key={h}>
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(current * 50, current * 50 + 50).map((row, i) => (
+              <tr key={i}>{render(row)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

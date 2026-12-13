@@ -1,8 +1,12 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { formatHours } from "../lib/duration";
 import { employmentLabels, holidayGroupLabels } from "../lib/employees";
 import { displayLocalDate } from "../lib/localDate";
 import type { FairnessRow, FairnessSummary } from "../lib/schedulingPolicy";
+
+const FairnessHistory = lazy(() =>
+  import("./FairnessHistory").then((m) => ({ default: m.FairnessHistory })),
+);
 
 type SortColumn =
   "name" | "hours" | "overtime" | "weekends" | "nights" | "holidays" | "pref";
@@ -22,6 +26,7 @@ export function FairnessView({
   filterText: string;
   onSelectStaff: (displayName: string) => void;
 }) {
+  const [history, setHistory] = useState(false);
   const [sortBy, setSortBy] = useState<SortColumn>("name");
   const [sortAsc, setSortAsc] = useState(true);
 
@@ -125,6 +130,11 @@ export function FairnessView({
             ({row.shiftCount} {row.shiftCount === 1 ? "shift" : "shifts"})
           </span>
         </div>
+        {row.underMinimum && (
+          <span className="tag tag-warn">
+            Below minimum in a complete period
+          </span>
+        )}
         {row.targetMinutes !== null && (
           <div className="staff-hours-track" aria-hidden="true">
             <div
@@ -141,8 +151,19 @@ export function FairnessView({
 
   return (
     <div className="fairness-view">
+      {history && (
+        <Suspense fallback={<p role="status">Loading history…</p>}>
+          <FairnessHistory
+            initialEnd={endDate}
+            onClose={() => setHistory(false)}
+          />
+        </Suspense>
+      )}
       {startDate && endDate && (
         <div className="fairness-scope-bar">
+          <button className="btn btn-sm" onClick={() => setHistory(true)}>
+            Fairness history…
+          </button>
           <span className="tag fairness-scope-pill">
             Scope: Full schedule ·{" "}
             <span className="display">

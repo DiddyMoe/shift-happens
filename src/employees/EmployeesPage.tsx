@@ -1,3 +1,4 @@
+import { RosterImport } from "./RosterImport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
@@ -139,7 +140,9 @@ export function Employees() {
       );
     return byEmployee;
   }, [assigned.data, assigned.stale, schedule]);
-  const [filter, setFilter] = useState<RecordFilter>("current");
+  const [filter, setFilter] = useState<RecordFilter>(() =>
+    searchParams.get("show") === "archived" ? "archived" : "current",
+  );
   const [employmentType, setEmploymentType] = useState<EmploymentType | "all">(
     "all",
   );
@@ -167,6 +170,8 @@ export function Employees() {
     employee: Employee | null;
     draft: EmployeeData;
   } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [imported, setImported] = useState(0);
   const [formDirty, setFormDirty] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
   const saveActionRef = useRef<(() => boolean) | null>(null);
@@ -392,6 +397,17 @@ export function Employees() {
         </div>
         <div className="page-actions">
           <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              setImported(0);
+              setImporting(true);
+            }}
+          >
+            Import roster…
+          </button>
+          <button
             ref={addButton}
             className="btn btn-primary"
             type="button"
@@ -402,6 +418,32 @@ export function Employees() {
           </button>
         </div>
       </header>
+      {importing && (
+        <RosterImport
+          onClose={() => setImporting(false)}
+          onSaved={(n) => {
+            setImported(n);
+            setImporting(false);
+            setSearch("");
+            setFilter("current");
+            setEmploymentType("all");
+            list.reload();
+          }}
+        />
+      )}
+      {imported > 0 && (
+        <div className="notice notice-success" role="status">
+          Imported {imported} {imported === 1 ? "employee" : "employees"}.
+          Review eligibility and hours before generating.{" "}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setImported(0)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="toolbar">
         <label className="grow">
           Search names
@@ -630,7 +672,6 @@ export function Employees() {
               </div>
               {detailTab === "schedule" && selection.employee && (
                 <EmployeeSchedule
-                  key={selection.employee.id}
                   employeeId={selection.employee.id}
                   schedule={schedule}
                   minutes={selectedSchedule?.minutes ?? 0}

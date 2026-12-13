@@ -1,0 +1,119 @@
+@layer components {
+  .roster-review {
+    display: grid;
+    gap: 10px;
+    margin-block: 12px;
+    padding: 14px;
+    background: var(--board-2);
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .roster-review > h3 {
+    margin: 0;
+  }
+  .roster-review li + li {
+    margin-top: 8px;
+  }
+  .roster-review summary {
+    cursor: pointer;
+    font-weight: 650;
+  }
+  .roster-review details[open] summary {
+    margin-bottom: 6px;
+  }
+  .neighbor-options,
+  .recurrence-dates {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 8px;
+  }
+  .neighbor-options label,
+  .neighbor-options select {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .impact-list,
+  .recurrence-dates {
+    max-height: 180px;
+    overflow-y: auto;
+  }
+  .impact-list li {
+    display: grid;
+    gap: 3px;
+  }
+  .impact-list small {
+    color: var(--ink-2);
+  }
+  .avail-form .choice-line {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .weekday-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .weekday-choices .btn[aria-pressed="true"] {
+    background: var(--highlight);
+    color: var(--on-highlight);
+  }
+  .timeline-table tbody td:focus-visible {
+    outline: 3px solid var(--highlight);
+    outline-offset: -3px;
+  }
+  .timeline-wrap {
+    scroll-padding: 96px 8px 8px 145px;
+  }
+  .dialog.roster-import {
+    width: min(900px, 94vw);
+  }
+  .roster-import[open] {
+    display: grid;
+    gap: 13px;
+  }
+  .roster-import input[type="file"]::file-selector-button {
+    color: var(--ink);
+    background: var(--board-2);
+    border: 1px solid var(--rule);
+    padding: 5px 10px;
+    border-radius: 6px;
+    margin-right: 12px;
+    cursor: pointer;
+  }
+  .import-scroll {
+    max-height: 45vh;
+    overflow: auto;
+  }
+  .import-scroll table {
+    width: 100%;
+    font-size: 13px;
+  }
+  .import-scroll th,
+  .import-scroll td {
+    text-align: left;
+    padding: 8px;
+    border-bottom: 1px solid var(--rule);
+    overflow-wrap: anywhere;
+  }
+  .import-scroll thead th {
+    position: sticky;
+    top: 0;
+    background: var(--board-2);
+  }
+  .import-scroll small {
+    display: block;
+    color: var(--ink-2);
+  }
+  .import-scroll [role="note"] {
+    color: var(--danger);
+  }
+  .import-scroll select {
+    min-width: 136px;
+  }
+}

@@ -111,7 +111,12 @@ export const archivePto = (row: EntryMetadata) =>
 export function saveEntry(
   row: Entry | null,
   data: EntryDraft,
+  dates?: readonly string[],
 ): Promise<CommandResult<Entry>> {
+  if ("entry_type" in data && !row && dates)
+    return desktopInvoke<AvailabilityEntry>("create_availability_series", {
+      request: { entry: data, dates },
+    });
   if ("entry_type" in data)
     return row ? updateAvailability(row, data) : createAvailability(data);
   return row ? updatePto(row, data) : createPto(data);

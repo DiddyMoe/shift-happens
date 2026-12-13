@@ -397,6 +397,90 @@ fn get_employment_defaults(
     }
 }
 #[tauri::command]
+async fn get_fairness_history(
+    state: tauri::State<'_, AppState>,
+    request: crate::roster_review::HistoryRequest,
+) -> Result<CommandResult<Vec<crate::roster_review::DailyWork>>, ()> {
+    logged(
+        "get_fairness_history",
+        crate::roster_review::history(&state.pool, request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
+async fn get_boundary_shifts(
+    state: tauri::State<'_, AppState>,
+    request: crate::roster_review::BoundaryRequest,
+) -> Result<CommandResult<Vec<crate::roster_review::BoundaryShift>>, ()> {
+    logged(
+        "get_boundary_shifts",
+        crate::roster_review::boundary(&state.pool, request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
+async fn get_reopened_roster(
+    state: tauri::State<'_, AppState>,
+    request: IdRequest,
+) -> Result<CommandResult<Vec<crate::roster_review::PreviousSlot>>, ()> {
+    logged(
+        "get_reopened_roster",
+        crate::roster_review::previous(&state.pool, &request.id)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
+async fn get_pto_impact(
+    state: tauri::State<'_, AppState>,
+    request: availability_pto::PtoData,
+) -> Result<CommandResult<Vec<crate::roster_review::Impact>>, ()> {
+    logged(
+        "get_pto_impact",
+        crate::roster_review::impact(&state.pool, request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
+async fn create_availability_series(
+    state: tauri::State<'_, AppState>,
+    request: availability_pto::SeriesRequest,
+) -> Result<CommandResult<availability_pto::AvailabilityEntry>, ()> {
+    logged(
+        "create_availability_series",
+        availability_pto::create_series(&state.pool, state.clock.as_ref(), request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
+async fn preview_employee_import(
+    state: tauri::State<'_, AppState>,
+    request: crate::roster_import::Source,
+) -> Result<CommandResult<Vec<crate::roster_import::Preview>>, ()> {
+    logged(
+        "preview_employee_import",
+        crate::roster_import::preview(&state.pool, request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
+async fn create_employee_batch(
+    state: tauri::State<'_, AppState>,
+    request: Vec<crate::roster_import::Selection>,
+) -> Result<CommandResult<usize>, ()> {
+    logged(
+        "create_employee_batch",
+        crate::roster_import::commit(&state.pool, state.clock.as_ref(), request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
 async fn create_employee(
     state: tauri::State<'_, AppState>,
     request: CreateEmployeeRequest,
@@ -1259,6 +1343,28 @@ async fn clear_current_schedule(
 }
 
 #[tauri::command]
+async fn preview_week_copy(
+    state: tauri::State<'_, AppState>,
+    request: crate::week_copy::Request,
+) -> Result<CommandResult<crate::week_copy::Preview>, ()> {
+    logged(
+        "preview_week_copy",
+        crate::week_copy::preview(&state.pool, request).await.into(),
+    )
+}
+#[tauri::command]
+async fn create_week_copy(
+    state: tauri::State<'_, AppState>,
+    request: crate::week_copy::Confirm,
+) -> Result<CommandResult<schedules::Schedule>, ()> {
+    logged(
+        "create_week_copy",
+        crate::week_copy::create(&state.pool, state.clock.as_ref(), request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
 async fn generate_schedule(
     state: tauri::State<'_, AppState>,
     request: generation::GenerateScheduleRequest,
@@ -1395,6 +1501,8 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         swap_schedule_assignments,
         replay_schedule_assignment,
         generate_schedule,
+        preview_week_copy,
+        create_week_copy,
         get_generation_readiness,
         list_schedules,
         get_schedule,
@@ -1431,6 +1539,13 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         update_manager_setting,
         get_database_health,
         get_employment_defaults,
+        get_boundary_shifts,
+        get_fairness_history,
+        get_reopened_roster,
+        get_pto_impact,
+        create_availability_series,
+        preview_employee_import,
+        create_employee_batch,
         create_employee,
         get_employee,
         list_employees,

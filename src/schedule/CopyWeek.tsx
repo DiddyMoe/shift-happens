@@ -1,0 +1,241 @@
+import { useState } from "react";
+import { useNavigate } from "react-router";
+import { desktopInvoke, readCommandResult } from "../lib/ipc";
+import { errorText } from "../lib/recordFeedback";
+import { exclusionLabels } from "../lib/generation";
+import type { Schedule } from "../lib/schedules";
+import { moveDate, planLabel } from "./reviewDates";
+import { ReviewDialog, ReviewTable } from "./ReviewDialog";
+
+interface Decision {
+  date: string;
+  position: string;
+  start: string;
+  end: string;
+  employee: string | null;
+  copied: boolean;
+  reasons: string[];
+}
+interface Preview {
+  token: string;
+  rows: Decision[];
+  unmatched: number;
+}
+const labels: Readonly<Record<string, string>> = {
+  ...exclusionLabels,
+  source_open: "Already open",
+  new_slot: "New destination slot",
+  coverage_changed: "Position or shift changed",
+};
+
+export function CopyWeek({
+  plans,
+  onClose,
+}: {
+  plans: readonly Schedule[];
+  onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const sources = plans.filter((p) => moveDate(p.end_date, -6) >= p.start_date);
+  const [sourceId, setSourceId] = useState("");
+  const source = sources.find((p) => p.id === sourceId) ?? sources[0];
+  const [from, setFrom] = useState(source?.start_date ?? "");
+  const [start, setStart] = useState(moveDate(from, 7));
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [exceptions, setExceptions] = useState(true);
+  function reset() {
+    setError("");
+    setPreview(null);
+  }
+  async function review(save: boolean) {
+    if (busy || !source) return;
+    const request = {
+      source_id: source.id,
+      source_revision: source.revision,
+      source_start: from,
+      destination_start: start,
+      name: name.trim() || "Week of " + start,
+    };
+    setBusy(true);
+    setError("");
+    try {
+      if (save && preview) {
+        const plan = readCommandResult(
+          await desktopInvoke<Schedule>("create_week_copy", {
+            request: { request, token: preview.token },
+          }),
+        );
+        void navigate("/?id=" + encodeURIComponent(plan.id));
+      } else {
+        const result = readCommandResult(
+          await desktopInvoke<Preview>("preview_week_copy", { request }),
+        );
+        setPreview(result);
+        setExceptions(result.rows.some((row) => row.reasons.length));
+      }
+    } catch (e) {
+      setError(errorText(e));
+      setPreview(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const open = preview?.rows.filter((r) => !r.copied).length ?? 0;
+  const shown =
+    preview?.rows.filter((r) => !exceptions || r.reasons.length) ?? [];
+  return (
+    <ReviewDialog title="Copy a week" busy={busy} onClose={onClose}>
+      {!source ? (
+        <p>A source schedule must span at least seven days.</p>
+      ) : (
+        <>
+          <p>
+            Reuse seven days of assignments in a new draft. Start on the same
+            weekday. Notes, locks and time-off records stay behind. The current
+            schedule stays selected.
+          </p>
+          <fieldset disabled={busy} className="review-fields" onChange={reset}>
+            <label>
+              Source schedule
+              <select
+                value={source.id}
+                onChange={(e) => {
+                  const next = sources.find((p) => p.id === e.target.value);
+                  if (next) {
+                    setSourceId(next.id);
+                    setFrom(next.start_date);
+                    setStart(moveDate(next.start_date, 7));
+                  }
+                }}
+              >
+                {sources.map((p) => (
+                  <option value={p.id} key={p.id}>
+                    {planLabel(p)} · {p.status === "final" ? "Final" : "Draft"}{" "}
+                    · {new Date(p.created_at).toLocaleString()}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              New draft name
+              <input
+                value={name}
+                placeholder={"Week of " + start}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label>
+              Copy from
+              <input
+                type="date"
+                min={source.start_date}
+                max={moveDate(source.end_date, -6)}
+                value={from}
+                onChange={(e) => {
+                  setFrom(e.target.value);
+                  setStart(moveDate(e.target.value, 7));
+                }}
+              />
+              Through {moveDate(from, 6) || "—"}
+            </label>
+            <label>
+              New week starts
+              <input
+                type="date"
+                value={start}
+                onChange={(e) => setStart(e.target.value)}
+              />
+              Through {moveDate(start, 6) || "—"}
+            </label>
+          </fieldset>
+          <p className="fine-print">
+            Current coverage and rules apply. Unmatched shifts, hard conflicts
+            and requested PTO leave slots open. Check neighboring schedules
+            before finalizing.
+          </p>
+          {error && (
+            <p className="notice notice-error" role="alert">
+              {error}
+            </p>
+          )}
+          {preview && (
+            <>
+              <div className="cluster">
+                <strong>
+                  {preview.rows.length - open} copied · {open} open ·{" "}
+                  {preview.unmatched} source slots absent from new coverage
+                </strong>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={exceptions}
+                    onChange={(e) => setExceptions(e.target.checked)}
+                  />{" "}
+                  Exceptions only
+                </label>
+              </div>
+              {shown.length ? (
+                <ReviewTable
+                  key={String(exceptions)}
+                  headers={[
+                    "Date",
+                    "Position",
+                    "Actual time",
+                    "Source employee",
+                    "Decision",
+                  ]}
+                  rows={shown}
+                  render={(r) => (
+                    <>
+                      <td>{r.date}</td>
+                      <td>{r.position}</td>
+                      <td>
+                        {r.start.slice(11, 16)}–{r.end.slice(11, 16)}
+                        {r.start.slice(0, 10) !== r.date
+                          ? " · starts next day"
+                          : r.end.slice(0, 10) !== r.date
+                            ? " · overnight"
+                            : ""}
+                      </td>
+                      <td>{r.employee ?? "—"}</td>
+                      <td>
+                        <strong>{r.copied ? "Copy" : "Leave open"}</strong>
+                        {r.reasons.map((reason) => (
+                          <div key={reason}>{labels[reason] ?? reason}</div>
+                        ))}
+                      </td>
+                    </>
+                  )}
+                />
+              ) : (
+                <p>No exceptions.</p>
+              )}
+            </>
+          )}
+          <div className="cluster">
+            <button
+              className="btn"
+              disabled={busy || !from || !start}
+              onClick={() => void review(false)}
+            >
+              {preview ? "Refresh preview" : "Preview week"}
+            </button>
+            {preview && (
+              <button
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void review(true)}
+              >
+                Create draft
+              </button>
+            )}
+            {busy && <span role="status">Checking the new week…</span>}
+          </div>
+        </>
+      )}
+    </ReviewDialog>
+  );
+}

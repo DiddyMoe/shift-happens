@@ -33,22 +33,37 @@ Guide anytime from **Settings → Welcome & System** or the sidebar footer.
 
 - **Schedule (`/`):** Generate a draft for a calendar month or custom date
   range, then refine shifts on the weekly board. Jump directly to any week or
-  **Today**, filter staff or hide unscheduled rows, and click any shift magnet
+  **Today**, switch between staff, position, day handoff and fairness views,
+  filter staff or hide unscheduled rows, and click any shift magnet
   to compare eligible staff with their weekly hours and warnings upfront. Open
   **Issues** to review rule checks, and use **Finalize…** to check rules and
-  lock the schedule in one step.
+  lock the schedule in one step. In Finalize, select adjacent final rosters
+  to review overlaps, rest and split workweeks. After reopening, use
+  **More schedule actions → Changes since last final** for a printable list.
+  Use **Cover a call-off** in the same menu to find replacements for one
+  person's affected shifts.
+- **Share / Print:** Preview the staff copy or manager detail before exporting
+  Excel or PDF. Staff files omit internal IDs and notes. Print a wall grid,
+  summary table or detailed shift log.
 - **All schedules:** Filter schedules by status (**Active**, **Drafts**,
   **Final**, **Archived**, or **All**), search by name, switch your current
-  schedule, or archive older records right from the list.
+  schedule, or archive older records right from the list. Compare two drafts
+  for the same dates, copy a week into a new draft, or open **Fairness history**
+  to compare eight weeks of scheduled hours and shifts across final rosters.
 - **People:** Manage **Employees** (organized into **Profile & Hours**,
   **Eligibility & Rotation**, and **Restrictions** tabs) and **Availability &
-  PTO** (searchable staff list, separate tabs for Availability and Time Off, and
-  a slide-over entry drawer).
+  PTO** (two- or four-week timeline, pending requests, and a searchable list).
+  **Import roster** accepts Excel, CSV, TSV or pasted spreadsheet cells.
+  Select weekdays and skip exceptions when entering recurring availability.
+  Use Shift with Left or Right and press Enter to create a range on the
+  timeline. Choose **Review & approve** to see shifts affected by a request
+  and open **Cover this shift** to review replacements.
 - **Setup:** Configure **Shift templates** (hours, paid time, night and recovery
   flags, and curated board magnet colors), **Positions & coverage** (separate
   tabs for **Daily coverage**, **Positions**, and **Staff position
-  restrictions**), and **Holidays** (year stepper, yearly group rotation
-  summary, live date previews, and custom holiday staffing).
+  restrictions**, with a weekly matrix for adjusting counts), and **Holidays**
+  (year stepper, yearly group rotation summary, live date previews, and custom
+  holiday staffing).
 - **Settings & 19 Color Themes:** Pick from 19 themes across five categories
   (**Adaptive**, **Classic**, **Calm Clinical & Light**, **Focused Dark**, and
   **Accessibility**, including WCAG AAA high-contrast and Okabe-Ito

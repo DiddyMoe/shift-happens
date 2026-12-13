@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-week-copy"
+description = "Enables the preview_week_copy command without any pre-configured scope."
+commands.allow = ["preview_week_copy"]
+
+[[permission]]
+identifier = "deny-preview-week-copy"
+description = "Denies the preview_week_copy command without any pre-configured scope."
+commands.deny = ["preview_week_copy"]

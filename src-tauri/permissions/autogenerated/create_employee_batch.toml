@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-employee-batch"
+description = "Enables the create_employee_batch command without any pre-configured scope."
+commands.allow = ["create_employee_batch"]
+
+[[permission]]
+identifier = "deny-create-employee-batch"
+description = "Denies the create_employee_batch command without any pre-configured scope."
+commands.deny = ["create_employee_batch"]

@@ -1,4 +1,3 @@
-import { isOpen } from "./board";
 import { localDateOrdinal, parseLocalDate } from "./localDate";
 import { wallClockMinutes } from "./schedulingPolicy";
 import type { Assignment } from "./schedules";
@@ -26,7 +25,10 @@ interface Segment {
   end: number;
   required: number;
   validCovered: number;
-  shortfallShifts: Assignment[];
+  gap: {
+    shift: Assignment;
+    reason: "Blocked" | "Open" | "Double-booked";
+  } | null;
 }
 
 // Half-open intervals. At a handoff the ending shift no longer counts.
@@ -34,7 +36,7 @@ export function computeCoverageSegments(
   intervals: readonly Interval[],
   issues?: Issues,
 ) {
-  const events = new Map<number, { add: Assignment[]; remove: string[] }>();
+  const events = new Map<number, { add: Assignment[]; remove: Assignment[] }>();
   function event(at: number) {
     const entry = events.get(at) ?? { add: [], remove: [] };
     events.set(at, entry);
@@ -42,37 +44,59 @@ export function computeCoverageSegments(
   }
   for (const { start, end, assignment } of intervals) {
     event(start).add.push(assignment);
-    event(end).remove.push(assignment.id);
+    event(end).remove.push(assignment);
   }
   const bounds = [...events.keys()].sort((a, b) => a - b);
-  const active = new Map<string, Assignment>();
+  const open = new Map<string, Assignment>();
+  const blocked = new Map<string, Assignment>();
+  const working = new Map<string, Map<string, Assignment>>();
+  const overlaps = new Map<string, Assignment>();
+  let required = 0;
   const segments: Segment[] = [];
-  const blocked = (a: Assignment) => issues?.get(a.id)?.severity === "error";
+  // An employee can cover one position at a time, even if a manager
+  // acknowledged a double shift. Keep one link to review each shortfall.
+  function update(a: Assignment, add: boolean) {
+    const id = a.assigned_employee_id;
+    const invalid = issues?.get(a.id)?.severity === "error";
+    if (invalid || !id || a.open_shift) {
+      const group = invalid ? blocked : open;
+      if (add) group.set(a.id, a);
+      else group.delete(a.id);
+      return;
+    }
+    const shifts = working.get(id) ?? new Map<string, Assignment>();
+    if (add) shifts.set(a.id, a);
+    else shifts.delete(a.id);
+    if (shifts.size) working.set(id, shifts);
+    else working.delete(id);
+    if (shifts.size > 1) overlaps.set(id, shifts.values().next().value!);
+    else overlaps.delete(id);
+  }
   for (const [index, start] of bounds.entries()) {
     const end = bounds[index + 1],
       change = events.get(start);
     if (!change || end === undefined) break;
-    for (const id of change.remove) active.delete(id);
-    for (const a of change.add) active.set(a.id, a);
-    const shortfallShifts = [...active.values()]
-      .filter((a) => isOpen(a) || blocked(a))
-      .sort(
-        (a, b) =>
-          Number(blocked(b)) - Number(blocked(a)) || a.id.localeCompare(b.id),
-      );
-    const required = active.size;
-    const validCovered = required - shortfallShifts.length;
+    required += change.add.length - change.remove.length;
+    for (const a of change.remove) update(a, false);
+    for (const a of change.add) update(a, true);
+    const gap: Segment["gap"] = blocked.size
+      ? { shift: blocked.values().next().value!, reason: "Blocked" }
+      : open.size
+        ? { shift: open.values().next().value!, reason: "Open" }
+        : overlaps.size
+          ? { shift: overlaps.values().next().value!, reason: "Double-booked" }
+          : null;
+    const validCovered = working.size;
     const last = segments.at(-1);
     if (
       last &&
       last.end === start &&
       last.required === required &&
       last.validCovered === validCovered &&
-      shortfallShifts.every((a, i) => last.shortfallShifts[i]?.id === a.id)
+      last.gap?.shift.id === gap?.shift.id
     ) {
       last.end = end;
-    } else
-      segments.push({ start, end, required, validCovered, shortfallShifts });
+    } else segments.push({ start, end, required, validCovered, gap });
   }
   return segments;
 }

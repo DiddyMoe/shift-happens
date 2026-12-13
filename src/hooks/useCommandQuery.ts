@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { readCommandResult, type CommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 
@@ -14,13 +14,18 @@ export function useCommandQuery<T>(
 ) {
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState<{
-    token: string;
+    token: object;
     /** The key `data` was loaded for. */
     dataKey: string | null;
     data: T | null;
     error: string;
   } | null>(null);
-  const token = key === null ? null : `${key}#${version}`;
+  // Re-enabling a suspended read must wait for its own response, even when
+  // a previous request used the same key (for example, PTO impact review).
+  const token = useMemo(
+    () => (key === null ? null : { key, version }),
+    [key, version],
+  );
   const read = useEffectEvent(load);
   useEffect(() => {
     if (token === null) return;

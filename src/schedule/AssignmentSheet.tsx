@@ -2,7 +2,12 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { LoadError, RecordFeedback } from "../RecordControls";
 import { NOTES_PLACEHOLDER } from "../lib/appManifest";
-import { employeeLabel, positionLabel, shiftClock } from "../lib/board";
+import {
+  employeeLabel,
+  positionLabel,
+  boardShiftClock,
+  shiftClock,
+} from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { editorFindingLabels } from "../lib/editorText";
 import { factEntries } from "../lib/findings";
@@ -76,11 +81,11 @@ function candidateFitSummary(
   row: Assignment,
   employee?: Employee,
 ) {
-  const current = c.employee_id === row.assigned_employee_id;
   const hours = {
-    before: current
-      ? c.weekly_paid_minutes
-      : Math.max(0, c.weekly_paid_minutes - row.shift_paid_minutes_snapshot),
+    before: Math.max(
+      0,
+      c.weekly_paid_minutes - row.shift_paid_minutes_snapshot,
+    ),
     after: c.weekly_paid_minutes,
   };
   const first = c.blockers[0] ?? c.warnings[0];
@@ -104,7 +109,7 @@ function candidateFitSummary(
     };
   }
   const min = c.minimum;
-  if (min && min.required !== null) {
+  if (min?.complete && min.required !== null) {
     const gap = min.required - min.after;
     const amount =
       min.metric === "paid_minutes"
@@ -138,18 +143,36 @@ function CandidateRest({
     restBeforeMinutes: before,
     restAfterMinutes: after,
     workweekNightCount: nights,
-  } = computeCandidateRestContext(id, row, rows, policy.workweekStart);
+    recoveryBefore,
+  } = useMemo(
+    () => computeCandidateRestContext(id, row, rows, policy.workweekStart),
+    [id, row, rows, policy.workweekStart],
+  );
+  const overlap =
+    (before !== null && before < 0) || (after !== null && after < 0);
   const short =
-    policy.quickTurnaroundRuleEnabled &&
-    [before, after].some(
-      (gap) => gap !== null && gap < policy.minimumRestMinutes,
-    );
+    !overlap &&
+    ((before !== null &&
+      before < policy.minimumRestMinutes &&
+      (policy.quickTurnaroundRuleEnabled || recoveryBefore)) ||
+      (after !== null &&
+        after < policy.minimumRestMinutes &&
+        (policy.quickTurnaroundRuleEnabled || row.shift_recovery_snapshot)));
   return (
-    <div className={`cand-rest${short ? " is-short" : ""}`}>
+    <div className={`cand-rest${short || overlap ? " is-short" : ""}`}>
       <p>
         <strong>Rest</strong> ·{" "}
-        {before === null ? "No earlier shift" : formatHours(before) + " before"}{" "}
-        · {after === null ? "No later shift" : formatHours(after) + " after"}
+        {before === null
+          ? "No earlier shift"
+          : before < 0
+            ? "Earlier shift overlaps"
+            : formatHours(before) + " before"}{" "}
+        ·{" "}
+        {after === null
+          ? "No later shift"
+          : after < 0
+            ? "Later shift overlaps"
+            : formatHours(after) + " after"}
       </p>
       {short && (
         <p>
@@ -206,7 +229,9 @@ export function Minimum({
   const end = inclusiveEnd(value.period_end_exclusive);
   return (
     <p className="field-help">
-      <strong>{source ? "Previous employee target" : "Minimum target"}:</strong>{" "}
+      <strong>
+        {source ? "After removing this shift" : "Minimum target"}:
+      </strong>{" "}
       {amount(value.after)} of{" "}
       {value.required === null ? "no minimum" : amount(value.required)}
       {value.metric === "paid_minutes" ? " paid" : " shifts"} (
@@ -350,6 +375,7 @@ export function AssignmentSheet({
 
   const [candSearch, setCandSearch] = useState("");
   const [candFilter, setCandFilter] = useState<CandFilter>("available");
+  const [swapOpen, setSwapOpen] = useState(false);
   const [swapSearch, setSwapSearch] = useState("");
 
   const when = {
@@ -361,7 +387,12 @@ export function AssignmentSheet({
 
   // Match open-shift explainability from the most recent auto-generation run.
   const openExplainability = useMemo(() => {
-    if (!row.open_shift || !generationWarnings?.length) return null;
+    if (
+      !row.open_shift ||
+      row.assignment_source !== "generated" ||
+      !generationWarnings?.length
+    )
+      return null;
     const match = generationWarnings.find(
       (w) =>
         w.code === "open_shift_no_qualifying_candidate" &&
@@ -388,12 +419,17 @@ export function AssignmentSheet({
     () => new Map(employees.map((e) => [e.id, e])),
     [employees],
   );
+  // Keeping the current employee is a no-op. Its analysis reports hours,
+  // but it doesn't check eligibility and mustn't count as a replacement.
+  const assigned = candidateRead?.candidates.find(
+    (c) => c.employee_id === row.assigned_employee_id,
+  );
   const allCandidates = useMemo(() => {
     const order = { eligible: 0, requires_confirmation: 1, blocked: 2 };
-    return [...(candidateRead?.candidates ?? [])].sort(
-      (a, b) => order[a.status] - order[b.status],
-    );
-  }, [candidateRead]);
+    return (candidateRead?.candidates ?? [])
+      .filter((c) => c.employee_id !== row.assigned_employee_id)
+      .sort((a, b) => order[a.status] - order[b.status]);
+  }, [candidateRead, row.assigned_employee_id]);
   const counts = useMemo(() => {
     let eligible = 0;
     let warn = 0;
@@ -406,42 +442,51 @@ export function AssignmentSheet({
     return { all: allCandidates.length, eligible, warn, blocked };
   }, [allCandidates]);
 
-  const best = allCandidates.find(
-    (c) =>
-      c.status === "eligible" && c.employee_id !== row.assigned_employee_id,
-  );
-  const filteredCandidates = allCandidates.filter((c) => {
-    if (
-      candFilter === "available"
-        ? c.status === "blocked"
-        : candFilter !== "all" && c.status !== candFilter
-    )
-      return false;
+  const filteredCandidates = useMemo(() => {
     const q = candSearch.trim().toLowerCase();
-    return !q || c.display_name.toLowerCase().includes(q);
-  });
+    return allCandidates
+      .filter((c) => {
+        if (
+          candFilter === "available"
+            ? c.status === "blocked"
+            : candFilter !== "all" && c.status !== candFilter
+        )
+          return false;
+        return !q || c.display_name.toLowerCase().includes(q);
+      })
+      .map((candidate) => {
+        const employee = employeesById.get(candidate.employee_id);
+        return {
+          candidate,
+          employee,
+          fit: candidateFitSummary(candidate, row, employee),
+        };
+      });
+  }, [candSearch, candFilter, allCandidates, employeesById, row]);
 
   const notesDirty = notes !== savedNotes;
 
   const filteredSwapTargets = useMemo(() => {
-    if (!swapTargets || readOnly || row.locked) return [];
+    if (!swapOpen || !swapTargets || readOnly || row.locked) return [];
     const q = swapSearch.trim().toLowerCase();
-    return swapTargets
-      .filter((other) => {
-        if (other.id === row.id || other.locked) return false;
-        if (
-          other.assigned_employee_id === row.assigned_employee_id &&
-          other.open_shift === row.open_shift
-        ) {
-          return false;
-        }
-        if (!q) return true;
-        const text =
-          `${employeeLabel(other)} ${positionLabel(other)} ${other.schedule_date} ${shiftClock(other)}`.toLowerCase();
-        return text.includes(q);
-      })
-      .slice(0, 24);
-  }, [swapTargets, swapSearch, readOnly, row]);
+    const matches: Assignment[] = [];
+    for (const other of swapTargets) {
+      if (other.id === row.id || other.locked) continue;
+      if (
+        other.assigned_employee_id === row.assigned_employee_id &&
+        other.open_shift === row.open_shift
+      )
+        continue;
+      if (q) {
+        const label = other.open_shift ? "Open shift" : employeeLabel(other);
+        const text = `${label} ${positionLabel(other)} ${other.schedule_date} ${shiftClock(other)} ${boardShiftClock(other)}`;
+        if (!text.toLowerCase().includes(q)) continue;
+      }
+      matches.push(other);
+      if (matches.length === 24) break;
+    }
+    return matches;
+  }, [swapOpen, swapTargets, swapSearch, readOnly, row]);
 
   const stepLabel =
     stepNoun === "open" ? "open" : stepNoun === "issue" ? "issue" : "shift";
@@ -466,7 +511,7 @@ export function AssignmentSheet({
               {row.locked && <span className="tag">Locked</span>}
             </div>
             <p className="sheet-header-sub">
-              {when.day} {when.date} · {shiftClock(row)} (
+              {when.day} {when.date} · {boardShiftClock(row)} (
               {formatHours(row.shift_paid_minutes_snapshot)} paid
               {row.shift_lunch_minutes_snapshot > 0
                 ? `, ${formatHours(row.shift_lunch_minutes_snapshot)} lunch`
@@ -576,8 +621,23 @@ export function AssignmentSheet({
           </div>
         )}
 
-        {candidateRead?.open.source_minimum && (
-          <Minimum value={candidateRead.open.source_minimum} source />
+        {assigned && (
+          <details className="sheet-section">
+            <summary>
+              Current assignment · {formatHours(assigned.weekly_paid_minutes)}{" "}
+              this week
+            </summary>
+            <CandidateRest
+              id={assigned.employee_id}
+              row={row}
+              rows={swapTargets ?? []}
+              policy={policy}
+            />
+            <AnalysisDetails value={assigned} />
+            {candidateRead?.open.source_minimum && (
+              <Minimum value={candidateRead.open.source_minimum} source />
+            )}
+          </details>
         )}
 
         {!readOnly && !row.locked && (
@@ -596,7 +656,9 @@ export function AssignmentSheet({
             )}
             {candidateRead && (
               <>
-                {candidateRead.candidates.length === 0 ? (
+                {assigned && !allCandidates.length ? (
+                  <p className="muted">No other active employees.</p>
+                ) : !allCandidates.length ? (
                   <p className="muted">
                     No active employees. Add staff in{" "}
                     <Link to="/employees">Employees</Link>.
@@ -638,7 +700,7 @@ export function AssignmentSheet({
                       ))}
                     </div>
 
-                    {candidateRead.candidates.length > 5 && (
+                    {allCandidates.length > 5 && (
                       <div className="cand-search">
                         <input
                           type="search"
@@ -657,112 +719,104 @@ export function AssignmentSheet({
                       role="group"
                       aria-label="Staff candidates"
                     >
-                      {filteredCandidates.map((e) => {
-                        const isSelected = e.employee_id === candidateId;
-                        const isCurrent =
-                          e.employee_id === row.assigned_employee_id;
-                        const emp = employeesById.get(e.employee_id);
-                        const fit = candidateFitSummary(e, row, emp);
-                        const canAssignDirect =
-                          !isCurrent &&
-                          e.status !== "blocked" &&
-                          !disabled &&
-                          !candidateLoading;
-                        return (
-                          <div
-                            key={e.employee_id}
-                            className={[
-                              "cand-item",
-                              isSelected ? "is-selected" : "",
-                              e.status === "blocked" ? "is-blocked" : "",
-                            ]
-                              .filter(Boolean)
-                              .join(" ")}
-                          >
+                      {filteredCandidates.map(
+                        ({ candidate: e, employee: emp, fit }) => {
+                          const isSelected = e.employee_id === candidateId;
+                          const canAssignDirect =
+                            e.status !== "blocked" &&
+                            !disabled &&
+                            !candidateLoading;
+                          return (
                             <div
-                              className="cand-item-head"
-                              onMouseEnter={() => onPreview(e.employee_id)}
-                              onMouseLeave={() => onPreview("")}
-                              onFocus={() => onPreview(e.employee_id)}
-                              onBlur={() => onPreview("")}
+                              key={e.employee_id}
+                              className={[
+                                "cand-item",
+                                isSelected ? "is-selected" : "",
+                                e.status === "blocked" ? "is-blocked" : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
                             >
-                              <button
-                                type="button"
-                                aria-expanded={isSelected}
-                                className="cand-item-toggle"
-                                disabled={disabled || candidateLoading}
-                                onClick={() =>
-                                  onCandidateChange(
-                                    isSelected ? "" : e.employee_id,
-                                  )
-                                }
+                              <div
+                                className="cand-item-head"
+                                onMouseEnter={() => onPreview(e.employee_id)}
+                                onMouseLeave={() => onPreview("")}
+                                onFocus={() => onPreview(e.employee_id)}
+                                onBlur={() => onPreview("")}
                               >
-                                <span className="cand-name">
-                                  <strong>{e.display_name}</strong>{" "}
-                                  <small>
-                                    {emp &&
-                                      {
-                                        full_time: "FT",
-                                        part_time: "PT",
-                                        prn: "PRN",
-                                      }[emp.employment_type]}
-                                  </small>
-                                </span>
-                                <span
-                                  className="cand-hours"
-                                  title="Workweek before and after"
-                                >
-                                  {formatHours(fit.before)} →{" "}
-                                  {formatHours(fit.after)}
-                                </span>
-                                <span
-                                  className={`cand-reason-line is-${fit.tone}`}
-                                  title={fit.label}
-                                >
-                                  {isCurrent ? "Assigned · " : ""}
-                                  {fit.label}
-                                </span>
-                              </button>
-                              {canAssignDirect && (
                                 <button
                                   type="button"
-                                  className={
-                                    e === best
-                                      ? "btn btn-sm btn-primary cand-quick-assign"
-                                      : "btn btn-sm cand-quick-assign"
-                                  }
-                                  aria-label={
-                                    e.status === "eligible"
-                                      ? `Assign ${e.display_name} immediately`
-                                      : `Review warnings and assign ${e.display_name}`
-                                  }
+                                  aria-expanded={isSelected}
+                                  className="cand-item-toggle"
+                                  disabled={disabled || candidateLoading}
                                   onClick={() =>
-                                    onEdit({
-                                      kind: "assign",
-                                      employee_id: e.employee_id,
-                                    })
+                                    onCandidateChange(
+                                      isSelected ? "" : e.employee_id,
+                                    )
                                   }
                                 >
-                                  {e.status === "eligible"
-                                    ? "Assign"
-                                    : "Review…"}
+                                  <span className="cand-name">
+                                    <strong>{e.display_name}</strong>{" "}
+                                    <small>
+                                      {emp &&
+                                        {
+                                          full_time: "FT",
+                                          part_time: "PT",
+                                          prn: "PRN",
+                                        }[emp.employment_type]}
+                                    </small>
+                                  </span>
+                                  <span
+                                    className="cand-hours"
+                                    title="Workweek before and after"
+                                  >
+                                    {formatHours(fit.before)} →{" "}
+                                    {formatHours(fit.after)}
+                                  </span>
+                                  <span
+                                    className={`cand-reason-line is-${fit.tone}`}
+                                    title={fit.label}
+                                  >
+                                    {fit.label}
+                                  </span>
                                 </button>
+                                {canAssignDirect && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm cand-quick-assign"
+                                    aria-label={
+                                      e.status === "eligible"
+                                        ? `Assign ${e.display_name} immediately`
+                                        : `Review warnings and assign ${e.display_name}`
+                                    }
+                                    onClick={() =>
+                                      onEdit({
+                                        kind: "assign",
+                                        employee_id: e.employee_id,
+                                      })
+                                    }
+                                  >
+                                    {e.status === "eligible"
+                                      ? "Assign"
+                                      : "Review…"}
+                                  </button>
+                                )}
+                              </div>
+                              {isSelected && (
+                                <div className="cand-inline-analysis">
+                                  <CandidateRest
+                                    id={e.employee_id}
+                                    row={row}
+                                    rows={swapTargets ?? []}
+                                    policy={policy}
+                                  />
+                                  <AnalysisDetails value={e} />
+                                </div>
                               )}
                             </div>
-                            {isSelected && (
-                              <div className="cand-inline-analysis">
-                                <CandidateRest
-                                  id={e.employee_id}
-                                  row={row}
-                                  rows={swapTargets ?? []}
-                                  policy={policy}
-                                />
-                                <AnalysisDetails value={e} />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                          );
+                        },
+                      )}
                       {candFilter === "available" && counts.blocked > 0 && (
                         <button
                           type="button"
@@ -825,7 +879,8 @@ export function AssignmentSheet({
                 <dt>Holiday</dt>
                 <dd>
                   {row.holiday_name_snapshot}
-                  {row.holiday_set_snapshot
+                  {row.holiday_set_snapshot &&
+                  row.holiday_set_snapshot !== "none"
                     ? ` (Set ${row.holiday_set_snapshot.toUpperCase()})`
                     : ""}
                 </dd>
@@ -835,7 +890,10 @@ export function AssignmentSheet({
         </details>
 
         {!readOnly && !row.locked && onSwap && swapTargets && (
-          <details className="sheet-section">
+          <details
+            className="sheet-section"
+            onToggle={(event) => setSwapOpen(event.currentTarget.open)}
+          >
             <summary>Swap with another shift</summary>
             <p className="field-help">
               Atomically trades staff between this shift and another shift on
@@ -864,7 +922,7 @@ export function AssignmentSheet({
                     </div>
                     <div className="cand-card-meta">
                       <span>{displayLocalDate(other.schedule_date)}</span>
-                      <span>{shiftClock(other)}</span>
+                      <span>{boardShiftClock(other)}</span>
                     </div>
                   </div>
                   <button
@@ -896,7 +954,7 @@ export function AssignmentSheet({
             className="sheet-section"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!notesDirty) return;
+              if (row.locked || !notesDirty) return;
               onEdit({ kind: "note", notes: notes || null });
             }}
           >
@@ -917,6 +975,13 @@ export function AssignmentSheet({
               >
                 {notesDirty ? "Save note" : "Note saved"}
               </button>
+              {notesDirty && (
+                <span className="field-help">
+                  {row.locked
+                    ? "This note is unsaved. Unlock the shift to save it."
+                    : "Save before leaving this schedule or finalizing it."}
+                </span>
+              )}
             </div>
           </form>
         )}

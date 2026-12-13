@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-employee-import"
+description = "Enables the preview_employee_import command without any pre-configured scope."
+commands.allow = ["preview_employee_import"]
+
+[[permission]]
+identifier = "deny-preview-employee-import"
+description = "Denies the preview_employee_import command without any pre-configured scope."
+commands.deny = ["preview_employee_import"]

@@ -44,6 +44,7 @@ export function DayHandoffView({
   date,
   assignments,
   issues,
+  coverageNotice,
   selectedId,
   disabled,
   onDate,
@@ -54,15 +55,25 @@ export function DayHandoffView({
   date: string;
   assignments: readonly Assignment[];
   issues: ReadonlyMap<string, BoardIssueDetail> | undefined;
+  coverageNotice: string | undefined;
   selectedId: string;
   disabled: boolean;
   onDate: (date: string) => void;
   onSelect: ((a: Assignment) => void) | undefined;
   onNext: (() => void) | undefined;
 }) {
+  const byDate = useMemo(() => {
+    const groups = new Map<string, Assignment[]>();
+    for (const assignment of assignments) {
+      const group = groups.get(assignment.schedule_date);
+      if (group) group.push(assignment);
+      else groups.set(assignment.schedule_date, [assignment]);
+    }
+    return groups;
+  }, [assignments]);
   const model = useMemo(
-    () => handoffTimeline(date, assignments, issues),
-    [date, assignments, issues],
+    () => handoffTimeline(date, byDate.get(date) ?? [], issues),
+    [date, byDate, issues],
   );
   if (!model)
     return (
@@ -73,7 +84,7 @@ export function DayHandoffView({
   const { start, end, percent, midnightPct, segments, lanes } = model;
   const max = Math.max(1, ...segments.map((s) => s.required));
   const y = (count: number) => 96 - (count * 78) / max;
-  const dayRows = assignments.filter((a) => a.schedule_date === date);
+  const dayRows = byDate.get(date) ?? [];
   const flagged = dayRows.filter((a) => isOpen(a) || issues?.has(a.id));
   const ticks = Array.from(
     { length: Math.ceil((end - start) / 120) },
@@ -107,7 +118,8 @@ export function DayHandoffView({
     <div className="handoff">
       <div className="handoff-days" role="group" aria-label="Operational day">
         {days.map((d) => {
-          const rows = assignments.filter((a) => a.schedule_date === d.date);
+          const rows = byDate.get(d.date) ?? [];
+          const assigned = rows.filter((a) => !isOpen(a)).length;
           const problems = rows.filter((a) => isOpen(a) || issues?.has(a.id));
           const error = problems.some(
             (a) => issues?.get(a.id)?.severity === "error",
@@ -116,7 +128,7 @@ export function DayHandoffView({
             <button
               type="button"
               key={d.date}
-              title={d.date}
+              title={`${d.date} · ${assigned} of ${rows.length} slots assigned`}
               disabled={!d.inRange}
               aria-pressed={date === d.date}
               onClick={() => onDate(d.date)}
@@ -125,7 +137,7 @@ export function DayHandoffView({
                 {weekdays[d.weekday]} {Number(d.date.slice(-2))}
               </strong>
               <span>
-                {rows.filter((a) => !isOpen(a)).length}/{rows.length}{" "}
+                {assigned}/{rows.length}{" "}
                 {problems.length > 0 && (
                   <b className={error ? "is-error" : "is-warn"}>
                     {error ? "!" : "▲"} {problems.length}
@@ -142,9 +154,14 @@ export function DayHandoffView({
             {date} · {clock(start)} – {clock(end)}
           </h3>
           <span>
-            Required ━　<b>Covered</b>　<em>▧ Shortfall</em>
+            Required ━　<b>Distinct staff</b>　<em>▧ Shortfall</em>
           </span>
         </header>
+        {coverageNotice && (
+          <p role="status" className="notice notice-warn">
+            {coverageNotice}
+          </p>
+        )}
         {!lanes.length ? (
           <p className="notice notice-info">
             No shifts on this operational day.
@@ -222,8 +239,8 @@ export function DayHandoffView({
                   </svg>
                   {midnight}
                   {badges.map(({ s, center, level }) => {
-                    const missing = s.shortfallShifts[0];
-                    const label = `${clock(s.start)}–${clock(s.end)} · ${s.validCovered} of ${s.required} covered${missing ? " · Open " + positionLabel(missing) : ""}`;
+                    const missing = s.gap?.shift;
+                    const label = `${clock(s.start)}–${clock(s.end)} · ${s.validCovered} of ${s.required} covered${missing ? " · " + s.gap?.reason + " · " + positionLabel(missing) : ""}`;
                     return (
                       <button
                         type="button"
@@ -332,7 +349,9 @@ export function DayHandoffView({
           </div>
         )}
         <div className="handoff-issues">
-          {!flagged.length && <span>No shift issues reported</span>}
+          {!coverageNotice && !flagged.length && (
+            <span>No shift issues reported</span>
+          )}
           {flagged.map((a) => {
             const issue = issues?.get(a.id);
             return (

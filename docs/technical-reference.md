@@ -50,10 +50,14 @@ change.
     non-archived schedule (labeled **Most recent**) without modifying the saved
     setting. If the saved current schedule is missing or archived, a banner lets
     you clear it.
-  - **Board:** Displays one workweek at a time with a **Week jump** selector,
+  - **Board:** Offers 1, 2 and 4-week windows, day handoff and fairness views, a **Week jump** selector,
     **Today** button, staff/position search filter, and **Hide unscheduled**
     toggle. The **Open shifts** row appears automatically whenever open shifts
     exist. Magnets show subtle badges for locks, notes, and validation issues.
+    Day handoff shows assigned slots in the day selector. Its timeline counts
+    each employee once per interval on that operational date and excludes
+    open slots and assignments with blocking findings. Coverage stays
+    provisional until the rule check completes without truncation.
   - **Command bar & drawers:** Unified header and action bar with Undo/Redo
     (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), **Issues** (tabbed Findings + Rule
     Guide drawer with severity pills and manual **Recheck**), **Export…**,
@@ -63,14 +67,14 @@ change.
     for calendar months).
   - Clicking any shift opens the **Assignment Drawer** with searchable candidate
     cards displaying availability status, weekly hours, and overtime before
-    clicking.
+    clicking. The current assignee appears separately from replacement counts.
 - **All schedules (`/schedules`):** URL-synced status tabs (**Active**,
   **Drafts**, **Final**, **Archived**, **All**), name search, clickable rows,
   and inline **Open**, **Set current**, and **Archive** actions. Legacy routes
   (`/schedule-editor`, `/validation`, `/generate-schedule`) redirect into `/`.
-- **People:** **Employees** (`/employees`, with 3 detail tabs: **Profile &
-  Hours**, **Eligibility & Rotation**, and **Restrictions**) and **Availability
-  & PTO** (`/availability-pto`, with searchable active-staff filter, separate
+- **People:** **Employees** (`/employees`, with **Profile &
+  Hours**, **Eligibility & Rotation**, **Restrictions** and **Schedule**) and **Availability
+  & PTO** (`/availability-pto`, with a keyboard-accessible timeline, searchable staff filter, separate
   **Availability** and **Time off (PTO)** tabs, inline archive, and a slide-over
   entry drawer).
 - **Setup:** **Shift templates** (`/shift-templates`, tabbed with **Staff
@@ -396,6 +400,7 @@ offered. Instead, the manager can:
 | 0008 | `0008_backup_runs.sql`          | `backup_runs`                                                                                        |
 | 0009 | `0009_schedule_deletion.sql`    | `schedules.finalized_once` and triggers protecting finalized records                                 |
 | 0010 | `0010_employee_shift_kinds.sql` | `employees.can_work_day_shift`, `can_work_evening_shift`, `can_work_weekdays` (PRN backfilled off)   |
+| 0011 | `0011_reopened_roster.sql`      | `reopened_roster` stores the last final revision and employee labels per slot at reopening           |
 
 ### Settings
 
@@ -423,6 +428,22 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
 ---
 
 ## Employees and restrictions
+
+**Import roster** reads the first sheet of an unencrypted XLSX workbook, a
+UTF-8 CSV or TSV file, or pasted spreadsheet rows. The limit is 1,000 employees
+and 2 MB. Use plain text values with the header shown below.
+
+```csv
+First name,Last name,Display name,Employment type,Holiday group
+```
+
+Leave display name blank to use the full name. Employment type accepts Full-time,
+Part-time or PRN. The last column accepts A, B or None and may be omitted.
+Preview checks both full and display names, including archived employees and
+earlier valid rows. Decide each match explicitly. Invalid rows are skipped.
+The commit rechecks names inside a single immediate transaction, uses the same
+defaults as manual creation, and only adds active profiles. Check eligibility
+and hour rules before generating.
 
 - **Employment defaults:**
   - **Full-time:** 40 h (2,400 paid min) per workweek; explicit availability not
@@ -504,6 +525,21 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
 
 ## Availability and PTO
 
+- On the timeline, arrows move between people and days. Shift with Left or Right
+  selects dates for one person. Enter opens the selected kind of entry. F2
+  focuses existing entries, Up and Down switch entries and Escape returns to
+  the cell.
+- New availability entries can repeat on selected weekdays in a range of up to
+  370 days. Uncheck exceptions before saving. The command writes each date as
+  an independent record in one transaction, so the schedule engine, backups
+  and single-date edits all use the existing entry model.
+- **Review & approve** opens the PTO form. Affected shifts are read from
+  non-archived drafts and finals for the selected employee. The query includes
+  prior-night starts and checks actual, half-open civil intervals. A shift
+  ending when PTO starts does not conflict. Closing an edited form or opening
+  an affected shift prompts before discarding changes. Approval leaves
+  assignments intact.
+
 - Separate tables (`availability_entries`, `pto_entries`) and UI sections.
 - Full-day entries have no times. Partial-day entries repeat the same clock
   window on every date in the range; an end time before start time runs into the
@@ -555,11 +591,55 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
 - All schedule writes serialize through one process-wide async coordinator and
   `BEGIN IMMEDIATE` transactions (`schedule_write.rs`).
 
+### Cross-schedule review
+
+Finalize offers a separate advisory check for active final rosters that end
+the day before this schedule or start the day after it. A unique match is
+preselected. Multiple matches require a choice for that side to be included.
+Each read checks the final roster revision and retrieves only the relevant
+seven days. The review compares actual intervals and rest gaps, labels manual
+overrides and adds paid minutes by operational workweek. A split week shows
+draft, final and combined hours separately. Missing days may leave incomplete
+totals. These checks leave generation, existing warnings and blockers unchanged.
+
+### Replacement, comparison and reuse
+
+- **Cover a call-off** finds shifts whose actual intervals overlap the selected
+  employee's absence, including overnight work. It uses the existing assignment
+  editor for each replacement, including warning confirmation and undo. Locked
+  shifts require review and final schedules require reopening. Projected hours
+  and rest cover the open schedule. Check adjacent rosters during finalization.
+- **Compare drafts** accepts two active drafts with identical date ranges.
+  It reads assignments and current validation for each, then checks revisions.
+  Uncovered hours count missing people multiplied by the interval duration.
+  An employee counts once per interval. Incomplete validation produces
+  provisional totals. Shift links open a draft without setting it as current.
+- **Fairness history** reads daily totals by employee from selected final
+  rosters, including archived finals when selected. Both the UI and backend
+  reject overlapping selections. Missing dates are listed for the 56-day
+  window. Hours represent scheduled paid time. Peer filters use current
+  eligibility and employment type. There is no adjustment for contracted hours.
+- **Copy a week** creates a separate seven-day draft starting on the same
+  weekday as the source week. The destination uses current coverage, including
+  holidays. Matching uses day offset, coverage item and slot index, then checks
+  position, shift template, times and offsets. The generator rechecks each
+  assignee against work already copied. Hard conflicts and requested or
+  approved PTO leave slots open. The preview lists warnings and exceptions.
+  Notes, locks and time-off records stay behind. `create_week_copy` recomputes
+  the plan under the schedule write gate and checks the source revision and
+  preview token before saving. The current schedule selection stays unchanged.
+
 ### Lifecycle rules
 
 - **Draft:** Editable. Can be renamed, edited, finalized, archived, or (if never
   finalized) deleted.
 - **Final:** Read-only. Requires explicit confirmation to reopen as draft.
+  Reopening replaces the previous comparison baseline in the same transaction.
+  **More schedule actions → Changes since last final** compares employee IDs by
+  immutable assignment slot. It lists removals, additions and newly open shifts
+  and remains available after finalizing again. It excludes notes and locks.
+  Only the most recent reopening is retained. Older history cannot be
+  reconstructed for schedules already reopened before migration 0011.
 - **Archived:** Permanently read-only (can still be viewed, validated, printed,
   and exported). Archiving the current schedule clears the current selection in
   the same transaction.

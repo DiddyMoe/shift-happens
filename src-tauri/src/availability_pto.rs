@@ -255,15 +255,7 @@ pub async fn create_availability(
     let data = request.entry.normalized()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
-    let stamp = clock_timestamp(clock)?;
-    let row = AvailabilityEntry {
-        id: uuid::Uuid::new_v4().to_string(),
-        data,
-        created_at: stamp.clone(),
-        updated_at: stamp,
-        archived_at: None,
-        revision: 1,
-    };
+    let row = availability_row(clock, data)?;
     write_availability(&mut tx, &row, true).await?;
     tx.commit().await?;
     Ok(row)
@@ -562,4 +554,64 @@ pub async fn validate_entries(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()>
     }
     // Employee activity is a write-time invariant, not a historical startup invariant.
     Ok(())
+}
+
+fn availability_row(
+    clock: &dyn MetadataClock,
+    data: AvailabilityData,
+) -> AppResult<AvailabilityEntry> {
+    let stamp = clock_timestamp(clock)?;
+    let row = AvailabilityEntry {
+        id: uuid::Uuid::new_v4().to_string(),
+        data,
+        created_at: stamp.clone(),
+        updated_at: stamp,
+        archived_at: None,
+        revision: 1,
+    };
+    Ok(row)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeriesRequest {
+    entry: AvailabilityData,
+    dates: Vec<String>,
+}
+
+/// Individual source dates keep exceptions editable by the ordinary editor.
+/// A series either commits in full or leaves no partial set of restrictions.
+pub async fn create_series(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    request: SeriesRequest,
+) -> AppResult<AvailabilityEntry> {
+    let data = request.entry.normalized()?;
+    if request.dates.is_empty()
+        || request.dates.len() > crate::local_values::SCHEDULE_DAY_LIMIT
+        || request.dates.windows(2).any(|w| w[0] >= w[1])
+        || request
+            .dates
+            .iter()
+            .any(|date| date < &data.start_date || date > &data.end_date)
+    {
+        return Err(AppError::new(
+            ErrorCode::InvalidInterval,
+            "Choose 1–370 distinct dates in order within this range.",
+        ));
+    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
+    let mut first = None;
+    for date in request.dates {
+        let mut item = data.clone();
+        item.start_date.clone_from(&date);
+        item.end_date = date;
+        item.shape()?;
+        let row = availability_row(clock, item)?;
+        write_availability(&mut tx, &row, true).await?;
+        first.get_or_insert(row);
+    }
+    tx.commit().await?;
+    first.ok_or_else(|| AppError::new(ErrorCode::InvalidInterval, "Select at least one date."))
 }

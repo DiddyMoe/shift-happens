@@ -23,7 +23,8 @@ export const managerRoutes = [
     label: "All schedules",
     shortLabel: "All schedules",
     group: "workspace",
-    detail: "Search, compare, open, set current, and archive saved schedules",
+    detail:
+      "Compare drafts, copy a week, review fairness history and manage saved schedules",
   },
   {
     path: "/employees",
@@ -176,7 +177,7 @@ export const setupSteps = [
     path: routeByKey.employees.path,
     title: "Add employees",
     detail:
-      "Enter each staff member's hour targets, eligible shifts, rotations, and restrictions.",
+      "Add staff individually or import a roster. Review hour targets, eligible shifts, rotations and restrictions.",
   },
   {
     path: routeByKey.shift_templates.path,
@@ -271,11 +272,33 @@ export const scheduleLabels = [
 
 export const howTo = [
   {
+    title: "Import a roster",
+    text: [
+      "In Employees, choose Import roster. Download the header template or copy it into a spreadsheet. Enter one employee per row, using Full-time, Part-time or PRN. Display name and holiday group can be blank.",
+      "Choose an XLSX file, CSV or TSV, or paste cells with the header. Preview the rows and decide each name match. Invalid rows are skipped. Import adds active profiles with standard defaults. Review eligibility and hours before generating.",
+    ],
+  },
+  {
+    title: "Enter recurring availability and review PTO",
+    text: [
+      "Select Availability on the timeline and drag across dates, or use Shift with Left or Right and press Enter. Choose Repeat on selected weekdays. Select the weekdays and uncheck exceptions. Each date is saved individually so you can edit it later.",
+      "Choose Review & approve on a pending request. Check affected shifts across active schedules. Follow a shift link to review staffing or save the PTO decision. Approving PTO leaves assignments in place.",
+    ],
+  },
+  {
     title: "Build a draft schedule",
     text: [
       "Open Schedule and choose Generate to pick a calendar month or custom date range. Shift Happens suggests a draft name automatically and fills each required shift using your staff rules, availability, and rotations.",
       "Automatic drafting never schedules two shifts for the same person on one day, breaks your minimum rest or recovery settings, or exceeds your consecutive-day limit. Whenever no eligible staff member fits within those rules, the shift stays open so you can review it directly.",
-      "An open shift simply means automatic drafting could not assign someone without breaking a rule. Click the shift on the board to compare candidates and assign it manually; Shift Happens warns you before saving if a manual assignment triggers overtime or exceeds a limit. Minimum rest checks apply during automatic generation, not manual overrides.",
+      "Open shifts still need coverage. Select one to review candidates and warnings before assigning it manually.",
+      "To reuse a week, open All schedules and choose Copy a week. Review changes to staffing and coverage before creating a separate draft. The current schedule stays selected.",
+    ],
+  },
+  {
+    title: "Compare schedules and review fairness",
+    text: [
+      "In All schedules, choose Compare drafts for two active drafts covering the same dates. Review shortfalls, weekly overtime and rule findings. Open any changed shift to inspect it.",
+      "Open Fairness history from All schedules or the Fairness view. Choose an end date and select final schedules. Resolve overlapping dates before comparing scheduled hours, nights and weekends.",
     ],
   },
   {
@@ -289,22 +312,23 @@ export const howTo = [
     title: "Finalize or reopen a schedule",
     text: [
       "Choose Finalize when you are ready to lock a schedule for sharing. Shift Happens checks your rules automatically and lets you confirm any remaining warnings or open shifts in a single step.",
-      "If staffing needs change later, choose Reopen as draft to make edits and finalize again.",
+      "Under Adjacent schedules, choose the previous and next final rosters where available. Review rest, overlaps and split workweeks separately from the draft checks.",
+      "Reopen as draft saves the previous final assignments. After editing, choose More schedule actions and Changes since last final to print a list of affected people and newly open shifts.",
     ],
   },
   {
     title: "Cover a last-minute call-off",
     text: [
-      "If the schedule is final, choose Reopen as draft first. Click the shift on the board to open the assignment drawer, where you can see each staff member's availability status and projected weekly hours before assigning.",
+      "Choose Cover a call-off under More schedule actions or from a shift affected by PTO. Select the employee and actual absence window. Reopen a final schedule before editing. Review each shift, projected hours and rest gaps, then choose a replacement.",
       "If assigning someone causes overtime or exceeds their hour limit, Shift Happens displays each warning so you can confirm before saving. Approved PTO and employee restrictions still block ineligible assignments.",
-      "Record the absence by adding approved PTO in Availability & PTO, then finalize the schedule again.",
+      "Record any time off separately in Availability & PTO. Review the changes before finalizing again.",
     ],
   },
   {
     title: "Print or export",
     text: [
       "Print opens a paper preview where you can choose a monochrome-safe Breakroom Wall Grid (by staff), a compact summary table, or the full shift detail log. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
-      "Use Excel if staff names include non-Latin scripts; PDF supports Latin letters and standard punctuation.",
+      "Staff copy excludes notes and internal IDs. Choose Manager detail for internal records. Check the preview before sharing. Use Excel for names outside the PDF font’s supported Latin scripts.",
     ],
   },
   {
@@ -379,7 +403,7 @@ export const privacy = [
 export const limitations = [
   "Designed for one department manager on one Windows computer, with no employee self-service, cloud sync, or automatic updates.",
   "Hour totals, minimums, maximums, and overtime reflect only the open schedule, not shifts worked elsewhere. Period minimums are enforced in full only when the schedule covers the entire period.",
-  "Rest, recovery, overlap, and consecutive-day checks evaluate shifts inside the active schedule and cannot see shifts before its first day or after its last day.",
+  "Automatic generation and rule enforcement use the active schedule. Finalize also offers a separate advisory review of overlaps, rest and weekly overtime across selected adjacent final rosters.",
   "Shift Happens is an administrative planning aid and supplements—rather than replaces—your hospital's official scheduling, timekeeping, and payroll systems.",
 ] as const;
 

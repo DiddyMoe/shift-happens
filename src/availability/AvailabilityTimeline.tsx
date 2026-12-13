@@ -1,5 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useTimelineKeys } from "./useTimelineKeys";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import {
   archiveEntry,
@@ -27,6 +29,13 @@ import {
 } from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
+import {
+  entryHours,
+  entryWindow,
+  lastTouchedDate,
+  previousDate,
+  windowsOverlap,
+} from "./intervalPreview";
 import { EntryForm } from "./EntryForm";
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -87,6 +96,7 @@ export function AvailabilityTimeline({
   const mutation = useRecordMutation();
   const { feedback, setFeedback, run } = mutation;
   const busy = mutation.busy || reading;
+  const closeRequest = useRef<(() => void) | null>(null);
   const drawerRef = useRef<HTMLDialogElement>(null);
   const formHeading = useRef<HTMLHeadingElement>(null);
 
@@ -110,91 +120,153 @@ export function AvailabilityTimeline({
   const today = localToday();
 
   const timelineQuery = useCommandQuery(
-    `timeline:${firstDate}:${lastDate}:${selectedEmployeeId ?? "all"}`,
+    `timeline:${firstDate}:${lastDate}`,
     async () => {
+      // Keep coworkers in the overlap calculation when opened from one
+      // employee's profile. Include overnight entries from the preceding day.
       const filters = {
-        employee_id: selectedEmployeeId,
+        employee_id: null,
         filter: "active" as const,
-        start_date: firstDate,
+        start_date: previousDate(firstDate),
         end_date: lastDate,
       };
       const [availRes, ptoRes] = await Promise.all([
         listAvailability(filters, null),
         listPto(filters, null),
       ]);
-      const avail = readCommandResult(availRes);
+      const availability = readCommandResult(availRes);
       const pto = readCommandResult(ptoRes);
+      // Approval applies to the entire request, even outside the displayed dates.
+      let start = filters.start_date,
+        end = lastDate;
+      for (const request of pto) {
+        if (
+          request.status !== "requested" ||
+          lastTouchedDate(request) < firstDate
+        )
+          continue;
+        const prior = previousDate(request.start_date);
+        const last = lastTouchedDate(request);
+        if (prior < start) start = prior;
+        if (last > end) end = last;
+      }
+      const approved =
+        start < filters.start_date || end > lastDate
+          ? readCommandResult(
+              await listPto(
+                { ...filters, start_date: start, end_date: end },
+                "approved",
+              ),
+            )
+          : pto.filter((p) => p.status === "approved");
       return {
         status: "success" as const,
-        data: { availability: avail, pto },
+        data: { availability, pto, approved },
       };
     },
   );
 
-  const data = timelineQuery.data;
-  const visibleStaff = selectedEmployeeId
-    ? employees.filter((e) => e.id === selectedEmployeeId)
-    : employees;
+  useOtherScreenChanges(timelineQuery.reload);
+  const data =
+    timelineQuery.stale || timelineQuery.error ? null : timelineQuery.data;
+  const visibleStaff = useMemo(
+    () =>
+      selectedEmployeeId
+        ? employees.filter((e) => e.id === selectedEmployeeId)
+        : employees,
+    [employees, selectedEmployeeId],
+  );
+  const staffById = useMemo(
+    () => new Map(allEmployees.map((e) => [e.id, e])),
+    [allEmployees],
+  );
+  const employeeName = (id: string) =>
+    staffById.get(id)?.display_name ?? "Employee";
 
-  // Pending PTO requests visible in this date window (for 1-click triage strip)
-  const pendingPto = useMemo(() => {
-    if (!data) return [];
-    return data.pto.filter((p) => p.status === "requested");
-  }, [data]);
-
-  // Daily out-of-office counts (Approved PTO + Requested PTO + Hard Block / Unavailable)
-  const dailyOutCounts = useMemo(() => {
-    const map = new Map<
-      string,
-      { approved: number; requested: number; blocked: number }
-    >();
-    for (const d of days)
-      map.set(d.date, { approved: 0, requested: 0, blocked: 0 });
-    if (!data) return map;
-    for (const p of data.pto) {
-      if (p.status !== "approved" && p.status !== "requested") continue;
-      for (const d of days) {
-        if (d.date >= p.start_date && d.date <= p.end_date) {
-          const b = map.get(d.date)!;
-          if (p.status === "approved") b.approved += 1;
-          else b.requested += 1;
-        }
-      }
-    }
-    for (const a of data.availability) {
-      if (a.entry_type !== "hard_block" && a.entry_type !== "unavailable")
-        continue;
-      for (const d of days) {
-        if (d.date >= a.start_date && d.date <= a.end_date) {
-          map.get(d.date)!.blocked += 1;
-        }
-      }
-    }
-    return map;
-  }, [data, days]);
-
-  const entriesByEmp = useMemo(() => {
-    const map = new Map<
+  const { pendingPto, cells, dailyOutCounts } = useMemo(() => {
+    const visible = new Set(visibleStaff.map((e) => e.id));
+    const pendingPto: { entry: PtoEntry; overlap: number }[] = [];
+    const cells = new Map<
       string,
       { pto: PtoEntry[]; availability: AvailabilityEntry[] }
     >();
-    if (!data) return map;
-    for (const p of data.pto) {
-      if (p.status === "denied" || p.status === "canceled") continue;
-      const bucket = map.get(p.employee_id) ?? { pto: [], availability: [] };
-      bucket.pto.push(p);
-      map.set(p.employee_id, bucket);
+    const dailyOutCounts = new Map<
+      string,
+      { approved: number; requested: number; blocked: number }
+    >();
+    if (data) {
+      const active = (id: string) => {
+        const e = staffById.get(id);
+        return e?.active_status === "active" && !e.archived_at;
+      };
+      const approved = data.approved
+        .filter((p) => active(p.employee_id))
+        .map((p) => ({ id: p.employee_id, window: entryWindow(p) }));
+      const place = (entry: Entry) => {
+        if (!visible.has(entry.employee_id)) return;
+        const last = lastTouchedDate(entry);
+        if (last < firstDate) return;
+        if (
+          "status" in entry &&
+          entry.status === "requested" &&
+          active(entry.employee_id)
+        ) {
+          const window = entryWindow(entry);
+          const others = new Set<string>();
+          for (const other of approved) {
+            if (
+              other.id !== entry.employee_id &&
+              windowsOverlap(window, other.window)
+            )
+              others.add(other.id);
+          }
+          pendingPto.push({ entry, overlap: others.size });
+        }
+        for (const { date } of days) {
+          if (date < entry.start_date || date > last) continue;
+          const key = date + entry.employee_id;
+          const cell = cells.get(key) ?? { pto: [], availability: [] };
+          if ("status" in entry) cell.pto.push(entry);
+          else cell.availability.push(entry);
+          cells.set(key, cell);
+        }
+      };
+      for (const p of data.pto)
+        if (p.status === "approved" || p.status === "requested") place(p);
+      for (const a of data.availability) place(a);
+      // Each visible person contributes at most once per day.
+      for (const [key, cell] of cells) {
+        const date = key.slice(0, 10);
+        const counts = dailyOutCounts.get(date) ?? {
+          approved: 0,
+          requested: 0,
+          blocked: 0,
+        };
+        if (cell.pto.some((p) => p.status === "approved")) counts.approved++;
+        else if (
+          cell.availability.some(
+            (a) =>
+              a.entry_type === "unavailable" || a.entry_type === "hard_block",
+          )
+        )
+          counts.blocked++;
+        else if (cell.pto.length) counts.requested++;
+        dailyOutCounts.set(date, counts);
+      }
     }
-    for (const a of data.availability) {
-      const bucket = map.get(a.employee_id) ?? { pto: [], availability: [] };
-      bucket.availability.push(a);
-      map.set(a.employee_id, bucket);
-    }
-    return map;
-  }, [data]);
+    return { pendingPto, cells, dailyOutCounts };
+  }, [data, visibleStaff, staffById, firstDate, days]);
 
-  const employeeName = (id: string) =>
-    allEmployees.find((e) => e.id === id)?.display_name ?? "Employee";
+  // Releasing outside the table must not leave the next click armed.
+  useEffect(() => {
+    const cancel = () => setDragRange(null);
+    window.addEventListener("mouseup", cancel);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("mouseup", cancel);
+      window.removeEventListener("blur", cancel);
+    };
+  }, []);
 
   function shiftWindow(deltaDays: number) {
     const parsed = parseLocalDate(startDate);
@@ -203,12 +275,32 @@ export function AvailabilityTimeline({
     if (moved.ok) setStartDate(formatLocalDate(moved.value));
   }
 
+  const originCell = useRef<HTMLTableCellElement | null>(null);
+  useEffect(() => {
+    if (draft || busy || timelineQuery.loading) return;
+    const cell = originCell.current;
+    originCell.current = null;
+    if (
+      cell?.isConnected &&
+      (document.activeElement === document.body ||
+        document.activeElement === cell)
+    )
+      cell.focus();
+  }, [draft, busy, timelineQuery.loading]);
+  function rememberCell() {
+    originCell.current =
+      document.activeElement?.closest<HTMLTableCellElement>(
+        ".timeline-table td",
+      ) ?? null;
+  }
+
   function openNewEntry(
     kind: "availability" | "pto",
     employeeId: string,
     from: string,
     to: string,
   ) {
+    rememberCell();
     const [a, b] = from <= to ? [from, to] : [to, from];
     const base = {
       employee_id: employeeId,
@@ -237,9 +329,12 @@ export function AvailabilityTimeline({
     });
   }
 
-  function openExisting(row: Entry) {
+  function openExisting(row: Entry, approve = false) {
+    rememberCell();
     const kind = "entry_type" in row ? "availability" : "pto";
-    setDraft({ kind, row, data: entryData(row) });
+    const data = entryData(row);
+    if (approve && "status" in data) data.status = "approved";
+    setDraft({ kind, row, data });
     setFormKey((k) => k + 1);
     setFeedback(null);
     queueMicrotask(() => {
@@ -255,12 +350,19 @@ export function AvailabilityTimeline({
     setFeedback(null);
   }
 
-  function save(formDraft: EntryDraft) {
+  function save(formDraft: EntryDraft, dates?: readonly string[]) {
     const row = draft?.row ?? null;
     const label = "entry_type" in formDraft ? "Availability" : "PTO";
-    void run(() => saveEntry(row, formDraft), {
-      success: `${label} entry saved.`,
+    void run(() => saveEntry(row, formDraft, dates), {
+      success: dates
+        ? `Saved availability for ${dates.length} ${dates.length === 1 ? "date" : "dates"}.`
+        : `${label} entry saved.`,
       onSuccess: (saved) => {
+        if (dates) {
+          closeDrawer();
+          timelineQuery.reload();
+          return;
+        }
         setDraft({
           kind: "entry_type" in saved ? "availability" : "pto",
           row: saved,
@@ -271,7 +373,7 @@ export function AvailabilityTimeline({
     });
   }
 
-  function quickDecidePto(entry: PtoEntry, status: "approved" | "denied") {
+  function denyPto(entry: PtoEntry) {
     const updated = {
       employee_id: entry.employee_id,
       start_date: entry.start_date,
@@ -281,13 +383,10 @@ export function AvailabilityTimeline({
       end_time: entry.end_time,
       active_status: entry.active_status,
       notes: entry.notes,
-      status,
+      status: "denied" as const,
     };
     void run(() => updatePto(entry, updated), {
-      success:
-        status === "approved"
-          ? `Approved PTO for ${employeeName(entry.employee_id)}.`
-          : `Denied PTO for ${employeeName(entry.employee_id)}.`,
+      success: `Denied PTO for ${employeeName(entry.employee_id)}.`,
       onSuccess: () => {
         timelineQuery.reload();
       },
@@ -330,37 +429,13 @@ export function AvailabilityTimeline({
     }
   }
 
-  function countOverlappingOut(entry: PtoEntry): number {
-    if (!data) return 0;
-    const others = new Set<string>();
-    for (const p of data.pto) {
-      if (
-        p.id !== entry.id &&
-        p.employee_id !== entry.employee_id &&
-        p.status === "approved" &&
-        p.start_date <= entry.end_date &&
-        p.end_date >= entry.start_date
-      ) {
-        others.add(p.employee_id);
-      }
-    }
-    return others.size;
-  }
-
-  function commitDragRange() {
-    if (!dragRange) return;
-    const { employeeId, anchorDate, hoverDate } = dragRange;
-    setDragRange(null);
-    openNewEntry(newKind, employeeId, anchorDate, hoverDate);
-  }
+  const keys = useTimelineKeys(visibleStaff, days, (employee, from, to) =>
+    openNewEntry(newKind, employee, from, to),
+  );
+  const selection = dragRange ?? keys.range;
 
   return (
-    <div
-      className="timeline-section"
-      onMouseUp={() => {
-        if (dragRange) commitDragRange();
-      }}
-    >
+    <div className="timeline-section">
       <div className="timeline-toolbar">
         <div className="timeline-toolbar-group">
           <div className="week-pager">
@@ -472,13 +547,9 @@ export function AvailabilityTimeline({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={busy || allEmployees.length === 0}
+            disabled={busy || !visibleStaff.length}
             onClick={() => {
-              const targetEmp =
-                selectedEmployeeId ??
-                visibleStaff[0]?.id ??
-                allEmployees[0]?.id ??
-                "";
+              const targetEmp = selectedEmployeeId ?? visibleStaff[0]?.id ?? "";
               openNewEntry(newKind, targetEmp, firstDate, firstDate);
             }}
           >
@@ -507,8 +578,7 @@ export function AvailabilityTimeline({
             </span>
           </div>
           <ul className="timeline-triage-list">
-            {pendingPto.map((entry) => {
-              const overlap = countOverlappingOut(entry);
+            {pendingPto.map(({ entry, overlap }) => {
               return (
                 <li key={entry.id} className="timeline-triage-item">
                   <div>
@@ -519,10 +589,12 @@ export function AvailabilityTimeline({
                         ? ` – ${entry.end_date}`
                         : ""}
                     </span>
+                    {" · "}
+                    {entryHours(entry)}
                     {overlap > 0 && (
                       <span className="tag tag-warn" style={{ marginLeft: 8 }}>
-                        {overlap} other {overlap === 1 ? "staff" : "staff"}{" "}
-                        already off
+                        {overlap} other {overlap === 1 ? "person" : "people"} on
+                        approved PTO
                       </span>
                     )}
                   </div>
@@ -530,23 +602,23 @@ export function AvailabilityTimeline({
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
-                      disabled={busy}
-                      onClick={() => quickDecidePto(entry, "approved")}
+                      disabled={busy || timelineQuery.loading}
+                      onClick={() => openExisting(entry, true)}
                     >
-                      Approve
+                      Review &amp; approve
                     </button>
                     <button
                       type="button"
                       className="btn btn-sm"
-                      disabled={busy}
-                      onClick={() => quickDecidePto(entry, "denied")}
+                      disabled={busy || timelineQuery.loading}
+                      onClick={() => denyPto(entry)}
                     >
                       Deny
                     </button>
                     <button
                       type="button"
                       className="btn btn-sm btn-quiet"
-                      disabled={busy}
+                      disabled={busy || timelineQuery.loading}
                       onClick={() => openExisting(entry)}
                     >
                       Edit
@@ -566,13 +638,31 @@ export function AvailabilityTimeline({
         />
       )}
 
+      {timelineQuery.loading && (
+        <p role="status">Loading availability and PTO…</p>
+      )}
+      <p className="field-help" id="timeline-keys">
+        Use arrows to move, Shift + Left or Right to select dates and Enter to
+        add {newKind === "pto" ? "PTO" : "availability"}. F2 focuses existing
+        entries. Use Up or Down to browse them and Escape to return.
+      </p>
+      <div className="visually-hidden" aria-live="polite">
+        {keys.range &&
+          `Selected ${keys.range.anchorDate} to ${keys.range.hoverDate}`}
+      </div>
       <div
+        hidden={!data}
+        inert={busy || timelineQuery.loading || !data}
         className="timeline-wrap"
         role="region"
         aria-label="Team availability and PTO timeline"
       >
         <table
           className="timeline-table"
+          role="grid"
+          aria-label="Staff availability by date"
+          aria-multiselectable="true"
+          aria-describedby="timeline-keys"
           style={
             {
               "--staff-count": Math.max(1, visibleStaff.length),
@@ -638,32 +728,28 @@ export function AvailabilityTimeline({
             </tr>
           </thead>
           <tbody>
-            {visibleStaff.map((emp) => {
-              const bucket = entriesByEmp.get(emp.id);
+            {visibleStaff.map((emp, staffIndex) => {
               const selStart =
-                dragRange?.employeeId === emp.id
-                  ? dragRange.anchorDate <= dragRange.hoverDate
-                    ? dragRange.anchorDate
-                    : dragRange.hoverDate
+                selection?.employeeId === emp.id
+                  ? selection.anchorDate <= selection.hoverDate
+                    ? selection.anchorDate
+                    : selection.hoverDate
                   : null;
               const selEnd =
-                dragRange?.employeeId === emp.id
-                  ? dragRange.anchorDate <= dragRange.hoverDate
-                    ? dragRange.hoverDate
-                    : dragRange.anchorDate
+                selection?.employeeId === emp.id
+                  ? selection.anchorDate <= selection.hoverDate
+                    ? selection.hoverDate
+                    : selection.anchorDate
                   : null;
               return (
                 <tr key={emp.id}>
                   <th scope="row" className="timeline-staff-name">
                     <span>{emp.display_name}</span>
                   </th>
-                  {days.map((d) => {
-                    const ptoHere = (bucket?.pto ?? []).filter(
-                      (p) => d.date >= p.start_date && d.date <= p.end_date,
-                    );
-                    const availHere = (bucket?.availability ?? []).filter(
-                      (a) => d.date >= a.start_date && d.date <= a.end_date,
-                    );
+                  {days.map((d, dayIndex) => {
+                    const bucket = cells.get(d.date + emp.id);
+                    const ptoHere = bucket?.pto ?? [];
+                    const availHere = bucket?.availability ?? [];
                     const inSelection =
                       selStart !== null &&
                       selEnd !== null &&
@@ -680,10 +766,44 @@ export function AvailabilityTimeline({
                         ]
                           .filter(Boolean)
                           .join(" ")}
+                        tabIndex={
+                          keys.active.employee === emp.id &&
+                          keys.active.date === d.date
+                            ? 0
+                            : -1
+                        }
+                        aria-selected={inSelection}
+                        aria-label={[
+                          `${emp.display_name}, ${d.date}`,
+                          ...ptoHere.map(
+                            (p) =>
+                              `${ptoLabels[p.status]} PTO ${entryHours(p)}`,
+                          ),
+                          ...availHere.map(
+                            (a) =>
+                              `${availabilityLabels[a.entry_type]} ${entryHours(a)}`,
+                          ),
+                        ].join(", ")}
+                        onKeyDown={(e) =>
+                          keys.navigate(e, staffIndex, dayIndex)
+                        }
+                        onFocus={(e) => {
+                          if (
+                            e.target === e.currentTarget &&
+                            (keys.active.employee !== emp.id ||
+                              keys.active.date !== d.date)
+                          )
+                            keys.select(emp.id, d.date);
+                        }}
                         onMouseDown={(e) => {
-                          if ((e.target as HTMLElement).closest("button"))
+                          if (
+                            e.button !== 0 ||
+                            (e.target as HTMLElement).closest("button")
+                          )
                             return;
                           e.preventDefault();
+                          e.currentTarget.focus();
+                          keys.select(emp.id, d.date);
                           setDragRange({
                             employeeId: emp.id,
                             anchorDate: d.date,
@@ -697,14 +817,33 @@ export function AvailabilityTimeline({
                             );
                           }
                         }}
+                        onMouseUp={(event) => {
+                          if (
+                            event.button === 0 &&
+                            dragRange?.employeeId === emp.id &&
+                            !busy
+                          ) {
+                            // Let the trailing click finish. WebView2 otherwise
+                            // treats it as a click outside the new dialog.
+                            requestAnimationFrame(() =>
+                              openNewEntry(
+                                newKind,
+                                emp.id,
+                                dragRange.anchorDate,
+                                d.date,
+                              ),
+                            );
+                          }
+                        }}
                       >
                         <div className="timeline-cell-stack">
                           {ptoHere.map((p) => (
                             <button
+                              tabIndex={-1}
                               key={p.id}
                               type="button"
                               className={`timeline-pill is-pto-${p.status}`}
-                              title={`${ptoLabels[p.status]} PTO (${p.start_date} – ${p.end_date})`}
+                              title={`${ptoLabels[p.status]} PTO (${p.start_date} – ${p.end_date}, ${entryHours(p)})`}
                               onClick={() => openExisting(p)}
                             >
                               {p.status === "approved" ? "PTO" : "PTO?"}
@@ -712,10 +851,11 @@ export function AvailabilityTimeline({
                           ))}
                           {availHere.map((a) => (
                             <button
+                              tabIndex={-1}
                               key={a.id}
                               type="button"
                               className={`timeline-pill is-avail-${a.entry_type}`}
-                              title={`${availabilityLabels[a.entry_type]} (${a.start_date} – ${a.end_date})`}
+                              title={`${availabilityLabels[a.entry_type]} (${a.start_date} – ${a.end_date}, ${entryHours(a)})`}
                               onClick={() => openExisting(a)}
                             >
                               {a.entry_type === "available"
@@ -793,7 +933,7 @@ export function AvailabilityTimeline({
         onKeyDown={trapDialogFocus}
         onCancel={(event) => {
           event.preventDefault();
-          if (!busy) closeDrawer();
+          if (!busy) closeRequest.current?.();
         }}
       >
         {draft && (
@@ -810,7 +950,7 @@ export function AvailabilityTimeline({
                 type="button"
                 className="btn btn-quiet btn-sm"
                 disabled={busy}
-                onClick={closeDrawer}
+                onClick={() => closeRequest.current?.()}
               >
                 Close
               </button>
@@ -826,6 +966,9 @@ export function AvailabilityTimeline({
             )}
             <div className="sheet-body">
               <EntryForm
+                coworkerCount={
+                  pendingPto.find((p) => p.entry.id === draft.row?.id)?.overlap
+                }
                 key={formKey}
                 noun={draft.kind === "pto" ? "PTO" : "availability"}
                 row={draft.row}
@@ -833,6 +976,7 @@ export function AvailabilityTimeline({
                 employees={allEmployees}
                 busy={busy}
                 headingRef={formHeading}
+                closeRequest={closeRequest}
                 inDrawer
                 onSave={save}
                 onCancel={closeDrawer}
