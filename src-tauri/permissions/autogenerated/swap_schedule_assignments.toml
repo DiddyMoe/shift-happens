@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-swap-schedule-assignments"
+description = "Enables the swap_schedule_assignments command without any pre-configured scope."
+commands.allow = ["swap_schedule_assignments"]
+
+[[permission]]
+identifier = "deny-swap-schedule-assignments"
+description = "Denies the swap_schedule_assignments command without any pre-configured scope."
+commands.deny = ["swap_schedule_assignments"]

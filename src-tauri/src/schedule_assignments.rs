@@ -747,6 +747,160 @@ async fn persist_edit(
     Ok(())
 }
 
+pub(crate) struct PairWriteContext<'a> {
+    pub schedule_id: &'a str,
+    pub first_assignment_id: &'a str,
+    pub second_assignment_id: &'a str,
+    pub expected_schedule_revision: i64,
+    pub expected_first_revision: i64,
+    pub expected_second_revision: i64,
+}
+
+pub(crate) async fn write_swap_assignments(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    ctx: PairWriteContext<'_>,
+) -> AppResult<(Assignment, Assignment, bool)> {
+    if ctx.first_assignment_id == ctx.second_assignment_id {
+        return Err(invalid());
+    }
+    let mut schedule = schedules::read_schedule(tx, ctx.schedule_id).await?;
+    check_revision(
+        &schedule.id,
+        schedule.revision,
+        ctx.expected_schedule_revision,
+    )?;
+    schedules::require_draft(&schedule)?;
+    let mut first = read_assignment(tx, &schedule, ctx.first_assignment_id).await?;
+    check_revision(&first.id, first.revision, ctx.expected_first_revision)?;
+    let mut second = read_assignment(tx, &schedule, ctx.second_assignment_id).await?;
+    check_revision(&second.id, second.revision, ctx.expected_second_revision)?;
+
+    if first.editable.assigned_employee_id == second.editable.assigned_employee_id
+        && first.editable.open_shift == second.editable.open_shift
+    {
+        return Ok((first, second, false));
+    }
+    if first.editable.locked || second.editable.locked {
+        return Err(AppError::new(
+            ErrorCode::AssignmentLocked,
+            "Unlock both assignments before swapping them.",
+        ));
+    }
+
+    let first_target = match &second.editable.assigned_employee_id {
+        Some(id) => EmployeeTarget::Assign(id.clone()),
+        None => EmployeeTarget::Open,
+    };
+    let second_target = match &first.editable.assigned_employee_id {
+        Some(id) => EmployeeTarget::Assign(id.clone()),
+        None => EmployeeTarget::Open,
+    };
+    employee_state(tx, first_target, &mut first.editable).await?;
+    employee_state(tx, second_target, &mut second.editable).await?;
+    first.editable.assignment_source = AssignmentSource::Manual;
+    first.editable.manually_edited = true;
+    second.editable.assignment_source = AssignmentSource::Manual;
+    second.editable.manually_edited = true;
+
+    persist_pair_edit(tx, clock, &mut schedule, &mut first, &mut second).await?;
+    Ok((first, second, true))
+}
+
+pub(crate) async fn write_replay_pair(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    ctx: PairWriteContext<'_>,
+    captured_first: &EditableAssignmentState,
+    captured_second: &EditableAssignmentState,
+) -> AppResult<(Assignment, Assignment, bool)> {
+    if ctx.first_assignment_id == ctx.second_assignment_id
+        || captured_first.schedule_id != ctx.schedule_id
+        || captured_first.assignment_id != ctx.first_assignment_id
+        || captured_second.schedule_id != ctx.schedule_id
+        || captured_second.assignment_id != ctx.second_assignment_id
+    {
+        return Err(invalid());
+    }
+    let mut schedule = schedules::read_schedule(tx, ctx.schedule_id).await?;
+    check_revision(
+        &schedule.id,
+        schedule.revision,
+        ctx.expected_schedule_revision,
+    )?;
+    schedules::require_draft(&schedule)?;
+    let mut first = read_assignment(tx, &schedule, ctx.first_assignment_id).await?;
+    check_revision(&first.id, first.revision, ctx.expected_first_revision)?;
+    let mut second = read_assignment(tx, &schedule, ctx.second_assignment_id).await?;
+    check_revision(&second.id, second.revision, ctx.expected_second_revision)?;
+
+    if first.editable == captured_first.state && second.editable == captured_second.state {
+        return Ok((first, second, false));
+    }
+    if first.editable.locked || second.editable.locked {
+        return Err(AppError::new(
+            ErrorCode::AssignmentLocked,
+            "Unlock both assignments before replaying this swap.",
+        ));
+    }
+    first.editable = captured_first.state.clone();
+    second.editable = captured_second.state.clone();
+
+    persist_pair_edit(tx, clock, &mut schedule, &mut first, &mut second).await?;
+    Ok((first, second, true))
+}
+
+async fn persist_pair_edit(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    schedule: &mut Schedule,
+    first: &mut Assignment,
+    second: &mut Assignment,
+) -> AppResult<()> {
+    let prev_first = first.revision;
+    let prev_second = second.revision;
+    let prev_schedule = schedule.revision;
+    first.editable.verify()?;
+    second.editable.verify()?;
+    verify_retained_links(tx, first).await?;
+    verify_retained_links(tx, second).await?;
+    advance_source_metadata(&mut first.revision, &mut first.updated_at, clock)?;
+    advance_source_metadata(&mut second.revision, &mut second.updated_at, clock)?;
+    advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
+    let timestamp = first
+        .updated_at
+        .as_str()
+        .max(second.updated_at.as_str())
+        .max(schedule.updated_at.as_str())
+        .to_string();
+    first.updated_at = timestamp.clone();
+    second.updated_at = timestamp.clone();
+    schedule.updated_at = timestamp;
+
+    for (row, prev_rev) in [(&*first, prev_first), (&*second, prev_second)] {
+        let e = &row.editable;
+        let result = sqlx::query("UPDATE schedule_assignments SET assigned_employee_id=?,employee_first_name_snapshot=?,employee_last_name_snapshot=?,employee_display_name_snapshot=?,locked=?,open_shift=?,manually_edited=?,assignment_source=?,notes=?,updated_at=?,revision=? WHERE id=? AND schedule_id=? AND revision=?")
+            .bind(&e.assigned_employee_id).bind(&e.employee_first_name_snapshot).bind(&e.employee_last_name_snapshot).bind(&e.employee_display_name_snapshot)
+            .bind(e.locked).bind(e.open_shift).bind(e.manually_edited).bind(e.assignment_source).bind(&e.notes)
+            .bind(&row.updated_at).bind(row.revision).bind(&row.id).bind(&row.schedule_id).bind(prev_rev).execute(&mut **tx).await?;
+        if result.rows_affected() != 1 {
+            return Err(AppError::new(
+                ErrorCode::StaleRevision,
+                "Reload the assignment before editing.",
+            ));
+        }
+    }
+    let result = sqlx::query("UPDATE schedules SET updated_at=?,revision=? WHERE id=? AND revision=? AND status='draft' AND archived_at IS NULL")
+        .bind(&schedule.updated_at).bind(schedule.revision).bind(&schedule.id).bind(prev_schedule).execute(&mut **tx).await?;
+    if result.rows_affected() != 1 {
+        return Err(AppError::new(
+            ErrorCode::StaleRevision,
+            "Reload the schedule before editing.",
+        ));
+    }
+    Ok(())
+}
+
 async fn insert_assignment(tx: &mut Transaction<'_, Sqlite>, row: &Assignment) -> AppResult<()> {
     sqlx::query("INSERT INTO schedule_assignments (id,schedule_id,schedule_date,actual_start_datetime,actual_end_datetime,coverage_template_id,coverage_item_id,shift_position_id,shift_template_id,coverage_template_seed_key_snapshot,coverage_template_name_snapshot,coverage_day_type_snapshot,coverage_item_seed_key_snapshot,coverage_item_display_snapshot,coverage_sort_order_snapshot,coverage_required_count_snapshot,coverage_slot_index_snapshot,coverage_start_offset_snapshot,coverage_end_offset_snapshot,position_seed_key_snapshot,position_name_snapshot,position_display_snapshot,shift_seed_key_snapshot,shift_name_snapshot,shift_display_snapshot,shift_start_snapshot,shift_end_snapshot,shift_category_snapshot,shift_color_snapshot,shift_lunch_minutes_snapshot,shift_paid_minutes_snapshot,shift_recovery_snapshot,shift_night_snapshot,holiday_id,holiday_seed_key_snapshot,holiday_name_snapshot,holiday_set_snapshot,holiday_coverage_behavior_snapshot,assigned_employee_id,employee_first_name_snapshot,employee_last_name_snapshot,employee_display_name_snapshot,locked,open_shift,manually_edited,assignment_source,notes,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&row.id)

@@ -1285,6 +1285,16 @@ async fn edit_schedule_assignment(
     )
 }
 #[tauri::command]
+async fn swap_schedule_assignments(
+    state: tauri::State<'_, AppState>,
+    request: crate::schedule_editor::SwapRequest,
+) -> Result<CommandResult<crate::schedule_editor::EditorOutcome>, ()> {
+    logged(
+        "swap_schedule_assignments",
+        crate::schedule_editor::swap(&state.pool, state.clock.as_ref(), request).await,
+    )
+}
+#[tauri::command]
 async fn replay_schedule_assignment(
     state: tauri::State<'_, AppState>,
     request: crate::schedule_editor::ReplayRequest,
@@ -1346,6 +1356,7 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         get_assignment_candidates,
         get_editor_history,
         edit_schedule_assignment,
+        swap_schedule_assignments,
         replay_schedule_assignment,
         generate_schedule,
         get_generation_readiness,

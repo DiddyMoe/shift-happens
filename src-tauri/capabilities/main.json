@@ -24,6 +24,7 @@
     "allow-get-assignment-candidates",
     "allow-get-editor-history",
     "allow-edit-schedule-assignment",
+    "allow-swap-schedule-assignments",
     "allow-replay-schedule-assignment",
     "allow-generate-schedule",
     "allow-get-generation-readiness",

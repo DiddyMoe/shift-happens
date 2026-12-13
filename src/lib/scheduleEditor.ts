@@ -55,13 +55,17 @@ export interface Candidates {
   readonly candidates: readonly Candidate[];
   readonly open: Analysis;
 }
+export type EditorActionKind = EditorAction["kind"] | "swap";
 export interface Head {
   readonly entry_id: string;
   readonly assignment_id: string;
   readonly direction: Direction;
   readonly expected_assignment_revision: number;
   readonly expected_schedule_revision: number;
-  readonly action: EditorAction["kind"];
+  readonly action: EditorActionKind;
+  readonly secondary_assignment_id: string | null;
+  readonly expected_secondary_assignment_revision: number | null;
+  readonly summary: string | null;
 }
 export interface HistoryState {
   readonly undo: Head | null;
@@ -78,13 +82,26 @@ export interface ActionRequest {
   readonly action: EditorAction;
   readonly acknowledged_warning_ids: readonly string[] | null;
 }
-export interface ReplayRequest extends Omit<Head, "action"> {
+export interface SwapRequest {
+  readonly schedule_id: string;
+  readonly first_assignment_id: string;
+  readonly second_assignment_id: string;
+  readonly expected_first_assignment_revision: number;
+  readonly expected_second_assignment_revision: number;
+  readonly expected_schedule_revision: number;
+  readonly acknowledged_warning_ids: readonly string[] | null;
+}
+export interface ReplayRequest extends Omit<Head, "action" | "summary"> {
   readonly schedule_id: string;
   readonly acknowledged_warning_ids: readonly string[] | null;
 }
 export interface EditorOutcome {
   readonly schedule: Schedule;
   readonly assignment: Omit<Assignment, "operational_day_label">;
+  readonly secondary_assignment: Omit<
+    Assignment,
+    "operational_day_label"
+  > | null;
   readonly history: HistoryState;
   readonly analysis: Analysis;
   readonly action: EditorAction | null;
@@ -95,6 +112,8 @@ export interface EditorOutcome {
     readonly target_open: boolean;
     readonly expected_assignment_revision: number;
     readonly expected_schedule_revision: number;
+    readonly secondary_assignment_id: string | null;
+    readonly expected_secondary_assignment_revision: number | null;
   } | null;
 }
 export const getCandidates = (scheduleId: string, assignmentId: string) =>
@@ -107,5 +126,7 @@ export const getHistory = (scheduleId: string) =>
   });
 export const editAssignment = (request: ActionRequest) =>
   desktopInvoke<EditorOutcome>("edit_schedule_assignment", { request });
+export const swapAssignments = (request: SwapRequest) =>
+  desktopInvoke<EditorOutcome>("swap_schedule_assignments", { request });
 export const replayAssignment = (request: ReplayRequest) =>
   desktopInvoke<EditorOutcome>("replay_schedule_assignment", { request });

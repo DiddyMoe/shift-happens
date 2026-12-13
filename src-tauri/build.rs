@@ -19,6 +19,7 @@ fn main() {
             "get_assignment_candidates",
             "get_editor_history",
             "edit_schedule_assignment",
+            "swap_schedule_assignments",
             "replay_schedule_assignment",
             "generate_schedule",
             "get_generation_readiness",
