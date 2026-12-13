@@ -3672,7 +3672,7 @@ dependencies = [
 
 [[package]]
 name = "shift-happens"
-version = "0.1.3"
+version = "0.1.5"
 dependencies = [
  "calamine",
  "futures-util",
