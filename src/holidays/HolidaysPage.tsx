@@ -8,6 +8,7 @@ import {
   RecordFilterSelect,
 } from "../RecordControls";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import type { RecordFilter } from "../lib/employees";
 import {
@@ -76,6 +77,11 @@ export function Holidays() {
   );
   // The custom coverage a holiday can choose; it doesn't depend on the year.
   const coverage = useCommandQuery("coverage", listHolidayCoverageTemplates);
+  useOtherScreenChanges(() => {
+    setVersion((v) => v + 1);
+    rotation.reload();
+    coverage.reload();
+  });
   const [draft, setDraft] = useState<{
     row: Holiday | null;
     data: HolidayData;

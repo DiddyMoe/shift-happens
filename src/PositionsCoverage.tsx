@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { useSearchParams } from "react-router";
 import { LoadError } from "./RecordControls";
 import {
@@ -9,6 +9,8 @@ import {
 import { CoverageTemplates } from "./coverage/CoverageTemplates";
 import { PositionsSection } from "./coverage/PositionsSection";
 import { useCommandQuery } from "./hooks/useCommandQuery";
+import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
+import { useTablistKeys } from "./hooks/useTablistKeys";
 import { listShiftTemplates } from "./lib/shiftTemplates";
 import {
   archivePositionRestriction,
@@ -62,6 +64,12 @@ export function PositionsCoverage() {
   const shifts = useCommandQuery(key, () => listShiftTemplates("all"));
   const error = positions.error || templates.error || shifts.error;
   const refreshSources = () => setVersion((v) => v + 1);
+  useOtherScreenChanges(refreshSources);
+  const onTabKeyDown = useTablistKeys(
+    ["coverage", "positions", "restrictions"] as const,
+    activeTab,
+    setActiveTab,
+  );
   const activePosCount =
     positions.data?.filter((p) => p.archived_at === null).length ?? null;
 
@@ -84,6 +92,7 @@ export function PositionsCoverage() {
         className="tabs"
         role="tablist"
         aria-label="Positions and coverage sections"
+        onKeyDown={onTabKeyDown}
       >
         <button
           type="button"
@@ -116,31 +125,40 @@ export function PositionsCoverage() {
 
       {error && <LoadError message={error} onRetry={refreshSources} />}
 
-      {activeTab === "restrictions" ? (
+      {positions.data && (
+        <Activity mode={activeTab === "positions" ? "visible" : "hidden"}>
+          <PositionsSection
+            positions={positions.data}
+            refreshSources={refreshSources}
+          />
+        </Activity>
+      )}
+      {activeTab === "restrictions" && (
         <RestrictionsPanel
           target={positionRestrictions}
           sourceRefresh={version}
         />
-      ) : !positions.data || !templates.data || !shifts.data ? (
-        !error && (
+      )}
+      {!error &&
+        activeTab !== "restrictions" &&
+        (!positions.data ||
+          (activeTab === "coverage" && (!templates.data || !shifts.data))) && (
           <p className="status-line" role="status">
             Loading positions and coverage…
           </p>
-        )
-      ) : activeTab === "positions" ? (
-        <PositionsSection
-          positions={positions.data}
-          refreshSources={refreshSources}
-        />
-      ) : (
-        <CoverageTemplates
-          positions={positions.data}
-          templates={templates.data}
-          shifts={shifts.data}
-          sourceRefresh={version}
-          refreshSources={refreshSources}
-        />
-      )}
+        )}
+      {activeTab === "coverage" &&
+        positions.data &&
+        templates.data &&
+        shifts.data && (
+          <CoverageTemplates
+            positions={positions.data}
+            templates={templates.data}
+            shifts={shifts.data}
+            sourceRefresh={version}
+            refreshSources={refreshSources}
+          />
+        )}
     </section>
   );
 }

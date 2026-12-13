@@ -1,4 +1,4 @@
-import { useRef, useState, type SubmitEvent } from "react";
+import { Activity, useRef, useState, type SubmitEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useCommandQuery } from "./hooks/useCommandQuery";
@@ -612,7 +612,7 @@ export function Settings({
         </div>
       )}
 
-      {activeTab === "rules" && (
+      <Activity mode={activeTab === "rules" ? "visible" : "hidden"}>
         <div className="set-narrow">
           {settings.error ? (
             <LoadError message={settings.error} onRetry={settings.reload} />
@@ -642,7 +642,7 @@ export function Settings({
             })
           )}
         </div>
-      )}
+      </Activity>
 
       {activeTab === "welcome" && (
         <div className="set-narrow">
