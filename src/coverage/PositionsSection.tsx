@@ -116,7 +116,6 @@ export function PositionsSection({
   async function save(data: PositionData) {
     const row = draft?.row ?? null;
     if (row?.active_status === "active" && data.active_status === "inactive") {
-      afterSaveRef.current = null;
       setConfirmation({ kind: "inactive", row, data });
       return;
     }
@@ -141,6 +140,9 @@ export function PositionsSection({
         : await run(() => updatePosition(action.row, action.data), {
             success: "Position made inactive.",
             onSuccess: saved,
+            onFailure: () => {
+              afterSaveRef.current = null;
+            },
           });
     setConfirmation(null);
     const succeeded =
@@ -312,7 +314,10 @@ export function PositionsSection({
           onConfirm={() => {
             void confirm();
           }}
-          onCancel={() => setConfirmation(null)}
+          onCancel={() => {
+            afterSaveRef.current = null;
+            setConfirmation(null);
+          }}
         >
           <p>
             {confirmation.kind === "archive"

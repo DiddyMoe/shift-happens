@@ -192,7 +192,6 @@ export function ShiftTemplates() {
   async function save(data: ShiftTemplateData) {
     const row = selection?.row ?? null;
     if (row?.active_status === "active" && data.active_status === "inactive") {
-      afterSaveRef.current = null;
       setConfirmation({ kind: "inactive", row, data });
       return;
     }
@@ -220,6 +219,9 @@ export function ShiftTemplates() {
         : await run(() => updateShiftTemplate(action.row, action.data), {
             success: "Template made inactive.",
             onSuccess: saved,
+            onFailure: () => {
+              afterSaveRef.current = null;
+            },
           });
     setConfirmation(null);
     const succeeded =
@@ -482,7 +484,10 @@ export function ShiftTemplates() {
           onConfirm={() => {
             void confirm();
           }}
-          onCancel={() => setConfirmation(null)}
+          onCancel={() => {
+            afterSaveRef.current = null;
+            setConfirmation(null);
+          }}
         >
           <p>
             {confirmation.row.name} won&rsquo;t be offered for new coverage or
