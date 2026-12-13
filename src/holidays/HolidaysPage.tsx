@@ -93,9 +93,8 @@ export function Holidays() {
   const isDirty =
     draft !== null &&
     draft.row?.archived_at == null &&
-    (draft.row === null
-      ? draft.data.name.trim().length > 0
-      : JSON.stringify(draft.data) !== JSON.stringify(holidayData(draft.row)));
+    JSON.stringify(draft.data) !==
+      JSON.stringify(draft.row ? holidayData(draft.row) : newHoliday);
   // Saving disables, and archiving or closing removes, the focused control;
   // focus then moves to a heading instead of falling to the page.
   const listHeading = useRef<HTMLParagraphElement>(null);
@@ -369,6 +368,7 @@ export function Holidays() {
                   headingRef={detailHeading}
                   row={draft.row}
                   data={draft.data}
+                  dirty={isDirty}
                   year={year}
                   templates={coverage.data}
                   templatesError={coverage.error}

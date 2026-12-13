@@ -13,6 +13,7 @@ import { holidaySets } from "./labels";
 export function HolidayForm({
   row,
   data,
+  dirty,
   year,
   templates,
   templatesError,
@@ -28,6 +29,7 @@ export function HolidayForm({
   row: Holiday | null;
   /** The edited values; the page keeps them. */
   data: HolidayData;
+  dirty: boolean;
   year: number;
   /** Custom coverage a holiday can use, or null while it loads. */
   templates: readonly CoverageTemplate[] | null;
@@ -43,11 +45,6 @@ export function HolidayForm({
   onArchive: () => void;
 }) {
   const archived = row?.archived_at != null;
-  const dirty =
-    !archived &&
-    (row === null
-      ? data.name.trim().length > 0
-      : JSON.stringify(data) !== JSON.stringify(holidayData(row)));
   const custom = data.coverage_behavior === "custom";
   // A template the holiday still points at but that can no longer be chosen.
   const previousTemplate =
