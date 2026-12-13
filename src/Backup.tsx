@@ -36,6 +36,11 @@ function size(bytes: number) {
 }
 function FileResult({ file }: { file: BackupFile }) {
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   return (
     <div className="panel bk-result" aria-label="Completed backup">
       <div className="cluster">
