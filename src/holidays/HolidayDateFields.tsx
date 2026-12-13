@@ -50,27 +50,46 @@ export function HolidayDateFields({
   onChange: (data: HolidayData) => void;
 }) {
   const helpId = useId();
+  const ruleKey = JSON.stringify([
+    data.date_kind,
+    data.month,
+    data.day_of_month,
+    data.weekday,
+    data.nth,
+    data.exact_date,
+    year,
+  ]);
   const [preview, setPreview] = useState<{
-    input: HolidayData;
-    year: number;
+    ruleKey: string;
     date: string | null;
     error: string;
   } | null>(null);
-  // Always preview the date rule immediately, using a placeholder name if new.
+  // Preview only when the date rule itself or selected year changes — typing
+  // Name, Notes, or Holiday Set never re-fires preview IPC.
   useEffect(() => {
     let canceled = false;
     const timer = window.setTimeout(() => {
-      const payload = data.name.trim()
-        ? data
-        : { ...data, name: "Holiday preview" };
+      const payload: HolidayData = {
+        name: "Holiday preview",
+        holiday_set: "none",
+        date_kind: data.date_kind,
+        month: data.month,
+        day_of_month: data.day_of_month,
+        weekday: data.weekday,
+        nth: data.nth,
+        exact_date: data.exact_date,
+        coverage_behavior: "normal",
+        custom_coverage_template_id: null,
+        active_status: "active",
+        notes: null,
+      };
       previewHolidayDate(payload, year)
         .then(readCommandResult)
         .then(
           (value) => {
             if (!canceled)
               setPreview({
-                input: data,
-                year,
+                ruleKey,
                 date: value.resolved_date,
                 error: "",
               });
@@ -78,8 +97,7 @@ export function HolidayDateFields({
           (error: unknown) => {
             if (!canceled)
               setPreview({
-                input: data,
-                year,
+                ruleKey,
                 date: null,
                 error: errorText(error),
               });
@@ -90,7 +108,16 @@ export function HolidayDateFields({
       canceled = true;
       window.clearTimeout(timer);
     };
-  }, [data, year]);
+  }, [
+    ruleKey,
+    data.date_kind,
+    data.month,
+    data.day_of_month,
+    data.weekday,
+    data.nth,
+    data.exact_date,
+    year,
+  ]);
   function changeKind(kind: DateKind) {
     onChange({
       ...data,
@@ -104,8 +131,7 @@ export function HolidayDateFields({
         kind === "exact_date" ? `${String(year).padStart(4, "0")}-01-01` : null,
     });
   }
-  const current =
-    preview?.input === data && preview.year === year ? preview : null;
+  const current = preview?.ruleKey === ruleKey ? preview : null;
   return (
     <>
       <div className="fields">
