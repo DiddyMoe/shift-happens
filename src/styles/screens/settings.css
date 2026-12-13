@@ -33,9 +33,6 @@
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
     gap: 12px;
   }
-  .set-item.is-dimmed {
-    opacity: 0.55;
-  }
   .set-welcome-card {
     display: grid;
     gap: 16px;

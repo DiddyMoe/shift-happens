@@ -166,11 +166,9 @@ const sameValue = (a: SettingValue | null, b: SettingValue | null) =>
 function SettingForm({
   setting,
   reload,
-  dimmed = false,
 }: {
   setting: SettingView;
   reload: () => void;
-  dimmed?: boolean;
 }) {
   const [current, setCurrent] = useState(setting);
   const [draft, setDraft] = useState(() => draftText(setting));
@@ -208,7 +206,10 @@ function SettingForm({
         setAnchorChange(null);
         focusControl();
       },
-      onFailure: () => setAnchorChange(null),
+      onFailure: () => {
+        if (current.value_type === "boolean") setDraft(draftText(current));
+        setAnchorChange(null);
+      },
     });
   }
 
@@ -231,19 +232,14 @@ function SettingForm({
   }
 
   return (
-    <form
-      ref={form}
-      className={`set-item${dimmed ? " is-dimmed" : ""}`}
-      onSubmit={submit}
-      aria-busy={busy}
-    >
+    <form ref={form} className="set-item" onSubmit={submit} aria-busy={busy}>
       <div className="set-item-head">
         <label htmlFor={editable ? id : undefined}>{labels[current.key]}</label>
         {!editable && <span className="tag tag-muted">Read-only</span>}
       </div>
       <p id={`${id}-description`} className="field-help">
         {current.key === "quick_turnaround_rule_enabled"
-          ? "Check minimum rest between shifts during automatic draft generation (manual overrides are still allowed)."
+          ? "Check minimum rest between shifts during automatic draft generation. Recovery shifts still require rest when this is off."
           : current.description}
       </p>
       {!editable ? (
@@ -279,7 +275,7 @@ function SettingForm({
             <select
               id={id}
               value={draft}
-              disabled={busy || dimmed}
+              disabled={busy}
               aria-describedby={`${id}-description`}
               onChange={(e) => edit(e.target.value)}
             >
@@ -294,7 +290,7 @@ function SettingForm({
               id={id}
               type="date"
               value={draft}
-              disabled={busy || dimmed}
+              disabled={busy}
               aria-describedby={`${id}-description`}
               min="0001-01-01"
               max="9999-12-31"
@@ -306,7 +302,7 @@ function SettingForm({
               type="number"
               inputMode="decimal"
               value={draft}
-              disabled={busy || dimmed}
+              disabled={busy}
               aria-describedby={`${id}-description`}
               min={0}
               max={maxRestMinutes / 60}
@@ -318,7 +314,7 @@ function SettingForm({
               id={id}
               type="number"
               value={draft}
-              disabled={busy || dimmed}
+              disabled={busy}
               aria-describedby={`${id}-description`}
               min={1}
               max={31}
@@ -331,9 +327,7 @@ function SettingForm({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={
-                  busy || dimmed || !changed || feedback?.stale === true
-                }
+                disabled={busy || !changed || feedback?.stale === true}
               >
                 {busy ? "Saving…" : "Save"}
               </button>
@@ -378,9 +372,10 @@ function SettingForm({
           onCancel={() => setAnchorChange(null)}
         >
           <p>
-            Changing this date shifts overtime and two-week hour calculations
-            for every employee. Update it only to match a permanent change in
-            your hospital&rsquo;s pay calendar.
+            Changing this date moves the boundaries for two-week limits and
+            minimums. Weekly overtime still follows the workweek start. Update
+            it only to match a permanent change in your hospital&rsquo;s pay
+            calendar.
           </p>
         </Confirmation>
       )}
@@ -430,9 +425,6 @@ export function Settings({
   useOtherScreenChanges(settings.reload);
   const data = settings.data;
 
-  const restEnabled =
-    data?.find((s) => s.key === "quick_turnaround_rule_enabled")?.value
-      ?.value !== false;
   const holidayYearSetting = data?.find(
     (s) => s.key === "holiday_rotation_start_year",
   );
@@ -642,11 +634,6 @@ export function Settings({
                         key={`${setting.key}:${setting.revision}`}
                         setting={setting}
                         reload={settings.reload}
-                        dimmed={
-                          setting.key ===
-                            "minimum_rest_minutes_between_shifts" &&
-                          !restEnabled
-                        }
                       />
                     ))}
                   </section>
