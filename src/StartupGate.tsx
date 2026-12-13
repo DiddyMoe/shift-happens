@@ -99,6 +99,15 @@ function CreateDatabase({
 export function StartupGate() {
   const [report, setReport] = useState<StartupReport | null>(null);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [showLoading, setShowLoading] = useState(false);
+
+  useEffect(() => {
+    if (report || error) return;
+    const timer = window.setTimeout(() => setShowLoading(true), 120);
+    return () => window.clearTimeout(timer);
+  }, [report, error]);
+
   useEffect(() => {
     let active = true;
     void getStartupStatus()
@@ -107,14 +116,14 @@ export function StartupGate() {
         (value) => {
           if (active) setReport(value);
         },
-        (error: unknown) => {
-          if (active) setError(errorText(error));
+        (err: unknown) => {
+          if (active) setError(errorText(err));
         },
       );
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
   if (report?.ready)
     return (
       <HashRouter>
@@ -123,6 +132,7 @@ export function StartupGate() {
     );
   if (report?.needs_creation)
     return <CreateDatabase report={report} onCreated={setReport} />;
+  if (!report && !error && !showLoading) return null;
 
   // Deduplicate reasons that repeat the top-level classification label.
   const distinctReasons = report
@@ -155,24 +165,40 @@ export function StartupGate() {
           </p>
         )}
         {error && (
-          <p className="notice notice-error" role="alert">
-            {error} Close and reopen Shift Happens to try again.
-          </p>
+          <div className="notice notice-error" role="alert">
+            <p>{error}</p>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setError("");
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </button>
+          </div>
         )}
         {report && (
           <>
-            <div className="notice notice-error" role="alert">
-              {report.error && <p>{report.error.message}</p>}
-              {report.error?.context.recovery_path && (
-                <p className="literal">{report.error.context.recovery_path}</p>
-              )}
-              {distinctReasons.map((label) => (
-                <p key={label}>{label}</p>
-              ))}
-              {report.pre_migration_backup.error && (
-                <p>{report.pre_migration_backup.error.message}</p>
-              )}
-            </div>
+            {(report.error ||
+              distinctReasons.length > 0 ||
+              report.pre_migration_backup.error) && (
+              <div className="notice notice-error" role="alert">
+                {report.error && <p>{report.error.message}</p>}
+                {report.error?.context.recovery_path && (
+                  <p className="literal">
+                    {report.error.context.recovery_path}
+                  </p>
+                )}
+                {distinctReasons.map((label) => (
+                  <p key={label}>{label}</p>
+                ))}
+                {report.pre_migration_backup.error && (
+                  <p>{report.pre_migration_backup.error.message}</p>
+                )}
+              </div>
+            )}
             <dl className="facts rule-top">
               <dt>Version</dt>
               <dd>{report.version}</dd>
