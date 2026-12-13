@@ -38,6 +38,8 @@ export function ScheduleWorkspace() {
   const [notice, setNotice] = useState<Feedback | null>(null);
   const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState<Schedule | null>(null);
+  const [lastGenerationResult, setLastGenerationResult] =
+    useState<GenerationResult | null>(null);
   const [seenOpenRequest, setSeenOpenRequest] = useState<string | null>(null);
   if (openRequest !== seenOpenRequest) {
     setSeenOpenRequest(openRequest);
@@ -139,6 +141,7 @@ export function ScheduleWorkspace() {
   );
   function created(result: GenerationResult) {
     setGenerated(result.schedule);
+    setLastGenerationResult(result);
     setRefresh((v) => v + 1);
     void navigate(`/?id=${encodeURIComponent(result.schedule.id)}`);
   }
@@ -214,6 +217,11 @@ export function ScheduleWorkspace() {
           }
           current={current}
           schedules={schedules}
+          generationWarnings={
+            lastGenerationResult?.schedule.id === resolvedId
+              ? lastGenerationResult.warnings
+              : undefined
+          }
           onPlansChanged={() => setRefresh((v) => v + 1)}
           onDeleted={deleted}
           onGenerate={() => setGenerating(true)}

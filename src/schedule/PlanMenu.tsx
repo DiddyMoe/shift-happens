@@ -1,4 +1,4 @@
-import { MenuChevron, Popover } from "../Popover";
+import { Popover } from "../Popover";
 import type { Schedule } from "../lib/schedules";
 
 /** Less frequent actions for the open plan. What it lists depends on the
@@ -9,11 +9,11 @@ export function PlanMenu({
   isCurrent,
   canDelete,
   disabled,
+  onGenerate,
   onSetCurrent,
   onClearCurrent,
   onDetails,
   onArchive,
-  onReopen,
   onDelete,
 }: {
   schedule: Schedule;
@@ -21,16 +21,15 @@ export function PlanMenu({
   /** Only a never-finalized draft can be deleted. */
   canDelete: boolean;
   disabled: boolean;
+  onGenerate?: (() => void) | undefined;
   onSetCurrent: () => void;
   onClearCurrent: () => void;
   onDetails: () => void;
   onArchive: () => void;
-  onReopen: () => void;
   onDelete: () => void;
 }) {
   const archived = schedule.archived_at !== null;
   const draft = schedule.status === "draft" && !archived;
-  const final = schedule.status === "final" && !archived;
   const item = (
     label: string,
     action: () => void,
@@ -50,15 +49,19 @@ export function PlanMenu({
     <Popover
       label={
         <>
-          More
-          <MenuChevron />
+          ⋯<span className="visually-hidden">More schedule actions</span>
         </>
       }
       ariaLabel="More schedule actions"
       panelLabel="More schedule actions"
       panelClassName="menu"
     >
-      {final && item("Reopen as draft…", onReopen, { dialog: true })}
+      {onGenerate && (
+        <>
+          {item("Generate new draft…", onGenerate, { dialog: true })}
+          <hr className="menu-sep" />
+        </>
+      )}
       {!archived &&
         (isCurrent
           ? item("Clear current", onClearCurrent)

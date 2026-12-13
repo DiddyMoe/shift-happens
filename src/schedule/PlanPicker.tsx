@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { MenuChevron, Popover } from "../Popover";
 import { displayLocalDate } from "../lib/localDate";
@@ -11,20 +12,30 @@ export function PlanPicker({
   openId,
   currentId,
   onSwitch,
+  onGenerate,
+  triggerLabel,
+  triggerClassName,
 }: {
   schedules: readonly Schedule[];
   openId: string | null;
   currentId: string | null;
   onSwitch: () => void;
+  onGenerate?: (() => void) | undefined;
+  triggerLabel?: ReactNode;
+  triggerClassName?: string;
 }) {
   return (
     <Popover
       label={
-        <>
-          Switch schedule
-          <MenuChevron />
-        </>
+        triggerLabel ?? (
+          <>
+            Switch schedule
+            <MenuChevron />
+          </>
+        )
       }
+      ariaLabel="Switch schedule"
+      className={triggerClassName}
       panelLabel="Schedules"
       panelClassName="menu plan-picker"
     >
@@ -61,6 +72,16 @@ export function PlanPicker({
           </ul>
         )}
         <hr className="menu-sep" />
+        {onGenerate && (
+          <button
+            type="button"
+            className="menu-item"
+            aria-haspopup="dialog"
+            onClick={onGenerate}
+          >
+            + Generate new draft…
+          </button>
+        )}
         <Link className="menu-item" to="/schedules">
           All schedules
         </Link>

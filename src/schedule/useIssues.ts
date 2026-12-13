@@ -24,8 +24,10 @@ export function useIssues(
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
+  const timer = useRef(0);
   const auto = rowCount <= AUTO_CHECK_LIMIT;
   async function run() {
+    window.clearTimeout(timer.current);
     const serial = ++request.current;
     setRunning(true);
     setError("");
@@ -35,6 +37,7 @@ export function useIssues(
       if (request.current === serial) {
         setResult(value);
         setCheckedAt(new Date());
+        return value;
       }
     } catch (e) {
       if (request.current === serial) setError(errorText(e));
@@ -48,18 +51,17 @@ export function useIssues(
   // A saved change anywhere can change findings: the shown result is dropped
   // at once and checked again after changes settle.
   useEffect(() => {
-    let timer = 0;
     function invalidate() {
       request.current += 1;
       setRunning(false);
       setResult(null);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(rerun, 500);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(rerun, 500);
     }
     window.addEventListener("shifthappens:data-changed", invalidate);
     return () => {
       window.removeEventListener("shifthappens:data-changed", invalidate);
-      window.clearTimeout(timer);
+      window.clearTimeout(timer.current);
       request.current += 1;
     };
   }, []);
@@ -89,10 +91,11 @@ export function useIssues(
     status,
     error,
     auto,
-    run: () => void run(),
+    run,
     /** Shows a result that was checked elsewhere, for example by Finalize. */
     seed(value: ValidationResult) {
       if (value.schedule_id !== scheduleId) return;
+      window.clearTimeout(timer.current);
       request.current += 1;
       setRunning(false);
       setError("");

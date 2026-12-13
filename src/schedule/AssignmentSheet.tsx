@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { LoadError, RecordFeedback } from "../RecordControls";
 import { NOTES_PLACEHOLDER } from "../lib/appManifest";
-import { editorFindingLabels } from "../lib/editorText";
+import { employeeLabel, positionLabel, shiftClock } from "../lib/board";
 import { formatHours } from "../lib/duration";
+import { editorFindingLabels } from "../lib/editorText";
 import { factEntries } from "../lib/findings";
+import { exclusionLabels, type GenerationWarning } from "../lib/generation";
 import {
   addLocalDays,
   displayLocalDate,
@@ -13,7 +15,6 @@ import {
 } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
-import type { Assignment } from "../lib/schedules";
 import type {
   Analysis,
   Candidate,
@@ -22,6 +23,12 @@ import type {
   Finding,
   Projection,
 } from "../lib/scheduleEditor";
+import {
+  computeCandidateRestContext,
+  type SchedulingPolicy,
+} from "../lib/schedulingPolicy";
+import type { Employee } from "../lib/employees";
+import type { Assignment } from "../lib/schedules";
 
 function inclusiveEnd(endExclusive: string | null): string | null {
   if (!endExclusive) return null;
@@ -33,6 +40,129 @@ function inclusiveEnd(endExclusive: string | null): string | null {
 
 const capitalized = (text: string) =>
   text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+
+const shortFindingLabels: Readonly<Record<string, string>> = {
+  approved_pto_conflict: "Approved PTO",
+  availability_hard_conflict: "Unavailable",
+  explicit_availability_missing: "No availability",
+  employee_restriction: "Restricted",
+  shift_template_restriction: "Shift restricted",
+  position_restriction: "Role restricted",
+  day_capability_missing: "No day shifts",
+  evening_capability_missing: "No eve shifts",
+  night_capability_missing: "No night shifts",
+  ortho_or_capability_missing: "No ORTHO/OR",
+  weekend_capability_missing: "No weekends",
+  holiday_capability_missing: "No holidays",
+  maximum_paid_minutes_exceeded: "Max hours",
+  candidate_eligibility_data_incomplete: "Incomplete rules",
+  employee_ineligible: "Inactive",
+  assignment_locked: "Locked",
+  requested_pto_overlap: "Requested PTO",
+  preferred_availability_not_met: "Outside pref",
+  preferred_time_mismatch: "Pref mismatch",
+  multiple_shifts_same_day: "2nd shift today",
+  employee_assignment_overlap: "Shift overlap",
+  max_consecutive_workdays: "Consecutive limit",
+  projected_overtime: "Overtime",
+  weekend_off_rotation: "Off-weekend",
+  holiday_group_mismatch: "Other hol. group",
+  weekday_availability_missing: "Needs avail",
+  source_employee_minimum_shortfall_worsened: "Prev. min gap",
+};
+
+function candidateFitSummary(
+  c: Candidate,
+  row: Assignment,
+  employee?: Employee,
+) {
+  const current = c.employee_id === row.assigned_employee_id;
+  const hours = {
+    before: current
+      ? c.weekly_paid_minutes
+      : Math.max(0, c.weekly_paid_minutes - row.shift_paid_minutes_snapshot),
+    after: c.weekly_paid_minutes,
+  };
+  const first = c.blockers[0] ?? c.warnings[0];
+  const reason = first
+    ? (shortFindingLabels[first.code] ??
+      editorFindingLabels[first.code] ??
+      first.code.replaceAll("_", " "))
+    : "";
+  if (c.status === "blocked")
+    return { ...hours, label: reason || "Blocked", tone: "danger" };
+  if (c.warnings.length || c.status === "requires_confirmation") {
+    const label =
+      c.weekly_overtime_minutes > 0
+        ? `+${formatHours(c.weekly_overtime_minutes)} overtime`
+        : reason || "Review warnings";
+    return {
+      ...hours,
+      label:
+        label + (c.warnings.length > 1 ? ` +${c.warnings.length - 1}` : ""),
+      tone: "warn",
+    };
+  }
+  const min = c.minimum;
+  if (min && min.required !== null) {
+    const gap = min.required - min.after;
+    const amount =
+      min.metric === "paid_minutes"
+        ? formatHours(gap)
+        : `${gap} ${gap === 1 ? "shift" : "shifts"}`;
+    return {
+      ...hours,
+      label: gap > 0 ? `${amount} under target` : "Meets target",
+      tone: "ok",
+    };
+  }
+  return {
+    ...hours,
+    label: employee?.employment_type === "prn" ? "Available (PRN)" : "Ready",
+    tone: "ok",
+  };
+}
+
+function CandidateRest({
+  id,
+  row,
+  rows,
+  policy,
+}: {
+  id: string;
+  row: Assignment;
+  rows: readonly Assignment[];
+  policy: SchedulingPolicy;
+}) {
+  const {
+    restBeforeMinutes: before,
+    restAfterMinutes: after,
+    workweekNightCount: nights,
+  } = computeCandidateRestContext(id, row, rows, policy.workweekStart);
+  const short =
+    policy.quickTurnaroundRuleEnabled &&
+    [before, after].some(
+      (gap) => gap !== null && gap < policy.minimumRestMinutes,
+    );
+  return (
+    <div className={`cand-rest${short ? " is-short" : ""}`}>
+      <p>
+        <strong>Rest</strong> ·{" "}
+        {before === null ? "No earlier shift" : formatHours(before) + " before"}{" "}
+        · {after === null ? "No later shift" : formatHours(after) + " after"}
+      </p>
+      {short && (
+        <p>
+          Below {formatHours(policy.minimumRestMinutes)} rest. Manual
+          assignments allow override.
+        </p>
+      )}
+      <p>
+        {nights} night {nights === 1 ? "shift" : "shifts"} this workweek
+      </p>
+    </div>
+  );
+}
 
 export function Findings({
   findings,
@@ -148,9 +278,16 @@ function AnalysisDetails({ value }: { value: Analysis }) {
   );
 }
 
-/** The contents of the assignment drawer for the selected shift. */
+type CandFilter =
+  "available" | "all" | "eligible" | "requires_confirmation" | "blocked";
+
+/** The contents of the assignment inspector (docked pane or modal drawer). */
 export function AssignmentSheet({
   row,
+  employees,
+  policy,
+  onAssignNext,
+  savedNotes,
   readOnly,
   disabled,
   busy,
@@ -159,6 +296,7 @@ export function AssignmentSheet({
   candidateError,
   candidateId,
   onCandidateChange,
+  onPreview,
   candidate,
   notes,
   onNotesChange,
@@ -167,8 +305,19 @@ export function AssignmentSheet({
   onReload,
   closeLabel,
   onClose,
+  generationWarnings,
+  swapTargets,
+  onSwap,
+  onPrevShift,
+  onNextShift,
+  shiftIndexLabel,
+  stepNoun = "shift",
 }: {
   row: Assignment;
+  employees: readonly Employee[];
+  policy: SchedulingPolicy;
+  onAssignNext?: (() => void) | undefined;
+  savedNotes: string;
   readOnly: boolean;
   disabled: boolean;
   busy: boolean;
@@ -176,6 +325,7 @@ export function AssignmentSheet({
   candidateLoading: boolean;
   candidateError: string;
   candidateId: string;
+  onPreview: (id: string) => void;
   onCandidateChange: (id: string) => void;
   candidate: Candidate | undefined;
   notes: string;
@@ -185,52 +335,221 @@ export function AssignmentSheet({
   onReload: () => void;
   closeLabel: string;
   onClose: () => void;
+  generationWarnings?: readonly GenerationWarning[] | undefined;
+  swapTargets?: readonly Assignment[] | undefined;
+  onSwap?: ((target: Assignment) => void) | undefined;
+  onPrevShift?: (() => void) | undefined;
+  onNextShift?: (() => void) | undefined;
+  shiftIndexLabel?: string | undefined;
+  stepNoun?: "open" | "issue" | "shift" | undefined;
 }) {
+  const canCommit =
+    candidate &&
+    candidate.employee_id !== row.assigned_employee_id &&
+    candidate.status !== "blocked";
+
   const [candSearch, setCandSearch] = useState("");
+  const [candFilter, setCandFilter] = useState<CandFilter>("available");
+  const [swapSearch, setSwapSearch] = useState("");
+
   const when = {
     day: row.operational_day_label,
     date: displayLocalDate(row.schedule_date),
     start: displayLocalDateTime(row.actual_start_datetime),
     end: displayLocalDateTime(row.actual_end_datetime),
   };
-  const filteredCandidates = (candidateRead?.candidates ?? []).filter((c) => {
+
+  // Match open-shift explainability from the most recent auto-generation run.
+  const openExplainability = useMemo(() => {
+    if (!row.open_shift || !generationWarnings?.length) return null;
+    const match = generationWarnings.find(
+      (w) =>
+        w.code === "open_shift_no_qualifying_candidate" &&
+        w.context.slot?.schedule_date === row.schedule_date &&
+        w.context.slot?.coverage_item_id === row.coverage_item_id &&
+        w.context.slot?.slot_index === row.coverage_slot_index_snapshot,
+    );
+    const counts = match?.context.facts?.exclusion_counts;
+    if (!counts || typeof counts !== "object" || Array.isArray(counts)) {
+      return null;
+    }
+    const entries = Object.entries(counts)
+      .filter(([, v]) => typeof v === "number" && v > 0)
+      .map(([k, v]) => ({
+        code: k,
+        label: exclusionLabels[k] ?? k.replaceAll("_", " "),
+        count: v as number,
+      }))
+      .sort((a, b) => b.count - a.count);
+    return entries.length > 0 ? entries : null;
+  }, [row, generationWarnings]);
+
+  const employeesById = useMemo(
+    () => new Map(employees.map((e) => [e.id, e])),
+    [employees],
+  );
+  const allCandidates = useMemo(() => {
+    const order = { eligible: 0, requires_confirmation: 1, blocked: 2 };
+    return [...(candidateRead?.candidates ?? [])].sort(
+      (a, b) => order[a.status] - order[b.status],
+    );
+  }, [candidateRead]);
+  const counts = useMemo(() => {
+    let eligible = 0;
+    let warn = 0;
+    let blocked = 0;
+    for (const c of allCandidates) {
+      if (c.status === "eligible") eligible += 1;
+      else if (c.status === "requires_confirmation") warn += 1;
+      else blocked += 1;
+    }
+    return { all: allCandidates.length, eligible, warn, blocked };
+  }, [allCandidates]);
+
+  const best = allCandidates.find(
+    (c) =>
+      c.status === "eligible" && c.employee_id !== row.assigned_employee_id,
+  );
+  const filteredCandidates = allCandidates.filter((c) => {
+    if (
+      candFilter === "available"
+        ? c.status === "blocked"
+        : candFilter !== "all" && c.status !== candFilter
+    )
+      return false;
     const q = candSearch.trim().toLowerCase();
     return !q || c.display_name.toLowerCase().includes(q);
   });
-  const alreadyAssigned =
-    candidate !== undefined &&
-    candidate.employee_id === row.assigned_employee_id;
+
+  const notesDirty = notes !== savedNotes;
+
+  const filteredSwapTargets = useMemo(() => {
+    if (!swapTargets || readOnly || row.locked) return [];
+    const q = swapSearch.trim().toLowerCase();
+    return swapTargets
+      .filter((other) => {
+        if (other.id === row.id || other.locked) return false;
+        if (
+          other.assigned_employee_id === row.assigned_employee_id &&
+          other.open_shift === row.open_shift
+        ) {
+          return false;
+        }
+        if (!q) return true;
+        const text =
+          `${employeeLabel(other)} ${positionLabel(other)} ${other.schedule_date} ${shiftClock(other)}`.toLowerCase();
+        return text.includes(q);
+      })
+      .slice(0, 24);
+  }, [swapTargets, swapSearch, readOnly, row]);
+
+  const stepLabel =
+    stepNoun === "open" ? "open" : stepNoun === "issue" ? "issue" : "shift";
 
   return (
     <>
-      <div className="sheet-header">
-        <div>
-          <h2 id="sheet-title">
-            {row.position_display_snapshot ?? row.position_name_snapshot} ·{" "}
-            {row.shift_name_snapshot}
-          </h2>
-          <p className="sheet-when">
-            {when.day} {when.date} ·{" "}
-            {formatHours(row.shift_paid_minutes_snapshot)} paid
-          </p>
+      <div className="sheet-header-compact">
+        <div className="sheet-header-top">
+          <div style={{ minWidth: 0 }}>
+            <div className="sheet-header-title-row">
+              <h2 id="sheet-title">
+                {row.position_display_snapshot ?? row.position_name_snapshot} ·{" "}
+                {row.shift_name_snapshot}
+              </h2>
+              {row.open_shift ? (
+                <span className="tag tag-warn">Open</span>
+              ) : (
+                <span className="tag">
+                  {row.employee_display_name_snapshot ?? "Assigned"}
+                </span>
+              )}
+              {row.locked && <span className="tag">Locked</span>}
+            </div>
+            <p className="sheet-header-sub">
+              {when.day} {when.date} · {shiftClock(row)} (
+              {formatHours(row.shift_paid_minutes_snapshot)} paid
+              {row.shift_lunch_minutes_snapshot > 0
+                ? `, ${formatHours(row.shift_lunch_minutes_snapshot)} lunch`
+                : ""}
+              ){row.shift_night_snapshot ? " · ☾ Night" : ""}
+              {row.shift_recovery_snapshot ? " · Recovery" : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={onClose}
+          >
+            {closeLabel}
+          </button>
         </div>
-        <button type="button" className="btn btn-quiet" onClick={onClose}>
-          {closeLabel}
-        </button>
-      </div>
-      <div className="sheet-body">
-        <RecordFeedback
-          feedback={feedback}
-          busy={busy}
-          onReload={onReload}
-          reloadLabel="Reload schedule"
-        />
 
+        <div className="sheet-header-bar">
+          {onPrevShift && onNextShift ? (
+            <div
+              className="dock-stepper"
+              role="group"
+              aria-label={`Step ${stepLabel}s`}
+            >
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onPrevShift}
+                aria-label={`Previous ${stepLabel}`}
+                title={`Previous ${stepLabel}`}
+              >
+                ‹ Prev {stepLabel}
+              </button>
+              {shiftIndexLabel && (
+                <span className="dock-step-count">{shiftIndexLabel}</span>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onNextShift}
+                aria-label={`Next ${stepLabel}`}
+                title={`Next ${stepLabel}`}
+              >
+                Next {stepLabel} ›
+              </button>
+            </div>
+          ) : (
+            <span />
+          )}
+
+          {!readOnly && !row.locked && (
+            <div className="cluster" style={{ gap: 4 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                disabled={disabled}
+                onClick={() => onEdit({ kind: "lock" })}
+                title="Lock shift (L)"
+              >
+                Lock
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {feedback && (
+        <div className="sheet-feedback-pin">
+          <RecordFeedback
+            feedback={feedback}
+            busy={busy}
+            onReload={onReload}
+            reloadLabel="Reload schedule"
+          />
+        </div>
+      )}
+
+      <div className="sheet-body">
         {row.locked && !readOnly && (
           <div className="notice notice-info" role="status">
             <p>
-              This shift is locked. Unlock it to reassign someone, mark it open,
-              or edit its note.
+              This shift is locked. Unlock it to reassign someone, swap, mark it
+              open, or edit its note.
             </p>
             <button
               type="button"
@@ -243,107 +562,29 @@ export function AssignmentSheet({
           </div>
         )}
 
-        <div className="sheet-section">
-          <dl className="facts">
-            <dt>Assigned</dt>
-            <dd>
-              {row.employee_display_name_snapshot ?? (
-                <span className="tag tag-warn">Open shift</span>
-              )}
-            </dd>
-            <dt>Starts</dt>
-            <dd className="display">{when.start}</dd>
-            <dt>Ends</dt>
-            <dd className="display">{when.end}</dd>
-          </dl>
-
-          <div className="sheet-chips">
-            <span className="tag">
-              {capitalized(row.shift_category_snapshot)} shift
-            </span>
-            {row.shift_night_snapshot && (
-              <span className="tag">Night rules</span>
-            )}
-            {row.shift_recovery_snapshot && (
-              <span className="tag">Recovery required</span>
-            )}
-            {row.shift_lunch_minutes_snapshot > 0 && (
-              <span className="tag">
-                {formatHours(row.shift_lunch_minutes_snapshot)} unpaid lunch
-              </span>
-            )}
-            <span className="tag">
-              {row.manually_edited ? "Edited manually" : "Generated"}
-            </span>
+        {openExplainability && (
+          <div className="notice notice-warn" role="status">
+            <strong>Why auto-scheduling left this open</strong>
+            <ul className="open-explain-list">
+              {openExplainability.map((item) => (
+                <li key={item.code}>
+                  <span>{item.label}</span>
+                  <span className="tag">{item.count} staff</span>
+                </li>
+              ))}
+            </ul>
           </div>
+        )}
 
-          <details className="sheet-more">
-            <summary>Coverage &amp; shift details</summary>
-            <dl className="facts">
-              <dt>Shift slot</dt>
-              <dd>
-                {row.coverage_slot_index_snapshot} of{" "}
-                {row.coverage_required_count_snapshot}
-              </dd>
-              <dt>Coverage</dt>
-              <dd>
-                {row.coverage_template_name_snapshot} (
-                {capitalized(
-                  row.coverage_day_type_snapshot.replaceAll("_", " "),
-                )}
-                )
-                {row.coverage_item_display_snapshot
-                  ? ` · ${row.coverage_item_display_snapshot}`
-                  : ""}
-              </dd>
-              {row.holiday_id && (
-                <>
-                  <dt>Holiday</dt>
-                  <dd>
-                    {row.holiday_name_snapshot}
-                    {row.holiday_set_snapshot
-                      ? ` (Set ${row.holiday_set_snapshot.toUpperCase()})`
-                      : ""}
-                  </dd>
-                </>
-              )}
-            </dl>
-          </details>
+        {candidateRead?.open.source_minimum && (
+          <Minimum value={candidateRead.open.source_minimum} source />
+        )}
 
-          {!readOnly && (
-            <div className="cluster sheet-actions">
-              <button
-                type="button"
-                className="btn"
-                disabled={disabled}
-                onClick={() => onEdit({ kind: row.locked ? "unlock" : "lock" })}
-              >
-                {row.locked ? "Unlock shift" : "Lock shift"}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={
-                  disabled ||
-                  row.locked ||
-                  row.open_shift ||
-                  candidateLoading ||
-                  !candidateRead ||
-                  candidateRead.open.status === "blocked"
-                }
-                onClick={() => onEdit({ kind: "open" })}
-              >
-                Mark open
-              </button>
-            </div>
-          )}
-          {candidateRead?.open.source_minimum && (
-            <Minimum value={candidateRead.open.source_minimum} source />
-          )}
-        </div>
-
-        {!readOnly && (
-          <div className="sheet-section">
+        {!readOnly && !row.locked && (
+          <div
+            className="sheet-section"
+            style={{ marginTop: 0, paddingTop: 0, borderTop: 0 }}
+          >
             <h3>Assign someone</h3>
             {candidateLoading && (
               <p className="status-line" role="status">
@@ -362,6 +603,41 @@ export function AssignmentSheet({
                   </p>
                 ) : (
                   <>
+                    <div
+                      className="cand-filter-pills"
+                      role="group"
+                      aria-label="Filter candidates by eligibility"
+                    >
+                      {(
+                        [
+                          [
+                            "available",
+                            `Available (${counts.eligible + counts.warn})`,
+                          ],
+                          ["all", `All (${counts.all})`],
+                          ["eligible", `Ready (${counts.eligible})`],
+                          [
+                            "requires_confirmation",
+                            `Warnings (${counts.warn})`,
+                          ],
+                          ["blocked", `Blocked (${counts.blocked})`],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          className="cand-filter-pill"
+                          aria-pressed={candFilter === val}
+                          onClick={() => {
+                            onCandidateChange("");
+                            setCandFilter(val);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
                     {candidateRead.candidates.length > 5 && (
                       <div className="cand-search">
                         <input
@@ -369,97 +645,141 @@ export function AssignmentSheet({
                           placeholder="Filter staff by name…"
                           aria-label="Filter staff by name"
                           value={candSearch}
-                          onChange={(e) => setCandSearch(e.target.value)}
+                          onChange={(e) => {
+                            onCandidateChange("");
+                            setCandSearch(e.target.value);
+                          }}
                         />
                       </div>
                     )}
                     <div
                       className="cand-list"
-                      role="listbox"
-                      aria-label="Eligible staff"
+                      role="group"
+                      aria-label="Staff candidates"
                     >
                       {filteredCandidates.map((e) => {
                         const isSelected = e.employee_id === candidateId;
                         const isCurrent =
                           e.employee_id === row.assigned_employee_id;
-                        const statusClass =
-                          e.status === "eligible"
-                            ? "tag-ok"
-                            : e.status === "requires_confirmation"
-                              ? "tag-warn"
-                              : "tag-danger";
-                        const statusLabel = isCurrent
-                          ? "Assigned"
-                          : e.status === "eligible"
-                            ? "Available"
-                            : e.status === "requires_confirmation"
-                              ? `${e.warnings.length} ${e.warnings.length === 1 ? "warning" : "warnings"}`
-                              : "Blocked";
+                        const emp = employeesById.get(e.employee_id);
+                        const fit = candidateFitSummary(e, row, emp);
+                        const canAssignDirect =
+                          !isCurrent &&
+                          e.status !== "blocked" &&
+                          !disabled &&
+                          !candidateLoading;
                         return (
-                          <button
+                          <div
                             key={e.employee_id}
-                            type="button"
-                            role="option"
-                            aria-selected={isSelected}
-                            className={`cand-card${isSelected ? " is-selected" : ""}`}
-                            disabled={
-                              disabled || row.locked || candidateLoading
-                            }
-                            onClick={() => onCandidateChange(e.employee_id)}
+                            className={[
+                              "cand-item",
+                              isSelected ? "is-selected" : "",
+                              e.status === "blocked" ? "is-blocked" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
                           >
-                            <div className="cand-card-top">
-                              <strong>{e.display_name}</strong>
-                              <span className={`tag ${statusClass}`}>
-                                {statusLabel}
-                              </span>
+                            <div
+                              className="cand-item-head"
+                              onMouseEnter={() => onPreview(e.employee_id)}
+                              onMouseLeave={() => onPreview("")}
+                              onFocus={() => onPreview(e.employee_id)}
+                              onBlur={() => onPreview("")}
+                            >
+                              <button
+                                type="button"
+                                aria-expanded={isSelected}
+                                className="cand-item-toggle"
+                                disabled={disabled || candidateLoading}
+                                onClick={() =>
+                                  onCandidateChange(
+                                    isSelected ? "" : e.employee_id,
+                                  )
+                                }
+                              >
+                                <span className="cand-name">
+                                  <strong>{e.display_name}</strong>{" "}
+                                  <small>
+                                    {emp &&
+                                      {
+                                        full_time: "FT",
+                                        part_time: "PT",
+                                        prn: "PRN",
+                                      }[emp.employment_type]}
+                                  </small>
+                                </span>
+                                <span
+                                  className="cand-hours"
+                                  title="Workweek before and after"
+                                >
+                                  {formatHours(fit.before)} →{" "}
+                                  {formatHours(fit.after)}
+                                </span>
+                                <span
+                                  className={`cand-reason-line is-${fit.tone}`}
+                                  title={fit.label}
+                                >
+                                  {isCurrent ? "Assigned · " : ""}
+                                  {fit.label}
+                                </span>
+                              </button>
+                              {canAssignDirect && (
+                                <button
+                                  type="button"
+                                  className={
+                                    e === best
+                                      ? "btn btn-sm btn-primary cand-quick-assign"
+                                      : "btn btn-sm cand-quick-assign"
+                                  }
+                                  aria-label={
+                                    e.status === "eligible"
+                                      ? `Assign ${e.display_name} immediately`
+                                      : `Review warnings and assign ${e.display_name}`
+                                  }
+                                  onClick={() =>
+                                    onEdit({
+                                      kind: "assign",
+                                      employee_id: e.employee_id,
+                                    })
+                                  }
+                                >
+                                  {e.status === "eligible"
+                                    ? "Assign"
+                                    : "Review…"}
+                                </button>
+                              )}
                             </div>
-                            <div className="cand-card-meta">
-                              <span>
-                                Week: {formatHours(e.weekly_paid_minutes)}
-                                {e.weekly_overtime_minutes > 0
-                                  ? ` (+${formatHours(e.weekly_overtime_minutes)} OT)`
-                                  : ""}
-                              </span>
-                              <span>
-                                Total: {formatHours(e.projected_paid_minutes)}
-                              </span>
-                            </div>
-                          </button>
+                            {isSelected && (
+                              <div className="cand-inline-analysis">
+                                <CandidateRest
+                                  id={e.employee_id}
+                                  row={row}
+                                  rows={swapTargets ?? []}
+                                  policy={policy}
+                                />
+                                <AnalysisDetails value={e} />
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
-                      {filteredCandidates.length === 0 && (
-                        <p className="muted">No staff match that name.</p>
+                      {candFilter === "available" && counts.blocked > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-quiet"
+                          onClick={() => {
+                            onCandidateChange("");
+                            setCandFilter("blocked");
+                          }}
+                        >
+                          Blocked ({counts.blocked}) ›
+                        </button>
                       )}
-                    </div>
-                  </>
-                )}
-
-                {candidate && (
-                  <>
-                    <AnalysisDetails value={candidate} />
-                    <div className="cluster sheet-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={
-                          disabled ||
-                          row.locked ||
-                          alreadyAssigned ||
-                          candidate.status === "blocked"
-                        }
-                        onClick={() =>
-                          onEdit({
-                            kind: "assign",
-                            employee_id: candidate.employee_id,
-                          })
-                        }
-                      >
-                        {alreadyAssigned
-                          ? "Already assigned"
-                          : candidate.status === "blocked"
-                            ? "Cannot assign"
-                            : `Assign ${candidate.display_name}`}
-                      </button>
+                      {filteredCandidates.length === 0 && (
+                        <p className="muted">
+                          No staff match the current filter.
+                        </p>
+                      )}
                     </div>
                   </>
                 )}
@@ -468,33 +788,191 @@ export function AssignmentSheet({
           </div>
         )}
 
-        <form
-          className="sheet-section"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onEdit({ kind: "note", notes: notes || null });
-          }}
-        >
-          <label>
-            Shift notes
-            <textarea
-              value={notes}
-              maxLength={4000}
-              placeholder={NOTES_PLACEHOLDER}
-              disabled={disabled || readOnly || row.locked}
-              onChange={(e) => onNotesChange(e.target.value)}
-            />
-          </label>
-          <div className="cluster sheet-actions">
-            <button
-              className="btn"
-              disabled={disabled || readOnly || row.locked}
-            >
-              Save note
-            </button>
-          </div>
-        </form>
+        <details className="sheet-section">
+          <summary>Shift &amp; coverage details</summary>
+          <dl className="facts" style={{ marginTop: 8 }}>
+            <dt>Assigned</dt>
+            <dd>
+              {row.employee_display_name_snapshot ?? (
+                <span className="tag tag-warn">Open shift</span>
+              )}
+            </dd>
+            <dt>Starts</dt>
+            <dd className="display">{when.start}</dd>
+            <dt>Ends</dt>
+            <dd className="display">{when.end}</dd>
+            <dt>Category</dt>
+            <dd>
+              {capitalized(row.shift_category_snapshot)} shift ·{" "}
+              {row.manually_edited ? "Edited manually" : "Generated"}
+            </dd>
+            <dt>Shift slot</dt>
+            <dd>
+              {row.coverage_slot_index_snapshot} of{" "}
+              {row.coverage_required_count_snapshot}
+            </dd>
+            <dt>Coverage</dt>
+            <dd>
+              {row.coverage_template_name_snapshot} (
+              {capitalized(row.coverage_day_type_snapshot.replaceAll("_", " "))}
+              )
+              {row.coverage_item_display_snapshot
+                ? ` · ${row.coverage_item_display_snapshot}`
+                : ""}
+            </dd>
+            {row.holiday_id && (
+              <>
+                <dt>Holiday</dt>
+                <dd>
+                  {row.holiday_name_snapshot}
+                  {row.holiday_set_snapshot
+                    ? ` (Set ${row.holiday_set_snapshot.toUpperCase()})`
+                    : ""}
+                </dd>
+              </>
+            )}
+          </dl>
+        </details>
+
+        {!readOnly && !row.locked && onSwap && swapTargets && (
+          <details className="sheet-section">
+            <summary>Swap with another shift</summary>
+            <p className="field-help">
+              Atomically trades staff between this shift and another shift on
+              the board (evaluated together so no false overlap or overtime
+              warnings fire). You can also drag one shift onto another on the
+              board.
+            </p>
+            <div className="cand-search">
+              <input
+                type="search"
+                placeholder="Search by staff, position, or date…"
+                aria-label="Search shift to swap with"
+                value={swapSearch}
+                onChange={(e) => setSwapSearch(e.target.value)}
+              />
+            </div>
+            <div className="cand-list">
+              {filteredSwapTargets.map((other) => (
+                <div key={other.id} className="cand-row-wrap">
+                  <div className="cand-card" style={{ cursor: "default" }}>
+                    <div className="cand-card-top">
+                      <strong>
+                        {other.open_shift ? "Open shift" : employeeLabel(other)}
+                      </strong>
+                      <span className="tag">{positionLabel(other)}</span>
+                    </div>
+                    <div className="cand-card-meta">
+                      <span>{displayLocalDate(other.schedule_date)}</span>
+                      <span>{shiftClock(other)}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn cand-quick-assign"
+                    disabled={disabled}
+                    onClick={() => onSwap(other)}
+                  >
+                    Swap
+                  </button>
+                </div>
+              ))}
+              {filteredSwapTargets.length === 0 && (
+                <p className="muted">No unlocked shifts match your search.</p>
+              )}
+            </div>
+          </details>
+        )}
+
+        {readOnly ? (
+          notes.trim() ? (
+            <div className="sheet-section">
+              <h3>Shift notes</h3>
+              <p className="literal-text">{notes}</p>
+            </div>
+          ) : null
+        ) : (
+          <form
+            className="sheet-section"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!notesDirty) return;
+              onEdit({ kind: "note", notes: notes || null });
+            }}
+          >
+            <label>
+              Shift notes
+              <textarea
+                value={notes}
+                maxLength={4000}
+                placeholder={NOTES_PLACEHOLDER}
+                disabled={disabled || row.locked}
+                onChange={(e) => onNotesChange(e.target.value)}
+              />
+            </label>
+            <div className="cluster sheet-actions">
+              <button
+                className="btn btn-sm"
+                disabled={disabled || row.locked || !notesDirty}
+              >
+                {notesDirty ? "Save note" : "Note saved"}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
+      {!readOnly && !row.locked && (!row.open_shift || canCommit) && (
+        <div className="sheet-footer">
+          {!row.open_shift && (
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              disabled={
+                disabled ||
+                candidateLoading ||
+                !candidateRead ||
+                candidateRead.open.status === "blocked"
+              }
+              onClick={() => onEdit({ kind: "open" })}
+              title="Mark shift open (O)"
+            >
+              Mark open
+            </button>
+          )}
+
+          {canCommit && (
+            <>
+              <button
+                type="button"
+                disabled={disabled || candidateLoading}
+                aria-label={`${candidate.status === "eligible" ? "Assign" : "Review assignment for"} ${candidate.display_name}`}
+                className={`btn btn-sm${onAssignNext && candidate.status === "eligible" ? "" : " btn-primary"}`}
+                onClick={() =>
+                  onEdit({ kind: "assign", employee_id: candidate.employee_id })
+                }
+              >
+                {candidate.status === "eligible" ? "Assign" : "Review…"}
+              </button>
+              {onAssignNext && candidate.status === "eligible" && (
+                <button
+                  type="button"
+                  disabled={disabled || candidateLoading || notesDirty}
+                  title={
+                    notesDirty
+                      ? "Save the shift note before advancing"
+                      : undefined
+                  }
+                  className="btn btn-sm btn-primary"
+                  aria-label={`Assign ${candidate.display_name} and open next ${stepLabel}`}
+                  onClick={onAssignNext}
+                >
+                  Assign &amp; next ›
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

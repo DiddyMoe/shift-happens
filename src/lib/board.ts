@@ -43,3 +43,37 @@ export function useWorkweekStart(): Weekday | null {
   }, []);
   return value;
 }
+
+export function initials(label: string) {
+  const words = label.trim().split(/\s+/);
+  return (
+    (words[0]?.[0] ?? "") +
+    (words.length > 1 ? (words.at(-1)?.[0] ?? "") : (words[0]?.[1] ?? ""))
+  ).toUpperCase();
+}
+
+export function shortPositionCode(a: Assignment) {
+  const label = positionLabel(a).trim();
+  const parts = label.match(/[\p{L}\d]+/gu) ?? [];
+  if (/^(midnight|night)\b/i.test(label)) return "N";
+  if (/^ortho.*\bor\b/i.test(label)) return "OR";
+  if (parts.length <= 1)
+    return label.slice(0, /^\w\d\d$/.test(label) ? 3 : 2).toUpperCase();
+  const number = parts.at(-1);
+  return number && /^\d+$/.test(number)
+    ? (label[0] + number).toUpperCase()
+    : initials(parts.join(" "));
+}
+
+export function boardShiftClock(a: Assignment, compact = false) {
+  const clock = compact
+    ? shiftClock(a)
+    : shiftClock(a).replace(/(\d\d)(\d\d)/g, "$1:$2");
+  return (
+    (a.coverage_start_offset_snapshot === 1 ? "+1d " : "") +
+    clock +
+    (a.coverage_end_offset_snapshot > a.coverage_start_offset_snapshot
+      ? "⁺¹"
+      : "")
+  );
+}

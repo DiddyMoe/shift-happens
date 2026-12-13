@@ -334,10 +334,18 @@ export const shortcuts = [
   { keys: "Ctrl+K", action: "Open Quick Jump (screens, actions, and themes)" },
   { keys: "Ctrl+B", action: "Collapse or expand the navigation sidebar" },
   { keys: "F1", action: "Open Help and Quick Reference" },
-  { keys: "Ctrl+Z", action: "Undo the last shift edit (Schedule)" },
-  { keys: "Ctrl+Y or Ctrl+Shift+Z", action: "Redo a shift edit (Schedule)" },
+  { keys: "Ctrl+Z", action: "Undo the last shift edit or swap (Schedule)" },
+  {
+    keys: "Ctrl+Y or Ctrl+Shift+Z",
+    action: "Redo a shift edit or swap (Schedule)",
+  },
   { keys: "Ctrl+P", action: "Open Print preview for the active schedule" },
-  { keys: "Escape", action: "Close the open dialog, drawer, or menu" },
+  { keys: "Arrow keys", action: "Move focus between shifts on the board" },
+  {
+    keys: "R / S / L / O",
+    action: "On a focused shift: Reassign, Swap, Lock/Unlock, or Mark Open",
+  },
+  { keys: "Escape", action: "Close the open dialog, drawer, or cancel swap" },
   { keys: "Tab / Shift+Tab", action: "Move focus between controls" },
   { keys: "Alt+Left / Alt+Right", action: "Navigate back or forward" },
 ] as const;

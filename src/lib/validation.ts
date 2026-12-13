@@ -45,6 +45,60 @@ export type ValidationCode =
   | "recovery_rule_violation"
   | "two_week_anchor_missing"
   | "incomplete_data";
+
+/** Human-friendly titles for all 44 validation rule codes. */
+export const validationCodeLabels: Readonly<Record<ValidationCode, string>> = {
+  invalid_schedule_state: "Invalid schedule state",
+  corrupt_assignment_state: "Invalid shift assignment data",
+  duplicate_schedule_slot: "Duplicate coverage slot",
+  incomplete_schedule_slots: "Missing coverage slots",
+  assignment_outside_schedule_range: "Shift outside schedule dates",
+  invalid_assignment_interval: "Invalid shift time interval",
+  assignment_paid_time_mismatch: "Paid duration mismatch",
+  lunch_policy_violation: "Lunch policy violation",
+  missing_reference: "Missing referenced record",
+  hard_rule_data_incomplete: "Required eligibility data incomplete",
+  approved_pto_conflict: "Approved PTO conflict",
+  availability_hard_conflict: "Unavailable / hard-block conflict",
+  explicit_availability_missing: "Explicit availability required",
+  employee_restriction_conflict: "Employee time or shift-type restriction",
+  shift_template_restriction_conflict: "Shift template restriction",
+  position_restriction_conflict: "Position restriction",
+  day_shift_ineligible: "Day shift ineligible",
+  evening_shift_ineligible: "Evening shift ineligible",
+  night_shift_ineligible: "Night shift ineligible",
+  ortho_or_ineligible: "ORTHO & OR ineligible",
+  inactive_or_archived_employee_assigned:
+    "Inactive or archived employee assigned",
+  weekend_ineligible: "Weekend ineligible",
+  holiday_ineligible: "Holiday ineligible",
+  validation_input_limit_exceeded: "Validation input limit exceeded",
+  validation_output_limit_exceeded: "Validation output limit exceeded",
+  open_shift: "Open shift",
+  requested_pto_overlap: "Requested PTO overlap",
+  preferred_time_mismatch: "Outside preferred time of day",
+  preferred_availability_not_met: "Outside preferred availability",
+  weekend_rotation_mismatch: "Weekend rotation mismatch",
+  holiday_group_mismatch: "Holiday group mismatch",
+  weekday_availability_missing: "Weekday availability missing",
+  overtime_week_exceeded: "Weekly overtime exceeded",
+  maximum_paid_minutes_exceeded: "Maximum paid hours exceeded",
+  full_time_week_minimum_not_met: "Full-time weekly minimum not met",
+  part_time_two_week_minimum_not_met: "Part-time two-week minimum not met",
+  custom_employee_minimum_not_met: "Employee minimum target not met",
+  consecutive_workdays_exceeded: "Consecutive workdays exceeded",
+  multiple_shifts_same_day: "Multiple shifts on the same day",
+  assignment_overlap_conflict: "Overlapping shift assignments",
+  minimum_rest_violation: "Minimum rest between shifts not met",
+  recovery_rule_violation: "Post-shift recovery time not met",
+  two_week_anchor_missing: "Two-week pay period anchor missing",
+  incomplete_data: "Incomplete rule data",
+};
+
+export function validationCodeLabel(code: ValidationCode): string {
+  return validationCodeLabels[code] ?? code.replaceAll("_", " ");
+}
+
 export type Severity = "error" | "warning";
 export interface Finding {
   readonly id: string;

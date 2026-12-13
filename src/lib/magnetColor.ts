@@ -64,10 +64,76 @@ const contrast = (a: number, b: number) =>
 const INKS = ["#16202a", "#ffffff", "#000000"];
 const TIME_OPACITY = 0.8;
 
+/** Convert sRGB channels (0–1) to HSL (h in 0–360, s/l in 0–1). */
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+  else if (max === g) h = ((b - r) / d + 2) * 60;
+  else h = ((r - g) / d + 4) * 60;
+  return [h, s, l];
+}
+
+/** Convert HSL (h in 0–360, s/l in 0–1) back to #rrggbb. */
+function hslToHex(h: number, s: number, l: number): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (n: number) =>
+    Math.round(Math.max(0, Math.min(1, n + m)) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
 /**
- * Like `colorStyle` for a magnet: sets the shift color as its background and
- * ALWAYS explicitly sets `--magnet-ink` so text contrast stays WCAG-safe across
- * every color theme (including high-contrast and dark themes).
+ * Derives high-contrast left-bar accent colors for both light and dark themes
+ * from any manager-chosen #RRGGBB pastel or vivid shift color.
+ */
+function deriveAccentPair(rgb: number[]): { light: string; dark: string } {
+  const [r = 0.85, g = 0.88, b = 0.92] = rgb;
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const chromatic = s >= 0.08;
+  // On light themes: deepen lightness to <= 0.42 (>= 4.5:1 against light boards)
+  // and boost pastel saturation so hue reads clearly at 4px width.
+  const lightS = chromatic ? Math.min(0.86, Math.max(s, 0.56)) : 0.16;
+  const lightL = chromatic
+    ? h >= 42 && h <= 165
+      ? Math.min(l, 0.36) // yellows/greens have higher perceptual luminance
+      : Math.min(l, 0.43)
+    : 0.38;
+  // On dark themes: keep luminous (>= 4.5:1 against dark boards) & crisp.
+  const darkS = chromatic ? Math.min(0.92, Math.max(s, 0.65)) : 0.18;
+  const darkL = chromatic
+    ? l > 0.78
+      ? 0.68
+      : Math.max(0.6, Math.min(0.76, l))
+    : 0.66;
+  return {
+    light: hslToHex(h, lightS, lightL),
+    dark: hslToHex(h, darkS, darkL),
+  };
+}
+
+/**
+ * Like `colorStyle` for a magnet: sets the shift color as its background,
+ * ALWAYS explicitly sets `--magnet-ink` so solid magnets stay WCAG-safe across
+ * every color theme, and derives accessible `--magnet-accent-light` /
+ * `--magnet-accent-dark` bars for tinted shift cards.
  */
 export function magnetStyle(
   color: string | null | undefined,
@@ -86,20 +152,20 @@ export function magnetStyle(
   const ink =
     readable ??
     (contrast(1, level) >= contrast(0, level) ? "#ffffff" : "#000000");
+  const accent = deriveAccentPair(background);
   return {
     "--magnet": color,
     "--magnet-ink": ink,
+    "--magnet-accent-light": accent.light,
+    "--magnet-accent-dark": accent.dark,
     ...(readable === undefined && { "--magnet-muted": "1" }),
   } as CSSProperties;
 }
 
 /**
- * The stylesheet's neutral magnet color (--magnet-default) as a lowercase
- * #rrggbb value, for a color input that needs a concrete starting color.
+ * Fallback neutral magnet color (#rrggbb) for color inputs that need a concrete
+ * starting color without forcing synchronous layout/style recalculation.
  */
 export function defaultMagnetColor(): string {
-  const value = getComputedStyle(document.documentElement)
-    .getPropertyValue("--magnet-default")
-    .trim();
-  return isShiftColor(value) ? value.toLowerCase() : "#dfe5ea";
+  return "#dfe5ea";
 }

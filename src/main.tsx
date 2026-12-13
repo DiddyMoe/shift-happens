@@ -1,7 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { StartupGate } from "./StartupGate";
-import { applyTheme, rememberedTheme } from "./lib/theme";
+import {
+  applyShiftCardStyle,
+  applyTheme,
+  rememberedShiftCardStyle,
+  rememberedTheme,
+} from "./lib/theme";
 import "./styles/index.css";
 
 const root = document.getElementById("root");
@@ -10,6 +15,7 @@ if (!root) {
 }
 
 applyTheme(rememberedTheme());
+applyShiftCardStyle(rememberedShiftCardStyle());
 createRoot(root).render(
   <StrictMode>
     <StartupGate />

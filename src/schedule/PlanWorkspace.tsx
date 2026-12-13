@@ -9,14 +9,22 @@ import {
 } from "react";
 import { useSearchParams } from "react-router";
 import { Finalization } from "../Finalization";
+import { useOutsideClick } from "../hooks/useOutsideClick";
+import { MenuChevron } from "../Popover";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
-import { ScheduleBoard } from "../ScheduleBoard";
+import {
+  ScheduleBoard,
+  type BoardIssueDetail,
+  type ReassignmentPreview,
+} from "../ScheduleBoard";
 import {
   ScheduleOutputActions,
   type OutputDialogKind,
 } from "../ScheduleOutput";
-import { employeeLabel, useWorkweekStart } from "../lib/board";
+import { employeeLabel } from "../lib/board";
 import { trapDialogFocus } from "../lib/dialogFocus";
+import { listEmployees, type Employee } from "../lib/employees";
+import type { GenerationWarning } from "../lib/generation";
 import {
   readCommandResult,
   unreachableResult,
@@ -30,6 +38,21 @@ import {
   type Feedback,
 } from "../lib/recordFeedback";
 import {
+  editAssignment,
+  getCandidates,
+  getHistory,
+  replayAssignment,
+  swapAssignments,
+  type ActionRequest,
+  type Candidates,
+  type EditorAction,
+  type EditorOutcome,
+  type Head,
+  type HistoryState,
+  type ReplayRequest,
+  type SwapRequest,
+} from "../lib/scheduleEditor";
+import {
   archiveSchedule,
   canDeleteSchedule,
   deleteSchedule,
@@ -42,19 +65,7 @@ import {
   type Schedule,
   type ScheduleDeletion,
 } from "../lib/schedules";
-import {
-  editAssignment,
-  getCandidates,
-  getHistory,
-  replayAssignment,
-  type ActionRequest,
-  type Candidates,
-  type EditorAction,
-  type EditorOutcome,
-  type Head,
-  type HistoryState,
-  type ReplayRequest,
-} from "../lib/scheduleEditor";
+import { useSchedulingPolicy } from "../lib/schedulingPolicy";
 import { AssignmentSheet, Findings, Minimum } from "./AssignmentSheet";
 import { IssuesPanel } from "./IssuesPanel";
 import { PlanDetailsDialog } from "./PlanDetailsDialog";
@@ -62,10 +73,12 @@ import { PlanMenu } from "./PlanMenu";
 import { PlanPicker } from "./PlanPicker";
 import { PlanTags } from "./PlanTags";
 import { useCurrentSelection } from "./useCurrentSelection";
+import { validationCodeLabel } from "../lib/validation";
 import { useIssues } from "./useIssues";
 
 type Pending =
   | { kind: "edit"; request: ActionRequest; outcome: EditorOutcome }
+  | { kind: "swap"; request: SwapRequest; outcome: EditorOutcome }
   | { kind: "replay"; request: ReplayRequest; outcome: EditorOutcome };
 type Lifecycle =
   | { kind: "archive" | "reopen" | "details"; schedule: Schedule }
@@ -74,9 +87,26 @@ type Lifecycle =
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
+/** Tracks whether viewport is wide enough (>= 1080px) for the Docked Right Inspector. */
+function useDockedViewport(): boolean {
+  const [docked, setDocked] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 1080px)").matches
+      : true,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1080px)");
+    const listener = (e: MediaQueryListEvent) => setDocked(e.matches);
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, []);
+  return docked;
+}
+
 /**
- * One open plan: its header, actions, board, assignment sheet and issues.
- * The workspace keys this by plan, so switching plans starts fresh.
+ * One open plan: unified Schedule Command Header, full-bleed staffing board,
+ * and non-blocking Docked Right Inspector (Shift | Issues) on desktop with
+ * responsive slide-over drawer fallback on narrower screens.
  */
 export function PlanWorkspace({
   scheduleId,
@@ -85,6 +115,7 @@ export function PlanWorkspace({
   kind,
   current,
   schedules,
+  generationWarnings,
   onPlansChanged,
   onDeleted,
   onGenerate,
@@ -99,6 +130,8 @@ export function PlanWorkspace({
   current: CurrentSchedule | null;
   /** Draft and final plans, for switching. */
   schedules: readonly Schedule[];
+  /** Warnings retained from the most recent generation run for this plan. */
+  generationWarnings?: readonly GenerationWarning[] | undefined;
   onPlansChanged: () => void;
   /** The plan no longer exists; the workspace moves on to another. */
   onDeleted: (schedule: Schedule) => void;
@@ -106,23 +139,26 @@ export function PlanWorkspace({
   onSwitch: () => void;
 }) {
   const [params, setParams] = useSearchParams();
-  // A linked assignment (for example from an old Schedule Editor link) opens
-  // once; the workspace removes it from the address.
   const [linkedAssignmentId] = useState(() => params.get("assignment"));
   const linked = useRef(linkedAssignmentId);
   const [refresh, setRefresh] = useState(0);
   const [loaded, setLoaded] = useState<{
+    refresh: number;
     schedule: Schedule;
     rows: readonly Assignment[];
     history: HistoryState;
+    employees: readonly Employee[];
   } | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [candidateSnapshot, setCandidateRead] = useState<Candidates | null>(
     null,
   );
+  const [hoverId, setHoverId] = useState("");
   const [candidateId, setCandidateId] = useState("");
-  // The open shift's unsaved note. It survives that shift reloading after
-  // other actions; choosing a shift starts again from its saved note.
+  function clearCandidate() {
+    setCandidateId("");
+    setHoverId("");
+  }
   const [noteDraft, setNoteDraft] = useState<{
     id: string;
     text: string;
@@ -135,15 +171,23 @@ export function PlanWorkspace({
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null);
-  // The assignment the sheet was opened for. It shows only while that exact
-  // assignment is selected, so a stale link never opens a different shift.
+
+  // Inspector mode: null (closed), "shift" (assignment editor), or "issues".
+  const [inspectorMode, setInspectorMode] = useState<"shift" | "issues" | null>(
+    () => (linkedAssignmentId ? "shift" : null),
+  );
   const [sheetFor, setSheetFor] = useState<string | null>(linkedAssignmentId);
-  const [issuesOpen, setIssuesOpen] = useState(false);
-  // The finding control to focus when Issues opens again after its shift.
+  const [stepContext, setStepContext] = useState<"open" | "issue" | "shift">(
+    "shift",
+  );
   const [issuesFocus, setIssuesFocus] = useState<string | null>(null);
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const [output, setOutput] = useState<OutputDialogKind | null>(null);
   const [titleFocus, setTitleFocus] = useState(0);
+
+  const isDocked = useDockedViewport();
+  const policy = useSchedulingPolicy();
+
   // `?open=issues` opens Issues each time it appears in the address.
   const issuesRequested = params.get("open") === "issues";
   const [seenIssuesRequest, setSeenIssuesRequest] = useState(false);
@@ -153,16 +197,18 @@ export function PlanWorkspace({
       setSheetFor(null);
       setReturnTo(null);
       setIssuesFocus(null);
-      setIssuesOpen(true);
+      setInspectorMode("issues");
     }
   }
+
   const sheet = useRef<HTMLDialogElement>(null);
+  const inspector = useRef<HTMLElement>(null);
   const issuesDialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const issuesButton = useRef<HTMLButtonElement>(null);
-  const weekStart = useWorkweekStart();
   const operation = useRef(0);
   const mutating = useRef(false);
+
   useEffect(() => {
     function completed(event: Event) {
       const { origin, status } = (
@@ -177,12 +223,14 @@ export function PlanWorkspace({
     return () =>
       window.removeEventListener("shifthappens:operation", completed);
   }, []);
+
   useLayoutEffect(() => {
     operation.current += 1;
     return () => {
       operation.current += 1;
     };
   }, [scheduleId, selectedId]);
+
   useEffect(() => {
     let canceled = false;
     async function load() {
@@ -190,9 +238,12 @@ export function PlanWorkspace({
       setPending(null);
       setLifecycle(null);
       try {
-        // Sequential detail reads use parent revision checks below to detect an
-        // intervening write before displaying candidate controls.
-        const schedule = readCommandResult(await getSchedule(scheduleId));
+        const [scheduleRes, employeesRes] = await Promise.all([
+          getSchedule(scheduleId),
+          listEmployees("active", null, ""),
+        ]);
+        const schedule = readCommandResult(scheduleRes);
+        const employees = readCommandResult(employeesRes);
         const assignments = readCommandResult(
           await listAssignments(scheduleId),
         );
@@ -205,7 +256,13 @@ export function PlanWorkspace({
         if (!canceled) {
           const linkedId = linked.current;
           linked.current = null;
-          setLoaded({ schedule, rows: assignments, history });
+          setLoaded({
+            refresh,
+            schedule,
+            rows: assignments,
+            history,
+            employees,
+          });
           setSelectedId((id) =>
             linkedId && assignments.some((r) => r.id === linkedId)
               ? linkedId
@@ -229,8 +286,14 @@ export function PlanWorkspace({
       canceled = true;
     };
   }, [scheduleId, refresh]);
+
   const detail = loaded?.schedule.id === scheduleId ? loaded : null;
-  const row = detail?.rows.find((r) => r.id === selectedId);
+  const rowIndex = useMemo(
+    () => (detail ? detail.rows.findIndex((r) => r.id === selectedId) : -1),
+    [detail, selectedId],
+  );
+  const row = rowIndex >= 0 && detail ? detail.rows[rowIndex] : undefined;
+
   const candidateRead =
     candidateSnapshot?.schedule_id === detail?.schedule.id &&
     candidateSnapshot?.assignment_id === row?.id &&
@@ -239,23 +302,29 @@ export function PlanWorkspace({
       ? candidateSnapshot
       : null;
   const savedNotes = row?.notes ?? "";
-  // A draft that matches the saved note is no longer unsaved, so a later
-  // change to the saved note (for example Undo) shows.
   if (noteDraft && noteDraft.id === row?.id && noteDraft.text === savedNotes)
     setNoteDraft(null);
   const notes =
     noteDraft && noteDraft.id === row?.id ? noteDraft.text : savedNotes;
+
+  // Skip fetching candidates when schedule is read-only OR shift is locked!
   useEffect(() => {
     let canceled = false;
-    if (!row || !detail) return;
+    if (!row || !detail || detail.refresh !== refresh) return;
     const selectedRow = row;
     const selectedSchedule = detail.schedule;
     async function load() {
       setCandidateRead(null);
-      setCandidateId("");
+      clearCandidate();
       setCandidateError("");
-      if (selectedSchedule.status !== "draft" || selectedSchedule.archived_at)
+      if (
+        selectedSchedule.status !== "draft" ||
+        selectedSchedule.archived_at ||
+        selectedRow.locked
+      ) {
+        setCandidateLoading(false);
         return;
+      }
       setCandidateLoading(true);
       try {
         const result = readCommandResult(
@@ -279,36 +348,82 @@ export function PlanWorkspace({
     return () => {
       canceled = true;
     };
-  }, [row, detail]);
+  }, [row, detail, refresh]);
+
   const issues = useIssues(
     scheduleId,
     detail !== null,
     detail?.rows.length ?? 0,
   );
+
   const employeeNames = useMemo(() => {
     const names = new Map<string, string>();
+    for (const emp of detail?.employees ?? [])
+      names.set(emp.id, emp.display_name);
     for (const assignment of detail?.rows ?? [])
       if (assignment.assigned_employee_id)
         names.set(assignment.assigned_employee_id, employeeLabel(assignment));
     return names;
   }, [detail]);
-  const issueMap = useMemo(() => {
-    const map = new Map<string, "error" | "warning">();
+
+  const issueDetails = useMemo(() => {
+    const map = new Map<
+      string,
+      { severity: "error" | "warning"; messages: string[]; labels: string[] }
+    >();
     for (const f of issues.result?.findings ?? []) {
       const ids = [f.assignment_id, f.counterpart_assignment_id];
       for (const id of ids) {
         if (!id) continue;
-        if (f.severity === "error" || !map.has(id)) map.set(id, f.severity);
+        const existing = map.get(id);
+        const label = validationCodeLabel(f.code);
+        if (!existing) {
+          map.set(id, {
+            severity: f.severity,
+            messages: [f.message],
+            labels: [label],
+          });
+        } else {
+          if (!existing.labels.includes(label)) {
+            if (f.severity === "error") existing.labels.unshift(label);
+            else existing.labels.push(label);
+          }
+          if (f.severity === "error") existing.severity = "error";
+          if (!existing.messages.includes(f.message))
+            existing.messages.push(f.message);
+        }
       }
     }
-    return map;
+    return map as ReadonlyMap<string, BoardIssueDetail>;
   }, [issues.result]);
-  /** After a plan-level change, keep this plan open even if the workspace's
-   * default plan changes, then refresh the plan list. */
+
+  const issueMap = useMemo(() => {
+    const map = new Map<string, "error" | "warning">();
+    for (const [id, info] of issueDetails) map.set(id, info.severity);
+    return map;
+  }, [issueDetails]);
+
+  const openShifts = detail
+    ? detail.rows.filter((a) => a.open_shift).length
+    : initialOpenShifts;
+
+  // Broadcast live open-shift & error counts so the sidebar Schedule link can show a subtle badge.
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("shifthappens:schedule-badge", {
+        detail: {
+          openShifts: openShifts ?? 0,
+          errors: issues.result?.error_count ?? 0,
+        },
+      }),
+    );
+  }, [openShifts, issues.result?.error_count]);
+
   function planChanged() {
     if (!params.has("id")) setParams({ id: scheduleId }, { replace: true });
     onPlansChanged();
   }
+
   const selection = useCurrentSelection(
     current?.setting_revision ?? null,
     (result, changed) => {
@@ -316,14 +431,62 @@ export function PlanWorkspace({
       if (changed) planChanged();
     },
   );
+
   function reload() {
     setPending(null);
     setFeedback(null);
     setRefresh((v) => v + 1);
   }
+
+  const stepPool = useMemo(() => {
+    if (!detail) return [];
+    if (stepContext === "open") {
+      const list = detail.rows.filter((r) => r.open_shift);
+      if (list.length > 0 && row && list.some((r) => r.id === row.id))
+        return list;
+    }
+    if (stepContext === "issue") {
+      const list = detail.rows.filter((r) => issueMap.has(r.id));
+      if (list.length > 0 && row && list.some((r) => r.id === row.id))
+        return list;
+    }
+    return detail.rows;
+  }, [detail, stepContext, row, issueMap]);
+
+  const effectiveStepNoun: "open" | "issue" | "shift" =
+    stepContext === "open" &&
+    detail &&
+    stepPool.length > 0 &&
+    stepPool.every((r) => r.open_shift)
+      ? "open"
+      : stepContext === "issue" &&
+          detail &&
+          stepPool.length > 0 &&
+          stepPool.every((r) => issueMap.has(r.id))
+        ? "issue"
+        : "shift";
+
+  const stepIdx = row ? stepPool.findIndex((r) => r.id === row.id) : -1;
+
+  function stepShift(delta: number) {
+    if (stepPool.length === 0 || stepIdx < 0) return;
+    const nextIdx = (stepIdx + delta + stepPool.length) % stepPool.length;
+    const target = stepPool[nextIdx];
+    if (target) selectStep(target);
+  }
+  function selectStep(target: Assignment) {
+    setNoteDraft(null);
+    clearCandidate();
+    setSelectedId(target.id);
+    setSheetFor(target.id);
+    setInspectorMode("shift");
+  }
   function outcome(
     result: CommandResult<EditorOutcome>,
-    request: ActionRequest | ReplayRequest,
+    request:
+      | { kind: "edit"; payload: ActionRequest }
+      | { kind: "swap"; payload: SwapRequest }
+      | { kind: "replay"; payload: ReplayRequest },
   ) {
     switch (result.status) {
       case "success":
@@ -331,7 +494,11 @@ export function PlanWorkspace({
         setPending(null);
         setFeedback({
           message: [
-            result.status === "success" ? "Saved." : "No changes were needed.",
+            result.status === "success"
+              ? request.kind === "swap"
+                ? "Shifts swapped."
+                : "Saved."
+              : "No changes were needed.",
             ...(result.status === "success"
               ? (result.warnings ?? []).map((w) => w.message)
               : []),
@@ -339,13 +506,14 @@ export function PlanWorkspace({
           stale: false,
           failed: false,
         });
-        // Show the note as saved until the reload confirms it.
-        if ("action" in request && request.action.kind === "note")
+        if (request.kind === "edit" && request.payload.action.kind === "note")
           setNoteDraft({
             id: result.data.assignment.id,
             text: result.data.assignment.notes ?? "",
           });
+        clearCandidate();
         setSelectedId(result.data.assignment.id);
+        if (inspectorMode === "shift") setSheetFor(result.data.assignment.id);
         setRefresh((v) => v + 1);
         return;
       case "canceled":
@@ -362,9 +530,15 @@ export function PlanWorkspace({
         return;
       case "requires_confirmation":
         setPending(
-          "action" in request
-            ? { kind: "edit", request, outcome: result.data }
-            : { kind: "replay", request, outcome: result.data },
+          request.kind === "edit"
+            ? { kind: "edit", request: request.payload, outcome: result.data }
+            : request.kind === "swap"
+              ? { kind: "swap", request: request.payload, outcome: result.data }
+              : {
+                  kind: "replay",
+                  request: request.payload,
+                  outcome: result.data,
+                },
         );
         return;
       case "stale_revision":
@@ -382,21 +556,48 @@ export function PlanWorkspace({
         unreachableResult(result);
     }
   }
-  async function submit(request: ActionRequest | ReplayRequest) {
+
+  async function submitEditOrReplay(
+    request:
+      | { kind: "edit"; payload: ActionRequest }
+      | { kind: "swap"; payload: SwapRequest }
+      | { kind: "replay"; payload: ReplayRequest },
+    advance = false,
+  ) {
     if (mutating.current) return;
     mutating.current = true;
     const serial = operation.current;
     setBusy(true);
     setFeedback(null);
     try {
-      const result = await ("action" in request
-        ? editAssignment(request)
-        : replayAssignment(request));
-      if (operation.current === serial) outcome(result, request);
-      // Another shift was opened meanwhile. A committed change still reloads
-      // the schedule and its history; its message and follow-ups belonged to
-      // the shift that was open.
-      else if (result.status === "success") setRefresh((v) => v + 1);
+      const result =
+        request.kind === "edit"
+          ? await editAssignment(request.payload)
+          : request.kind === "swap"
+            ? await swapAssignments(request.payload)
+            : await replayAssignment(request.payload);
+      if (operation.current === serial) {
+        outcome(result, request);
+        if (result.status === "success" && advance) {
+          // A saved edit can resolve other findings, too. Only step to a remaining issue.
+          if (effectiveStepNoun === "issue") {
+            const updated = await issues.run();
+            if (updated && operation.current === serial) {
+              const remaining = new Set(
+                updated.findings.flatMap((f) => [
+                  f.assignment_id,
+                  f.counterpart_assignment_id,
+                ]),
+              );
+              const next = [
+                ...stepPool.slice(stepIdx + 1),
+                ...stepPool.slice(0, stepIdx),
+              ].find((a) => remaining.has(a.id));
+              if (next) selectStep(next);
+            }
+          } else stepShift(1);
+        }
+      } else if (result.status === "success") setRefresh((v) => v + 1);
     } catch (e) {
       if (operation.current === serial) {
         setPending(null);
@@ -407,28 +608,66 @@ export function PlanWorkspace({
       setBusy(false);
     }
   }
+
+  function editFor(
+    targetRow: Assignment,
+    action: EditorAction,
+    advance = false,
+  ) {
+    if (!detail) return;
+    void submitEditOrReplay(
+      {
+        kind: "edit",
+        payload: {
+          schedule_id: detail.schedule.id,
+          assignment_id: targetRow.id,
+          expected_assignment_revision: targetRow.revision,
+          expected_schedule_revision: detail.schedule.revision,
+          action,
+          acknowledged_warning_ids: null,
+        },
+      },
+      advance,
+    );
+  }
+
   function edit(action: EditorAction) {
-    if (!row || !detail) return;
-    void submit({
-      schedule_id: detail.schedule.id,
-      assignment_id: row.id,
-      expected_assignment_revision: row.revision,
-      expected_schedule_revision: detail.schedule.revision,
-      action,
-      acknowledged_warning_ids: null,
+    if (!row) return;
+    editFor(row, action);
+  }
+
+  function performSwap(first: Assignment, second: Assignment) {
+    if (!detail || first.id === second.id) return;
+    void submitEditOrReplay({
+      kind: "swap",
+      payload: {
+        schedule_id: detail.schedule.id,
+        first_assignment_id: first.id,
+        second_assignment_id: second.id,
+        expected_first_assignment_revision: first.revision,
+        expected_second_assignment_revision: second.revision,
+        expected_schedule_revision: detail.schedule.revision,
+        acknowledged_warning_ids: null,
+      },
     });
   }
+
   function replay(head: Head | null) {
     if (head && detail) {
-      const { action: _action, ...request } = head;
+      const { action: _action, summary: _summary, ...request } = head;
       void _action;
-      void submit({
-        schedule_id: detail.schedule.id,
-        ...request,
-        acknowledged_warning_ids: null,
+      void _summary;
+      void submitEditOrReplay({
+        kind: "replay",
+        payload: {
+          schedule_id: detail.schedule.id,
+          ...request,
+          acknowledged_warning_ids: null,
+        },
       });
     }
   }
+
   function confirm() {
     if (
       !pending ||
@@ -436,14 +675,25 @@ export function PlanWorkspace({
       pending.request.expected_schedule_revision !== detail.schedule.revision
     )
       return;
-    // The request's head, target and revisions remain exactly those reviewed.
-    void submit({
-      ...pending.request,
-      acknowledged_warning_ids: pending.outcome.analysis.warnings.map(
-        (w) => w.warning_id,
-      ),
-    });
+    const ids = pending.outcome.analysis.warnings.map((w) => w.warning_id);
+    if (pending.kind === "edit") {
+      void submitEditOrReplay({
+        kind: "edit",
+        payload: { ...pending.request, acknowledged_warning_ids: ids },
+      });
+    } else if (pending.kind === "swap") {
+      void submitEditOrReplay({
+        kind: "swap",
+        payload: { ...pending.request, acknowledged_warning_ids: ids },
+      });
+    } else {
+      void submitEditOrReplay({
+        kind: "replay",
+        payload: { ...pending.request, acknowledged_warning_ids: ids },
+      });
+    }
   }
+
   async function reopen() {
     if (lifecycle?.kind !== "reopen" || mutating.current) return;
     const captured = lifecycle.schedule;
@@ -484,7 +734,7 @@ export function PlanWorkspace({
       setBusy(false);
     }
   }
-  /** Archive or rename: plan-level changes reported as one message. */
+
   async function mutatePlan<T>(
     run: () => Promise<CommandResult<T>>,
     message: string,
@@ -509,7 +759,6 @@ export function PlanWorkspace({
         setFeedback,
         message,
       );
-      // A failed confirmation must close so the error and its reload are visible.
       if (result.status !== "success" && result.status !== "no_change")
         setLifecycle(null);
     } catch (e) {
@@ -522,7 +771,7 @@ export function PlanWorkspace({
       setBusy(false);
     }
   }
-  /** Asks the backend what deleting would remove, then confirms. */
+
   async function previewDelete(target: Schedule) {
     if (mutating.current) return;
     mutating.current = true;
@@ -560,6 +809,7 @@ export function PlanWorkspace({
       setBusy(false);
     }
   }
+
   async function confirmDelete() {
     if (lifecycle?.kind !== "delete" || mutating.current) return;
     const target = lifecycle.schedule;
@@ -582,7 +832,13 @@ export function PlanWorkspace({
       setBusy(false);
     }
   }
-  const disabled = busy || loading || pending !== null || lifecycle !== null;
+
+  const disabled =
+    busy ||
+    (detail !== null && detail.refresh !== refresh) ||
+    loading ||
+    pending !== null ||
+    lifecycle !== null;
   const readOnly =
     !detail ||
     detail.schedule.status !== "draft" ||
@@ -590,15 +846,47 @@ export function PlanWorkspace({
   const candidate = candidateRead?.candidates.find(
     (e) => e.employee_id === candidateId,
   );
-  const sheetVisible = sheetFor !== null && row?.id === sheetFor;
-  // Issues and the sheet are both modal and never open together. Closing
-  // first keeps a closing dialog from returning focus after the other opens.
+  const shiftOpen =
+    inspectorMode === "shift" && sheetFor !== null && row?.id === sheetFor;
+  const proposed = hoverId
+    ? candidateRead?.candidates.find((e) => e.employee_id === hoverId)
+    : candidate;
+  const reassignmentPreview = useMemo<ReassignmentPreview | null>(() => {
+    if (
+      !shiftOpen ||
+      !row ||
+      !proposed ||
+      proposed.status === "blocked" ||
+      proposed.employee_id === row.assigned_employee_id
+    )
+      return null;
+    return {
+      assignment: row,
+      sourceEmployeeId: row.open_shift ? null : row.assigned_employee_id,
+      targetEmployeeId: proposed.employee_id,
+      targetDisplayName: proposed.display_name,
+      targetWeeklyMinutesBefore: Math.max(
+        0,
+        proposed.weekly_paid_minutes - row.shift_paid_minutes_snapshot,
+      ),
+      targetWeeklyMinutesAfter: proposed.weekly_paid_minutes,
+      targetStatus: proposed.status,
+    };
+  }, [shiftOpen, row, proposed]);
+  const issuesOpen = inspectorMode === "issues";
+
+  // Modal fallback ONLY when viewport < 1080px (non-docked)
   useEffect(() => {
     const sheetModal = sheet.current;
     const issuesModal = issuesDialog.current;
-    if (!sheetVisible && sheetModal?.open) sheetModal.close();
+    if (isDocked) {
+      if (sheetModal?.open) sheetModal.close();
+      if (issuesModal?.open) issuesModal.close();
+      return;
+    }
+    if (!shiftOpen && sheetModal?.open) sheetModal.close();
     if (!issuesOpen && issuesModal?.open) issuesModal.close();
-    if (sheetVisible && sheetModal && !sheetModal.open) sheetModal.showModal();
+    if (shiftOpen && sheetModal && !sheetModal.open) sheetModal.showModal();
     if (issuesOpen && issuesModal && !issuesModal.open) {
       issuesModal.showModal();
       const target = issuesFocus
@@ -610,15 +898,18 @@ export function PlanWorkspace({
         target ?? issuesModal.querySelector<HTMLElement>("#issues-title")
       )?.focus();
     }
-  }, [sheetVisible, issuesOpen, issuesFocus]);
+  }, [isDocked, shiftOpen, issuesOpen, issuesFocus]);
+
   useEffect(() => {
     if (titleFocus > 0) title.current?.focus();
   }, [titleFocus]);
+
   const plan = detail?.schedule ?? initial;
   const final =
     plan !== null && plan.status === "final" && plan.archived_at === null;
   const isCurrent =
     current?.kind === "current" && current.schedule.id === scheduleId;
+
   function undo() {
     if (disabled || readOnly || !detail?.history.undo) return;
     replay(detail.history.undo);
@@ -627,23 +918,93 @@ export function PlanWorkspace({
     if (disabled || readOnly || !detail?.history.redo) return;
     replay(detail.history.redo);
   }
+
   function showIssues() {
-    setSheetFor(null);
+    clearCandidate();
     setReturnTo(null);
     setIssuesFocus(null);
-    setIssuesOpen(true);
+    setInspectorMode((prev) =>
+      prev === "issues" && isDocked ? null : "issues",
+    );
     if (issues.status === "idle") issues.run();
   }
+
+  function openShift(item: Assignment, fromIssuesKey: string | null = null) {
+    clearCandidate();
+    setReturnTo(fromIssuesKey);
+    setStepContext(
+      fromIssuesKey
+        ? "issue"
+        : item.open_shift
+          ? "open"
+          : issueMap.has(item.id)
+            ? "issue"
+            : "shift",
+    );
+    setNoteDraft(null);
+    setSelectedId(item.id);
+    setSheetFor(item.id);
+    setInspectorMode("shift");
+  }
+
   function openFromIssues(focusKey: string, assignmentId: string) {
     const target = detail?.rows.find((r) => r.id === assignmentId);
     if (!target) return;
-    setIssuesOpen(false);
-    setReturnTo(focusKey);
-    setNoteDraft(null);
-    setSelectedId(target.id);
-    setSheetFor(target.id);
+    openShift(target, focusKey);
   }
+
+  function jumpToIssue(kind: "error" | "warning" | "any" | "open") {
+    if (!detail) return;
+    const pool = detail.rows.filter((a) =>
+      kind === "any"
+        ? issueMap.has(a.id) || a.open_shift
+        : kind === "open"
+          ? a.open_shift
+          : issueMap.get(a.id) === kind,
+    );
+    const current = shiftOpen ? pool.findIndex((a) => a.id === selectedId) : -1;
+    const target = pool[current + 1] ?? pool[0];
+    if (!target) {
+      showIssues();
+      return;
+    }
+    openShift(target);
+    setStepContext(kind === "open" ? "open" : "issue");
+  }
+  function assignNext() {
+    if (row && candidate?.status === "eligible" && stepPool.length > 1)
+      editFor(
+        row,
+        { kind: "assign", employee_id: candidate.employee_id },
+        true,
+      );
+  }
+
+  function closeInspector() {
+    clearCandidate();
+    if (returnTo) {
+      setIssuesFocus(returnTo);
+      setReturnTo(null);
+      setInspectorMode("issues");
+      return;
+    }
+    setSheetFor(null);
+    setInspectorMode(null);
+  }
+
   const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.key === "Escape" &&
+      isDocked &&
+      inspectorMode &&
+      !event.defaultPrevented &&
+      !document.querySelector("dialog[open],:popover-open") &&
+      !busy
+    ) {
+      event.preventDefault();
+      closeInspector();
+      return;
+    }
     if (
       event.altKey ||
       event.metaKey ||
@@ -677,9 +1038,7 @@ export function PlanWorkspace({
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
   }, []);
-  const openShifts = detail
-    ? detail.rows.filter((a) => a.open_shift).length
-    : initialOpenShifts;
+
   const result = issues.result;
   const issuesLabel =
     issues.status === "checking"
@@ -691,89 +1050,153 @@ export function PlanWorkspace({
           : result && result.error_count + result.warning_count === 0
             ? "Issues: none found"
             : `Issues: ${plural(result?.error_count ?? 0, "error", "errors")}, ${plural(result?.warning_count ?? 0, "warning", "warnings")}`;
-  function toolbar(finalizeButton: ReactNode) {
+
+  function commandBar(finalizeButton: ReactNode) {
     if (!plan) return null;
+    const undoTitle = detail?.history.undo?.summary
+      ? `Undo: ${detail.history.undo.summary} (Ctrl+Z)`
+      : "Undo (Ctrl+Z)";
+    const redoTitle = detail?.history.redo?.summary
+      ? `Redo: ${detail.history.redo.summary} (Ctrl+Y)`
+      : "Redo (Ctrl+Y)";
     return (
-      <div className="ws-toolbar" role="group" aria-label="Schedule actions">
-        <div className="ws-toolbar-group">
+      <header className="ws-command-header">
+        <div className="ws-cmd-left">
+          <div className="ws-title-row">
+            <h1
+              id="page-title"
+              ref={title}
+              tabIndex={-1}
+              className="visually-hidden"
+            >
+              {plan.name}
+            </h1>
+            <PlanPicker
+              schedules={schedules}
+              openId={scheduleId}
+              currentId={
+                current?.kind === "current" ? current.schedule.id : null
+              }
+              onSwitch={onSwitch}
+              onGenerate={onGenerate}
+              triggerClassName="btn ws-title-picker"
+              triggerLabel={
+                <>
+                  <span className="ws-title-picker-text">{plan.name}</span>
+                  <MenuChevron />
+                </>
+              }
+            />
+            <span className="ws-kind">
+              {kind === "current" && (
+                <span className="tag tag-current">Current</span>
+              )}
+              {kind === "most_recent" && (
+                <span className="tag">Most recent</span>
+              )}
+              <PlanTags schedule={plan} current={false} />
+            </span>
+            <span className="ws-date-inline display">
+              {displayLocalDate(plan.start_date)} –{" "}
+              {displayLocalDate(plan.end_date)}
+            </span>
+            {final && (
+              <span className="ws-readonly-hint">Read-only (Final)</span>
+            )}
+            {detail?.schedule.archived_at && (
+              <span className="ws-readonly-hint">Read-only (Archived)</span>
+            )}
+          </div>
+        </div>
+
+        <div
+          className="ws-cmd-actions"
+          role="group"
+          aria-label="Schedule actions"
+        >
           {detail && !readOnly && (
             <>
               <button
                 type="button"
-                className="btn"
+                className="btn btn-sm"
                 disabled={disabled || !detail.history.undo}
-                aria-label={`Undo (${detail.history.undo_count})`}
+                aria-label={undoTitle}
                 aria-keyshortcuts="Control+Z"
-                title="Undo (Ctrl+Z)"
+                title={undoTitle}
                 onClick={undo}
               >
-                Undo
+                <span aria-hidden="true">↶</span>
+                <span>Undo</span>
                 {detail.history.undo_count > 0 && (
                   <span className="ws-count">{detail.history.undo_count}</span>
                 )}
               </button>
               <button
                 type="button"
-                className="btn"
+                className="btn btn-sm"
                 disabled={disabled || !detail.history.redo}
-                aria-label={`Redo (${detail.history.redo_count})`}
+                aria-label={redoTitle}
                 aria-keyshortcuts="Control+Y Control+Shift+Z"
-                title="Redo (Ctrl+Y)"
+                title={redoTitle}
                 onClick={redo}
               >
-                Redo
+                <span aria-hidden="true">↷</span>
+                <span>Redo</span>
                 {detail.history.redo_count > 0 && (
                   <span className="ws-count">{detail.history.redo_count}</span>
                 )}
               </button>
+              <span className="ws-cmd-sep" aria-hidden="true" />
             </>
           )}
           <button
             ref={issuesButton}
             type="button"
-            className="btn ws-issues"
-            aria-haspopup="dialog"
+            className="btn btn-sm ws-issues"
+            aria-pressed={isDocked ? issuesOpen : undefined}
+            aria-haspopup={isDocked ? undefined : "dialog"}
             aria-label={issuesLabel}
+            title={issuesLabel}
             onClick={showIssues}
           >
             Issues
             <span className="ws-issues-status" aria-hidden="true">
-              {issues.status === "checking" && "checking…"}
-              {issues.status === "failed" && "check failed"}
+              {issues.status === "checking" && "…"}
+              {issues.status === "failed" && "failed"}
               {issues.status === "idle" && "check"}
               {issues.status === "done" &&
                 result &&
                 (result.error_count + result.warning_count === 0 ? (
-                  <span className="ws-issue is-ok">none</span>
+                  <span className="ws-issue is-ok">0</span>
                 ) : (
                   <>
                     {result.error_count > 0 && (
                       <span className="ws-issue is-error">
-                        {plural(result.error_count, "error", "errors")}
+                        {result.error_count}E
                       </span>
                     )}
                     {result.warning_count > 0 && (
                       <span className="ws-issue is-warn">
-                        {plural(result.warning_count, "warning", "warnings")}
+                        {result.warning_count}
                       </span>
                     )}
                   </>
                 ))}
             </span>
           </button>
-        </div>
-        <div className="ws-toolbar-group ws-toolbar-end">
           <ScheduleOutputActions
             schedule={plan}
             disabled={disabled}
             open={output}
             onOpenChange={setOutput}
+            compact={!final}
             primary={final ? "print" : undefined}
           />
+          <span className="ws-cmd-sep" aria-hidden="true" />
           {final && (
             <button
               type="button"
-              className="btn"
+              className="btn btn-sm"
               disabled={disabled || !detail}
               onClick={() => setLifecycle({ kind: "reopen", schedule: plan })}
             >
@@ -786,95 +1209,98 @@ export function PlanWorkspace({
             isCurrent={isCurrent}
             canDelete={detail !== null && canDeleteSchedule(detail.schedule)}
             disabled={disabled || selection.busy || !detail}
+            onGenerate={onGenerate}
             onSetCurrent={() => selection.set(scheduleId)}
             onClearCurrent={selection.clear}
             onDetails={() => setLifecycle({ kind: "details", schedule: plan })}
             onArchive={() => setLifecycle({ kind: "archive", schedule: plan })}
-            onReopen={() => setLifecycle({ kind: "reopen", schedule: plan })}
             onDelete={() => void previewDelete(plan)}
           />
         </div>
-      </div>
+      </header>
     );
   }
+
+  const shiftContent = shiftOpen && row && detail && (
+    <AssignmentSheet
+      key={row.id}
+      row={row}
+      savedNotes={savedNotes}
+      readOnly={readOnly}
+      disabled={disabled}
+      busy={busy}
+      candidateRead={candidateRead}
+      candidateLoading={candidateLoading}
+      candidateError={candidateError}
+      candidateId={candidateId}
+      onCandidateChange={(id) => {
+        setHoverId("");
+        setCandidateId(id);
+      }}
+      onPreview={setHoverId}
+      candidate={candidate}
+      employees={detail.employees}
+      policy={policy}
+      onAssignNext={stepPool.length > 1 ? assignNext : undefined}
+      notes={notes}
+      onNotesChange={(text) => setNoteDraft({ id: row.id, text })}
+      feedback={feedback}
+      onEdit={edit}
+      onReload={reload}
+      closeLabel={returnTo ? "Back to issues" : "Close"}
+      onClose={isDocked ? closeInspector : () => sheet.current?.close()}
+      generationWarnings={generationWarnings}
+      swapTargets={detail.rows}
+      onSwap={(other) => performSwap(row, other)}
+      onPrevShift={() => stepShift(-1)}
+      onNextShift={() => stepShift(1)}
+      shiftIndexLabel={
+        stepIdx >= 0 ? `${stepIdx + 1}/${stepPool.length}` : undefined
+      }
+      stepNoun={effectiveStepNoun}
+    />
+  );
+  const dockedOpen = isDocked && (shiftOpen || issuesOpen);
+  useOutsideClick(
+    dockedOpen && !busy && (!shiftOpen || notes === savedNotes),
+    inspector,
+    issuesButton,
+    () => {
+      // Dismiss the entire dock, even if the shift was opened from Issues.
+      clearCandidate();
+      setReturnTo(null);
+      setSheetFor(null);
+      setInspectorMode(null);
+    },
+  );
+  useEffect(() => {
+    if (!dockedOpen) return;
+    const broadcast = (open: boolean) =>
+      window.dispatchEvent(
+        new CustomEvent("shifthappens:dock-state", { detail: open }),
+      );
+    broadcast(true);
+    return () => {
+      broadcast(false);
+    };
+  }, [dockedOpen]);
+
   return (
     <>
-      <header className="page-header ws-header">
-        <div className="ws-heading">
-          <div className="ws-title-row">
-            <h1 id="page-title" ref={title} tabIndex={-1} className="ws-title">
-              {plan?.name ?? "Schedule"}
-            </h1>
-            {(kind || plan) && (
-              <span className="ws-kind">
-                {kind === "current" && (
-                  <span className="tag tag-current">Current</span>
-                )}
-                {kind === "most_recent" && (
-                  <span className="tag">Most recent</span>
-                )}
-                {plan && <PlanTags schedule={plan} current={false} />}
-              </span>
-            )}
-          </div>
-          {plan && (
-            <p className="ws-facts">
-              <span className="display">
-                {displayLocalDate(plan.start_date)} to{" "}
-                {displayLocalDate(plan.end_date)}
-              </span>
-              {openShifts !== null && (
-                <span
-                  className={openShifts > 0 ? "ws-open has-open" : "ws-open"}
-                >
-                  <span className="display">{openShifts}</span>{" "}
-                  {openShifts === 1 ? "open shift" : "open shifts"}
-                </span>
-              )}
-              {detail && (
-                <button
-                  type="button"
-                  className="btn-link ws-notes-link"
-                  disabled={disabled}
-                  onClick={() =>
-                    setLifecycle({ kind: "details", schedule: plan })
-                  }
-                >
-                  {readOnly ? "Details & notes" : "Rename & notes"}
-                </button>
-              )}
-              {final && (
-                <span className="ws-readonly-hint">Read-only (Final)</span>
-              )}
-              {detail?.schedule.archived_at && (
-                <span className="ws-readonly-hint">Read-only (Archived)</span>
-              )}
-            </p>
-          )}
-        </div>
-        <div className="page-actions">
-          <PlanPicker
-            schedules={schedules}
-            openId={scheduleId}
-            currentId={current?.kind === "current" ? current.schedule.id : null}
-            onSwitch={onSwitch}
-          />
-          <button
-            id="ws-generate"
-            type="button"
-            className="btn"
-            aria-haspopup="dialog"
-            onClick={onGenerate}
-          >
-            Generate…
-          </button>
-        </div>
-      </header>
       {detail ? (
         <Finalization
           schedule={detail.schedule}
           disabled={disabled}
-          onShowIssues={showIssues}
+          assignments={detail.rows}
+          employeeNames={employeeNames}
+          onOpenAssignment={(id) => {
+            const item = detail.rows.find((a) => a.id === id);
+            if (item) {
+              openShift(item);
+              setStepContext("issue");
+            }
+          }}
+          onOpenPrintPreview={() => setOutput("print")}
           onValidation={issues.seed}
           onChanged={(schedule, historyUnavailable) => {
             setPending(null);
@@ -889,7 +1315,6 @@ export function PlanWorkspace({
               });
               return;
             }
-            // The finalization result replaces any earlier edit message.
             setFeedback(null);
             setLoaded((value) =>
               value?.schedule.id === schedule.id
@@ -910,12 +1335,13 @@ export function PlanWorkspace({
             planChanged();
           }}
         >
-          {toolbar}
+          {commandBar}
         </Finalization>
       ) : (
-        toolbar(null)
+        commandBar(null)
       )}
-      {!sheetVisible && (
+
+      {!shiftOpen && (
         <RecordFeedback
           feedback={feedback}
           busy={busy}
@@ -926,103 +1352,160 @@ export function PlanWorkspace({
           reloadLabel="Reload schedule"
         />
       )}
+
       {loading && !detail && !error && (
         <p className="status-line" role="status">
           Loading schedule…
         </p>
       )}
       {error && <LoadError message={error} onRetry={reload} />}
+
       {detail && (
-        <>
-          {detail.history.unavailable && (
-            <p className="notice notice-error">
-              Undo and redo aren&rsquo;t available right now. Your saved changes
-              are safe.
-            </p>
+        <div className={`ws-dock-shell${dockedOpen ? " has-dock" : ""}`}>
+          <div className="ws-dock-main">
+            {detail.history.unavailable && (
+              <p className="notice notice-error">
+                Undo and redo aren&rsquo;t available right now. Your saved
+                changes are safe.
+              </p>
+            )}
+            {detail.rows.length > 0 ? (
+              <ScheduleBoard
+                scheduleId={detail.schedule.id}
+                assignments={detail.rows}
+                activeEmployees={detail.employees}
+                startDate={detail.schedule.start_date}
+                endDate={detail.schedule.end_date}
+                weekStart={policy.workweekStart}
+                policy={policy}
+                selectedId={shiftOpen ? selectedId : ""}
+                focusDate={shiftOpen ? (row?.schedule_date ?? null) : null}
+                reassignmentPreview={reassignmentPreview}
+                issueMap={issueMap}
+                onJumpToNextIssue={jumpToIssue}
+                issueDetails={issueDetails}
+                readOnly={readOnly}
+                disabled={disabled}
+                label={`${detail.schedule.name} shifts`}
+                onSelect={(item) => openShift(item, null)}
+                onQuickAssign={(assignment, empId) =>
+                  editFor(assignment, { kind: "assign", employee_id: empId })
+                }
+                onQuickOpen={(assignment) =>
+                  editFor(assignment, { kind: "open" })
+                }
+                onQuickLockToggle={(assignment) =>
+                  editFor(assignment, {
+                    kind: assignment.locked ? "unlock" : "lock",
+                  })
+                }
+                onSwapShifts={(a, b) => performSwap(a, b)}
+              />
+            ) : (
+              <div className="empty">
+                <h2>This schedule has no shifts.</h2>
+              </div>
+            )}
+          </div>
+
+          {dockedOpen && (
+            <aside
+              ref={inspector}
+              className="dock-inspector"
+              aria-label="Schedule inspector"
+            >
+              <div
+                className="tabs dock-tabs"
+                role="tablist"
+                aria-label="Inspector mode"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab"
+                  aria-selected={inspectorMode === "shift"}
+                  disabled={!row}
+                  onClick={() => {
+                    if (row) {
+                      setSheetFor(row.id);
+                      setInspectorMode("shift");
+                    }
+                  }}
+                >
+                  Shift
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="tab"
+                  aria-selected={inspectorMode === "issues"}
+                  onClick={() => {
+                    clearCandidate();
+                    setInspectorMode("issues");
+                    if (issues.status === "idle") issues.run();
+                  }}
+                >
+                  Issues
+                  {result && result.findings.length > 0
+                    ? ` (${result.findings.length})`
+                    : ""}
+                </button>
+              </div>
+              {shiftContent}
+              {issuesOpen && (
+                <IssuesPanel
+                  docked
+                  result={issues.result}
+                  status={issues.status}
+                  error={issues.error}
+                  checkedAt={issues.checkedAt}
+                  employeeNames={employeeNames}
+                  onRun={issues.run}
+                  onOpenAssignment={openFromIssues}
+                  onClose={() => setInspectorMode(null)}
+                />
+              )}
+            </aside>
           )}
-          {detail.rows.length > 0 ? (
-            <ScheduleBoard
-              assignments={detail.rows}
-              startDate={detail.schedule.start_date}
-              endDate={detail.schedule.end_date}
-              weekStart={weekStart}
-              selectedId={sheetVisible ? selectedId : ""}
-              focusDate={sheetVisible ? (row?.schedule_date ?? null) : null}
-              issueMap={issueMap}
-              disabled={disabled}
-              label={`${detail.schedule.name} shifts`}
-              onSelect={(item) => {
-                setReturnTo(null);
-                setNoteDraft(null);
-                setSelectedId(item.id);
-                setSheetFor(item.id);
-              }}
-            />
-          ) : (
-            <div className="empty">
-              <h2>This schedule has no shifts.</h2>
-            </div>
-          )}
-        </>
+        </div>
       )}
-      {/* The sheet stays mounted while the schedule reloads after a save, so
-          it remains open and shows the result. */}
+
+      {/* Modal slide-over drawers used only below 1080px viewport width */}
       <dialog
         ref={sheet}
+        closedby={busy || notes !== savedNotes ? "closerequest" : "any"}
         className="sheet"
         aria-labelledby="sheet-title"
         onKeyDown={trapDialogFocus}
         onClose={() => {
-          setSheetFor(null);
-          if (returnTo) {
-            setIssuesFocus(returnTo);
-            setReturnTo(null);
-            setIssuesOpen(true);
-          }
+          if (!isDocked && shiftOpen) closeInspector();
         }}
       >
-        {row && (
-          <AssignmentSheet
-            row={row}
-            readOnly={readOnly}
-            disabled={disabled}
-            busy={busy}
-            candidateRead={candidateRead}
-            candidateLoading={candidateLoading}
-            candidateError={candidateError}
-            candidateId={candidateId}
-            onCandidateChange={setCandidateId}
-            candidate={candidate}
-            notes={notes}
-            onNotesChange={(text) => setNoteDraft({ id: row.id, text })}
-            feedback={feedback}
-            onEdit={edit}
-            onReload={reload}
-            closeLabel={returnTo ? "Back to issues" : "Close"}
-            onClose={() => sheet.current?.close()}
-          />
-        )}
+        {!isDocked && shiftContent}
       </dialog>
-      <IssuesPanel
-        dialogRef={issuesDialog}
-        result={issues.result}
-        status={issues.status}
-        error={issues.error}
-        checkedAt={issues.checkedAt}
-        employeeNames={employeeNames}
-        onRun={issues.run}
-        onOpenAssignment={openFromIssues}
-        onClose={() => {
-          setIssuesOpen(false);
-          // Opened from a dialog that is gone (for example Generate), the
-          // panel has nowhere to return focus to.
-          if (
-            !document.activeElement ||
-            document.activeElement === document.body
-          )
-            issuesButton.current?.focus();
-        }}
-      />
+
+      {!isDocked && (
+        <IssuesPanel
+          dialogRef={issuesDialog}
+          result={issues.result}
+          status={issues.status}
+          error={issues.error}
+          checkedAt={issues.checkedAt}
+          employeeNames={employeeNames}
+          onRun={issues.run}
+          onOpenAssignment={openFromIssues}
+          onClose={() => {
+            if (!issuesOpen) return;
+            setInspectorMode(null);
+            if (
+              !document.activeElement ||
+              document.activeElement === document.body
+            )
+              issuesButton.current?.focus();
+          }}
+        />
+      )}
+
       {pending && (
         <Confirmation
           title="Review warnings before saving"
@@ -1033,18 +1516,17 @@ export function PlanWorkspace({
           busyLabel="Applying…"
         >
           <p>
-            {pending.kind === "replay"
-              ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
-              : pending.request.action.kind === "assign"
-                ? "Assign employee"
-                : pending.request.action.kind === "open"
-                  ? "Mark shift open"
-                  : `Apply ${pending.request.action.kind}`}{" "}
-            for {pending.outcome.assignment.position_name_snapshot} on{" "}
-            {displayLocalDateTime(
-              pending.outcome.assignment.actual_start_datetime,
-            )}
-            .
+            {pending.kind === "swap"
+              ? `Swap ${pending.outcome.assignment.position_name_snapshot} (${displayLocalDateTime(pending.outcome.assignment.actual_start_datetime)}) with ${pending.outcome.secondary_assignment ? `${pending.outcome.secondary_assignment.position_name_snapshot} (${displayLocalDateTime(pending.outcome.secondary_assignment.actual_start_datetime)})` : "second shift"}.`
+              : `${
+                  pending.kind === "replay"
+                    ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
+                    : pending.request.action.kind === "assign"
+                      ? `Assign ${employeeNames.get(pending.request.action.employee_id) ?? "employee"}`
+                      : pending.request.action.kind === "open"
+                        ? "Mark shift open"
+                        : `Apply ${pending.request.action.kind}`
+                } for ${pending.outcome.assignment.position_name_snapshot} on ${displayLocalDateTime(pending.outcome.assignment.actual_start_datetime)}.`}
           </p>
           <p>
             {pending.outcome.analysis.warnings.length

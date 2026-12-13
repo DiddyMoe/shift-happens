@@ -1,7 +1,8 @@
 @layer components {
-  /* ---------- Magnets: assignments on the board ---------- */
+  /* ---------- Magnets / Shift cards on the board ---------- */
   .magnet {
     --magnet: var(--magnet-default);
+    --card-accent: var(--magnet-accent-dark, var(--marker));
     position: relative;
     display: grid;
     gap: 1px;
@@ -17,12 +18,209 @@
     font-size: 12.5px;
     line-height: 1.25;
     text-align: left;
+    transition:
+      transform 100ms ease,
+      border-color 120ms ease,
+      box-shadow 120ms ease,
+      background-color 120ms ease;
   }
+
+  /* Light themes use deepened accent bars for >= 4.5:1 non-text contrast */
+  :root[data-theme="light"] .magnet,
+  :root[data-theme="clinical-calm"] .magnet,
+  :root[data-theme="paper-sepia"] .magnet,
+  :root[data-theme="catppuccin-latte"] .magnet,
+  :root[data-theme="rose-pine-dawn"] .magnet,
+  :root[data-theme="solarized-light"] .magnet,
+  :root[data-theme="everforest-light"] .magnet,
+  :root[data-theme="high-contrast-light"] .magnet,
+  :root[data-theme="colorblind-safe"] .magnet {
+    --card-accent: var(--magnet-accent-light, var(--marker));
+  }
+
+  /* Default mode: calm tinted left-accent shift cards */
+  :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) {
+    padding-left: 13px;
+    border: 1px solid color-mix(in oklab, var(--card-accent) 34%, var(--rule));
+
+    background: color-mix(in oklab, var(--card-accent) 13%, var(--board-2));
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+    color: var(--ink);
+  }
+  :root:not([data-shift-cards="solid"])
+    button.magnet:not(.is-open, .has-warning, .has-error):hover:not(:disabled) {
+    filter: none;
+    border-color: color-mix(
+      in oklab,
+      var(--card-accent) 60%,
+      var(--rule-strong)
+    );
+    background: color-mix(in oklab, var(--card-accent) 20%, var(--board-2));
+  }
+  :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) .magnet-time {
+    color: var(--ink-2);
+    opacity: 1;
+  }
+  :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) .icon {
+    color: var(--ink-2);
+    opacity: 0.9;
+  }
+
+  :root:not([data-shift-cards="solid"])
+    .magnet:not(.is-open, .has-error, .has-warning)
+    .magnet-tab {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    left: 4px;
+    width: 4px;
+    height: 22px;
+    border-radius: 3px;
+    background: var(--card-accent);
+  }
+  :root:not([data-shift-cards="solid"])
+    .magnet:is(.has-error, .has-warning):not(.is-open) {
+    padding-left: 6px;
+    background: var(--warn-soft);
+    border: 1px dashed var(--warn);
+  }
+  :root:not([data-shift-cards="solid"]) .magnet.has-error:not(.is-open) {
+    background: var(--danger-soft);
+    border: 1px solid var(--danger);
+  }
+  :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) .magnet-grip {
+    display: none;
+  }
+  /* High-contrast themes: pure ink at opacity 1 and unmistakable borders */
+  :root[data-theme="high-contrast-dark"] .magnet:not(.is-open),
+  :root[data-theme="high-contrast-light"] .magnet:not(.is-open) {
+    border-color: var(--rule-strong);
+  }
+  :root[data-theme="high-contrast-dark"]:not([data-shift-cards="solid"])
+    .magnet:not(.is-open) {
+    background: #101010;
+    color: #ffffff;
+  }
+  :root[data-theme="high-contrast-light"]:not([data-shift-cards="solid"])
+    .magnet:not(.is-open) {
+    background: #ffffff;
+    color: #000000;
+  }
+  :root[data-theme="high-contrast-dark"] .magnet .magnet-time,
+  :root[data-theme="high-contrast-dark"] .magnet .icon,
+  :root[data-theme="high-contrast-light"] .magnet .magnet-time,
+  :root[data-theme="high-contrast-light"] .magnet .icon {
+    opacity: 1;
+  }
+
   button.magnet:hover:not(:disabled) {
     filter: brightness(0.96) saturate(1.08);
   }
   .magnet:disabled {
     cursor: default;
+  }
+  .magnet[draggable="true"] {
+    cursor: grab;
+  }
+  .magnet.is-dragging {
+    opacity: 0.45;
+    cursor: grabbing;
+  }
+  .magnet.is-draggable {
+    padding-left: 13px;
+  }
+  :root:not([data-shift-cards="solid"]) .magnet.is-draggable:not(.is-open) {
+    padding-left: 14px;
+  }
+  .magnet-grip {
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 10px;
+    line-height: 1;
+    color: var(--ink-3);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .magnet.is-draggable:hover .magnet-grip,
+  .magnet.is-draggable:focus-visible .magnet-grip {
+    opacity: 0.85;
+  }
+  .magnet-wrap {
+    position: relative;
+    min-width: 0;
+  }
+  .magnet-hover-card {
+    position: fixed;
+    visibility: hidden;
+    z-index: 18;
+    width: min(240px, 60vw);
+    padding: 8px 10px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    background: var(--board);
+    color: var(--ink);
+    box-shadow: var(--overlay-shadow);
+    font-size: 12px;
+    line-height: 1.4;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(3px);
+    transition:
+      opacity 120ms ease 0ms,
+      transform 120ms ease 0ms;
+  }
+  .magnet-wrap:hover .magnet-hover-card {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    transition-delay: 180ms;
+  }
+  .board-table:has(.magnet.is-dragging) .magnet-hover-card {
+    opacity: 0;
+    transition-delay: 0ms;
+  }
+  .magnet-hover-card .icon {
+    width: 12px;
+    height: 12px;
+  }
+  .magnet-hover-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+    font-size: 12.5px;
+  }
+  .magnet-hover-issue {
+    padding: 4px 6px;
+    margin-bottom: 4px;
+    border-radius: 5px;
+    font-size: 12px;
+  }
+  .magnet-hover-issue.is-error {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .magnet-hover-issue.is-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .magnet-hover-issue p + p {
+    margin-top: 2px;
+  }
+  .magnet-hover-note {
+    margin: 2px 0 4px;
+    color: var(--ink-2);
+    font-style: italic;
+    overflow-wrap: anywhere;
+  }
+  .magnet-hover-hint {
+    margin: 0;
+    color: var(--ink-3);
+    font-size: 11.5px;
   }
   .magnet-title {
     display: flex;
@@ -43,21 +241,46 @@
     gap: 3px;
     flex: 0 0 auto;
   }
-  .magnet-issue-dot {
-    width: 7px;
-    height: 7px;
+  /* Shaped, high-contrast issue badges (never color-only) */
+  .magnet-issue-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
     border-radius: 999px;
-    border: 1px solid rgb(0 0 0 / 0.35);
+    border: 1px solid rgb(255 255 255 / 0.72);
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    color: #ffffff;
   }
-  .magnet-issue-dot.is-error {
-    background: var(--danger);
+  .magnet-issue-badge.is-error {
+    background: #b42318;
   }
-  .magnet-issue-dot.is-warning {
-    background: var(--warn);
+  .magnet-issue-badge.is-warning {
+    border-radius: 3px;
+    background: #8a5300;
+  }
+  :root[data-theme="colorblind-safe"] .magnet-issue-badge.is-error {
+    background: #8f3700;
+  }
+  :root[data-theme="colorblind-safe"] .magnet-issue-badge.is-warning {
+    background: #005282;
+  }
+  .magnet-overnight {
+    font-size: 11px;
+    line-height: 1;
+    font-weight: 700;
   }
   .magnet-time {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
     font-family: var(--font-display);
-    font-size: 12.5px;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
     letter-spacing: 0.01em;
     /* Kept in step with TIME_OPACITY in lib/magnetColor.ts. */
@@ -70,13 +293,23 @@
   }
   /* An open slot is an empty, outlined space where a magnet belongs. */
   .magnet.is-open {
-    border: 1.5px dashed var(--rule-strong);
-    background: transparent;
+    border: 1.5px dashed var(--warn);
+    background: color-mix(in oklab, var(--warn-soft) 55%, transparent);
     box-shadow: none;
     color: var(--ink-2);
   }
   .magnet.is-open .magnet-title {
     color: var(--ink);
+  }
+  .magnet.is-open .magnet-time {
+    opacity: 0.9;
+  }
+  .magnet.is-swap-target {
+    outline: 2px dashed var(--marker);
+    outline-offset: 1px;
+  }
+  .board-table button.magnet {
+    scroll-margin: 90px 6px 55px 184px;
   }
   .magnet[aria-pressed="true"] {
     z-index: 1;
@@ -89,6 +322,208 @@
     outline-offset: 3px;
   }
 
+  /* Compact density mode for 2W and 4W board horizons */
+
+  .board-wrap {
+    container-type: inline-size;
+  }
+  .board-table.is-horizon-2w {
+    min-width: clamp(665px, 100%, 880px);
+  }
+  .board-table.is-horizon-4w {
+    min-width: clamp(700px, 100%, 960px);
+  }
+  .board-table.is-horizon-2w col.board-row-col {
+    width: 164px;
+  }
+  .board-table.is-horizon-4w col.board-row-col {
+    width: 148px;
+  }
+  .board-table.is-compact td,
+  .board-table.is-compact thead th:not(.board-corner) {
+    padding: 3px 1px;
+    text-align: center;
+  }
+  .board-table.is-compact .board-day {
+    flex-direction: column;
+    gap: 1px;
+    align-items: center;
+  }
+  .board-table.is-compact .board-day-num {
+    font-size: 15px;
+  }
+  .board-table.is-compact .board-day-name {
+    font-size: 12px;
+  }
+  .board-table.is-compact .board-day-eyebrow,
+  .board-table.is-compact .magnet-time,
+  .board-table.is-compact .magnet .icon,
+  .board-table.is-compact .magnet-grip {
+    display: none;
+  }
+  .board-table.is-compact .board-day-note {
+    font-size: 10px;
+  }
+  .board-table.is-compact .day-coverage-ticks {
+    gap: 1px;
+  }
+  .board-table.is-compact .board-cell {
+    min-height: 0;
+    gap: 2px;
+  }
+  .board-table.is-compact .magnet {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 26px;
+    gap: 3px;
+    padding: 1px !important;
+    font-size: 11px;
+  }
+  .board-table.is-compact .magnet .magnet-tab {
+    position: static !important;
+    transform: none !important;
+    width: 5px !important;
+    height: 5px !important;
+    flex: none;
+    border-radius: 50%;
+    background: var(--card-accent);
+  }
+  .board-table.is-compact
+    .magnet:is(.has-error, .has-warning, .is-open)
+    .magnet-tab,
+  .board-table.is-horizon-4w .magnet-tab,
+  .magnet-badges:empty {
+    display: none;
+  }
+  .board-table.is-compact .magnet-title {
+    gap: 1px;
+  }
+  .board-table.is-compact .magnet-issue-badge {
+    min-width: 11px;
+    height: 12px;
+    font-size: 8px;
+    padding: 0;
+  }
+  .board-table.is-horizon-4w .magnet-badges {
+    position: absolute;
+    top: -3px;
+    right: -2px;
+  }
+  .board-table.is-compact .cell-ghost-tag {
+    padding-inline: 1px;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .board-table.is-compact tfoot td {
+    padding-inline: 0;
+  }
+  .board-table.is-compact .cov-foot-btn {
+    padding: 2px 0;
+    gap: 1px;
+    justify-content: center;
+    font-size: 11px;
+  }
+  .board-table.is-horizon-4w .cov-foot-btn {
+    flex-direction: column;
+    font-size: 10px;
+    letter-spacing: -0.4px;
+  }
+  .board-table.is-compact th[scope="row"] {
+    padding: 6px;
+  }
+  .board-table.is-compact .staff-hours-row {
+    font-size: 11px;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .is-compact-rows .board-table :is(th[scope="row"], tbody td) {
+    padding-block: 2px;
+    vertical-align: middle;
+  }
+  .is-compact-rows .board-cell {
+    min-height: 0;
+  }
+  .is-compact-rows .board-table .magnet {
+    min-height: 27px;
+    padding-block: 2px;
+  }
+  .is-compact-rows .board-table.is-horizon-1w .magnet {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 3px;
+  }
+  .is-compact-rows .magnet-time {
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .is-compact-rows .magnet-overnight {
+    display: none;
+  }
+  .is-compact-rows .staff-label {
+    line-height: 1.2;
+    font-size: 13px;
+  }
+  @container (max-width:1000px) {
+    .is-compact-rows .magnet-time {
+      display: none;
+    }
+    .board-table.is-horizon-4w .magnet {
+      font-size: 10px;
+      letter-spacing: -0.3px;
+    }
+  }
+  @container (max-width:950px) {
+    .board-table.is-horizon-1w .magnet-time {
+      font-size: 10.5px;
+      letter-spacing: -0.35px;
+    }
+    .board-table.is-horizon-1w .magnet-overnight {
+      display: none;
+    }
+    .board-table.is-horizon-1w .magnet {
+      padding-right: 3px;
+    }
+    .board-table.is-horizon-1w tbody td {
+      padding-inline: 2px;
+    }
+  }
+  @container (max-width:820px) {
+    .board-table.is-horizon-1w col.board-row-col {
+      width: 148px;
+    }
+    .board-table.is-horizon-1w .magnet-time {
+      font-size: 10px;
+    }
+    .board-table.is-horizon-4w .magnet.is-long-code {
+      font-size: 8px;
+      letter-spacing: -0.55px;
+    }
+    .board-table.is-horizon-1w .magnet.is-open {
+      padding-left: 4px;
+    }
+    .board-table.is-horizon-1w .magnet-grip {
+      display: none;
+    }
+
+    .board-table.is-horizon-4w col.board-row-col {
+      width: 128px;
+    }
+    .board-table.is-horizon-4w .magnet {
+      font-size: 9px;
+      padding-inline: 0 !important;
+    }
+    .board-table.is-compact .staff-row-head {
+      gap: 3px;
+    }
+    .board-table.is-compact .staff-hours-row {
+      font-size: 10px;
+    }
+    .board-table.is-compact td {
+      padding-inline: 0;
+    }
+  }
   /* ---------- Board grid ---------- */
   .board-toolbar {
     display: flex;
@@ -155,6 +590,8 @@
 
   .board-wrap {
     max-width: 100%;
+    max-height: calc(100dvh - 220px);
+    min-height: 260px;
     overflow: auto;
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
@@ -162,13 +599,13 @@
   }
   .board-table {
     width: 100%;
-    min-width: 760px;
+    min-width: 680px;
     border-collapse: separate;
     border-spacing: 0;
     table-layout: fixed;
   }
   .board-table col.board-row-col {
-    width: 150px;
+    width: 180px;
   }
   .board-table thead th {
     position: sticky;
@@ -192,6 +629,31 @@
     color: var(--ink-3);
     font-size: 12px;
     font-weight: 600;
+  }
+  .board-day-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 16px;
+    margin-bottom: 2px;
+  }
+  .board-month-pill {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--info-soft);
+    color: var(--marker);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 15px;
+    letter-spacing: 0.02em;
+  }
+  .board-week-tag {
+    color: var(--ink-3);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
   }
   .board-day {
     display: flex;
@@ -260,6 +722,21 @@
   .board-table .is-weekend {
     background: var(--weekend);
   }
+  .board-table .is-week-start {
+    border-left: 2px solid var(--rule-strong);
+  }
+  .board-table tbody tr:hover td:not(.is-outside):not(.is-drag-over) {
+    background-color: color-mix(in oklab, var(--marker) 6%, transparent);
+  }
+  .board-table
+    tbody
+    tr:hover
+    td.is-weekend:not(.is-outside):not(.is-drag-over) {
+    background-color: color-mix(in oklab, var(--marker) 6%, var(--weekend));
+  }
+  .board-table tbody tr:hover th[scope="row"] {
+    background-color: color-mix(in oklab, var(--marker) 9%, var(--board));
+  }
   .board-table td.is-outside {
     background: repeating-linear-gradient(
       -45deg,
@@ -278,6 +755,383 @@
     display: grid;
     gap: 4px;
     min-height: 38px;
+  }
+
+  /* Staff row hours & overtime progress bar */
+  .staff-row-head {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+  }
+  .staff-label {
+    min-width: 0;
+    flex: 1;
+  }
+  .staff-ring {
+    flex: none;
+    fill: none;
+    stroke-width: 2.6;
+  }
+  .staff-ring circle {
+    transition: stroke-dasharray 180ms ease;
+  }
+  .staff-ring text {
+    fill: var(--ink);
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .staff-row-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .staff-row-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .staff-hours-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .staff-ot-badge {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .staff-under-badge {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .day-coverage-ticks {
+    display: flex;
+    gap: 2px;
+    justify-content: center;
+    height: 4px;
+    margin-top: 5px;
+  }
+  .day-coverage-ticks span {
+    background: var(--ok);
+    flex: 1;
+    max-width: 16px;
+    border-radius: 2px;
+  }
+  .day-coverage-ticks .is-error {
+    background: var(--danger);
+  }
+  .day-coverage-ticks .is-warn {
+    background: var(--warn);
+  }
+  /* Availability & PTO ghost overlays on empty staff cells */
+  .board-table td.cell-pto-approved {
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--danger-soft) 72%, transparent) 0 6px,
+      transparent 6px 12px
+    );
+  }
+  .board-table td.cell-pto-requested {
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--warn-soft) 72%, transparent) 0 6px,
+      transparent 6px 12px
+    );
+  }
+  .board-table td.cell-unavailable {
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--rule) 52%, transparent) 0 5px,
+      transparent 5px 10px
+    );
+  }
+  .board-table td.cell-available {
+    background: color-mix(in oklab, var(--ok-soft) 32%, transparent);
+  }
+  .cell-ghost-tag {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    user-select: none;
+  }
+  .cell-ghost-tag.is-pto-approved {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .cell-ghost-tag.is-pto-requested {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .cell-ghost-tag.is-unavailable {
+    background: var(--board-2);
+    color: var(--ink-3);
+  }
+  .cell-ghost-tag.is-available {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+
+  /* Drag-and-drop candidate target highlighting */
+  .board-table tr.is-drop-valid td:not(.is-outside) {
+    background-color: color-mix(in oklab, var(--ok-soft) 36%, transparent);
+  }
+  .board-table tr.is-drop-warn td:not(.is-outside) {
+    background-color: color-mix(in oklab, var(--warn-soft) 36%, transparent);
+  }
+  .board-table tr.is-drop-blocked {
+    opacity: 0.52;
+  }
+  .board-table td.is-drag-over {
+    outline: 2px solid var(--highlight);
+    outline-offset: -2px;
+    background-color: color-mix(
+      in oklab,
+      var(--highlight-soft) 65%,
+      transparent
+    ) !important;
+  }
+
+  /* Pinned Daily Coverage Summary Footer */
+  .board-table tfoot th,
+  .board-table tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    padding: 6px 6px;
+    border-top: 1.5px solid var(--rule-strong);
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .board-table tfoot th {
+    left: 0;
+    z-index: 4;
+    border-right: 1px solid var(--rule-strong);
+    text-align: left;
+    color: var(--ink-2);
+    font-weight: 650;
+  }
+  .board-table tfoot td:last-child {
+    border-right: 0;
+  }
+  .cov-foot-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    width: 100%;
+    padding: 3px 6px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+  }
+  .cov-foot-btn.is-ok {
+    color: var(--ok);
+  }
+  .cov-foot-btn:disabled {
+    opacity: 1;
+  }
+  .cov-foot-btn.is-gap {
+    border-color: var(--warn);
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .cov-foot-btn.is-error {
+    border-color: color-mix(in oklab, var(--danger) 40%, transparent);
+    background: var(--danger-soft);
+    color: var(--danger);
+    cursor: pointer;
+  }
+  .cov-foot-btn:enabled:hover {
+    border-color: currentColor;
+  }
+
+  /* Board View popover menu */
+  .board-view-menu {
+    min-width: 248px;
+    padding: 10px 12px;
+  }
+  .board-view-menu:popover-open {
+    display: grid;
+    gap: 8px;
+  }
+  .board-view-check {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .board-view-style-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .board-view-style-label {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+
+  /* Compact single-line Board Legend & Shortcut Footer */
+  .board-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-top: 8px;
+    padding: 7px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--board-2);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .board-legend-items {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .board-legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .board-legend-swatch {
+    --card-accent: var(--magnet-accent-dark, var(--marker));
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    background: var(--card-accent);
+    display: inline-block;
+    flex: 0 0 auto;
+  }
+  :root[data-theme="light"] .board-legend-swatch,
+  :root[data-theme="clinical-calm"] .board-legend-swatch,
+  :root[data-theme="paper-sepia"] .board-legend-swatch,
+  :root[data-theme="catppuccin-latte"] .board-legend-swatch,
+  :root[data-theme="rose-pine-dawn"] .board-legend-swatch,
+  :root[data-theme="solarized-light"] .board-legend-swatch,
+  :root[data-theme="everforest-light"] .board-legend-swatch,
+  :root[data-theme="high-contrast-light"] .board-legend-swatch,
+  :root[data-theme="colorblind-safe"] .board-legend-swatch {
+    --card-accent: var(--magnet-accent-light, var(--marker));
+  }
+  .board-legend-open {
+    width: 12px;
+    height: 10px;
+    border: 1.5px dashed var(--warn);
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--warn-soft) 55%, transparent);
+    display: inline-block;
+  }
+  .board-legend-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--rule-strong);
+    opacity: 0.6;
+  }
+  .board-legend-more {
+    color: var(--ink-3);
+    font-size: 11.5px;
+  }
+  .board-legend-keys {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    color: var(--ink-3);
+    font-size: 11.5px;
+  }
+  .board-legend-keys kbd {
+    font-size: 11px;
+    padding: 0 4px;
+  }
+  .board-legend-drag-hint {
+    color: var(--ink-3);
+  }
+
+  /* Sticky inspector footer & pinned feedback */
+  .sheet-footer {
+    flex: 0 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .sheet-feedback-pin {
+    flex: 0 0 auto;
+    padding: 8px 16px 0;
+  }
+  .cand-filter-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+  .cand-filter-pill {
+    padding: 3px 9px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--board-2);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cand-filter-pill[aria-pressed="true"] {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+    color: var(--highlight-ink);
+  }
+  .cand-row-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: stretch;
+  }
+  .cand-quick-assign {
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
   }
 
   /* ---------- Assignment sheet: a panel that slides over the board ---------- */
@@ -383,16 +1237,108 @@
     font-size: 12.5px;
   }
 
-  /* Candidate cards inside AssignmentSheet */
+  /* Candidate cards inside AssignmentSheet: single scroll surface (no nested 240px trap) */
   .cand-search {
     margin-bottom: 10px;
   }
   .cand-list {
     display: grid;
     gap: 6px;
-    max-height: 240px;
-    overflow-y: auto;
-    padding: 2px;
+    padding: 2px 0;
+  }
+  .cand-item {
+    display: grid;
+    gap: 0;
+    border: 1.5px solid var(--rule);
+    border-radius: 8px;
+    background: var(--board-2);
+    overflow: hidden;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .cand-item:hover {
+    border-color: var(--rule-strong);
+  }
+  .cand-item.is-selected {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+  }
+  .cand-item.is-blocked {
+    opacity: 1;
+  }
+  .cand-item-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    align-items: center;
+    padding: 8px 10px;
+  }
+  .cand-item-toggle {
+    display: grid;
+    gap: 3px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .cand-item-toggle:disabled {
+    cursor: not-allowed;
+  }
+  .cand-inline-analysis {
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--rule);
+    background: var(--board);
+  }
+  .cand-inline-analysis .analysis {
+    margin-top: 0;
+  }
+  .cand-reason-line {
+    font-size: 12px;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sheet-header-compact {
+    display: grid;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .sheet-header-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .sheet-header-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .sheet-header-title-row h2 {
+    font-size: 18px;
+    line-height: 1.2;
+  }
+  .sheet-header-sub {
+    margin-top: 3px;
+    color: var(--ink-2);
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .sheet-header-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
   }
   .cand-card {
     display: grid;
@@ -469,5 +1415,294 @@
       transform: translateX(24px);
       opacity: 0;
     }
+  }
+}
+@layer components {
+  .board-table .is-focused-col {
+    background: var(--highlight-soft);
+  }
+  .board-table tr:is(.is-preview-target, .is-preview-source) > * {
+    background-color: color-mix(in oklab, var(--highlight) 8%, var(--board));
+  }
+  .board-table tr.is-preview-target > th {
+    box-shadow: inset 4px 0 var(--highlight);
+  }
+  .board-table tr.is-preview-source > th {
+    box-shadow: inset 4px 0 var(--marker);
+  }
+  .board-table tr:is(.is-preview-target, .is-preview-source) .staff-hours-row {
+    color: var(--highlight-ink);
+    font-weight: 700;
+  }
+  .board-table .staff-hours-row:has(.delta-ot) span:first-child {
+    color: var(--danger);
+  }
+  .magnet.is-preview-moving {
+    opacity: 0.55;
+  }
+  .board-table.is-horizon-4w .magnet.is-preview .preview-check {
+    background: var(--board);
+    border-radius: 50%;
+    color: var(--highlight-ink);
+  }
+  :root[data-theme^="high-contrast"] .magnet-issue-badge {
+    background: var(--board);
+    border-color: currentColor;
+    color: var(--ink);
+  }
+  .board-table .magnet.is-preview {
+    background: repeating-linear-gradient(
+      45deg,
+      var(--highlight-soft) 0 5px,
+      color-mix(in oklab, var(--highlight) 20%, var(--board)) 5px 9px
+    ) !important;
+    border: 2px dashed var(--highlight-ink) !important;
+    color: var(--ink) !important;
+    padding-left: 5px;
+    scroll-margin: 90px 8px 54px 184px;
+  }
+  .board-table .magnet.is-preview.has-warning {
+    border-color: var(--warn) !important;
+  }
+  .board-table .is-preview .magnet-time {
+    color: var(--ink) !important;
+    opacity: 1;
+  }
+  .board-table .is-preview .magnet-tab {
+    display: none;
+  }
+  :root[data-theme^="high-contrast"] .board-table .magnet.is-preview {
+    background: var(--board) !important;
+    border-color: var(--highlight) !important;
+  }
+  :root[data-theme^="high-contrast"] .magnet.is-preview-moving {
+    opacity: 1;
+  }
+}
+@layer components {
+  .handoff {
+    --lane-height: clamp(46px, 6.4dvh, 76px);
+    display: grid;
+    gap: 12px;
+    grid-template-columns: 108px minmax(0, 1fr);
+    align-items: start;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .handoff-days {
+    display: grid;
+    gap: 5px;
+  }
+  .handoff-days button {
+    display: grid;
+    align-content: center;
+    gap: 4px;
+    min-height: 55px;
+    padding: 6px 9px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--board-2);
+    text-align: left;
+  }
+  .handoff-days button[aria-pressed="true"] {
+    background: var(--highlight-soft);
+    border-color: var(--highlight);
+    box-shadow: inset 3px 0 var(--highlight);
+  }
+  .handoff-days span {
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .handoff-days b {
+    margin-left: 3px;
+    color: var(--warn);
+  }
+  .handoff-days .is-error,
+  .handoff-main header em {
+    color: var(--danger);
+    font-style: normal;
+  }
+  .handoff-main header b {
+    color: var(--ok);
+  }
+  .handoff-main header,
+  .handoff-issues {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-block: 6px 10px;
+  }
+  .handoff-main header {
+    justify-content: space-between;
+  }
+  .handoff-main header h3 {
+    font-size: 14px;
+  }
+  .handoff-main {
+    min-width: 0;
+  }
+  .handoff-scroll {
+    overflow: auto;
+    border: 1px solid var(--rule-strong);
+    border-radius: 9px;
+  }
+  .handoff-grid {
+    min-width: 640px;
+  }
+  .handoff-line {
+    display: grid;
+    grid-template-columns: 112px 1fr;
+    border-bottom: 1px solid var(--rule);
+  }
+  .handoff-line:last-child {
+    border: 0;
+  }
+  .handoff-line > strong {
+    display: flex;
+    align-items: center;
+    padding: 5px 9px;
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .handoff-line > div {
+    position: relative;
+    overflow: hidden;
+  }
+  .handoff-plot svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .handoff-ratio {
+    position: absolute;
+    transform: translateX(-50%);
+    padding: 2px 5px;
+    border-radius: 5px;
+    background: var(--board);
+    color: var(--ok);
+    border: 1px solid currentColor;
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .handoff-ratio:disabled {
+    opacity: 1;
+  }
+  .handoff-ratio.is-gap {
+    color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .handoff-axis {
+    height: 43px;
+  }
+  .handoff-axis span {
+    position: absolute;
+    top: 0;
+    text-align: center;
+    background: var(--info-soft);
+    border-right: 1px solid var(--rule-strong);
+    line-height: 22px;
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .handoff-axis small {
+    position: absolute;
+    bottom: 2px;
+    font-size: 11px;
+    color: var(--ink-2);
+    padding-left: 2px;
+  }
+  .handoff-midnight,
+  .handoff-lane i {
+    position: absolute;
+    inset-block: 0;
+    pointer-events: none;
+    border-left: 1px solid var(--rule);
+  }
+  .handoff-midnight {
+    z-index: 1;
+    border-left: 1px dashed var(--ink-2);
+  }
+  .handoff-bar {
+    position: absolute;
+    padding: 2px 6px;
+    height: calc(var(--lane-height) - 6px);
+    display: grid;
+    align-content: center;
+    gap: 1px;
+    text-align: left;
+    font-size: 12px;
+    border-radius: 6px;
+    border: 1px solid var(--magnet-edge);
+    background: var(--magnet, var(--magnet-default));
+    color: var(--magnet-ink);
+  }
+  .handoff-bar > * {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .handoff-bar small {
+    font-size: 11px;
+  }
+  .handoff-bar.warning,
+  .handoff-bar.is-open {
+    background: var(--warn-soft);
+    border: 1px dashed var(--warn);
+    color: var(--ink);
+  }
+  .handoff-bar.is-open {
+    background: repeating-linear-gradient(
+      45deg,
+      var(--warn-soft) 0 5px,
+      var(--board) 5px 9px
+    );
+  }
+  .handoff-bar.error {
+    background: var(--danger-soft);
+    border: 2px solid var(--danger);
+    color: var(--ink);
+  }
+  .handoff-bar:is(:hover, :focus-visible, [aria-pressed="true"]),
+  .handoff-ratio:enabled:hover {
+    outline: 2px solid var(--ink);
+    outline-offset: -2px;
+  }
+  .handoff-issues .pill {
+    white-space: normal;
+    text-align: left;
+  }
+  :root[data-theme^="high-contrast"]
+    .handoff-bar:not(.warning, .error, .is-open) {
+    background: var(--board);
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+  @media (max-width: 1100px) {
+    .handoff {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .handoff-days {
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+    }
+    .handoff-days button {
+      padding-inline: 4px;
+      text-align: center;
+    }
+  }
+  .ws-dock-shell.has-dock .handoff {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-dock-shell.has-dock .handoff-days {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .ws-dock-shell.has-dock .handoff-days button {
+    padding-inline: 3px;
+    text-align: center;
   }
 }

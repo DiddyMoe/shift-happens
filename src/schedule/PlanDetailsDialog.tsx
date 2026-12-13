@@ -38,6 +38,7 @@ export function PlanDetailsDialog({
   const unchanged = name === schedule.name && notes === (schedule.notes ?? "");
   return (
     <dialog
+      closedby={unchanged ? "any" : "closerequest"}
       ref={dialog}
       className="dialog plan-details"
       aria-labelledby="plan-details-title"
