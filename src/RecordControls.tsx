@@ -9,20 +9,121 @@ export function RecordFeedback({
   busy,
   onReload,
   reloadLabel = "Reload latest record and discard edits",
+  errorsOnly = false,
 }: {
   feedback: Feedback | null;
   busy: boolean;
   onReload: () => void;
   reloadLabel?: string;
+  /** When true, only errors and stale-revision notices render as banners (routine saves appear inline without layout shift). */
+  errorsOnly?: boolean;
 }) {
-  return feedback ? (
+  if (!feedback) return null;
+  if (errorsOnly && !feedback.failed && !feedback.stale) return null;
+  return (
     <FeedbackNotice
       feedback={feedback}
       busy={busy}
       onReload={onReload}
       reloadLabel={reloadLabel}
     />
-  ) : null;
+  );
+}
+
+/** Zero-layout-shift inline status tag for detail headers. */
+export function SaveStatusPill({
+  dirty,
+  feedback,
+}: {
+  dirty: boolean;
+  feedback: Feedback | null;
+}) {
+  if (dirty) {
+    return (
+      <span className="tag tag-warn" role="status" aria-live="polite">
+        <span className="dirty-dot" aria-hidden="true" />
+        Unsaved
+      </span>
+    );
+  }
+  if (feedback && !feedback.failed && !feedback.stale) {
+    return (
+      <span
+        className="tag tag-ok"
+        role="status"
+        aria-live="polite"
+        title={feedback.message}
+      >
+        ✓ {feedback.message}
+      </span>
+    );
+  }
+  return null;
+}
+
+/** Shared 3-way unsaved-changes guard for master-detail screens. */
+export function DirtySwitchDialog({
+  subject,
+  busy = false,
+  onSaveAndContinue,
+  onDiscard,
+  onCancel,
+}: {
+  subject: string;
+  busy?: boolean;
+  onSaveAndContinue?: (() => void) | undefined;
+  onDiscard: () => void;
+  onCancel: () => void;
+}) {
+  const dialog = useModalDialog();
+  const titleId = useId();
+  return (
+    <dialog
+      closedby="any"
+      ref={dialog}
+      className="dialog"
+      aria-labelledby={titleId}
+      onKeyDown={trapDialogFocus}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) onCancel();
+      }}
+    >
+      <h2 id={titleId}>Unsaved changes</h2>
+      <p>
+        You have unsaved edits to <strong>{subject}</strong>. What would you
+        like to do before leaving?
+      </p>
+      <div className="dialog-actions">
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          Keep editing
+        </button>
+        <button
+          type="button"
+          className="btn btn-danger"
+          disabled={busy}
+          onClick={onDiscard}
+        >
+          Discard changes
+        </button>
+        {onSaveAndContinue && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={onSaveAndContinue}
+          >
+            {busy ? "Saving…" : "Save & continue"}
+          </button>
+        )}
+      </div>
+    </dialog>
+  );
 }
 
 /** A result message that scrolls into view when it appears, so the outcome
@@ -123,6 +224,7 @@ export function Confirmation({
   const titleId = useId();
   return (
     <dialog
+      closedby="any"
       ref={dialog}
       className="dialog"
       aria-labelledby={titleId}

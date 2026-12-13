@@ -1,10 +1,12 @@
 import type { RefObject } from "react";
 import { Link } from "react-router";
-import { LoadError } from "../RecordControls";
+import { LoadError, SaveStatusPill } from "../RecordControls";
+import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { NOTES_PLACEHOLDER } from "../lib/appManifest";
-import type { Holiday, HolidayData } from "../lib/holidays";
+import { holidayData, type Holiday, type HolidayData } from "../lib/holidays";
 import type { CoverageTemplate } from "../lib/positionsCoverage";
+import type { Feedback } from "../lib/recordFeedback";
 import { HolidayDateFields } from "./HolidayDateFields";
 import { holidaySets } from "./labels";
 
@@ -15,6 +17,7 @@ export function HolidayForm({
   templates,
   templatesError,
   busy,
+  feedback,
   headingRef,
   onChange,
   onRetryTemplates,
@@ -30,6 +33,7 @@ export function HolidayForm({
   templates: readonly CoverageTemplate[] | null;
   templatesError: string;
   busy: boolean;
+  feedback?: Feedback | null | undefined;
   /** The form's heading, which takes focus after a save. */
   headingRef: RefObject<HTMLHeadingElement | null>;
   onChange: (data: HolidayData) => void;
@@ -39,6 +43,11 @@ export function HolidayForm({
   onArchive: () => void;
 }) {
   const archived = row?.archived_at != null;
+  const dirty =
+    !archived &&
+    (row === null
+      ? data.name.trim().length > 0
+      : JSON.stringify(data) !== JSON.stringify(holidayData(row)));
   const custom = data.coverage_behavior === "custom";
   // A template the holiday still points at but that can no longer be chosen.
   const previousTemplate =
@@ -59,13 +68,30 @@ export function HolidayForm({
             {row ? row.name : "New holiday"}
           </h2>
         </div>
-        {row && (
-          <div className="cluster">
-            {row.seed_key && <span className="tag">Built-in</span>}
-            <RecordStatusTag record={row} />
-          </div>
-        )}
+        <div className="cluster">
+          <SaveStatusPill dirty={dirty} feedback={feedback ?? null} />
+          {row?.seed_key && <span className="tag">Built-in</span>}
+          {row && <RecordStatusTag record={row} />}
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Close
+          </button>
+        </div>
       </div>
+      <DirtyBar
+        dirty={dirty}
+        busy={busy}
+        saveLabel="Save holiday"
+        onDiscard={() => {
+          if (row) onChange(holidayData(row));
+          else onCancel();
+        }}
+        onSave={() => onSave(data)}
+      />
       {archived && (
         <div className="notice notice-info">
           <p>This holiday is archived and can&rsquo;t be edited.</p>

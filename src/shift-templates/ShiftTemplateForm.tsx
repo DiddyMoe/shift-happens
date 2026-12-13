@@ -1,5 +1,8 @@
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
+import { SaveStatusPill } from "../RecordControls";
+import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
+import type { Feedback } from "../lib/recordFeedback";
 import { NOTES_PLACEHOLDER } from "../lib/appManifest";
 import { formatHours, hoursText } from "../lib/duration";
 import type { TimeOfDay } from "../lib/employees";
@@ -34,23 +37,45 @@ export function ShiftTemplateForm({
   initial,
   row,
   busy,
+  feedback,
   headingRef,
   onSave,
   onClose,
   onArchive,
+  onDirtyChange,
+  saveActionRef,
 }: {
   initial: ShiftTemplateData;
   row: ShiftTemplate | null;
   busy: boolean;
+  feedback?: Feedback | null | undefined;
   /** The form's heading, which takes focus after a save. */
   headingRef: RefObject<HTMLHeadingElement | null>;
   onSave: (data: ShiftTemplateData) => void;
   onClose: () => void;
   onArchive: () => void;
+  onDirtyChange?: ((dirty: boolean) => void) | undefined;
+  saveActionRef?: { current: (() => boolean) | null } | undefined;
 }) {
   const [data, setData] = useState(initial);
   const timesValid = previewShiftTime(data.start_time, data.end_time).ok;
   const archived = row?.archived_at != null;
+  const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!saveActionRef) return;
+    saveActionRef.current = () => {
+      if (!timesValid || !data.name.trim()) return false;
+      onSave(data);
+      return true;
+    };
+    return () => {
+      saveActionRef.current = null;
+    };
+  });
   const change = <K extends keyof ShiftTemplateData>(
     key: K,
     value: ShiftTemplateData[K],
@@ -77,6 +102,7 @@ export function ShiftTemplateForm({
           </h2>
         </div>
         <div className="cluster">
+          <SaveStatusPill dirty={dirty} feedback={feedback ?? null} />
           {row && <RecordStatusTag record={row} />}
           <button
             className="btn btn-quiet"
@@ -93,6 +119,13 @@ export function ShiftTemplateForm({
           This template is archived and can&rsquo;t be edited.
         </p>
       )}
+      <DirtyBar
+        dirty={dirty}
+        busy={busy}
+        saveLabel="Save template"
+        onDiscard={() => setData(initial)}
+        onSave={timesValid ? () => onSave(data) : undefined}
+      />
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Name and status</legend>
         <div className="fields">
@@ -176,7 +209,16 @@ export function ShiftTemplateForm({
                 const category = categories.find(
                   (c) => c.value === e.target.value,
                 );
-                if (category) change("time_of_day", category.value);
+                if (category) {
+                  setData((d) => ({
+                    ...d,
+                    time_of_day: category.value,
+                    is_night_shift:
+                      row === null && category.value === "night"
+                        ? true
+                        : d.is_night_shift,
+                  }));
+                }
               }}
             >
               {categories.map((c) => (
@@ -207,6 +249,21 @@ export function ShiftTemplateForm({
             Count as night shift
           </label>
         </div>
+        {data.time_of_day === "night" && !data.is_night_shift && (
+          <p className="notice notice-warn" role="status">
+            <span>
+              Time of day is Night, but &ldquo;Count as night shift&rdquo; is
+              off.{" "}
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => change("is_night_shift", true)}
+              >
+                Enable night-shift rules
+              </button>
+            </span>
+          </p>
+        )}
         <p className="field-help">
           Night shifts check employee night-shift eligibility; recovery prevents
           scheduling another shift immediately afterward during generation.

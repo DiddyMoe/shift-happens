@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
+import { useTablistKeys } from "../hooks/useTablistKeys";
 import {
   Confirmation,
+  DirtySwitchDialog,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
@@ -74,8 +76,19 @@ const templateRestrictions: RestrictionTarget<
 
 export function ShiftTemplates() {
   const [params] = useSearchParams();
+  const employeeParam = params.get("employee");
   const [activeTab, setActiveTab] = useState<"templates" | "restrictions">(
-    () => (params.get("employee") ? "restrictions" : "templates"),
+    () => (employeeParam ? "restrictions" : "templates"),
+  );
+  const [seenEmployee, setSeenEmployee] = useState(employeeParam);
+  if (employeeParam !== seenEmployee) {
+    setSeenEmployee(employeeParam);
+    if (employeeParam) setActiveTab("restrictions");
+  }
+  const onTabKeyDown = useTablistKeys(
+    ["templates", "restrictions"] as const,
+    activeTab,
+    setActiveTab,
   );
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [search, setSearch] = useState("");
@@ -87,6 +100,9 @@ export function ShiftTemplates() {
   }, [search]);
   // Bumped after each change here, so the list and restrictions reload.
   const [version, setVersion] = useState(0);
+  const totalCurrent = useCommandQuery(`total:${version}`, () =>
+    listShiftTemplates("current", ""),
+  );
   const list = useCommandQuery(JSON.stringify([filter, query, version]), () =>
     listShiftTemplates(filter, query),
   );
@@ -94,6 +110,20 @@ export function ShiftTemplates() {
     row: ShiftTemplate | null;
     data: ShiftTemplateData;
   } | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<
+    | { kind: "row"; row: ShiftTemplate }
+    | { kind: "new" }
+    | { kind: "close" }
+    | null
+  >(null);
+  const saveActionRef = useRef<(() => boolean) | null>(null);
+  const afterSaveRef = useRef<
+    | { kind: "row"; row: ShiftTemplate }
+    | { kind: "new" }
+    | { kind: "close" }
+    | null
+  >(null);
   // A fresh form for every opened or saved record.
   const [editorEpoch, setEditorEpoch] = useState(0);
   const { busy, feedback, setFeedback, run } = useRecordMutation();
@@ -114,25 +144,67 @@ export function ShiftTemplates() {
 
   function open(row: ShiftTemplate | null, data: ShiftTemplateData) {
     setSelection({ row, data });
+    setFormDirty(false);
     setEditorEpoch((v) => v + 1);
   }
+  function closeImmediate() {
+    setSelection(null);
+    setFormDirty(false);
+    setFeedback(null);
+    focusOn("list");
+  }
+  function requestSwitch(
+    target:
+      { kind: "row"; row: ShiftTemplate } | { kind: "new" } | { kind: "close" },
+  ) {
+    if (
+      target.kind === "row" &&
+      selection?.row?.id === target.row.id &&
+      !formDirty
+    )
+      return;
+    if (formDirty) {
+      setPendingSwitch(target);
+      return;
+    }
+    setFeedback(null);
+    if (target.kind === "close") closeImmediate();
+    else if (target.kind === "new") open(null, newTemplate);
+    else open(target.row, templateData(target.row));
+  }
   function saved(row: ShiftTemplate) {
-    open(row, templateData(row));
+    const next = afterSaveRef.current;
+    afterSaveRef.current = null;
     setVersion((v) => v + 1);
+    if (next) {
+      if (next.kind === "close") closeImmediate();
+      else if (next.kind === "new") open(null, newTemplate);
+      else open(next.row, templateData(next.row));
+      return;
+    }
+    open(row, templateData(row));
   }
   function archived() {
     setSelection(null);
+    setFormDirty(false);
     setVersion((v) => v + 1);
   }
   async function save(data: ShiftTemplateData) {
     const row = selection?.row ?? null;
     if (row?.active_status === "active" && data.active_status === "inactive") {
+      afterSaveRef.current = null;
       setConfirmation({ kind: "inactive", row, data });
       return;
     }
     await run(
       () => (row ? updateShiftTemplate(row, data) : createShiftTemplate(data)),
-      { success: "Template saved.", onSuccess: saved },
+      {
+        success: "Template saved.",
+        onSuccess: saved,
+        onFailure: () => {
+          afterSaveRef.current = null;
+        },
+      },
     );
     focusOn("detail");
   }
@@ -180,17 +252,19 @@ export function ShiftTemplates() {
               className="btn btn-primary"
               type="button"
               disabled={busy}
-              onClick={() => {
-                setFeedback(null);
-                open(null, newTemplate);
-              }}
+              onClick={() => requestSwitch({ kind: "new" })}
             >
               Add template
             </button>
           )}
         </div>
       </header>
-      <div className="tabs" role="tablist" aria-label="Shift template sections">
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label="Shift template sections"
+        onKeyDown={onTabKeyDown}
+      >
         <button
           type="button"
           role="tab"
@@ -198,7 +272,8 @@ export function ShiftTemplates() {
           aria-selected={activeTab === "templates"}
           onClick={() => setActiveTab("templates")}
         >
-          Shift templates{rows ? ` (${rows.length})` : ""}
+          Shift templates
+          {totalCurrent.data ? ` (${totalCurrent.data.length})` : ""}
         </button>
         <button
           type="button"
@@ -229,6 +304,18 @@ export function ShiftTemplates() {
               disabled={busy}
               onChange={setFilter}
             />
+            {(filter !== "current" || search.trim() !== "") && (
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => {
+                  setFilter("current");
+                  setSearch("");
+                }}
+              >
+                Reset filters
+              </button>
+            )}
           </div>
           <div className="split">
             <div className="split-list">
@@ -273,10 +360,9 @@ export function ShiftTemplates() {
                               type="button"
                               disabled={busy}
                               aria-current={selected ? "true" : undefined}
-                              onClick={() => {
-                                setFeedback(null);
-                                open(row, templateData(row));
-                              }}
+                              onClick={() =>
+                                requestSwitch({ kind: "row", row })
+                              }
                             >
                               <span className="record-title">
                                 <span
@@ -287,6 +373,13 @@ export function ShiftTemplates() {
                                 <span className="tpl-item-name">
                                   {row.display_label ?? row.name}
                                 </span>
+                                {selected && formDirty && (
+                                  <span
+                                    className="dirty-dot"
+                                    title="Unsaved changes"
+                                    aria-label="Unsaved changes"
+                                  />
+                                )}
                                 <RecordStatusTag record={row} />
                               </span>
                               {row.display_label && (
@@ -330,6 +423,7 @@ export function ShiftTemplates() {
               <RecordFeedback
                 feedback={feedback}
                 busy={busy}
+                errorsOnly={selection !== null}
                 onReload={() => {
                   void reloadSelected();
                 }}
@@ -341,14 +435,13 @@ export function ShiftTemplates() {
                   initial={selection.data}
                   row={selection.row}
                   busy={busy}
+                  feedback={feedback}
+                  onDirtyChange={setFormDirty}
+                  saveActionRef={saveActionRef}
                   onSave={(data) => {
                     void save(data);
                   }}
-                  onClose={() => {
-                    setSelection(null);
-                    setFeedback(null);
-                    focusOn("list");
-                  }}
+                  onClose={() => requestSwitch({ kind: "close" })}
                   onArchive={() => {
                     if (selection.row)
                       setConfirmation({ kind: "archive", row: selection.row });
@@ -401,6 +494,28 @@ export function ShiftTemplates() {
               : "You can make it active again later."}
           </p>
         </Confirmation>
+      )}
+      {pendingSwitch && (
+        <DirtySwitchDialog
+          subject={selection?.row?.name ?? "this new shift template"}
+          busy={busy}
+          onSaveAndContinue={() => {
+            const next = pendingSwitch;
+            setPendingSwitch(null);
+            afterSaveRef.current = next;
+            const started = saveActionRef.current?.() ?? false;
+            if (!started) afterSaveRef.current = null;
+          }}
+          onDiscard={() => {
+            const next = pendingSwitch;
+            setPendingSwitch(null);
+            setFeedback(null);
+            if (next.kind === "close") closeImmediate();
+            else if (next.kind === "new") open(null, newTemplate);
+            else open(next.row, templateData(next.row));
+          }}
+          onCancel={() => setPendingSwitch(null)}
+        />
       )}
     </section>
   );

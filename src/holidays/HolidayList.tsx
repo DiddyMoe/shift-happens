@@ -13,12 +13,14 @@ function HolidaySetTag({ set }: { set: HolidaySet }) {
 export function HolidayList({
   rows,
   selectedId,
+  dirty = false,
   busy,
   headingRef,
   onChoose,
 }: {
   rows: readonly HolidayListEntry[];
   selectedId: string | null;
+  dirty?: boolean | undefined;
   busy: boolean;
   /** The list's count line, which takes focus after an archive. */
   headingRef: RefObject<HTMLParagraphElement | null>;
@@ -50,6 +52,13 @@ export function HolidayList({
                 >
                   <span className="record-title">
                     {row.name}
+                    {selected && dirty && (
+                      <span
+                        className="dirty-dot"
+                        title="Unsaved changes"
+                        aria-label="Unsaved changes"
+                      />
+                    )}
                     <RecordStatusTag record={row} />
                   </span>
                   <span className="record-meta hol-item-meta">

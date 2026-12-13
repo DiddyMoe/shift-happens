@@ -1,13 +1,17 @@
-import { useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   Confirmation,
+  DirtySwitchDialog,
   RecordFeedback,
   RecordFilterSelect,
+  SaveStatusPill,
 } from "../RecordControls";
+import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import type { RecordFilter } from "../lib/employees";
+import type { Feedback } from "../lib/recordFeedback";
 import {
   archivePosition,
   createPosition,
@@ -35,10 +39,19 @@ export function PositionsSection({
   refreshSources: () => void;
 }) {
   const [filter, setFilter] = useState<RecordFilter>("current");
+  const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<{
     row: Position | null;
     data: PositionData;
   } | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<
+    { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" } | null
+  >(null);
+  const saveActionRef = useRef<(() => boolean) | null>(null);
+  const afterSaveRef = useRef<
+    { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" } | null
+  >(null);
   // A fresh form for every opened or saved record.
   const [epoch, setEpoch] = useState(0);
   const { busy, feedback, setFeedback, run } = useRecordMutation();
@@ -59,25 +72,60 @@ export function PositionsSection({
 
   function open(row: Position | null, data: PositionData) {
     setDraft({ row, data });
+    setFormDirty(false);
     setEpoch((v) => v + 1);
   }
+  function closeImmediate() {
+    setDraft(null);
+    setFormDirty(false);
+    setFeedback(null);
+    focusOn("list");
+  }
+  function requestSwitch(
+    target:
+      { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" },
+  ) {
+    if (target.kind === "row" && draft?.row?.id === target.row.id && !formDirty)
+      return;
+    if (formDirty) {
+      setPendingSwitch(target);
+      return;
+    }
+    setFeedback(null);
+    if (target.kind === "close") closeImmediate();
+    else if (target.kind === "new") open(null, newPosition);
+    else open(target.row, positionData(target.row));
+  }
   function saved(row: Position) {
-    open(row, positionData(row));
+    const next = afterSaveRef.current;
+    afterSaveRef.current = null;
     refreshSources();
+    if (next) {
+      if (next.kind === "close") closeImmediate();
+      else if (next.kind === "new") open(null, newPosition);
+      else open(next.row, positionData(next.row));
+      return;
+    }
+    open(row, positionData(row));
   }
   function archived() {
     setDraft(null);
+    setFormDirty(false);
     refreshSources();
   }
   async function save(data: PositionData) {
     const row = draft?.row ?? null;
     if (row?.active_status === "active" && data.active_status === "inactive") {
+      afterSaveRef.current = null;
       setConfirmation({ kind: "inactive", row, data });
       return;
     }
     await run(() => (row ? updatePosition(row, data) : createPosition(data)), {
       success: "Position saved.",
       onSuccess: saved,
+      onFailure: () => {
+        afterSaveRef.current = null;
+      },
     });
     focusOn("detail");
   }
@@ -108,7 +156,14 @@ export function PositionsSection({
     });
     focusOn("detail");
   }
-  const visible = positions.filter((row) => matchesFilter(row, filter));
+  const q = search.trim().toLowerCase();
+  const visible = positions.filter(
+    (row) =>
+      matchesFilter(row, filter) &&
+      (!q ||
+        row.name.toLowerCase().includes(q) ||
+        (row.display_label?.toLowerCase().includes(q) ?? false)),
+  );
   return (
     <section className="section" aria-labelledby="positions-title">
       <header className="section-header">
@@ -121,26 +176,45 @@ export function PositionsSection({
             type="button"
             className="btn btn-primary"
             disabled={busy}
-            onClick={() => {
-              setFeedback(null);
-              open(null, newPosition);
-            }}
+            onClick={() => requestSwitch({ kind: "new" })}
           >
             Add position
           </button>
         </div>
       </header>
       <div className="toolbar">
+        <label>
+          Search
+          <input
+            type="search"
+            placeholder="Filter positions…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
         <RecordFilterSelect
           label="Position status"
           value={filter}
           disabled={busy}
           onChange={setFilter}
         />
+        {(filter !== "current" || search.trim() !== "") && (
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            onClick={() => {
+              setFilter("current");
+              setSearch("");
+            }}
+          >
+            Reset filters
+          </button>
+        )}
       </div>
       <RecordFeedback
         feedback={feedback}
         busy={busy}
+        errorsOnly={draft !== null}
         onReload={() => {
           void reload();
         }}
@@ -167,15 +241,19 @@ export function PositionsSection({
                       className={`record-item${selected ? " is-selected" : ""}`}
                       aria-current={selected ? "true" : undefined}
                       disabled={busy}
-                      onClick={() => {
-                        setFeedback(null);
-                        open(row, positionData(row));
-                      }}
+                      onClick={() => requestSwitch({ kind: "row", row })}
                     >
                       <span className="record-title">
                         <span className="display">
                           {row.display_label ?? row.name}
                         </span>
+                        {selected && formDirty && (
+                          <span
+                            className="dirty-dot"
+                            title="Unsaved changes"
+                            aria-label="Unsaved changes"
+                          />
+                        )}
                         <RecordStatusTag record={row} />
                       </span>
                       {row.display_label !== null && (
@@ -196,14 +274,13 @@ export function PositionsSection({
               row={draft.row}
               initial={draft.data}
               busy={busy}
+              feedback={feedback}
+              onDirtyChange={setFormDirty}
+              saveActionRef={saveActionRef}
               onSave={(data) => {
                 void save(data);
               }}
-              onCancel={() => {
-                setDraft(null);
-                setFeedback(null);
-                focusOn("list");
-              }}
+              onCancel={() => requestSwitch({ kind: "close" })}
               onArchive={() => {
                 if (draft.row)
                   setConfirmation({ kind: "archive", row: draft.row });
@@ -244,6 +321,28 @@ export function PositionsSection({
           </p>
         </Confirmation>
       )}
+      {pendingSwitch && (
+        <DirtySwitchDialog
+          subject={draft?.row?.name ?? "this new position"}
+          busy={busy}
+          onSaveAndContinue={() => {
+            const next = pendingSwitch;
+            setPendingSwitch(null);
+            afterSaveRef.current = next;
+            const started = saveActionRef.current?.() ?? false;
+            if (!started) afterSaveRef.current = null;
+          }}
+          onDiscard={() => {
+            const next = pendingSwitch;
+            setPendingSwitch(null);
+            setFeedback(null);
+            if (next.kind === "close") closeImmediate();
+            else if (next.kind === "new") open(null, newPosition);
+            else open(next.row, positionData(next.row));
+          }}
+          onCancel={() => setPendingSwitch(null)}
+        />
+      )}
     </section>
   );
 }
@@ -252,23 +351,45 @@ function PositionForm({
   row,
   initial,
   busy,
+  feedback,
   headingRef,
   onSave,
   onCancel,
   onArchive,
+  onDirtyChange,
+  saveActionRef,
 }: {
   row: Position | null;
   initial: PositionData;
   busy: boolean;
+  feedback?: Feedback | null | undefined;
   /** The form's heading, which takes focus after a save. */
   headingRef: RefObject<HTMLHeadingElement | null>;
   onSave: (data: PositionData) => void;
   onCancel: () => void;
   onArchive: () => void;
+  onDirtyChange?: ((dirty: boolean) => void) | undefined;
+  saveActionRef?: { current: (() => boolean) | null } | undefined;
 }) {
   const [data, setData] = useState(initial);
   const statusHelp = useId();
   const archived = row !== null && row.archived_at !== null;
+  const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!saveActionRef) return;
+    saveActionRef.current = () => {
+      if (!data.name.trim() || !Number.isFinite(data.sort_order)) return false;
+      onSave(data);
+      return true;
+    };
+    return () => {
+      saveActionRef.current = null;
+    };
+  });
   return (
     <form
       onSubmit={(e) => {
@@ -283,7 +404,29 @@ function PositionForm({
             {row && <RecordStatusTag record={row} />}
           </h3>
         </div>
+        <div className="cluster">
+          <SaveStatusPill dirty={dirty} feedback={feedback ?? null} />
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Close
+          </button>
+        </div>
       </div>
+      <DirtyBar
+        dirty={dirty}
+        busy={busy}
+        saveLabel="Save position"
+        onDiscard={() => setData(initial)}
+        onSave={
+          data.name.trim() && Number.isFinite(data.sort_order)
+            ? () => onSave(data)
+            : undefined
+        }
+      />
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Position details</legend>
         <div className="fields">

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   Confirmation,
+  DirtySwitchDialog,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
@@ -79,10 +80,22 @@ export function Holidays() {
     row: Holiday | null;
     data: HolidayData;
   } | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<
+    { kind: "row"; row: Holiday | null } | { kind: "close" } | null
+  >(null);
+  const afterSaveRef = useRef<
+    { kind: "row"; row: Holiday | null } | { kind: "close" } | null
+  >(null);
   // A fresh form for every opened record.
   const [epoch, setEpoch] = useState(0);
   const { busy, feedback, setFeedback, run } = useRecordMutation();
   const [archive, setArchive] = useState<Holiday | null>(null);
+  const isDirty =
+    draft !== null &&
+    draft.row?.archived_at == null &&
+    (draft.row === null
+      ? draft.data.name.trim().length > 0
+      : JSON.stringify(draft.data) !== JSON.stringify(holidayData(draft.row)));
   // Saving disables, and archiving or closing removes, the focused control;
   // focus then moves to a heading instead of falling to the page.
   const listHeading = useRef<HTMLParagraphElement>(null);
@@ -93,14 +106,41 @@ export function Holidays() {
       () => (to === "list" ? listHeading : detailHeading).current,
     );
 
-  function choose(row: Holiday | null) {
+  function chooseImmediate(row: Holiday | null) {
     setDraft({ row, data: row ? holidayData(row) : newHoliday });
     setEpoch((v) => v + 1);
     setFeedback(null);
   }
+  function closeImmediate() {
+    setDraft(null);
+    setFeedback(null);
+    focusOn("list");
+  }
+  function choose(row: Holiday | null) {
+    if (row && draft?.row?.id === row.id && !isDirty) return;
+    if (isDirty) {
+      setPendingSwitch({ kind: "row", row });
+      return;
+    }
+    chooseImmediate(row);
+  }
+  function requestClose() {
+    if (isDirty) {
+      setPendingSwitch({ kind: "close" });
+      return;
+    }
+    closeImmediate();
+  }
   function saved(row: Holiday) {
-    setDraft({ row, data: holidayData(row) });
+    const next = afterSaveRef.current;
+    afterSaveRef.current = null;
     setVersion((v) => v + 1);
+    if (next) {
+      if (next.kind === "close") closeImmediate();
+      else chooseImmediate(next.row);
+      return;
+    }
+    setDraft({ row, data: holidayData(row) });
   }
   function archived() {
     setDraft(null);
@@ -111,6 +151,9 @@ export function Holidays() {
     await run(() => (row ? updateHoliday(row, data) : createHoliday(data)), {
       success: "Holiday saved.",
       onSuccess: saved,
+      onFailure: () => {
+        afterSaveRef.current = null;
+      },
     });
     focusOn("detail");
   }
@@ -168,35 +211,44 @@ export function Holidays() {
         </div>
       </header>
       <div className="toolbar">
-        <div className="hol-year-stepper" role="group" aria-label="Year">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || !validYear || year <= 1}
-            aria-label="Previous year"
-            onClick={() => setYearText(String(year - 1))}
+        <div className="hol-year-field">
+          <span className="hol-year-label" id="hol-year-label">
+            Year
+          </span>
+          <div
+            className="hol-year-stepper"
+            role="group"
+            aria-labelledby="hol-year-label"
           >
-            ‹
-          </button>
-          <input
-            type="number"
-            aria-label="Year"
-            min="1"
-            max="9999"
-            step="1"
-            value={yearText}
-            disabled={busy}
-            onChange={(e) => setYearText(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || !validYear || year >= 9999}
-            aria-label="Next year"
-            onClick={() => setYearText(String(year + 1))}
-          >
-            ›
-          </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy || !validYear || year <= 1}
+              aria-label="Previous year"
+              onClick={() => setYearText(String(year - 1))}
+            >
+              ‹
+            </button>
+            <input
+              type="number"
+              aria-label="Year"
+              min="1"
+              max="9999"
+              step="1"
+              value={yearText}
+              disabled={busy}
+              onChange={(e) => setYearText(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy || !validYear || year >= 9999}
+              aria-label="Next year"
+              onClick={() => setYearText(String(year + 1))}
+            >
+              ›
+            </button>
+          </div>
         </div>
         <RecordFilterSelect
           label="Status"
@@ -250,10 +302,28 @@ export function Holidays() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
+        {(filter !== "current" ||
+          setChoice !== "all" ||
+          coverageChoice !== "all" ||
+          search.trim() !== "") && (
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            onClick={() => {
+              setFilter("current");
+              setSetChoice("all");
+              setCoverageChoice("all");
+              setSearch("");
+            }}
+          >
+            Reset filters
+          </button>
+        )}
       </div>
       <RecordFeedback
         feedback={feedback}
         busy={busy}
+        errorsOnly={draft !== null}
         onReload={() => {
           void reload();
         }}
@@ -287,6 +357,7 @@ export function Holidays() {
             <HolidayList
               rows={visible}
               selectedId={draft?.row?.id ?? null}
+              dirty={isDirty}
               busy={busy}
               headingRef={listHeading}
               onChoose={choose}
@@ -302,16 +373,13 @@ export function Holidays() {
                   templates={coverage.data}
                   templatesError={coverage.error}
                   busy={busy}
+                  feedback={feedback}
                   onChange={(data) => setDraft((d) => (d ? { ...d, data } : d))}
                   onRetryTemplates={coverage.reload}
                   onSave={(data) => {
                     void save(data);
                   }}
-                  onCancel={() => {
-                    setDraft(null);
-                    setFeedback(null);
-                    focusOn("list");
-                  }}
+                  onCancel={requestClose}
                   onArchive={() => {
                     if (draft.row) setArchive(draft.row);
                   }}
@@ -344,6 +412,30 @@ export function Holidays() {
             Archiving can&rsquo;t be undone. Past schedules keep their copy.
           </p>
         </Confirmation>
+      )}
+      {pendingSwitch && (
+        <DirtySwitchDialog
+          subject={draft?.row?.name ?? "this new holiday"}
+          busy={busy}
+          onSaveAndContinue={
+            draft && draft.data.name.trim()
+              ? () => {
+                  const next = pendingSwitch;
+                  const dataToSave = draft.data;
+                  setPendingSwitch(null);
+                  afterSaveRef.current = next;
+                  void save(dataToSave);
+                }
+              : undefined
+          }
+          onDiscard={() => {
+            const next = pendingSwitch;
+            setPendingSwitch(null);
+            if (next.kind === "close") closeImmediate();
+            else chooseImmediate(next.row);
+          }}
+          onCancel={() => setPendingSwitch(null)}
+        />
       )}
     </section>
   );
