@@ -114,11 +114,13 @@ export function useSchedulingPolicy(): SchedulingPolicy {
     void load();
     function onOp(event: Event) {
       const detail = (
-        event as CustomEvent<{ command?: string; status?: string }>
+        event as CustomEvent<{ command?: string; status?: string; id?: string }>
       ).detail;
       if (
         detail?.status === "success" &&
-        detail.command === "update_manager_setting"
+        detail.command === "update_manager_setting" &&
+        detail.id !== "theme_preference" &&
+        detail.id !== "welcome_completed"
       ) {
         void load();
       }

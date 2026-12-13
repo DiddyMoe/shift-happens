@@ -42,6 +42,7 @@ import {
   getSettings,
   readCommandResult,
   updateManagerSetting,
+  type SettingValue,
 } from "./lib/ipc";
 import {
   legacyRoutes,
@@ -457,6 +458,55 @@ function RailToggleIcon({ collapsed }: { collapsed: boolean }) {
   );
 }
 
+// Preferences apply immediately. Serialize writes per setting so a late
+// response cannot replace a more recent choice or announce it as saved.
+function preferenceWriter(key: "theme_preference" | "welcome_completed") {
+  let revision: number | undefined;
+  let sequence = 0;
+  let pending = Promise.resolve();
+  async function refreshRevision() {
+    const settings = readCommandResult(await getSettings());
+    const current = settings.find((setting) => setting.key === key);
+    if (!current) throw new Error("This preference could not be loaded.");
+    return current.revision;
+  }
+  return {
+    initialize(initial: number) {
+      if (sequence) return false;
+      revision = initial;
+      return true;
+    },
+    save(
+      value: SettingValue,
+      saved: () => void,
+      failed: (error: unknown) => void,
+    ) {
+      const ticket = ++sequence;
+      pending = pending
+        .then(async () => {
+          if (ticket !== sequence) return;
+          let result = await updateManagerSetting(
+            key,
+            value,
+            revision ?? (await refreshRevision()),
+          );
+          if (result.status === "stale_revision" && ticket === sequence) {
+            result = await updateManagerSetting(
+              key,
+              value,
+              await refreshRevision(),
+            );
+          }
+          revision = readCommandResult(result).revision;
+          if (ticket === sequence) saved();
+        })
+        .catch((error: unknown) => {
+          if (ticket === sequence) failed(error);
+        });
+    },
+  };
+}
+
 export function App({ startup }: { startup: StartupReport }) {
   const main = useRef<HTMLElement>(null);
   const help = useRef<HTMLDialogElement>(null);
@@ -464,13 +514,12 @@ export function App({ startup }: { startup: StartupReport }) {
 
   const [themeError, setThemeError] = useState("");
   const [theme, setTheme] = useState<ThemePreference>(rememberedTheme);
-  const [themeRevision, setThemeRevision] = useState<number | null>(null);
+  const [themeWriter] = useState(() => preferenceWriter("theme_preference"));
   const [welcomeCompleted, setWelcomeCompleted] = useState<boolean>(true);
-  const [welcomeRevision, setWelcomeRevision] = useState<number | null>(null);
+  const [welcomeWriter] = useState(() => preferenceWriter("welcome_completed"));
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const welcomeAutoChecked = useRef(false);
 
-  const [settingsVersion, setSettingsVersion] = useState(0);
   const [operationNotice, setOperationNotice] = useState("");
   const [themeToast, setThemeToast] = useState("");
   const [userCollapsed, setUserCollapsed] = useState(readCollapsed);
@@ -532,8 +581,7 @@ export function App({ startup }: { startup: StartupReport }) {
         const themeSetting = settings.find(
           (setting) => setting.key === "theme_preference",
         );
-        if (themeSetting) {
-          setThemeRevision(themeSetting.revision);
+        if (themeSetting && themeWriter.initialize(themeSetting.revision)) {
           if (
             themeSetting.value?.kind === "string" &&
             isThemePreference(themeSetting.value.value)
@@ -545,8 +593,10 @@ export function App({ startup }: { startup: StartupReport }) {
         const welcomeSetting = settings.find(
           (setting) => setting.key === "welcome_completed",
         );
-        if (welcomeSetting) {
-          setWelcomeRevision(welcomeSetting.revision);
+        if (
+          welcomeSetting &&
+          welcomeWriter.initialize(welcomeSetting.revision)
+        ) {
           const done =
             welcomeSetting.value?.kind === "boolean"
               ? welcomeSetting.value.value
@@ -561,12 +611,13 @@ export function App({ startup }: { startup: StartupReport }) {
         }
       })
       .catch((error: unknown) => {
-        if (!canceled) setThemeError(errorText(error));
+        if (!canceled)
+          setThemeError(`Could not load preferences. ${errorText(error)}`);
       });
     return () => {
       canceled = true;
     };
-  }, [settingsVersion, startup.classification]);
+  }, [themeWriter, welcomeWriter, startup.classification]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -580,48 +631,20 @@ export function App({ startup }: { startup: StartupReport }) {
   const selectTheme = useCallback(
     (next: ThemePreference) => {
       setTheme(next);
-      rememberTheme(next);
       applyTheme(next);
-      setThemeToast(`Theme saved: ${getThemeDefinition(next).name}`);
-      void (async () => {
-        try {
-          let rev = themeRevision;
-          if (rev === null) {
-            const latest = readCommandResult(await getSettings());
-            rev =
-              latest.find((s) => s.key === "theme_preference")?.revision ?? 1;
-          }
-          const result = await updateManagerSetting(
-            "theme_preference",
-            { kind: "string", value: next },
-            rev,
-          );
-          if (result.status === "success" || result.status === "no_change") {
-            setThemeRevision(result.data.revision);
-            setThemeError("");
-          } else if (result.status === "stale_revision") {
-            const latest = readCommandResult(await getSettings());
-            const freshRev = latest.find(
-              (s) => s.key === "theme_preference",
-            )?.revision;
-            if (freshRev !== undefined) {
-              const retry = await updateManagerSetting(
-                "theme_preference",
-                { kind: "string", value: next },
-                freshRev,
-              );
-              if (retry.status === "success" || retry.status === "no_change") {
-                setThemeRevision(retry.data.revision);
-                setThemeError("");
-              }
-            }
-          }
-        } catch (error) {
-          setThemeError(errorText(error));
-        }
-      })();
+      setThemeToast("");
+      themeWriter.save(
+        { kind: "string", value: next },
+        () => {
+          rememberTheme(next);
+          setThemeError("");
+          setThemeToast(`${getThemeDefinition(next).name} theme saved`);
+        },
+        (error) =>
+          setThemeError(`Could not save this theme. ${errorText(error)}`),
+      );
     },
-    [themeRevision],
+    [themeWriter],
   );
 
   useEffect(() => {
@@ -631,43 +654,18 @@ export function App({ startup }: { startup: StartupReport }) {
   }, [themeToast]);
 
   const persistWelcomeCompleted = useCallback(
-    async (completed: boolean) => {
+    (completed: boolean) => {
       setWelcomeCompleted(completed);
-      try {
-        let rev = welcomeRevision;
-        if (rev === null) {
-          const latest = readCommandResult(await getSettings());
-          rev =
-            latest.find((s) => s.key === "welcome_completed")?.revision ?? 1;
-        }
-        const result = await updateManagerSetting(
-          "welcome_completed",
-          { kind: "boolean", value: completed },
-          rev,
-        );
-        if (result.status === "success" || result.status === "no_change") {
-          setWelcomeRevision(result.data.revision);
-        } else if (result.status === "stale_revision") {
-          const latest = readCommandResult(await getSettings());
-          const freshRev = latest.find(
-            (s) => s.key === "welcome_completed",
-          )?.revision;
-          if (freshRev !== undefined) {
-            const retry = await updateManagerSetting(
-              "welcome_completed",
-              { kind: "boolean", value: completed },
-              freshRev,
-            );
-            if (retry.status === "success" || retry.status === "no_change") {
-              setWelcomeRevision(retry.data.revision);
-            }
-          }
-        }
-      } catch {
-        // Non-blocking: local state still reflects the user's choice this session.
-      }
+      welcomeWriter.save(
+        { kind: "boolean", value: completed },
+        () => {},
+        (error) =>
+          setOperationNotice(
+            `Could not save the welcome preference. ${errorText(error)}`,
+          ),
+      );
     },
-    [welcomeRevision],
+    [welcomeWriter],
   );
 
   const handleCloseWelcome = useCallback(
@@ -682,7 +680,7 @@ export function App({ startup }: { startup: StartupReport }) {
 
   useEffect(() => {
     function completed(event: Event) {
-      const { command, origin, status, message } = (
+      const { origin, status, message } = (
         event as CustomEvent<{
           command: string;
           origin: string;
@@ -691,11 +689,6 @@ export function App({ startup }: { startup: StartupReport }) {
           message: string | null;
         }>
       ).detail;
-      if (
-        command === "update_manager_setting" &&
-        (status === "success" || status === "no_change")
-      )
-        setSettingsVersion((v) => v + 1);
       // A change finished after you moved to another screen: say how it went.
       if (origin === window.location.hash) return;
       if (status === "success")
@@ -979,7 +972,7 @@ export function App({ startup }: { startup: StartupReport }) {
               {themeError && (
                 <p className="notice notice-error" role="alert">
                   <span>
-                    Saved appearance could not be loaded: {themeError}{" "}
+                    {themeError}{" "}
                     <Link to="/settings?tab=appearance">Review Settings</Link>
                   </span>
                 </p>
