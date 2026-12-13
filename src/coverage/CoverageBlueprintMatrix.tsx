@@ -12,9 +12,9 @@ import {
   dayLabels,
   isActive,
   listCoverageItems,
-  positionData,
+  copyMondayCoverage,
   updateCoverageItem,
-  updatePosition,
+  swapPositionOrder,
   type CoverageItem,
   type CoverageTemplate,
   type DayType,
@@ -41,14 +41,6 @@ const SHORT_DAY: Record<Exclude<DayType, "holiday_custom">, string> = {
   saturday: "Sat",
   sunday: "Sun",
 };
-
-const tupleKey = (item: {
-  shift_position_id: string;
-  shift_template_id: string;
-  actual_start_day_offset: number;
-  actual_end_day_offset: number;
-}) =>
-  `${item.shift_position_id}|${item.shift_template_id}|${item.actual_start_day_offset}|${item.actual_end_day_offset}`;
 
 const isOvernightShift = (shift: ShiftTemplate) =>
   shift.end_time < shift.start_time;
@@ -88,17 +80,10 @@ export function CoverageBlueprintMatrix({
   const addDialogRef = useRef<HTMLDialogElement>(null);
 
   const mutation = useRecordMutation();
-  const { busy, feedback, setFeedback, run } = mutation;
+  const { feedback, setFeedback, run } = mutation;
 
   const activePositions = useMemo(
-    () =>
-      positions
-        .filter((p) => isActive(p))
-        .sort((a, b) =>
-          a.sort_order !== b.sort_order
-            ? a.sort_order - b.sort_order
-            : a.name.localeCompare(b.name),
-        ),
+    () => positions.filter(isActive),
     [positions],
   );
   const activeShifts = useMemo(
@@ -148,6 +133,19 @@ export function CoverageBlueprintMatrix({
   );
 
   const dayItems = itemsQuery.data;
+  const busy = mutation.busy || itemsQuery.loading || Boolean(itemsQuery.error);
+  const byPosition = useMemo(() => {
+    const cells = new Map<string, CoverageItem[]>();
+    for (const [day, items] of dayItems ?? []) {
+      for (const item of items) {
+        const key = day + item.shift_position_id;
+        const list = cells.get(key) ?? [];
+        list.push(item);
+        cells.set(key, list);
+      }
+    }
+    return cells;
+  }, [dayItems]);
 
   function bump() {
     setLocalRefresh((v) => v + 1);
@@ -193,21 +191,8 @@ export function CoverageBlueprintMatrix({
     const a = activePositions[index];
     const b = activePositions[index + direction];
     if (!a || !b) return;
-    const orderA = a.sort_order;
-    const orderB = b.sort_order === orderA ? orderA + direction : b.sort_order;
     await run(
-      async () => {
-        const resA = await updatePosition(a, {
-          ...positionData(a),
-          sort_order: orderB,
-        });
-        if (resA.status !== "success" && resA.status !== "no_change")
-          return resA;
-        return updatePosition(b, {
-          ...positionData(b),
-          sort_order: orderA,
-        });
-      },
+      () => (direction < 0 ? swapPositionOrder(b, a) : swapPositionOrder(a, b)),
       {
         success: `Moved ${a.display_label ?? a.name} ${direction < 0 ? "up" : "down"}.`,
         onSuccess: () => refreshSources(),
@@ -271,69 +256,33 @@ export function CoverageBlueprintMatrix({
 
   async function copyMonToTueFri() {
     if (!dayItems) return;
-    const monItems = dayItems.get("monday") ?? [];
-    if (monItems.length === 0) {
-      setCopyConfirm(false);
-      setFeedback({
-        message: "Monday has no active shifts to copy.",
-        stale: false,
-        failed: true,
-      });
-      return;
+    const days: {
+      template: CoverageTemplate;
+      items: readonly CoverageItem[];
+    }[] = [];
+    for (const day of WEEKDAYS.slice(0, 5)) {
+      const template = defaultByDay.get(day);
+      const items = dayItems.get(day);
+      if (!template || !items?.length) {
+        setCopyConfirm(false);
+        setFeedback({
+          message: `Check the default coverage for ${dayLabels[day]} before copying.`,
+          stale: true,
+          failed: true,
+        });
+        return;
+      }
+      days.push({ template, items });
     }
-    const targetDays: readonly Exclude<DayType, "holiday_custom">[] = [
-      "tuesday",
-      "wednesday",
-      "thursday",
-      "friday",
-    ];
-    let added = 0;
-    let updated = 0;
-    await run<unknown>(
-      async () => {
-        for (const day of targetDays) {
-          const tpl = defaultByDay.get(day);
-          if (!tpl) continue;
-          const existing = dayItems.get(day) ?? [];
-          const existingMap = new Map<string, CoverageItem>();
-          for (const item of existing) existingMap.set(tupleKey(item), item);
-
-          for (const src of monItems) {
-            const match = existingMap.get(tupleKey(src));
-            if (match) {
-              if (match.required_count !== src.required_count) {
-                const res = await updateCoverageItem(match, {
-                  ...coverageItemData(match),
-                  required_count: src.required_count,
-                });
-                if (res.status !== "success" && res.status !== "no_change") {
-                  return res;
-                }
-                updated += 1;
-              }
-            } else {
-              const res = await createCoverageItem({
-                ...coverageItemData(src),
-                coverage_template_id: tpl.id,
-              });
-              if (res.status !== "success" && res.status !== "no_change") {
-                return res;
-              }
-              added += 1;
-            }
-          }
-        }
-        return { status: "success" as const, data: { added, updated } };
+    await run(() => copyMondayCoverage(days), {
+      success: ({ added, updated }) =>
+        `Copied Monday coverage to Tue–Fri (${added} added, ${updated} updated).`,
+      onSuccess: () => {
+        setCopyConfirm(false);
+        bump();
       },
-      {
-        success: `Copied Monday coverage to Tue–Fri (${added} added, ${updated} updated).`,
-        onSuccess: () => {
-          setCopyConfirm(false);
-          bump();
-        },
-        onFailure: () => setCopyConfirm(false),
-      },
-    );
+      onFailure: () => setCopyConfirm(false),
+    });
   }
 
   const selectedAddShift = activeShifts.find((s) => s.id === newShiftId);
@@ -362,8 +311,8 @@ export function CoverageBlueprintMatrix({
       {!addModal && (
         <RecordFeedback
           feedback={feedback}
-          busy={busy}
-          onReload={bump}
+          busy={mutation.busy}
+          onReload={refreshSources}
           reloadLabel="Reload coverage"
         />
       )}
@@ -450,9 +399,7 @@ export function CoverageBlueprintMatrix({
                 </th>
                 {WEEKDAYS.map((day) => {
                   const list = dayItems?.get(day) ?? [];
-                  const cellItems = list.filter(
-                    (i) => i.shift_position_id === pos.id,
-                  );
+                  const cellItems = byPosition.get(day + pos.id) ?? [];
                   const dayTotalActive = list.length;
                   const isWknd = day === "saturday" || day === "sunday";
                   const hasTpl = defaultByDay.has(day);
@@ -621,7 +568,7 @@ export function CoverageBlueprintMatrix({
                 <RecordFeedback
                   feedback={feedback}
                   busy={busy}
-                  onReload={bump}
+                  onReload={refreshSources}
                 />
               )}
               <div className="fields">

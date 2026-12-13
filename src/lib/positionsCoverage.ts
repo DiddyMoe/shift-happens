@@ -161,6 +161,28 @@ export const listCoverageItems = (
   desktopInvoke<readonly CoverageItem[]>("list_coverage_items", {
     request: { coverage_template_id, filter },
   });
+const revision = ({ id, revision }: SourceRecord) => ({
+  id,
+  expected_revision: revision,
+});
+export const swapPositionOrder = (first: Position, second: Position) =>
+  desktopInvoke<null>("swap_position_order", {
+    request: [revision(first), revision(second)],
+  });
+
+export const copyMondayCoverage = (
+  days: readonly {
+    template: CoverageTemplate;
+    items: readonly CoverageItem[];
+  }[],
+) =>
+  desktopInvoke<{ added: number; updated: number }>("copy_monday_coverage", {
+    request: days.map(({ template, items }) => ({
+      template: revision(template),
+      items: items.map(revision),
+    })),
+  });
+
 export const createCoverageItem = (item: CoverageItemData) =>
   desktopInvoke<CoverageItem>("create_coverage_item", { request: { item } });
 export const updateCoverageItem = (row: CoverageItem, item: CoverageItemData) =>

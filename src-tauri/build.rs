@@ -91,6 +91,8 @@ fn main() {
             "list_coverage_templates",
             "update_coverage_template",
             "archive_coverage_template",
+            "copy_monday_coverage",
+            "swap_position_order",
             "create_coverage_item",
             "get_coverage_item",
             "list_coverage_items",

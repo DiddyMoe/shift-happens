@@ -752,6 +752,28 @@ async fn archive_coverage_template(
     )
 }
 #[tauri::command]
+async fn copy_monday_coverage(
+    state: tauri::State<'_, AppState>,
+    request: [coverage::ExpectedCoverageDay; 5],
+) -> Result<CommandResult<coverage::CopyCounts>, ()> {
+    logged(
+        "copy_monday_coverage",
+        coverage::copy_monday(&state.pool, state.clock.as_ref(), request).await,
+    )
+}
+#[tauri::command]
+async fn swap_position_order(
+    state: tauri::State<'_, AppState>,
+    request: [RevisionRequest; 2],
+) -> Result<CommandResult<()>, ()> {
+    logged(
+        "swap_position_order",
+        positions::swap_order(&state.pool, state.clock.as_ref(), request)
+            .await
+            .into(),
+    )
+}
+#[tauri::command]
 async fn create_coverage_item(
     state: tauri::State<'_, AppState>,
     request: coverage::CreateCoverageItemRequest,
@@ -1439,6 +1461,8 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         list_coverage_templates,
         update_coverage_template,
         archive_coverage_template,
+        copy_monday_coverage,
+        swap_position_order,
         create_coverage_item,
         get_coverage_item,
         list_coverage_items,

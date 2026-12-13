@@ -221,6 +221,55 @@ pub async fn update_position(
         .await,
     )
 }
+/// Move two adjacent active rows together, including when positions share an
+/// order number. Only extend the change into neighboring rows to break ties.
+pub async fn swap_order(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    [first, second]: [RevisionRequest; 2],
+) -> AppResult<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut rows = sqlx::query_as::<_, Position>(
+        "SELECT * FROM shift_positions WHERE active_status='active' AND archived_at IS NULL ORDER BY sort_order,name_order_key,id"
+    ).fetch_all(&mut *tx).await?;
+    let i = rows
+        .windows(2)
+        .position(|pair| pair[0].id == first.id && pair[1].id == second.id)
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::StaleRevision,
+                "Position order changed. Reload before moving the position.",
+            )
+        })?;
+    check_revision(&first.id, rows[i].revision, first.expected_revision)?;
+    check_revision(&second.id, rows[i + 1].revision, second.expected_revision)?;
+    let mut orders: Vec<_> = rows.iter().map(|p| p.data.sort_order).collect();
+    rows.swap(i, i + 1);
+    // Leave space for the swapped rows if either sits in a group of ties.
+    for j in (1..=i).rev() {
+        if orders[j - 1] < orders[j] {
+            break;
+        }
+        orders[j - 1] = orders[j] - 1;
+    }
+    for j in i + 1..orders.len() {
+        if orders[j] > orders[j - 1] && j >= i + 2 {
+            break;
+        }
+        orders[j] = orders[j].max(orders[j - 1] + 1);
+    }
+    for (row, order) in rows.iter_mut().zip(orders) {
+        if row.data.sort_order != order {
+            verify_position(row)?;
+            validate_sort_order(order)?;
+            row.data.sort_order = order;
+            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+            write_position(&mut tx, row, false).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
 pub async fn archive_position(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,

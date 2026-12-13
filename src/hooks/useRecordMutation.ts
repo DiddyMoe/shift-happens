@@ -8,7 +8,7 @@ import {
 
 export interface MutationOptions<T> {
   /** Shown when the change is saved. */
-  success: string;
+  success: string | ((data: T) => string);
   onSuccess?: (data: T) => void;
   /** Called when the change did not go through, e.g. to close a dialog. */
   onFailure?: () => void;
@@ -38,7 +38,11 @@ export function useRecordMutation() {
           result,
           (data) => options.onSuccess?.(data),
           setFeedback,
-          options.success,
+          typeof options.success === "string"
+            ? options.success
+            : result.status === "success"
+              ? options.success(result.data)
+              : "",
         );
         if (result.status !== "success" && result.status !== "no_change")
           options.onFailure?.();

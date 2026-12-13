@@ -696,14 +696,109 @@ async fn require_can_remove_holiday_item(
     }
     Ok(())
 }
-pub async fn create_item(
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpectedCoverageDay {
+    template: RevisionRequest,
+    items: Vec<RevisionRequest>,
+}
+#[derive(Serialize, Default)]
+pub struct CopyCounts {
+    added: usize,
+    updated: usize,
+}
+
+/// Apply the reviewed Monday headcounts to the four other weekday defaults.
+/// Compare the complete active item lists so adding or retiring an item also
+/// invalidates a stale confirmation, even if the template revision is unchanged.
+pub async fn copy_monday(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
-    request: CreateCoverageItemRequest,
-) -> AppResult<CoverageItem> {
-    let data = request.item.normalized()?;
+    days: [ExpectedCoverageDay; 5],
+) -> CommandResult<CopyCounts> {
+    mutation_result(copy_weekdays(pool, clock, days).await)
+}
+
+async fn copy_weekdays(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    days: [ExpectedCoverageDay; 5],
+) -> AppResult<(CopyCounts, bool)> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    validate_weekday_defaults(&mut tx).await?;
+    let mut monday = Vec::<CoverageItem>::new();
+    let mut counts = CopyCounts::default();
+    let stale = || {
+        AppError::new(
+            ErrorCode::StaleRevision,
+            "Daily coverage changed. Reload the matrix before copying.",
+        )
+    };
+    for (day, expected) in DayType::WEEKDAYS.into_iter().zip(days) {
+        let template = read_coverage_template(&mut tx, &expected.template.id).await?;
+        if !template.is_default || template.data.day_type != day {
+            return Err(stale());
+        }
+        check_revision(
+            &template.id,
+            template.revision,
+            expected.template.expected_revision,
+        )?;
+        let items = sqlx::query_as::<_, CoverageItem>(
+                "SELECT * FROM coverage_template_items WHERE coverage_template_id=? AND active_status='active' AND archived_at IS NULL ORDER BY sort_order,id"
+            ).bind(&template.id).fetch_all(&mut *tx).await?;
+        if items.len() != expected.items.len() {
+            return Err(stale());
+        }
+        for (item, seen) in items.iter().zip(expected.items) {
+            verify_item(item)?;
+            if item.id != seen.id {
+                return Err(stale());
+            }
+            check_revision(&item.id, item.revision, seen.expected_revision)?;
+        }
+        if day == DayType::Monday {
+            monday = items;
+            continue;
+        }
+        fn key(item: &CoverageItem) -> (&str, &str, i64, i64) {
+            let d = &item.data;
+            (
+                &d.shift_position_id,
+                &d.shift_template_id,
+                d.actual_start_day_offset,
+                d.actual_end_day_offset,
+            )
+        }
+        let existing: std::collections::BTreeMap<_, _> =
+            items.iter().map(|item| (key(item), item)).collect();
+        for source in &monday {
+            if let Some(&target) = existing.get(&key(source)) {
+                if target.data.required_count == source.data.required_count {
+                    continue;
+                }
+                let mut row = target.clone();
+                row.data.required_count = source.data.required_count;
+                advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+                write_item(&mut tx, &row, false).await?;
+                counts.updated += 1;
+            } else {
+                let mut data = source.data.clone();
+                data.coverage_template_id = template.id.clone();
+                let row = new_item(clock, data)?;
+                write_item(&mut tx, &row, true).await?;
+                counts.added += 1;
+            }
+        }
+    }
+    let changed = counts.added != 0 || counts.updated != 0;
+    tx.commit().await?;
+    Ok((counts, changed))
+}
+
+fn new_item(clock: &dyn MetadataClock, data: CoverageItemData) -> AppResult<CoverageItem> {
     let timestamp = clock_timestamp(clock)?;
-    let row = CoverageItem {
+    Ok(CoverageItem {
         id: uuid::Uuid::new_v4().to_string(),
         seed_key: None,
         data,
@@ -711,7 +806,14 @@ pub async fn create_item(
         updated_at: timestamp,
         archived_at: None,
         revision: 1,
-    };
+    })
+}
+pub async fn create_item(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    request: CreateCoverageItemRequest,
+) -> AppResult<CoverageItem> {
+    let row = new_item(clock, request.item.normalized()?)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     write_item(&mut tx, &row, true).await?;
     validate_weekday_defaults(&mut tx).await?;
