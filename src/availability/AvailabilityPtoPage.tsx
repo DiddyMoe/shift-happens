@@ -1,42 +1,66 @@
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import type { EntryFilters } from "../lib/availabilityPto";
 import { employmentLabels, listEmployees } from "../lib/employees";
 import { LoadError, RecordFilterSelect } from "../RecordControls";
+import { AvailabilityTimeline } from "./AvailabilityTimeline";
 import { EntryPanel } from "./EntryPanel";
 
 export function AvailabilityPto() {
+  const [searchParams] = useSearchParams();
+  const initialEmployee = searchParams.get("employee");
   const employees = useCommandQuery("employees", () =>
     listEmployees("all", null, ""),
   );
   // An employee saved elsewhere shows here with its current name and status.
   useOtherScreenChanges(employees.reload);
+  const [mode, setMode] = useState<"timeline" | "list">("timeline");
   const [activeTab, setActiveTab] = useState<"availability" | "pto">(
     "availability",
   );
   const [staffSearch, setStaffSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
   const [filters, setFilters] = useState<EntryFilters>({
-    employee_id: null,
+    employee_id: initialEmployee,
     filter: "current",
     start_date: null,
     end_date: null,
   });
 
+  const [seenEmployee, setSeenEmployee] = useState(initialEmployee);
+  if (initialEmployee !== seenEmployee) {
+    setSeenEmployee(initialEmployee);
+    if (initialEmployee) {
+      setFilters((f) =>
+        f.employee_id === initialEmployee
+          ? f
+          : { ...f, employee_id: initialEmployee },
+      );
+    }
+  }
+
   const list = employees.data;
   const query = staffSearch.trim().toLowerCase();
   const visibleStaff = (list ?? []).filter((e) => {
+    const matchesSearch =
+      !query || e.display_name.toLowerCase().includes(query);
+    if (!matchesSearch) return false;
     if (
       activeOnly &&
       (e.archived_at !== null || e.active_status !== "active")
     ) {
       return e.id === filters.employee_id;
     }
-    return !query || e.display_name.toLowerCase().includes(query);
+    return true;
   });
+
+  const dateRangeInvalid =
+    filters.start_date !== null &&
+    filters.end_date !== null &&
+    filters.start_date > filters.end_date;
 
   const chosen =
     filters.employee_id === null
@@ -45,17 +69,44 @@ export function AvailabilityPto() {
   const allSelected = filters.employee_id === null;
 
   return (
-    <section className="page" aria-labelledby="page-title">
+    <section
+      className={`page${mode === "timeline" ? " page-wide" : ""}`}
+      aria-labelledby="page-title"
+    >
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Availability &amp; PTO</h1>
           <p className="page-lede">
-            Track when staff can work and manage requested or approved time off.
+            Track when staff can work, spot PTO overlaps, and approve or deny
+            time off.
           </p>
         </div>
         <div className="page-actions">
-          <Link className="btn" to="/employees">
-            Manage employees
+          <div className="segmented" role="group" aria-label="View mode">
+            <button
+              type="button"
+              aria-pressed={mode === "timeline"}
+              onClick={() => setMode("timeline")}
+            >
+              Timeline
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "list"}
+              onClick={() => setMode("list")}
+            >
+              List
+            </button>
+          </div>
+          <Link
+            className="btn"
+            to={
+              chosen
+                ? `/employees?employee=${encodeURIComponent(chosen.id)}`
+                : "/employees"
+            }
+          >
+            {chosen ? `Edit ${chosen.display_name} →` : "Manage employees"}
           </Link>
         </div>
       </header>
@@ -76,173 +127,202 @@ export function AvailabilityPto() {
               <p>Add an employee before entering availability or PTO.</p>
             </div>
           )}
-          <div
-            className="toolbar"
-            role="group"
-            aria-label="Date and status filters"
-          >
-            <label>
-              From
-              <input
-                type="date"
-                min="0001-01-01"
-                max="9999-12-31"
-                value={filters.start_date ?? ""}
-                onChange={(e) =>
-                  setFilters((f) => ({
-                    ...f,
-                    start_date: e.target.value || null,
-                  }))
-                }
-              />
-            </label>
-            <label>
-              To
-              <input
-                type="date"
-                min="0001-01-01"
-                max="9999-12-31"
-                value={filters.end_date ?? ""}
-                onChange={(e) =>
-                  setFilters((f) => ({
-                    ...f,
-                    end_date: e.target.value || null,
-                  }))
-                }
-              />
-            </label>
-            <RecordFilterSelect
-              label="Status"
-              value={filters.filter}
-              onChange={(filter) => setFilters((f) => ({ ...f, filter }))}
+          {mode === "timeline" ? (
+            <AvailabilityTimeline
+              employees={visibleStaff}
+              allEmployees={list}
+              selectedEmployeeId={filters.employee_id}
+              selectedEmployeeName={chosen?.display_name ?? null}
+              staffSearch={staffSearch}
+              onStaffSearchChange={setStaffSearch}
+              activeOnly={activeOnly}
+              onActiveOnlyChange={setActiveOnly}
+              onClearSelectedEmployee={() =>
+                setFilters((f) => ({ ...f, employee_id: null }))
+              }
             />
-          </div>
-
-          <div className="split">
-            <div className="split-list">
-              <div className="avail-staff-filter">
-                <input
-                  type="search"
-                  placeholder="Search staff…"
-                  aria-label="Search staff"
-                  value={staffSearch}
-                  onChange={(e) => setStaffSearch(e.target.value)}
-                />
-                <label className="avail-active-toggle">
+          ) : (
+            <>
+              <div
+                className="toolbar"
+                role="group"
+                aria-label="Date and status filters"
+              >
+                <label>
+                  From
                   <input
-                    type="checkbox"
-                    checked={activeOnly}
-                    onChange={(e) => setActiveOnly(e.target.checked)}
+                    type="date"
+                    min="0001-01-01"
+                    max="9999-12-31"
+                    value={filters.start_date ?? ""}
+                    onChange={(e) => {
+                      const nextStart = e.target.value || null;
+                      setFilters((f) => ({
+                        ...f,
+                        start_date: nextStart,
+                        end_date:
+                          nextStart && f.end_date && f.end_date < nextStart
+                            ? nextStart
+                            : f.end_date,
+                      }));
+                    }}
                   />
-                  <span>Active staff only</span>
                 </label>
-              </div>
-              <p className="split-list-header">
-                <span>
-                  <span className="display">{visibleStaff.length}</span>{" "}
-                  {visibleStaff.length === 1 ? "employee" : "employees"}
-                </span>
-              </p>
-              <ul className="record-list" aria-label="Show entries for">
-                <li>
-                  <button
-                    className={`record-item${allSelected ? " is-selected" : ""}`}
-                    type="button"
-                    aria-current={allSelected ? "true" : undefined}
-                    onClick={() =>
-                      setFilters((f) => ({ ...f, employee_id: null }))
+                <label>
+                  To
+                  <input
+                    type="date"
+                    min={filters.start_date ?? "0001-01-01"}
+                    max="9999-12-31"
+                    value={filters.end_date ?? ""}
+                    onChange={(e) =>
+                      setFilters((f) => ({
+                        ...f,
+                        end_date: e.target.value || null,
+                      }))
                     }
-                  >
-                    <span className="record-title">All staff</span>
-                    <span className="record-meta">
-                      Entries across all employees
+                  />
+                </label>
+                <RecordFilterSelect
+                  label="Status"
+                  value={filters.filter}
+                  onChange={(filter) => setFilters((f) => ({ ...f, filter }))}
+                />
+              </div>
+              {dateRangeInvalid && (
+                <p className="notice notice-warn" role="alert">
+                  &ldquo;From&rdquo; date must be on or before &ldquo;To&rdquo;
+                  date.
+                </p>
+              )}
+
+              <div className="split">
+                <div className="split-list">
+                  <div className="avail-staff-filter">
+                    <input
+                      type="search"
+                      placeholder="Search staff…"
+                      aria-label="Search staff"
+                      value={staffSearch}
+                      onChange={(e) => setStaffSearch(e.target.value)}
+                    />
+                    <label className="avail-active-toggle">
+                      <input
+                        type="checkbox"
+                        checked={activeOnly}
+                        onChange={(e) => setActiveOnly(e.target.checked)}
+                      />
+                      <span>Active staff only</span>
+                    </label>
+                  </div>
+                  <p className="split-list-header">
+                    <span>
+                      <span className="display">{visibleStaff.length}</span>{" "}
+                      {visibleStaff.length === 1 ? "employee" : "employees"}
                     </span>
-                  </button>
-                </li>
-                {visibleStaff.map((e) => {
-                  const selected = filters.employee_id === e.id;
-                  return (
-                    <li key={e.id}>
+                  </p>
+                  <ul className="record-list" aria-label="Show entries for">
+                    <li>
                       <button
-                        className={`record-item${selected ? " is-selected" : ""}`}
+                        className={`record-item${allSelected ? " is-selected" : ""}`}
                         type="button"
-                        aria-current={selected ? "true" : undefined}
+                        aria-current={allSelected ? "true" : undefined}
                         onClick={() =>
-                          setFilters((f) => ({ ...f, employee_id: e.id }))
+                          setFilters((f) => ({ ...f, employee_id: null }))
                         }
                       >
-                        <span className="record-title">
-                          {e.display_name}
-                          <RecordStatusTag record={e} />
-                        </span>
+                        <span className="record-title">All staff</span>
                         <span className="record-meta">
-                          {employmentLabels[e.employment_type]}
-                          {e.requires_explicit_availability
-                            ? " · needs availability"
-                            : !e.can_work_weekdays &&
-                              " · needs weekday availability"}
+                          Entries across all employees
                         </span>
                       </button>
                     </li>
-                  );
-                })}
-              </ul>
-            </div>
-
-            <div className="split-detail">
-              <div className="detail-header">
-                <div>
-                  <h2>
-                    {chosen === null
-                      ? "All staff"
-                      : (chosen?.display_name ?? "Employee unavailable")}
-                  </h2>
+                    {visibleStaff.map((e) => {
+                      const selected = filters.employee_id === e.id;
+                      return (
+                        <li key={e.id}>
+                          <button
+                            className={`record-item${selected ? " is-selected" : ""}`}
+                            type="button"
+                            aria-current={selected ? "true" : undefined}
+                            onClick={() =>
+                              setFilters((f) => ({ ...f, employee_id: e.id }))
+                            }
+                          >
+                            <span className="record-title">
+                              {e.display_name}
+                              <RecordStatusTag record={e} />
+                            </span>
+                            <span className="record-meta">
+                              {employmentLabels[e.employment_type]}
+                              {e.requires_explicit_availability
+                                ? " · needs availability"
+                                : !e.can_work_weekdays &&
+                                  " · needs weekday availability"}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-                {chosen && <RecordStatusTag record={chosen} />}
-              </div>
 
-              <div
-                className="tabs"
-                role="tablist"
-                aria-label="Availability and PTO sections"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  className="tab"
-                  aria-selected={activeTab === "availability"}
-                  onClick={() => setActiveTab("availability")}
-                >
-                  Availability
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  className="tab"
-                  aria-selected={activeTab === "pto"}
-                  onClick={() => setActiveTab("pto")}
-                >
-                  Time off (PTO)
-                </button>
-              </div>
+                <div className="split-detail">
+                  <div className="detail-header">
+                    <div>
+                      <h2>
+                        {chosen === null
+                          ? "All staff"
+                          : (chosen?.display_name ?? "Employee unavailable")}
+                      </h2>
+                    </div>
+                    {chosen && <RecordStatusTag record={chosen} />}
+                  </div>
 
-              {activeTab === "availability" ? (
-                <EntryPanel
-                  key="availability"
-                  kind="availability"
-                  employees={list}
-                  filters={filters}
-                />
-              ) : (
-                <EntryPanel
-                  key="pto"
-                  kind="pto"
-                  employees={list}
-                  filters={filters}
-                />
-              )}
-            </div>
-          </div>
+                  <div
+                    className="tabs"
+                    role="tablist"
+                    aria-label="Availability and PTO sections"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      className="tab"
+                      aria-selected={activeTab === "availability"}
+                      onClick={() => setActiveTab("availability")}
+                    >
+                      Availability
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      className="tab"
+                      aria-selected={activeTab === "pto"}
+                      onClick={() => setActiveTab("pto")}
+                    >
+                      Time off (PTO)
+                    </button>
+                  </div>
+
+                  {activeTab === "availability" ? (
+                    <EntryPanel
+                      key="availability"
+                      kind="availability"
+                      employees={list}
+                      filters={filters}
+                    />
+                  ) : (
+                    <EntryPanel
+                      key="pto"
+                      kind="pto"
+                      employees={list}
+                      filters={filters}
+                    />
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </>
       )}
     </section>

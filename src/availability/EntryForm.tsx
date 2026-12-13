@@ -36,6 +36,7 @@ export function EntryForm({
   employees,
   busy,
   headingRef,
+  inDrawer = false,
   onSave,
   onCancel,
   onArchive,
@@ -46,6 +47,7 @@ export function EntryForm({
   employees: readonly Employee[];
   busy: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  inDrawer?: boolean | undefined;
   onSave: (data: EntryDraft) => void;
   onCancel: () => void;
   onArchive: () => void;
@@ -71,20 +73,27 @@ export function EntryForm({
   return (
     <form
       ref={root}
-      className="panel avail-form"
+      className={inDrawer ? "avail-form is-drawer" : "panel avail-form"}
       onSubmit={(e) => {
         e.preventDefault();
         onSave(data);
       }}
     >
-      <div className="detail-header">
-        <div>
-          <h3 ref={headingRef} tabIndex={-1}>
-            {row ? `Edit ${noun} entry` : `New ${noun} entry`}
-          </h3>
+      {!inDrawer && (
+        <div className="detail-header">
+          <div>
+            <h3 ref={headingRef} tabIndex={-1}>
+              {row ? `Edit ${noun} entry` : `New ${noun} entry`}
+            </h3>
+          </div>
+          {row && <RecordStatusTag record={row} />}
         </div>
-        {row && <RecordStatusTag record={row} />}
-      </div>
+      )}
+      {inDrawer && row && (
+        <div style={{ marginBottom: 12 }}>
+          <RecordStatusTag record={row} />
+        </div>
+      )}
       {unavailable && !archived && (
         <div className="notice notice-warn">
           <p>

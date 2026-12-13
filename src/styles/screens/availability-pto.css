@@ -47,6 +47,9 @@
   .avail-form {
     margin-top: 16px;
   }
+  .avail-form.is-drawer {
+    margin-top: 0;
+  }
   .avail-form > .detail-header {
     margin-bottom: 16px;
   }
@@ -65,5 +68,249 @@
     color: var(--ink);
     font-size: 13.5px;
     overflow-wrap: anywhere;
+  }
+
+  /* ---------- Team Availability & PTO Timeline Matrix ---------- */
+
+  .timeline-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .timeline-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+  }
+  .timeline-toolbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .timeline-toolbar-sep {
+    width: 1px;
+    height: 20px;
+    background: var(--rule);
+    flex: 0 0 auto;
+  }
+  .timeline-staff-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+  }
+  .timeline-search-input {
+    width: 168px;
+    min-height: 28px;
+    padding: 3px 9px;
+    font-size: 12.5px;
+  }
+  .timeline-range {
+    font-size: 14px;
+    font-weight: 650;
+    padding: 0 6px;
+  }
+  .timeline-pto-triage {
+    padding: 12px 14px;
+    border: 1px solid color-mix(in oklab, var(--warn) 45%, var(--rule));
+    border-radius: 10px;
+    background: color-mix(in oklab, var(--warn-soft) 55%, var(--board));
+  }
+  .timeline-triage-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .timeline-triage-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+  }
+  .timeline-triage-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--board);
+    font-size: 13px;
+  }
+  .timeline-wrap {
+    overflow: auto;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board);
+    user-select: none;
+  }
+  .timeline-table {
+    width: 100%;
+    min-width: min(980px, max(810px, 100%));
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    font-size: 12px;
+  }
+  .timeline-table tbody tr {
+    height: clamp(32px, calc((100dvh - 360px) / var(--staff-count)), 54px);
+  }
+  .timeline-table col.timeline-staff-col {
+    width: 164px;
+  }
+  .timeline-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 6px 4px;
+    border-right: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-strong);
+    background: var(--board);
+    text-align: center;
+  }
+  .timeline-table thead th.timeline-corner {
+    left: 0;
+    z-index: 4;
+    text-align: left;
+    padding-left: 10px;
+  }
+  .timeline-day-wd {
+    display: block;
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .timeline-day-num {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .timeline-table thead th.is-today .timeline-day-num {
+    display: inline-block;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+  }
+  .timeline-heat-row th,
+  .timeline-heat-row td {
+    padding: 4px;
+    border-bottom: 1.5px solid var(--rule-strong);
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .timeline-heat-label {
+    position: sticky;
+    left: 0;
+    z-index: 3;
+    text-align: left !important;
+    padding-left: 10px !important;
+    color: var(--ink-2);
+  }
+  .timeline-heat-cell.is-some {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .timeline-heat-cell.is-clash {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .timeline-table tbody th.timeline-staff-name {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    padding: 7px 10px;
+    border-right: 1px solid var(--rule-strong);
+    border-bottom: 1px solid var(--rule);
+    background: var(--board);
+    text-align: left;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .timeline-table tbody td {
+    padding: 3px;
+    border-right: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    vertical-align: middle;
+    cursor: crosshair;
+  }
+  .timeline-table .is-weekend {
+    background: var(--weekend);
+  }
+  .timeline-table td.is-selecting {
+    background: var(--highlight-soft) !important;
+    outline: 1.5px solid var(--highlight);
+    outline-offset: -1px;
+  }
+  .timeline-cell-stack {
+    display: grid;
+    gap: 2px;
+  }
+  .timeline-pill {
+    display: block;
+    width: 100%;
+    padding: 2px 4px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .timeline-pill.is-pto-approved {
+    background: var(--danger-soft);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  .timeline-pill.is-pto-requested {
+    background: var(--warn-soft);
+    border: 1px dashed var(--warn);
+    color: var(--warn);
+  }
+  .timeline-pill.is-avail-unavailable,
+  .timeline-pill.is-avail-hard_block {
+    background: var(--board-2);
+    border-color: var(--rule-strong);
+    color: var(--ink-2);
+  }
+  .timeline-pill.is-avail-available,
+  .timeline-pill.is-avail-preferred {
+    background: var(--ok-soft);
+    border-color: var(--ok);
+    color: var(--ok);
+  }
+  .timeline-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    align-items: center;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .timeline-legend .timeline-pill {
+    display: inline-block;
+    width: auto;
+    padding: 1px 6px;
+    margin-right: 4px;
+    cursor: default;
   }
 }

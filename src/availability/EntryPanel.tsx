@@ -173,7 +173,7 @@ export function EntryPanel({
   const rows = entries.data;
   return (
     <section className="avail-panel" aria-labelledby={titleId}>
-      <h2 id={titleId} ref={heading} tabIndex={-1}>
+      <h2 id={titleId} ref={heading} tabIndex={-1} className="visually-hidden">
         {title}
       </h2>
       <HowItWorks
@@ -238,13 +238,15 @@ export function EntryPanel({
           </button>
         </div>
       </div>
-      <RecordFeedback
-        feedback={feedback}
-        busy={busy}
-        onReload={() => {
-          void reload();
-        }}
-      />
+      {!draft && (
+        <RecordFeedback
+          feedback={feedback}
+          busy={busy}
+          onReload={() => {
+            void reload();
+          }}
+        />
+      )}
       {entries.error ? (
         <LoadError message={entries.error} onRetry={entries.reload} />
       ) : rows === null ? (
@@ -368,6 +370,7 @@ export function EntryPanel({
         </div>
       )}
       <dialog
+        closedby="any"
         ref={drawerRef}
         className="sheet"
         aria-label={draft?.row ? `Edit ${noun} entry` : `New ${noun} entry`}
@@ -378,22 +381,51 @@ export function EntryPanel({
         }}
       >
         {draft && (
-          <div className="sheet-body">
-            <EntryForm
-              key={formKey}
-              noun={noun}
-              row={draft.row}
-              initial={draft.data}
-              employees={employees}
-              busy={busy}
-              headingRef={formHeading}
-              onSave={save}
-              onCancel={close}
-              onArchive={() => {
-                if (draft.row) setConfirmation(draft.row);
-              }}
-            />
-          </div>
+          <>
+            <div className="sheet-header">
+              <div>
+                <h2 ref={formHeading} tabIndex={-1}>
+                  {draft.row ? `Edit ${noun} entry` : `New ${noun} entry`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                disabled={busy}
+                onClick={close}
+              >
+                Close
+              </button>
+            </div>
+            {feedback && (
+              <div className="sheet-feedback-pin">
+                <RecordFeedback
+                  feedback={feedback}
+                  busy={busy}
+                  onReload={() => {
+                    void reload();
+                  }}
+                />
+              </div>
+            )}
+            <div className="sheet-body">
+              <EntryForm
+                key={formKey}
+                noun={noun}
+                row={draft.row}
+                initial={draft.data}
+                employees={employees}
+                busy={busy}
+                headingRef={formHeading}
+                inDrawer
+                onSave={save}
+                onCancel={close}
+                onArchive={() => {
+                  if (draft.row) setConfirmation(draft.row);
+                }}
+              />
+            </div>
+          </>
         )}
       </dialog>
       {confirmation && (
