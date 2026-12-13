@@ -4,11 +4,10 @@ import {
   useRef,
   useState,
   type Dispatch,
-  type RefObject,
   type SetStateAction,
   type SubmitEvent,
 } from "react";
-import { RecordStatusTag } from "../components/RecordStatusTag";
+import { DirtyBar } from "../components/DirtyBar";
 import { minutesToHoursInput, parseHoursInput } from "../lib/duration";
 import {
   activeStatusLabels,
@@ -82,42 +81,72 @@ export function EmployeeForm({
   employee,
   section = "profile",
   busy,
-  headingRef,
   onSave,
   onClose,
   onArchive,
   onReset,
+  onSwitchSection,
+  onDirtyChange,
+  saveActionRef,
 }: {
   initial: EmployeeData;
   employee: Employee | null;
   section?: "profile" | "eligibility";
   busy: boolean;
-  headingRef: RefObject<HTMLHeadingElement | null>;
   onSave: (data: EmployeeData) => void;
   onClose: () => void;
   onArchive: () => void;
   onReset: () => void;
+  onSwitchSection?: ((section: "profile" | "eligibility") => void) | undefined;
+  onDirtyChange?: ((dirty: boolean) => void) | undefined;
+  saveActionRef?: { current: (() => boolean) | null } | undefined;
 }) {
   const [source, setSource] = useState(initial);
   const [data, setData] = useState(initial);
   const [minimumRule, setMinimumRule] = useState(() => minimumRuleOf(initial));
-  // Type defaults fill in a new employee's rules until the manager edits them.
   const [customized, setCustomized] = useState(notCustomized);
+  const [displayCustomized, setDisplayCustomized] = useState(
+    () => employee !== null || initial.display_name.trim().length > 0,
+  );
   const [typeBusy, setTypeBusy] = useState(false);
   const [typeError, setTypeError] = useState("");
-  // A saved or reloaded record replaces the form's values in place. The form
-  // stays mounted, so the button that was pressed keeps focus.
+  const [validationError, setValidationError] = useState("");
   if (source !== initial) {
     setSource(initial);
     setData(initial);
     setMinimumRule(minimumRuleOf(initial));
     setCustomized(notCustomized);
+    setDisplayCustomized(
+      employee !== null || initial.display_name.trim().length > 0,
+    );
     setTypeError("");
+    setValidationError("");
   }
   const archived = employee !== null && employee.archived_at !== null;
   const locked = busy || typeBusy || archived;
-  const change: Change = (key, value) =>
-    setData((d) => ({ ...d, [key]: value }));
+  const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+
+  const change: Change = (key, value) => {
+    setValidationError("");
+    if (key === "display_name") setDisplayCustomized(true);
+    setData((d) => {
+      const next = { ...d, [key]: value };
+      if (
+        !displayCustomized &&
+        employee === null &&
+        (key === "first_name" || key === "last_name")
+      ) {
+        next.display_name =
+          `${next.first_name.trim()} ${next.last_name.trim()}`.trim();
+      }
+      return next;
+    });
+  };
 
   async function changeType(type: EmploymentType) {
     if (employee) {
@@ -172,31 +201,88 @@ export function EmployeeForm({
         rule === "assignments" ? (d.minimum_assignment_count ?? 1) : null,
     }));
   }
+  function validateAndSave(): boolean {
+    if (!data.first_name.trim()) {
+      setValidationError("Enter a first name on Profile & Hours.");
+      onSwitchSection?.("profile");
+      return false;
+    }
+    if (!data.last_name.trim()) {
+      setValidationError("Enter a last name on Profile & Hours.");
+      onSwitchSection?.("profile");
+      return false;
+    }
+    if (!data.display_name.trim()) {
+      setValidationError("Enter a display name on Profile & Hours.");
+      onSwitchSection?.("profile");
+      return false;
+    }
+    if (
+      minimumRule === "hours" &&
+      (data.minimum_paid_minutes === null || data.minimum_paid_minutes <= 0)
+    ) {
+      setValidationError("Enter valid minimum paid hours on Profile & Hours.");
+      onSwitchSection?.("profile");
+      return false;
+    }
+    if (
+      minimumRule === "assignments" &&
+      (data.minimum_assignment_count === null ||
+        data.minimum_assignment_count < 1)
+    ) {
+      setValidationError(
+        "Enter at least 1 minimum assignment on Profile & Hours.",
+      );
+      onSwitchSection?.("profile");
+      return false;
+    }
+    if (
+      data.maximum_period !== "none" &&
+      (data.maximum_paid_minutes === null || data.maximum_paid_minutes <= 0)
+    ) {
+      setValidationError("Enter valid maximum paid hours on Profile & Hours.");
+      onSwitchSection?.("profile");
+      return false;
+    }
+    if (
+      data.weekend_rotation_pattern === "every_other_weekend" &&
+      !data.weekend_rotation_anchor_date
+    ) {
+      setValidationError(
+        "Pick a weekend anchor date on Eligibility & Rotation.",
+      );
+      onSwitchSection?.("eligibility");
+      return false;
+    }
+    setValidationError("");
+    onSave(data);
+    return true;
+  }
+  useEffect(() => {
+    if (!saveActionRef) return;
+    saveActionRef.current = validateAndSave;
+    return () => {
+      saveActionRef.current = null;
+    };
+  });
   function submit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    onSave(data);
+    validateAndSave();
   }
 
   return (
-    <form onSubmit={submit}>
-      <div className="detail-header">
-        <div>
-          <h2 ref={headingRef} tabIndex={-1}>
-            {employee ? employee.display_name : "New employee"}
-          </h2>
-        </div>
-        <div className="cluster">
-          {employee && <RecordStatusTag record={employee} />}
-          <button
-            type="button"
-            className="btn btn-quiet"
-            disabled={busy || typeBusy}
-            onClick={onClose}
-          >
-            Close
-          </button>
-        </div>
-      </div>
+    <form noValidate onSubmit={submit}>
+      <DirtyBar
+        dirty={dirty}
+        busy={busy || typeBusy}
+        saveLabel="Save employee"
+        onDiscard={() => {
+          setData(initial);
+          setMinimumRule(minimumRuleOf(initial));
+          setValidationError("");
+        }}
+        onSave={validateAndSave}
+      />
       {archived && (
         <div className="notice notice-info">
           <p>Archived employees can&rsquo;t be edited.</p>
@@ -205,6 +291,11 @@ export function EmployeeForm({
       {typeError && (
         <div role="alert" className="notice notice-error">
           <p>{typeError}</p>
+        </div>
+      )}
+      {validationError && (
+        <div role="alert" className="notice notice-error">
+          <p>{validationError}</p>
         </div>
       )}
       <div hidden={section !== "profile"}>

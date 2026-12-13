@@ -113,7 +113,7 @@ export function RestrictionsPanel<
     <section
       id={target.sectionId}
       tabIndex={-1}
-      className="section rule-top"
+      className="section"
       aria-labelledby={titleId}
     >
       <header className="section-header">
@@ -184,6 +184,50 @@ export function RestrictionsPanel<
   );
 }
 
+/**
+ * Employee-scoped restriction manager for embedding directly inside the
+ * unified Employees → Restrictions hub without repeating the employee picker.
+ */
+export function EmployeeRestrictionSection<
+  T extends RestrictionTargetRecord,
+  R extends RestrictionRecord,
+>({
+  target,
+  employee,
+  sourceRefresh = 0,
+}: {
+  target: RestrictionTarget<T, R>;
+  employee: Employee;
+  sourceRefresh?: number | undefined;
+}) {
+  const targets = useCommandQuery(
+    `emp-targets:${target.sectionId}:${sourceRefresh}`,
+    () => target.listTargets(),
+  );
+  useOtherScreenChanges(targets.reload);
+  const mutation = useRecordMutation();
+  if (targets.error) {
+    return <LoadError message={targets.error} onRetry={targets.reload} />;
+  }
+  if (!targets.data) {
+    return (
+      <p className="status-line" role="status">
+        Loading {target.noun}s…
+      </p>
+    );
+  }
+  return (
+    <RestrictionManager
+      key={`${target.sectionId}:${employee.id}`}
+      target={target}
+      employee={employee}
+      targets={targets.data}
+      mutation={mutation}
+      embedded
+    />
+  );
+}
+
 function RestrictionManager<
   T extends RestrictionTargetRecord,
   R extends RestrictionRecord,
@@ -192,11 +236,13 @@ function RestrictionManager<
   employee,
   targets,
   mutation,
+  embedded = false,
 }: {
   target: RestrictionTarget<T, R>;
   employee: Employee;
   targets: readonly T[];
   mutation: Mutation;
+  embedded?: boolean | undefined;
 }) {
   const { busy, feedback, setFeedback, run } = mutation;
   const [filter, setFilter] = useState<RecordFilter>("current");
@@ -261,9 +307,11 @@ function RestrictionManager<
   const Noun = capitalize(target.noun);
   return (
     <div className="restrictions">
-      <h3 ref={heading} tabIndex={-1} className="restrictions-title">
-        Restrictions for {employee.display_name}
-      </h3>
+      {!embedded && (
+        <h3 ref={heading} tabIndex={-1} className="restrictions-title">
+          Restrictions for {employee.display_name}
+        </h3>
+      )}
       {!employeeActive && (
         <div className="notice notice-warn">
           <p>
@@ -286,7 +334,14 @@ function RestrictionManager<
             type="button"
             disabled={busy || !employeeActive || activeTargets.length === 0}
             onClick={() => {
-              const first = activeTargets[0];
+              const restrictedIds = new Set(
+                (rows.data ?? [])
+                  .filter((r) => r.archived_at === null)
+                  .map((r) => target.targetOf(r)),
+              );
+              const first =
+                activeTargets.find((t) => !restrictedIds.has(t.id)) ??
+                activeTargets[0];
               if (first)
                 open(null, {
                   targetId: first.id,
@@ -390,6 +445,10 @@ function RestrictionManager<
                             }
                           >
                             Edit
+                            <span className="visually-hidden">
+                              {" "}
+                              {targetName(targetId)} restriction
+                            </span>
                           </button>
                           <button
                             className="btn btn-sm btn-danger"
@@ -398,6 +457,10 @@ function RestrictionManager<
                             onClick={() => setArchive(r)}
                           >
                             Archive
+                            <span className="visually-hidden">
+                              {" "}
+                              {targetName(targetId)} restriction
+                            </span>
                           </button>
                         </>
                       )}

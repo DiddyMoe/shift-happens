@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
+import { useTablistKeys } from "../hooks/useTablistKeys";
 import { formatHours } from "../lib/duration";
 import {
   archiveEmployee,
@@ -27,16 +29,30 @@ import { readCommandResult } from "../lib/ipc";
 import { errorText, mutationFeedback } from "../lib/recordFeedback";
 import {
   Confirmation,
+  DirtySwitchDialog,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
+  SaveStatusPill,
 } from "../RecordControls";
+import {
+  getScheduleDashboard,
+  listAssignments,
+  type Assignment,
+} from "../lib/schedules";
+import { EmployeeSchedule } from "./EmployeeSchedule";
 import { EmployeeForm } from "./EmployeeForm";
 import { EmployeeRestrictions } from "./EmployeeRestrictions";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { assignmentWord, availabilityLabel, minimumDetail } from "./format";
 import { LabelSelect } from "./LabelSelect";
 
+type EmployeeTab = "profile" | "eligibility" | "restrictions" | "schedule";
+type SwitchTarget =
+  | { kind: "employee"; employee: Employee }
+  | { kind: "new" }
+  | { kind: "close" }
+  | { kind: "link"; to: string };
 const typeFilterLabels = { all: "All types", ...employmentLabels };
 
 /** The value after it has stopped changing for `delay` ms, so typing in the
@@ -94,6 +110,33 @@ function newEmployee(defaults: EmploymentDefaults): EmployeeData {
 }
 
 export function Employees() {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const dashboard = useCommandQuery("schedule", getScheduleDashboard);
+  const schedule = dashboard.data?.shown?.schedule ?? null;
+  const assigned = useCommandQuery(schedule?.id ?? null, () =>
+    listAssignments(schedule?.id ?? ""),
+  );
+  const scheduled = useMemo(() => {
+    const byEmployee = new Map<
+      string,
+      { minutes: number; shifts: Assignment[] }
+    >();
+    if (!schedule || assigned.stale) return byEmployee;
+    for (const a of assigned.data ?? []) {
+      const id = a.assigned_employee_id;
+      if (!id || a.open_shift) continue;
+      const item = byEmployee.get(id) ?? { minutes: 0, shifts: [] };
+      item.minutes += a.shift_paid_minutes_snapshot;
+      item.shifts.push(a);
+      byEmployee.set(id, item);
+    }
+    for (const item of byEmployee.values())
+      item.shifts.sort((a, b) =>
+        a.actual_start_datetime.localeCompare(b.actual_start_datetime),
+      );
+    return byEmployee;
+  }, [assigned.data, assigned.stale, schedule]);
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [employmentType, setEmploymentType] = useState<EmploymentType | "all">(
     "all",
@@ -110,14 +153,28 @@ export function Employees() {
       ),
   );
   // A save that finishes after you left and came back shows in the list.
-  useOtherScreenChanges(list.reload);
-  const [detailTab, setDetailTab] = useState<
-    "profile" | "eligibility" | "restrictions"
-  >("profile");
+  useOtherScreenChanges(() => {
+    list.reload();
+    dashboard.reload();
+    assigned.reload();
+  });
+  const [detailTab, setDetailTab] = useState<EmployeeTab>(() =>
+    searchParams.get("tab") === "restrictions" ? "restrictions" : "profile",
+  );
   const [selection, setSelection] = useState<{
     employee: Employee | null;
     draft: EmployeeData;
   } | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
+  const saveActionRef = useRef<(() => boolean) | null>(null);
+  const afterSaveRef = useRef<SwitchTarget | null>(null);
+  function leaveProfile(to: string) {
+    if (busy) return false;
+    if (!formDirty) return true;
+    setPendingSwitch({ kind: "link", to });
+    return false;
+  }
   // Changes only when a different record is opened, not when one is saved.
   const [formKey, setFormKey] = useState(0);
   const [reading, setReading] = useState(false);
@@ -134,29 +191,60 @@ export function Employees() {
   const listRef = useRef<HTMLUListElement>(null);
   const focusAfterRender = useFocusAfterRender();
 
+  // Support `?employee=<id>&tab=restrictions` deep-links from other screens.
+  const deepLinkedId = searchParams.get("employee");
+  const deepLinkedTab = searchParams.get("tab");
+  const deepLinkKey = deepLinkedId
+    ? `${deepLinkedId}:${deepLinkedTab ?? ""}`
+    : null;
+  const [appliedDeepLink, setAppliedDeepLink] = useState<string | null>(null);
+  if (deepLinkKey && deepLinkKey !== appliedDeepLink && list.data) {
+    const found = list.data.find((e) => e.id === deepLinkedId);
+    if (found) {
+      setAppliedDeepLink(deepLinkKey);
+      setSelection({ employee: found, draft: employeeData(found) });
+      setFormKey((k) => k + 1);
+      if (deepLinkedTab === "schedule") setDetailTab("schedule");
+      else if (deepLinkedTab === "restrictions") setDetailTab("restrictions");
+      else if (deepLinkedTab === "eligibility") setDetailTab("eligibility");
+    }
+  }
+
+  const availableTabs: readonly EmployeeTab[] = selection?.employee
+    ? ["profile", "eligibility", "restrictions", "schedule"]
+    : ["profile", "eligibility"];
+  const onTabKeyDown = useTablistKeys(availableTabs, detailTab, setDetailTab);
+
   function open(employee: Employee | null, draft: EmployeeData) {
     setSelection({ employee, draft });
+    setFormDirty(false);
     setDetailTab((prev) =>
-      !employee && prev === "restrictions" ? "profile" : prev,
+      !employee && (prev === "restrictions" || prev === "schedule")
+        ? "profile"
+        : prev,
     );
     setFormKey((k) => k + 1);
     setFeedback(null);
   }
   function choose(employee: Employee) {
     const current = selection?.employee;
-    // Choosing the open employee again keeps any unsaved edits, unless the
-    // list holds a newer saved version.
     if (current?.id === employee.id && employee.revision <= current.revision)
       return;
+    if (formDirty) {
+      setPendingSwitch({ kind: "employee", employee });
+      return;
+    }
     open(employee, employeeData(employee));
   }
   function show(employee: Employee) {
     setSelection({ employee, draft: employeeData(employee) });
+    setFormDirty(false);
     list.reload();
   }
-  function close() {
+  function closeImmediate() {
     const id = selection?.employee?.id;
     setSelection(null);
+    setFormDirty(false);
     setFeedback(null);
     focusAfterRender(
       () =>
@@ -164,6 +252,13 @@ export function Employees() {
           `[data-employee="${CSS.escape(id ?? "")}"]`,
         ) ?? addButton.current,
     );
+  }
+  function close() {
+    if (formDirty) {
+      setPendingSwitch({ kind: "close" });
+      return;
+    }
+    closeImmediate();
   }
   async function read(action: () => Promise<void>) {
     setReading(true);
@@ -176,13 +271,20 @@ export function Employees() {
       setReading(false);
     }
   }
-  function addEmployee() {
+  function addEmployeeImmediate() {
     void read(async () => {
       const defaults = readCommandResult(
         await getEmploymentDefaults("full_time"),
       );
       open(null, newEmployee(defaults));
     });
+  }
+  function addEmployee() {
+    if (formDirty) {
+      setPendingSwitch({ kind: "new" });
+      return;
+    }
+    addEmployeeImmediate();
   }
   function reloadSelected() {
     const employee = selection?.employee;
@@ -212,8 +314,21 @@ export function Employees() {
       {
         success: "Employee saved.",
         onSuccess: (saved) => {
+          const next = afterSaveRef.current;
+          afterSaveRef.current = null;
+          if (next) {
+            list.reload();
+            if (next.kind === "close") closeImmediate();
+            else if (next.kind === "new") addEmployeeImmediate();
+            else if (next.kind === "link") void navigate(next.to);
+            else open(next.employee, employeeData(next.employee));
+            return;
+          }
           show(saved);
           focusAfterRender(() => heading.current, true);
+        },
+        onFailure: () => {
+          afterSaveRef.current = null;
         },
       },
     );
@@ -240,6 +355,9 @@ export function Employees() {
     });
   }
 
+  const selectedSchedule = selection?.employee
+    ? scheduled.get(selection.employee.id)
+    : null;
   return (
     <section aria-labelledby="page-title" className="page">
       <header className="page-header">
@@ -283,10 +401,26 @@ export function Employees() {
           value={employmentType}
           onChange={setEmploymentType}
         />
+        {(filter !== "current" ||
+          employmentType !== "all" ||
+          search.trim() !== "") && (
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            onClick={() => {
+              setFilter("current");
+              setEmploymentType("all");
+              setSearch("");
+            }}
+          >
+            Reset filters
+          </button>
+        )}
       </div>
       <RecordFeedback
         feedback={feedback}
         busy={busy}
+        errorsOnly={selection !== null}
         onReload={reloadSelected}
         reloadLabel="Reload latest employee and discard edits"
       />
@@ -334,10 +468,28 @@ export function Employees() {
                       >
                         <span className="record-title">
                           {employee.display_name}
+                          {selected && formDirty && (
+                            <span
+                              className="dirty-dot"
+                              title="Unsaved changes"
+                              aria-label="Unsaved changes"
+                            />
+                          )}
                           <RecordStatusTag record={employee} />
                         </span>
                         <span className="record-meta">
-                          {employmentLabels[employee.employment_type]},{" "}
+                          {employmentLabels[employee.employment_type]}{" "}
+                          {schedule && assigned.data && !assigned.stale && (
+                            <span
+                              className="tag employee-hours"
+                              title={schedule.name + " scheduled hours"}
+                            >
+                              {formatHours(
+                                scheduled.get(employee.id)?.minutes ?? 0,
+                              )}
+                            </span>
+                          )}{" "}
+                          ·
                           <MinimumPhrase rule={employee} />
                         </span>
                       </button>
@@ -351,10 +503,34 @@ export function Employees() {
         <div className="split-detail">
           {selection ? (
             <>
+              <div className="detail-header">
+                <div>
+                  <h2 ref={heading} tabIndex={-1}>
+                    {selection.employee
+                      ? selection.employee.display_name
+                      : "New employee"}
+                  </h2>
+                </div>
+                <div className="cluster">
+                  <SaveStatusPill dirty={formDirty} feedback={feedback} />
+                  {selection.employee && (
+                    <RecordStatusTag record={selection.employee} />
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    disabled={busy}
+                    onClick={close}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
               <div
                 className="tabs"
                 role="tablist"
                 aria-label="Employee sections"
+                onKeyDown={onTabKeyDown}
               >
                 <button
                   type="button"
@@ -385,17 +561,36 @@ export function Employees() {
                     Restrictions
                   </button>
                 )}
+                {selection.employee && (
+                  <button
+                    type="button"
+                    role="tab"
+                    className="tab"
+                    aria-selected={detailTab === "schedule"}
+                    onClick={() => setDetailTab("schedule")}
+                  >
+                    Schedule &amp; Time Off
+                  </button>
+                )}
               </div>
-              {detailTab !== "restrictions" ? (
+              <div
+                hidden={
+                  detailTab === "restrictions" || detailTab === "schedule"
+                }
+              >
                 <EmployeeForm
                   key={formKey}
                   initial={selection.draft}
                   employee={selection.employee}
-                  section={detailTab}
+                  section={
+                    detailTab === "eligibility" ? "eligibility" : "profile"
+                  }
                   busy={busy}
-                  headingRef={heading}
                   onSave={save}
                   onClose={close}
+                  onSwitchSection={(nextSec) => setDetailTab(nextSec)}
+                  onDirtyChange={setFormDirty}
+                  saveActionRef={saveActionRef}
                   onArchive={() => {
                     if (selection.employee)
                       setConfirmation({
@@ -407,13 +602,28 @@ export function Employees() {
                     if (selection.employee) previewReset(selection.employee);
                   }}
                 />
-              ) : (
-                selection.employee && (
-                  <EmployeeRestrictions
-                    key={selection.employee.id}
-                    employee={selection.employee}
-                  />
-                )
+              </div>
+              {detailTab === "schedule" && selection.employee && (
+                <EmployeeSchedule
+                  key={selection.employee.id}
+                  employeeId={selection.employee.id}
+                  schedule={schedule}
+                  minutes={selectedSchedule?.minutes ?? 0}
+                  shifts={selectedSchedule?.shifts ?? []}
+                  loading={dashboard.loading || assigned.loading}
+                  error={dashboard.error || assigned.error}
+                  onRetry={() => {
+                    dashboard.reload();
+                    assigned.reload();
+                  }}
+                  onLeave={leaveProfile}
+                />
+              )}
+              {detailTab === "restrictions" && selection.employee && (
+                <EmployeeRestrictions
+                  key={selection.employee.id}
+                  employee={selection.employee}
+                />
               )}
             </>
           ) : (
@@ -484,6 +694,28 @@ export function Employees() {
             this employee are discarded.
           </p>
         </Confirmation>
+      )}
+      {pendingSwitch && (
+        <DirtySwitchDialog
+          subject={selection?.employee?.display_name ?? "this new employee"}
+          busy={busy}
+          onSaveAndContinue={() => {
+            const next = pendingSwitch;
+            setPendingSwitch(null);
+            afterSaveRef.current = next;
+            const started = saveActionRef.current?.() ?? false;
+            if (!started) afterSaveRef.current = null;
+          }}
+          onDiscard={() => {
+            const next = pendingSwitch;
+            setPendingSwitch(null);
+            if (next.kind === "close") closeImmediate();
+            else if (next.kind === "new") addEmployeeImmediate();
+            else if (next.kind === "link") void navigate(next.to);
+            else open(next.employee, employeeData(next.employee));
+          }}
+          onCancel={() => setPendingSwitch(null)}
+        />
       )}
     </section>
   );
