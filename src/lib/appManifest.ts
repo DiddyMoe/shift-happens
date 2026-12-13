@@ -303,7 +303,7 @@ export const howTo = [
   {
     title: "Print or export",
     text: [
-      "Print opens a paper preview where you can choose a compact summary table or include the full shift detail log. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
+      "Print opens a paper preview where you can choose a monochrome-safe Breakroom Wall Grid (by staff), a compact summary table, or the full shift detail log. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
       "Use Excel if staff names include non-Latin scripts; PDF supports Latin letters and standard punctuation.",
     ],
   },

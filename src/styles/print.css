@@ -48,10 +48,107 @@
   background: #eef1f3;
   font-weight: 650;
 }
-.schedule-print-table th:nth-child(6),
+.schedule-print-table th:nth-child(1) {
+  width: 9%;
+}
+.schedule-print-table th:nth-child(2),
+.schedule-print-table th:nth-child(3) {
+  width: 9%;
+}
+.schedule-print-table th:nth-child(4) {
+  width: 10%;
+}
+.schedule-print-table th:nth-child(5) {
+  width: 11%;
+}
+.schedule-print-table th:nth-child(6) {
+  width: 13%;
+}
 .schedule-print-table th:nth-child(7),
 .schedule-print-table th:nth-child(8) {
-  width: 14%;
+  width: 13%;
+}
+.schedule-print-table th:nth-child(9) {
+  width: 6%;
+}
+.schedule-print-table th:nth-child(10) {
+  width: 7%;
+}
+
+/* ---------- Wall grid (by staff) breakroom printout ---------- */
+.wall-grid-week {
+  margin-top: 16px;
+}
+.wall-grid-week + .wall-grid-week {
+  margin-top: 22px;
+}
+.wall-grid-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  color: #16202a;
+  font-size: 11px;
+}
+.wall-grid-table th,
+.wall-grid-table td {
+  padding: 5px 6px;
+  border: 1px solid #9aa5ad;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.wall-grid-table thead th {
+  background: #e9eef1;
+  font-weight: 700;
+}
+.wall-grid-table col.wall-staff-col {
+  width: 16%;
+}
+.wall-grid-table col.wall-hours-col {
+  width: 8%;
+}
+.wall-grid-table th[scope="row"] {
+  font-weight: 650;
+  background: #f7f9fa;
+}
+.wall-grid-table td.is-weekend,
+.wall-grid-table th.is-weekend {
+  background: #f1f4f6;
+}
+.wall-grid-cell {
+  display: grid;
+  gap: 3px;
+}
+.wall-grid-shift {
+  padding: 2px 4px;
+  border: 1px solid #8a959d;
+  border-left: 3px solid #16202a;
+  border-radius: 2px;
+  background: #ffffff;
+  line-height: 1.25;
+}
+.wall-grid-shift.is-open {
+  border-style: dashed;
+  background: #f7f7f7;
+}
+.wall-grid-shift-pos {
+  font-weight: 700;
+}
+.wall-grid-shift-time {
+  display: block;
+  font-size: 10px;
+  color: #33414c;
+  font-variant-numeric: tabular-nums;
+}
+.wall-grid-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #cfd6db;
+  font-size: 10.5px;
+  color: #33414c;
 }
 .schedule-print-details {
   margin-top: 28px;
@@ -152,10 +249,19 @@
     background: white;
   }
 
-  /* Help quick reference: only the summary block prints, on one page. */
-  .app-shell,
+  /* Only hide the main app shell when a dedicated print or help dialog is open.
+     Outside those dialogs, Ctrl+P prints the live screen cleanly instead of blank paper. */
+  body:has(dialog.help-dialog[open], dialog.print-dialog[open]) .app-shell,
   .help-header,
   .help-body {
+    display: none;
+  }
+  body:has(dialog.help-dialog[open]) {
+    page: help-cheat-sheet;
+  }
+  body:not(:has(dialog.help-dialog[open], dialog.print-dialog[open])) .sidebar,
+  body:not(:has(dialog.help-dialog[open], dialog.print-dialog[open]))
+    .dock-inspector {
     display: none;
   }
   dialog.help-dialog {
@@ -304,11 +410,23 @@
   .print-assignment-detail dd::after {
     content: " | ";
   }
-  .print-assignment-detail dl > div:nth-child(20) {
+  .wall-grid-week + .wall-grid-week {
+    break-before: page;
+  }
+  .wall-grid-table {
+    font-size: 9pt;
+  }
+  .wall-grid-table thead {
+    display: table-header-group;
+  }
+  .wall-grid-table tr {
+    break-inside: avoid;
+  }
+  .print-assignment-detail dl > div.is-notes {
     display: block;
     margin: 6pt 0;
   }
-  .print-assignment-detail dl > div:nth-child(20) dd::after,
+  .print-assignment-detail dl > div.is-notes dd::after,
   .print-assignment-detail dl > div:last-child dd::after {
     content: "";
   }

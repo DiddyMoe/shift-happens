@@ -1,12 +1,21 @@
-import { displayLocalDate } from "./lib/localDate";
+import {
+  addLocalDays,
+  displayLocalDate,
+  formatLocalDate,
+  localDateOrdinal,
+  localWeekday,
+  parseLocalDate,
+} from "./lib/localDate";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { MenuChevron, Popover } from "./Popover";
 import {
   Confirmation as RecordConfirmation,
   HowItWorks,
@@ -82,13 +91,233 @@ function Diagnostics({
     </div>
   );
 }
+type PrintLayoutMode = "wall_grid" | "summary" | "details";
+
+const WALL_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+function WallGridPreview({ snapshot }: { snapshot: ExportSnapshot }) {
+  const weeks = useMemo(() => {
+    const startP = parseLocalDate(snapshot.start_date);
+    const endP = parseLocalDate(snapshot.end_date);
+    if (!startP.ok || !endP.ok) return [];
+    const back = localWeekday(startP.value); // Sunday-aligned wall sheet
+    const originRes = addLocalDays(startP.value, -back);
+    if (!originRes.ok) return [];
+    const totalSpan =
+      localDateOrdinal(endP.value) - localDateOrdinal(originRes.value);
+    const weekCount = Math.max(1, Math.floor(totalSpan / 7) + 1);
+
+    // Extract staff rows + per-day shifts from snapshot.rows.
+    // compact columns: [Date, Day, Position, Shift, Start, End, Staff, Status, Paid, Notes]
+    // cells[0] = schedule_date, cells[4] = position, cells[5] = shift name,
+    // cells[6]/cells[7] = actual start/end, compact[6] = employee, compact[8] = paid hours.
+    interface WallShift {
+      key: string;
+      date: string;
+      staff: string;
+      isOpen: boolean;
+      position: string;
+      time: string;
+      overnight: boolean;
+      paidHours: number;
+    }
+    const shifts: WallShift[] = snapshot.rows.map((row) => {
+      const date = cellText(row.cells[0]);
+      const position = row.compact[2] ?? cellText(row.cells[4]);
+      const shiftStart = row.compact[4] ?? "";
+      const shiftEnd = row.compact[5] ?? "";
+      const staffRaw = (row.compact[6] ?? "").trim();
+      const isOpen = !staffRaw || staffRaw.toLowerCase() === "open";
+      const paidStr = row.compact[8] ?? "0";
+      const paidNum = Number.parseFloat(paidStr) || 0;
+      const overnight =
+        shiftStart.length > 0 &&
+        shiftEnd.length > 0 &&
+        shiftEnd.slice(-5) < shiftStart.slice(-5);
+      return {
+        key: row.detail_key,
+        date,
+        staff: isOpen ? "Open shifts" : staffRaw,
+        isOpen,
+        position,
+        time: `${shiftStart.slice(-5)}–${shiftEnd.slice(-5)}`,
+        overnight,
+        paidHours: paidNum,
+      };
+    });
+
+    const staffNames = [
+      ...new Set(shifts.filter((s) => !s.isOpen).map((s) => s.staff)),
+    ].sort((a, b) => a.localeCompare(b));
+    const hasOpen = shifts.some((s) => s.isOpen);
+    const orderedRows = hasOpen ? ["Open shifts", ...staffNames] : staffNames;
+
+    const result: {
+      index: number;
+      days: { date: string; weekday: number; inRange: boolean }[];
+      rows: {
+        name: string;
+        isOpen: boolean;
+        totalHours: number;
+        byDate: ReadonlyMap<string, WallShift[]>;
+      }[];
+    }[] = [];
+
+    for (let w = 0; w < weekCount; w += 1) {
+      const days: { date: string; weekday: number; inRange: boolean }[] = [];
+      for (let d = 0; d < 7; d += 1) {
+        const cur = addLocalDays(originRes.value, w * 7 + d);
+        if (!cur.ok) continue;
+        const iso = formatLocalDate(cur.value);
+        days.push({
+          date: iso,
+          weekday: localWeekday(cur.value),
+          inRange: iso >= snapshot.start_date && iso <= snapshot.end_date,
+        });
+      }
+      const dateSet = new Set(days.map((d) => d.date));
+      const weekShifts = shifts.filter((s) => dateSet.has(s.date));
+      const weekRows = orderedRows.map((name) => {
+        const byDate = new Map<string, WallShift[]>();
+        let totalHours = 0;
+        for (const s of weekShifts) {
+          if (s.staff !== name) continue;
+          totalHours += s.paidHours;
+          const bucket = byDate.get(s.date) ?? [];
+          bucket.push(s);
+          byDate.set(s.date, bucket);
+        }
+        return {
+          name,
+          isOpen: name === "Open shifts",
+          totalHours,
+          byDate,
+        };
+      });
+      result.push({ index: w, days, rows: weekRows });
+    }
+    return result;
+  }, [snapshot]);
+
+  return (
+    <article
+      className="schedule-print-preview"
+      aria-label="Breakroom wall grid print preview"
+    >
+      <header className="schedule-print-header">
+        <h2>{snapshot.schedule_name} — Wall Schedule</h2>
+        <p>
+          {displayLocalDate(snapshot.start_date)} to{" "}
+          {displayLocalDate(snapshot.end_date)} ·{" "}
+          {snapshot.status === "final" ? "Final" : "Draft"}
+          {snapshot.archived_at ? " (Archived)" : ""} · Printed{" "}
+          {formatLocalTimestamp(snapshot.exported_at_utc)}
+        </p>
+      </header>
+      {weeks.length === 0 ? (
+        <p>No shifts in this schedule.</p>
+      ) : (
+        weeks.map((week) => (
+          <section key={week.index} className="wall-grid-week">
+            <h3>
+              Week {week.index + 1}: {week.days[0]?.date} to{" "}
+              {week.days.at(-1)?.date}
+            </h3>
+            <table className="wall-grid-table">
+              <colgroup>
+                <col className="wall-staff-col" />
+                {week.days.map((d) => (
+                  <col key={d.date} />
+                ))}
+                <col className="wall-hours-col" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Staff</th>
+                  {week.days.map((d) => (
+                    <th
+                      key={d.date}
+                      scope="col"
+                      className={
+                        d.weekday === 0 || d.weekday === 6
+                          ? "is-weekend"
+                          : undefined
+                      }
+                    >
+                      {WALL_DAYS[d.weekday]} {d.date.slice(5)}
+                    </th>
+                  ))}
+                  <th scope="col">Hrs</th>
+                </tr>
+              </thead>
+              <tbody>
+                {week.rows.map((r) => (
+                  <tr key={r.name}>
+                    <th scope="row">{r.name}</th>
+                    {week.days.map((d) => {
+                      const items = r.byDate.get(d.date) ?? [];
+                      return (
+                        <td
+                          key={d.date}
+                          className={
+                            d.weekday === 0 || d.weekday === 6
+                              ? "is-weekend"
+                              : undefined
+                          }
+                        >
+                          {items.length > 0 && (
+                            <div className="wall-grid-cell">
+                              {items.map((item) => (
+                                <div
+                                  key={item.key}
+                                  className={`wall-grid-shift${item.isOpen ? " is-open" : ""}`}
+                                >
+                                  <span className="wall-grid-shift-pos">
+                                    {item.position}
+                                    {item.overnight ? " ☾" : ""}
+                                  </span>
+                                  <span className="wall-grid-shift-time">
+                                    {item.time}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td>
+                      {r.totalHours > 0 ? `${r.totalHours.toFixed(1)}h` : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ))
+      )}
+      <div className="wall-grid-legend">
+        <span>
+          <strong>☾</strong> = Overnight shift (ends next morning)
+        </span>
+        <span>
+          <strong>Dashed box</strong> = Open / unassigned shift
+        </span>
+        <span>Landscape Letter · Monochrome-safe</span>
+      </div>
+    </article>
+  );
+}
+
 function Preview({
   snapshot,
-  includeDetails,
+  mode,
 }: {
   snapshot: ExportSnapshot;
-  includeDetails: boolean;
+  mode: PrintLayoutMode;
 }) {
+  if (mode === "wall_grid") return <WallGridPreview snapshot={snapshot} />;
+  const includeDetails = mode === "details";
   return (
     <article
       className="schedule-print-preview"
@@ -147,13 +376,27 @@ function Preview({
               </h3>
               <dl>
                 {row.cells.map((cell, i) => (
-                  <div key={i}>
+                  <div
+                    key={i}
+                    className={
+                      exportHeaders[i]?.toLowerCase().includes("note")
+                        ? "is-notes"
+                        : undefined
+                    }
+                  >
                     <dt>{exportHeaders[i]}</dt>
                     <dd>{cellText(cell)}</dd>
                   </div>
                 ))}
                 {row.details.map((field, i) => (
-                  <div key={`detail-${i}`}>
+                  <div
+                    key={`detail-${i}`}
+                    className={
+                      field.label.toLowerCase().includes("note")
+                        ? "is-notes"
+                        : undefined
+                    }
+                  >
                     <dt>{field.label}</dt>
                     <dd>{field.value}</dd>
                   </div>
@@ -251,6 +494,7 @@ function OutputDialog({
   const dialog = useModalDialog();
   return createPortal(
     <dialog
+      closedby="any"
       ref={dialog}
       className={className}
       aria-labelledby={labelledBy}
@@ -316,6 +560,11 @@ function ExportDialog({
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [file, setFile] = useState<ExportFile | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
+  useEffect(() => {
+    if (!copiedPath) return;
+    const timer = window.setTimeout(() => setCopiedPath(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copiedPath]);
   // Results that arrive after the dialog closes are discarded.
   const sequence = useRef(0);
   useLayoutEffect(() => {
@@ -552,7 +801,7 @@ function PrintDialog({
   const [failure, setFailure] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [includeDetails, setIncludeDetails] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<PrintLayoutMode>("wall_grid");
   useEffect(() => {
     let alive = true;
     buildPrintDto(schedule.id)
@@ -604,15 +853,22 @@ function PrintDialog({
           <div className="segmented" role="group" aria-label="Print layout">
             <button
               type="button"
-              aria-pressed={!includeDetails}
-              onClick={() => setIncludeDetails(false)}
+              aria-pressed={layoutMode === "wall_grid"}
+              onClick={() => setLayoutMode("wall_grid")}
+            >
+              Wall grid (by staff)
+            </button>
+            <button
+              type="button"
+              aria-pressed={layoutMode === "summary"}
+              onClick={() => setLayoutMode("summary")}
             >
               Summary table
             </button>
             <button
               type="button"
-              aria-pressed={includeDetails}
-              onClick={() => setIncludeDetails(true)}
+              aria-pressed={layoutMode === "details"}
+              onClick={() => setLayoutMode("details")}
             >
               Full shift log
             </button>
@@ -651,7 +907,7 @@ function PrintDialog({
               values={preview.diagnostics}
               omitted={preview.omitted_diagnostic_count}
             />
-            <Preview snapshot={preview} includeDetails={includeDetails} />
+            <Preview snapshot={preview} mode={layoutMode} />
           </>
         )}
       </div>
@@ -671,6 +927,7 @@ export function ScheduleOutputActions({
   open: controlledOpen,
   onOpenChange,
   primary,
+  compact = false,
 }: {
   schedule: Schedule;
   disabled?: boolean;
@@ -678,30 +935,71 @@ export function ScheduleOutputActions({
   onOpenChange?: ((open: OutputDialogKind | null) => void) | undefined;
   /** Makes Print… the main action of its row. */
   primary?: "print" | undefined;
+  /** Combines Print and Export into one dropdown menu when not primary. */
+  compact?: boolean | undefined;
 }) {
   const [ownOpen, setOwnOpen] = useState<OutputDialogKind | null>(null);
   const open = onOpenChange ? (controlledOpen ?? null) : ownOpen;
   const setOpen = onOpenChange ?? setOwnOpen;
   return (
     <>
-      <button
-        type="button"
-        className="btn"
-        disabled={disabled}
-        onClick={() => setOpen("export")}
-      >
-        Export…
-      </button>
-      <button
-        type="button"
-        className={primary === "print" ? "btn btn-primary" : "btn"}
-        disabled={disabled}
-        aria-keyshortcuts={onOpenChange ? "Control+P" : undefined}
-        title={onOpenChange ? "Print preview (Ctrl+P)" : undefined}
-        onClick={() => setOpen("print")}
-      >
-        Print…
-      </button>
+      {compact && primary !== "print" ? (
+        <Popover
+          label={
+            <>
+              Share / Print
+              <MenuChevron />
+            </>
+          }
+          ariaLabel="Print or export schedule"
+          className="btn btn-sm"
+          disabled={disabled}
+          panelLabel="Print and export options"
+          panelClassName="menu"
+        >
+          <button
+            type="button"
+            className="menu-item"
+            disabled={disabled}
+            aria-keyshortcuts={onOpenChange ? "Control+P" : undefined}
+            onClick={() => setOpen("print")}
+          >
+            <span style={{ flex: 1 }}>Print preview…</span>
+            {onOpenChange && <kbd>Ctrl+P</kbd>}
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            disabled={disabled}
+            onClick={() => setOpen("export")}
+          >
+            Export to Excel / PDF…
+          </button>
+        </Popover>
+      ) : (
+        <>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={disabled}
+            onClick={() => setOpen("export")}
+          >
+            Export…
+          </button>
+          <button
+            type="button"
+            className={
+              primary === "print" ? "btn btn-sm btn-primary" : "btn btn-sm"
+            }
+            disabled={disabled}
+            aria-keyshortcuts={onOpenChange ? "Control+P" : undefined}
+            title={onOpenChange ? "Print preview (Ctrl+P)" : undefined}
+            onClick={() => setOpen("print")}
+          >
+            Print…
+          </button>
+        </>
+      )}
       {open === "export" && (
         <ExportDialog
           key={schedule.id}
