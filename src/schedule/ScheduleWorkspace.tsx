@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { LoadError, RecordFeedback } from "../RecordControls";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import type { GenerationResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
 import { errorText, type Feedback } from "../lib/recordFeedback";
@@ -10,11 +11,16 @@ import {
   type DashboardData,
   type Schedule,
 } from "../lib/schedules";
-import { GenerateDialog } from "./GenerateDialog";
 import { PlanWorkspace } from "./PlanWorkspace";
 import { SetupChecklist } from "./SetupChecklist";
 import { StaleCurrentNotice } from "./StaleCurrentNotice";
 import { useCurrentSelection } from "./useCurrentSelection";
+
+const GenerateDialog = lazy(() =>
+  import("./GenerateDialog").then((module) => ({
+    default: module.GenerateDialog,
+  })),
+);
 
 /**
  * The Schedule screen. It opens the plan named by `?id`, or else the current
@@ -52,30 +58,19 @@ export function ScheduleWorkspace() {
   // Where focus goes once the next plan (or the empty state) is on screen.
   const pendingFocus = useRef<"switch" | "removed" | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    function completed(event: Event) {
-      const { origin, status } = (
-        event as CustomEvent<{ origin: string; status: string }>
-      ).detail;
-      if (status === "success" && origin !== window.location.hash)
-        setRefresh((value) => value + 1);
-    }
-    window.addEventListener("shifthappens:operation", completed);
-    return () =>
-      window.removeEventListener("shifthappens:operation", completed);
-  }, []);
+  useOtherScreenChanges(() => setRefresh((value) => value + 1));
   useEffect(() => {
     let canceled = false;
     async function load() {
       setLoading(true);
       try {
-        const [dashboard, schedules] = await Promise.all([
-          getScheduleDashboard(),
-          listSchedules("non_archived"),
-        ]);
+        const dashboard = readCommandResult(await getScheduleDashboard(true));
         const value = {
-          dashboard: readCommandResult(dashboard),
-          schedules: readCommandResult(schedules),
+          dashboard,
+          schedules: [
+            ...dashboard.recent.map((item) => item.schedule),
+            ...dashboard.older,
+          ],
         };
         // With no open plans, the empty state points to archived ones.
         const archivedCount =
@@ -281,7 +276,9 @@ export function ScheduleWorkspace() {
         </>
       )}
       {generating && (
-        <GenerateDialog onCreated={created} onClose={closeGenerate} />
+        <Suspense fallback={<p role="status">Loading schedule generator…</p>}>
+          <GenerateDialog onCreated={created} onClose={closeGenerate} />
+        </Suspense>
       )}
       <p ref={live} className="visually-hidden" aria-live="polite" />
     </section>

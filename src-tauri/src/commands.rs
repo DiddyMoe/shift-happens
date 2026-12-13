@@ -1364,10 +1364,13 @@ async fn finalize_schedule(
 #[tauri::command]
 async fn get_schedule_dashboard(
     state: tauri::State<'_, AppState>,
+    include_older: Option<bool>,
 ) -> Result<CommandResult<schedules::ScheduleDashboard>, ()> {
     logged(
         "get_schedule_dashboard",
-        schedules::dashboard(&state.pool).await.into(),
+        schedules::dashboard(&state.pool, include_older.unwrap_or(false))
+            .await
+            .into(),
     )
 }
 

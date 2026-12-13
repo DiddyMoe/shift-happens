@@ -241,6 +241,19 @@ export function readCommandResult<T>(result: CommandResult<T>): T {
   }
 }
 
+// Concurrent screens (the workspace, setup checklist and welcome guide) can
+// request the same inputs. Share only reads still in flight. A write breaks
+// sharing at both boundaries so a later screen cannot inherit a pre-save read.
+const sharedReads = new Map<string, Promise<CommandResult<unknown>>>();
+const shareable = new Set([
+  "get_settings",
+  "list_employees",
+  "list_shift_templates",
+  "list_coverage_templates",
+  "get_generation_readiness",
+  "validate_schedule",
+]);
+
 export function desktopInvoke<T>(
   command: string,
   args?: Record<string, unknown>,
@@ -258,9 +271,14 @@ export function desktopInvoke<T>(
     /^(create_|update_|archive_|delete_|reset_|set_|clear_|edit_|swap_|copy_monday_coverage|replay_|generate_|finalize_|reopen_|export_)/.test(
       command,
     );
-  return invoke<CommandResult<T>>(command, args)
+  if (mutation) sharedReads.clear();
+  const key = shareable.has(command) ? JSON.stringify([command, args]) : null;
+  const existing = key ? sharedReads.get(key) : undefined;
+  if (existing) return existing as Promise<CommandResult<T>>;
+  const pending = invoke<CommandResult<T>>(command, args)
     .then((result) => {
       if (mutation) {
+        sharedReads.clear();
         const request = args?.request;
         const record =
           typeof request === "object" && request !== null
@@ -317,10 +335,19 @@ export function desktopInvoke<T>(
       return result;
     })
     .catch(() => {
+      if (mutation) sharedReads.clear();
       throw new Error(
         "Shift Happens couldn't finish that. Try again, or restart the app if it keeps happening.",
       );
     });
+  if (key) {
+    sharedReads.set(key, pending);
+    const release = () => {
+      if (sharedReads.get(key) === pending) sharedReads.delete(key);
+    };
+    void pending.then(release, release);
+  }
+  return pending;
 }
 
 export const getSettings = () =>

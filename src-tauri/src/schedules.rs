@@ -271,6 +271,7 @@ pub struct ScheduleDashboard {
     pub current: CurrentSchedule,
     pub shown: Option<ScheduleSummary>,
     pub recent: Vec<ScheduleSummary>,
+    pub older: Vec<Schedule>,
 }
 /// Open-shift counts for these schedules in one grouped read. A schedule with no
 /// open shift has no group and counts zero, as its own `count(*)` would.
@@ -302,11 +303,18 @@ fn summary(counts: &[(String, i64)], schedule: Schedule) -> ScheduleSummary {
     }
 }
 /// A single read-only view; fallback never repairs the explicit current setting.
-pub async fn dashboard(pool: &SqlitePool) -> AppResult<ScheduleDashboard> {
+pub async fn dashboard(pool: &SqlitePool, include_older: bool) -> AppResult<ScheduleDashboard> {
     let mut tx = pool.begin().await?;
     let current = read_current(&mut tx).await?;
     let mut rows = list_in_transaction(&mut tx, ScheduleFilter::NonArchived).await?;
-    rows.truncate(5);
+    // The workspace picker needs the remaining schedules in the same read
+    // view. Employee details only need the dashboard summaries.
+    let older = if include_older && rows.len() > 5 {
+        rows.split_off(5)
+    } else {
+        rows.truncate(5);
+        Vec::new()
+    };
     let current_schedule = match &current {
         CurrentSchedule::Current { schedule, .. } => Some(schedule.as_ref()),
         _ => None,
@@ -324,6 +332,7 @@ pub async fn dashboard(pool: &SqlitePool) -> AppResult<ScheduleDashboard> {
         current,
         shown,
         recent,
+        older,
     })
 }
 

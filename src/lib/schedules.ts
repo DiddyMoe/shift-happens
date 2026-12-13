@@ -162,6 +162,7 @@ export interface DashboardData {
   readonly current: CurrentSchedule;
   readonly shown: ScheduleSummary | null;
   readonly recent: readonly ScheduleSummary[];
+  readonly older: readonly Schedule[];
 }
-export const getScheduleDashboard = () =>
-  desktopInvoke<DashboardData>("get_schedule_dashboard");
+export const getScheduleDashboard = (includeOlder = false) =>
+  desktopInvoke<DashboardData>("get_schedule_dashboard", { includeOlder });

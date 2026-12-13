@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -27,15 +29,7 @@ import {
   type ThemePreference,
 } from "./lib/themes";
 import { Backup } from "./Backup";
-import { AllSchedules } from "./AllSchedules";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
-import { Holidays } from "./Holidays";
-import { Settings } from "./Settings";
-import { About } from "./About";
-import { AvailabilityPto } from "./AvailabilityPto";
-import { Employees } from "./Employees";
-import { PositionsCoverage } from "./PositionsCoverage";
-import { ShiftTemplates } from "./ShiftTemplates";
 import { WelcomeModal } from "./WelcomeModal";
 import { CommandPalette } from "./CommandPalette";
 import {
@@ -53,6 +47,38 @@ import {
   type ManagerRouteKey,
 } from "./routes";
 import type { StartupReport } from "./lib/startup";
+
+// Keep the schedule and startup recovery path immediately available.
+const AllSchedules = lazy(() =>
+  import("./AllSchedules").then((module) => ({ default: module.AllSchedules })),
+);
+const Holidays = lazy(() =>
+  import("./Holidays").then((module) => ({ default: module.Holidays })),
+);
+const Settings = lazy(() =>
+  import("./Settings").then((module) => ({ default: module.Settings })),
+);
+const About = lazy(() =>
+  import("./About").then((module) => ({ default: module.About })),
+);
+const AvailabilityPto = lazy(() =>
+  import("./AvailabilityPto").then((module) => ({
+    default: module.AvailabilityPto,
+  })),
+);
+const Employees = lazy(() =>
+  import("./Employees").then((module) => ({ default: module.Employees })),
+);
+const PositionsCoverage = lazy(() =>
+  import("./PositionsCoverage").then((module) => ({
+    default: module.PositionsCoverage,
+  })),
+);
+const ShiftTemplates = lazy(() =>
+  import("./ShiftTemplates").then((module) => ({
+    default: module.ShiftTemplates,
+  })),
+);
 
 const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
 
@@ -996,7 +1022,14 @@ export function App({ startup }: { startup: StartupReport }) {
               <Route
                 key={route.key}
                 path={route.path}
-                element={screens[route.key]}
+                element={
+                  <Suspense
+                    key={route.key}
+                    fallback={<p role="status">Loading {route.label}…</p>}
+                  >
+                    {screens[route.key]}
+                  </Suspense>
+                }
               />
             ))}
             {legacyRoutes.map((path) => (
