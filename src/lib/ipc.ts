@@ -302,8 +302,16 @@ export function desktopInvoke<T>(
             },
           }),
         );
-        // Exports only write a file, so cached checks of saved data stay valid.
-        if (result.status === "success" && !command.startsWith("export_"))
+        // Presentation preferences and file exports cannot change staffing rules.
+        const appearance =
+          command === "update_manager_setting" &&
+          (record.key === "theme_preference" ||
+            record.key === "welcome_completed");
+        if (
+          result.status === "success" &&
+          !appearance &&
+          !command.startsWith("export_")
+        )
           window.dispatchEvent(new Event("shifthappens:data-changed"));
       }
       return result;
