@@ -26,6 +26,7 @@ export function useIssues(
   const [error, setError] = useState("");
   const request = useRef(0);
   const timer = useRef(0);
+  const checkedOnce = useRef(false);
   const auto = rowCount <= AUTO_CHECK_LIMIT;
   function run() {
     setRunning(true);
@@ -50,6 +51,12 @@ export function useIssues(
     }
   }
   const rerun = useEffectEvent(() => {
+    // A refresh can take longer than the debounce. Until it finishes,
+    // the placeholder row count cannot tell us whether to auto-check.
+    if (!ready) {
+      checkedOnce.current = false;
+      return;
+    }
     if (auto) void run();
   });
   function clear() {
@@ -70,13 +77,13 @@ export function useIssues(
     });
     return () => {
       unsubscribe();
+      checkedOnce.current = false;
       window.clearTimeout(timer.current);
       request.current += 1;
     };
   }, []);
   // Ordinary saves are debounced above. An explicit reload after a stale
   // revision must check the newly loaded rows even without a local save.
-  const checkedOnce = useRef(false);
   const firstCheck = useEffectEvent(() => {
     if (checkedOnce.current) return;
     checkedOnce.current = true;
