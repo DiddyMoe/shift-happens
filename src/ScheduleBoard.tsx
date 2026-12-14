@@ -977,6 +977,7 @@ export function ScheduleBoard({
                           (row.open
                             ? !draggingShift.open_shift && Boolean(onQuickOpen)
                             : draggingShift.assigned_employee_id !== row.key &&
+                              employeesById.has(row.key) &&
                               Boolean(onQuickAssign));
                         const cellClasses = [
                           d.date === previewDate ? "is-focused-col" : "",
