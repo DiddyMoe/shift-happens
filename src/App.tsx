@@ -553,12 +553,7 @@ export function App({ startup }: { startup: StartupReport }) {
             </button>
           </div>
         </header>
-        {helpOpen && (
-          <HelpContent
-            onNavigate={() => help.current?.close()}
-            onOpenWelcome={openWelcome}
-          />
-        )}
+        {helpOpen && <HelpContent onNavigate={() => help.current?.close()} />}
         <HelpQuickReference />
       </dialog>
     </>

@@ -44,11 +44,15 @@ function Steps({
   );
 }
 
-function ShortcutTable() {
+function ShortcutTable({
+  items = shortcuts,
+}: {
+  items?: readonly (typeof shortcuts)[number][];
+}) {
   return (
     <table className="help-keys">
       <tbody>
-        {shortcuts.map((shortcut) => (
+        {items.map((shortcut) => (
           <tr key={shortcut.keys}>
             <th scope="row">
               <kbd>{shortcut.keys}</kbd>
@@ -61,13 +65,40 @@ function ShortcutTable() {
   );
 }
 
-/** Searchable Help modal content synced via appManifest.ts. */
-export function HelpContent({
-  onNavigate,
+function ScheduleLabels({
+  items,
 }: {
-  onNavigate: () => void;
-  onOpenWelcome?: () => void;
+  items: readonly (typeof scheduleLabels)[number][];
 }) {
+  return (
+    <dl className="facts">
+      {items.map((item) => (
+        <div key={item.term}>
+          <dt>{item.term}</dt>
+          <dd>{item.meaning}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Topics({
+  items,
+}: {
+  items: readonly { title: string; text: string | readonly string[] }[];
+}) {
+  return items.map(({ title, text }) => (
+    <section key={title} className="help-topic">
+      <h4>{title}</h4>
+      {(typeof text === "string" ? [text] : text).map((paragraph) => (
+        <p key={paragraph}>{paragraph}</p>
+      ))}
+    </section>
+  ));
+}
+
+/** Searchable Help modal content synced via appManifest.ts. */
+export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
   const [section, setSection] = useState<Section>("start");
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
@@ -169,50 +200,20 @@ export function HelpContent({
                 <Steps steps={matchingMonthly} onNavigate={onNavigate} />
               </section>
             )}
-            {matchingHowTo.map((topic) => (
-              <section key={topic.title} className="help-topic">
-                <h4>{topic.title}</h4>
-                {topic.text.map((paragraph) => (
-                  <p key={paragraph}>{paragraph}</p>
-                ))}
-              </section>
-            ))}
+            <Topics items={matchingHowTo} />
             {matchingLabels.length > 0 && (
               <section className="help-topic">
                 <h4>Schedule labels</h4>
-                <dl className="facts">
-                  {matchingLabels.map((item) => (
-                    <div key={item.term}>
-                      <dt>{item.term}</dt>
-                      <dd>{item.meaning}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <ScheduleLabels items={matchingLabels} />
               </section>
             )}
             {matchingShortcuts.length > 0 && (
               <section className="help-topic">
                 <h4>Keyboard shortcuts</h4>
-                <table className="help-keys">
-                  <tbody>
-                    {matchingShortcuts.map((shortcut) => (
-                      <tr key={shortcut.keys}>
-                        <th scope="row">
-                          <kbd>{shortcut.keys}</kbd>
-                        </th>
-                        <td>{shortcut.action}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <ShortcutTable items={matchingShortcuts} />
               </section>
             )}
-            {matchingPrivacy.map((topic) => (
-              <section key={topic.title} className="help-topic">
-                <h4>{topic.title}</h4>
-                <p>{topic.text}</p>
-              </section>
-            ))}
+            <Topics items={matchingPrivacy} />
           </>
         ) : (
           <>
@@ -235,25 +236,10 @@ export function HelpContent({
                 <Steps steps={monthlySteps} onNavigate={onNavigate} />
               </>
             )}
-            {section === "how" &&
-              howTo.map((topic) => (
-                <section key={topic.title} className="help-topic">
-                  <h4>{topic.title}</h4>
-                  {topic.text.map((paragraph) => (
-                    <p key={paragraph}>{paragraph}</p>
-                  ))}
-                </section>
-              ))}
+            {section === "how" && <Topics items={howTo} />}
             {section === "labels" && (
               <>
-                <dl className="facts">
-                  {scheduleLabels.map((item) => (
-                    <div key={item.term}>
-                      <dt>{item.term}</dt>
-                      <dd>{item.meaning}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <ScheduleLabels items={scheduleLabels} />
                 <p className="fine-print help-footnote">
                   Hours shown on the board and in exports reflect planned
                   scheduled hours, not payroll clock-ins.
@@ -261,13 +247,7 @@ export function HelpContent({
               </>
             )}
             {section === "keys" && <ShortcutTable />}
-            {section === "privacy" &&
-              privacy.map((topic) => (
-                <section key={topic.title} className="help-topic">
-                  <h4>{topic.title}</h4>
-                  <p>{topic.text}</p>
-                </section>
-              ))}
+            {section === "privacy" && <Topics items={privacy} />}
           </>
         )}
       </section>
