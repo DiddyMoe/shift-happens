@@ -313,6 +313,25 @@ impl EmployeeData {
         }
         Ok(self)
     }
+    /// Normalizes data a manager is saving and rejects paid-hour limits that no
+    /// schedule could meet. Stored rows are only normalized, so a rule added
+    /// here never makes an existing employee unreadable.
+    pub fn normalized_for_save(self) -> AppResult<Self> {
+        let data = self.normalized()?;
+        if let (Some(min), Some(max)) = (data.minimum_paid_minutes, data.maximum_paid_minutes) {
+            let infeasible = match (data.minimum_period, data.maximum_period) {
+                (RulePeriod::Week, RulePeriod::TwoWeek) => min * 2 > max,
+                (RulePeriod::TwoWeek, RulePeriod::Week) => min > max * 2,
+                _ => false,
+            };
+            if infeasible {
+                return Err(invalid_employee(
+                    "The minimum paid hours cannot be met within the maximum paid hours.",
+                ));
+            }
+        }
+        Ok(data)
+    }
     pub fn reset_minimum(&mut self) {
         let defaults = employment_defaults(self.employment_type);
         self.minimum_paid_minutes = defaults.minimum_paid_minutes;
@@ -851,7 +870,7 @@ pub(crate) fn employee_data(request: CreateEmployeeRequest) -> AppResult<Employe
         weekend_rotation_anchor_date: weekend.weekend_rotation_anchor_date,
         notes: o.notes,
     }
-    .normalized()
+    .normalized_for_save()
 }
 
 pub(crate) fn new_employee(clock: &dyn MetadataClock, data: EmployeeData) -> AppResult<Employee> {

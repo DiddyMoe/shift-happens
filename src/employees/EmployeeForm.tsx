@@ -258,12 +258,28 @@ export function EmployeeForm({
       onSwitchSection?.("profile");
       return false;
     }
+    if (
+      data.minimum_paid_minutes !== null &&
+      data.maximum_paid_minutes !== null &&
+      ((data.minimum_period === "week" &&
+        data.maximum_period === "two_week" &&
+        data.minimum_paid_minutes * 2 > data.maximum_paid_minutes) ||
+        (data.minimum_period === "two_week" &&
+          data.maximum_period === "week" &&
+          data.minimum_paid_minutes > data.maximum_paid_minutes * 2))
+    ) {
+      setValidationError(
+        "Minimum paid hours can’t be met within the maximum paid hours.",
+      );
+      onSwitchSection?.("profile");
+      return false;
+    }
     if (data.weekend_rotation_pattern === "every_other_weekend") {
       const anchor = parseLocalDate(data.weekend_rotation_anchor_date ?? "");
       const day = anchor.ok ? localWeekday(anchor.value) : null;
       if (day !== 0 && day !== 6) {
         setValidationError(
-          "Choose a Saturday or Sunday on Eligibility & Rotation.",
+          "Choose a Saturday or Sunday on Eligibility & rotation.",
         );
         onSwitchSection?.("eligibility");
         return false;
