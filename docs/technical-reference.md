@@ -775,6 +775,11 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
 assigns each employee at most once per operational date. The preview adds up
 each date's excess shifts to show the minimum number that must stay open.
 It also shows peak simultaneous demand and links each peak shortage to the
+- **Editor writes** use `confirmed` for blocking findings and warning IDs.
+  `finish_write` reads the resulting schedule inside the transaction and
+  updates session history only after commit. A no-change write rolls back
+  and returns the existing history. Replay checks the live history head
+  before the schedule revision.
 contributing operational dates, including overnight work. A shift ending when
 another starts does not overlap it. Both limits can flag the same shifts, so
 the preview keeps the two counts separate. Eligibility, leave and rest rules

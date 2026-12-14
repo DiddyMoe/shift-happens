@@ -173,24 +173,26 @@ pub(crate) fn acknowledgement(ids: Option<Vec<String>>, limit: usize) -> AppResu
             "Supply the exact current warning IDs.",
         ));
     }
-    let mut seen = std::collections::BTreeSet::new();
-    if ids.iter().any(|id| !seen.insert(id)) {
+    ids.sort_unstable();
+    if ids.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(AppError::new(
             ErrorCode::InvalidAcknowledgement,
             "Duplicate warning acknowledgements are invalid.",
         ));
     }
-    ids.sort();
     Ok(ids)
 }
-fn confirmed(analysis: &Analysis, supplied: &[String]) -> bool {
+fn confirmed(analysis: &Analysis, supplied: &[String]) -> AppResult<bool> {
+    if matches!(analysis.status, CandidateStatus::Blocked) {
+        return Err(blocked(analysis));
+    }
     let mut required: Vec<_> = analysis
         .warnings
         .iter()
-        .map(|w| w.warning_id.clone())
+        .map(|w| w.warning_id.as_str())
         .collect();
-    required.sort();
-    required == supplied
+    required.sort_unstable();
+    Ok(required == supplied)
 }
 fn response(outcome: EditorOutcome, changed: bool) -> CommandResult<EditorOutcome> {
     if changed {
@@ -210,7 +212,7 @@ fn response(outcome: EditorOutcome, changed: bool) -> CommandResult<EditorOutcom
 fn blocked(analysis: &Analysis) -> AppError {
     let mut error = AppError::new(
         ErrorCode::EmployeeIneligible,
-        "This employee can't be assigned to this shift. Check the reasons below and reload if rules changed.",
+        "This assignment change is blocked.",
     );
     error.context.dependency_ids = Some(
         analysis
@@ -230,14 +232,14 @@ pub async fn candidates(pool: &SqlitePool, request: CandidatesRequest) -> AppRes
     schedules::require_draft(&schedule)?;
     let row =
         schedule_assignments::read_assignment(&mut tx, &schedule, &request.assignment_id).await?;
-    let sources = editor_analysis::load(&mut tx, &schedule)
+    let sources = editor_analysis::load_change(&mut tx, &schedule, &row.id, None)
         .await
         .map_err(editor_analysis::editor_error)?;
     // rollback consumes the pooled transaction and releases its connection. The
     // pure candidate loop and interval expansion own data only, on a blocking worker.
     tx.rollback().await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let replacement = sources.build(&schedule, &row.id)?;
+        let replacement = sources.build(&schedule)?;
         let mut candidates = Vec::new();
         let open = replacement.evaluate(None, "replace_assignment")?;
         let mut details_left = DIAGNOSTIC_LIMIT - open.blockers.len() - open.warnings.len();
@@ -310,25 +312,26 @@ async fn analyze_change(
     partner: Option<(&Assignment, Option<&str>)>,
     operation: String,
 ) -> AppResult<Analysis> {
-    let sources = editor_analysis::load(tx, schedule).await?;
+    let sources = editor_analysis::load_change(
+        tx,
+        schedule,
+        &first.id,
+        partner.map(|(row, _)| row.id.as_str()),
+    )
+    .await?;
     let schedule = schedule.clone();
-    let first_id = first.id.clone();
     let target = target.map(str::to_owned);
-    let partner = partner.map(|(row, employee)| (row.id.clone(), employee.map(str::to_owned)));
+    let partner = partner.map(|(_, employee)| employee.map(str::to_owned));
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some((second_id, second_target)) = partner {
-            let (replacement, second_index) =
-                sources.build_swap(&schedule, &first_id, &second_id)?;
+        let replacement = sources.build(&schedule)?;
+        if let Some(second_target) = partner {
             replacement.evaluate_pair_targets(
-                second_index,
                 target.as_deref(),
                 second_target.as_deref(),
                 &operation,
             )
         } else {
-            sources
-                .build(&schedule, &first_id)?
-                .evaluate(target.as_deref(), &operation)
+            replacement.evaluate(target.as_deref(), &operation)
         }
     })
     .await
@@ -355,6 +358,36 @@ fn pair_context<'a>(
     }
 }
 
+// The caller holds SCHEDULE_WRITES until this returns. The final read is
+// part of the write transaction. Only advance history after a durable commit.
+async fn finish_write(
+    mut tx: Transaction<'_, Sqlite>,
+    mut outcome: EditorOutcome,
+    changed: bool,
+    record: impl FnOnce(&EditorOutcome) -> HistoryState,
+) -> AppResult<CommandResult<EditorOutcome>> {
+    outcome.schedule = schedules::read_schedule(&mut tx, &outcome.schedule.id).await?;
+    outcome.history = if changed {
+        tx.commit().await?;
+        record(&outcome)
+    } else {
+        tx.rollback().await?;
+        editor_history::state(&outcome.schedule.id)
+    };
+    Ok(response(outcome, changed))
+}
+
+async fn read_draft(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    expected_revision: i64,
+) -> AppResult<Schedule> {
+    let schedule = schedules::read_schedule(tx, id).await?;
+    check_revision(&schedule.id, schedule.revision, expected_revision)?;
+    schedules::require_draft(&schedule)?;
+    Ok(schedule)
+}
+
 pub async fn edit(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
@@ -367,13 +400,12 @@ pub async fn edit(
     ) -> AppResult<CommandResult<EditorOutcome>> {
         let ids = acknowledgement(request.acknowledged_warning_ids, DIAGNOSTIC_LIMIT)?;
         let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
-        let schedule = schedules::read_schedule(&mut tx, &request.schedule_id).await?;
-        check_revision(
-            &schedule.id,
-            schedule.revision,
+        let schedule = read_draft(
+            &mut tx,
+            &request.schedule_id,
             request.expected_schedule_revision,
-        )?;
-        schedules::require_draft(&schedule)?;
+        )
+        .await?;
         let row = schedule_assignments::read_assignment(&mut tx, &schedule, &request.assignment_id)
             .await?;
         check_revision(&row.id, row.revision, request.expected_assignment_revision)?;
@@ -411,10 +443,7 @@ pub async fn edit(
         } else {
             Analysis::default()
         };
-        if matches!(analysis.status, CandidateStatus::Blocked) {
-            return Err(blocked(&analysis));
-        }
-        if !confirmed(&analysis, &ids) {
+        if !confirmed(&analysis, &ids)? {
             tx.rollback().await?;
             return Ok(CommandResult::RequiresConfirmation {
                 data: EditorOutcome {
@@ -440,10 +469,9 @@ pub async fn edit(
             },
         )
         .await?;
-        let committed_schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
         let kind = request.action.kind();
-        let mut outcome = EditorOutcome {
-            schedule: committed_schedule,
+        let outcome = EditorOutcome {
+            schedule,
             assignment: after,
             secondary_assignment: None,
             history: HistoryState::default(),
@@ -451,20 +479,16 @@ pub async fn edit(
             action: Some(request.action),
             replay: None,
         };
-        if changed {
-            tx.commit().await?;
-            outcome.history = editor_history::record_after_commit(
+        finish_write(tx, outcome, changed, |outcome| {
+            editor_history::record_after_commit(
                 &outcome.schedule,
                 &row,
                 &outcome.assignment,
                 kind,
                 None,
-            );
-        } else {
-            tx.rollback().await?;
-            outcome.history = editor_history::state(&schedule.id);
-        }
-        Ok(response(outcome, changed))
+            )
+        })
+        .await
     }
     match apply(pool, clock, request).await {
         Ok(result) => result,
@@ -489,13 +513,12 @@ pub async fn swap(
         }
         let ids = acknowledgement(request.acknowledged_warning_ids, DIAGNOSTIC_LIMIT)?;
         let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
-        let schedule = schedules::read_schedule(&mut tx, &request.schedule_id).await?;
-        check_revision(
-            &schedule.id,
-            schedule.revision,
+        let schedule = read_draft(
+            &mut tx,
+            &request.schedule_id,
             request.expected_schedule_revision,
-        )?;
-        schedules::require_draft(&schedule)?;
+        )
+        .await?;
         let first =
             schedule_assignments::read_assignment(&mut tx, &schedule, &request.first_assignment_id)
                 .await?;
@@ -551,10 +574,7 @@ pub async fn swap(
         )
         .await?;
 
-        if matches!(analysis.status, CandidateStatus::Blocked) {
-            return Err(blocked(&analysis));
-        }
-        if !confirmed(&analysis, &ids) {
+        if !confirmed(&analysis, &ids)? {
             tx.rollback().await?;
             return Ok(CommandResult::RequiresConfirmation {
                 data: EditorOutcome {
@@ -575,9 +595,8 @@ pub async fn swap(
             pair_context(&schedule, &first, &second),
         )
         .await?;
-        let committed_schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
-        let mut outcome = EditorOutcome {
-            schedule: committed_schedule,
+        let outcome = EditorOutcome {
+            schedule,
             assignment: after_first,
             secondary_assignment: Some(after_second),
             history: HistoryState::default(),
@@ -585,22 +604,19 @@ pub async fn swap(
             action: None,
             replay: None,
         };
-        if changed {
-            tx.commit().await?;
-            if let Some(sec_after) = &outcome.secondary_assignment {
-                outcome.history = editor_history::record_after_commit(
-                    &outcome.schedule,
-                    &first,
-                    &outcome.assignment,
-                    ActionKind::Swap,
-                    Some((&second, sec_after)),
-                );
-            }
-        } else {
-            tx.rollback().await?;
-            outcome.history = editor_history::state(&schedule.id);
-        }
-        Ok(response(outcome, changed))
+        finish_write(tx, outcome, changed, |outcome| {
+            editor_history::record_after_commit(
+                &outcome.schedule,
+                &first,
+                &outcome.assignment,
+                ActionKind::Swap,
+                outcome
+                    .secondary_assignment
+                    .as_ref()
+                    .map(|after| (&second, after)),
+            )
+        })
+        .await
     }
     match apply(pool, clock, request).await {
         Ok(result) => result,
@@ -730,10 +746,7 @@ pub async fn replay(
         } else {
             Analysis::default()
         };
-        if matches!(analysis.status, CandidateStatus::Blocked) {
-            return Err(blocked(&analysis));
-        }
-        if !confirmed(&analysis, &ids) {
+        if !confirmed(&analysis, &ids)? {
             tx.rollback().await?;
             return Ok(CommandResult::RequiresConfirmation {
                 data: EditorOutcome {
@@ -773,9 +786,8 @@ pub async fn replay(
             .await?;
             (after, None, changed)
         };
-        let committed_schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
-        let mut outcome = EditorOutcome {
-            schedule: committed_schedule,
+        let outcome = EditorOutcome {
+            schedule,
             assignment: after,
             secondary_assignment,
             history: HistoryState::default(),
@@ -783,20 +795,16 @@ pub async fn replay(
             action: None,
             replay: Some(context),
         };
-        if changed {
-            tx.commit().await?;
-            outcome.history = editor_history::replay_after_commit(
+        finish_write(tx, outcome, changed, |outcome| {
+            editor_history::replay_after_commit(
                 &outcome.schedule,
                 &outcome.assignment,
                 outcome.secondary_assignment.as_ref(),
                 request.direction,
                 &entry.id,
-            );
-        } else {
-            tx.rollback().await?;
-            outcome.history = editor_history::state(&schedule.id);
-        }
-        Ok(response(outcome, changed))
+            )
+        })
+        .await
     }
     let schedule_id = request.schedule_id.clone();
     match apply(pool, clock, request).await {

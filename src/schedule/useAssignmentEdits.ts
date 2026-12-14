@@ -1,5 +1,11 @@
 import { useCallback, useState } from "react";
-import { unreachableResult, type CommandResult } from "../lib/ipc";
+import { editorFindingLabels } from "../lib/editorText";
+import { describeError } from "../lib/errors";
+import {
+  unreachableResult,
+  type AppError,
+  type CommandResult,
+} from "../lib/ipc";
 import { errorText, type Feedback } from "../lib/recordFeedback";
 import {
   editAssignment,
@@ -23,6 +29,16 @@ export type EditCommand =
       request: Omit<ReplayRequest, "acknowledged_warning_ids">;
     };
 type Pending = EditCommand & { outcome: EditorOutcome; advance: boolean };
+
+function editError(error: AppError) {
+  if (error.code !== "employee_ineligible") return describeError(error);
+  // Both legs of a swap can report the same blocker.
+  const reasons = Array.from(
+    new Set(error.context.dependency_ids),
+    (code) => editorFindingLabels[code] ?? code.replaceAll("_", " "),
+  );
+  return [error.message, ...reasons.map((reason) => reason + ".")].join(" ");
+}
 
 // Confirmation replays the exact request, including the original revisions.
 function send(
@@ -103,7 +119,7 @@ export function useAssignmentEdits({
       case "failure":
         cancelPending();
         setFeedback({
-          message: result.error.message,
+          message: editError(result.error),
           stale: result.status === "stale_revision",
           failed: true,
         });
