@@ -1185,7 +1185,7 @@ export function PlanWorkspace({
         >
           <p>
             {pending.kind === "swap"
-              ? `Swap ${pending.outcome.assignment.position_name_snapshot} (${displayLocalDateTime(pending.outcome.assignment.actual_start_datetime)}) with ${pending.outcome.secondary_assignment ? `${pending.outcome.secondary_assignment.position_name_snapshot} (${displayLocalDateTime(pending.outcome.secondary_assignment.actual_start_datetime)})` : "second shift"}.`
+              ? `Swap ${swapLabel(pending.outcome.assignment)} with ${pending.outcome.secondary_assignment ? swapLabel(pending.outcome.secondary_assignment) : "second shift"}.`
               : `${
                   pending.kind === "replay"
                     ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
@@ -1194,7 +1194,7 @@ export function PlanWorkspace({
                       : pending.request.action.kind === "open"
                         ? "Mark shift open"
                         : `Apply ${pending.request.action.kind}`
-                } for ${pending.outcome.assignment.position_name_snapshot} on ${displayLocalDateTime(pending.outcome.assignment.actual_start_datetime)}.`}
+                } for ${describeShift(pending.outcome.assignment)}.`}
           </p>
           <p>
             {pending.outcome.analysis.warnings.length
