@@ -5,7 +5,10 @@ import { RosterImport } from "./RosterImport";
 import { useMemo, useRef, useState } from "react";
 import { staffLabels, staffSearchIndex } from "../lib/staffLabels";
 import { useBlocker, useSearchParams } from "react-router";
-import { RecordStatusTag } from "../components/RecordStatusTag";
+import {
+  RecordStatusTag,
+  UnsavedIndicator,
+} from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
@@ -572,13 +575,7 @@ function EmployeeDirectory({
                       >
                         <span className="record-title">
                           {label(employee.id, employee.display_name)}
-                          {selected && dirty && (
-                            <span
-                              className="dirty-dot"
-                              title="Unsaved changes"
-                              aria-label="Unsaved changes"
-                            />
-                          )}
+                          {selected && dirty && <UnsavedIndicator />}
                           <RecordStatusTag record={employee} />
                         </span>
                         <span className="record-meta">
