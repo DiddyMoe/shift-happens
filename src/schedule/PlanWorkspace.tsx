@@ -710,6 +710,8 @@ export function PlanWorkspace({
   }, [titleFocus]);
 
   const plan = detail?.schedule ?? initial;
+  const planDetails = useMemo(() => planChoiceDetails(schedules), [schedules]);
+  const planDetail = planDetails.get(scheduleId);
   const final =
     plan !== null && plan.status === "final" && plan.archived_at === null;
   const isCurrent =
@@ -926,9 +928,11 @@ export function PlanWorkspace({
               className="visually-hidden"
             >
               {plan.name}
+              {planDetail && " · " + planDetail}
             </h1>
             <PlanPicker
               schedules={schedules}
+              details={planDetails}
               openId={scheduleId}
               currentId={
                 current?.kind === "current" ? current.schedule.id : null
@@ -956,6 +960,7 @@ export function PlanWorkspace({
               {displayLocalDate(plan.start_date)} –{" "}
               {displayLocalDate(plan.end_date)}
             </span>
+            {planDetail && <span className="fine-print">{planDetail}</span>}
             {final && (
               <span className="ws-readonly-hint">Read-only (Final)</span>
             )}
