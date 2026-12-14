@@ -41,6 +41,23 @@ the [README](../README.md).
 | Board and output          | `ScheduleBoard.tsx` coordinates the grid. `schedule/Magnet.tsx` renders each shift and `schedule/useAvailabilityOverlay.ts` ranks overlapping availability and leave entries. `schedule/PrintPreview.tsx` renders captured export data. File generation remains in Rust.                                                       |
 | Local commands            | `src-tauri/src/cli.rs` selects the operation and handles overwrite confirmation. Backup and export retry once using the exact path and token returned by the first attempt. Startup owns the instance and database locks.                                                                                                      |
 
+The [refactoring review](refactoring-review.md) maps the main scheduling
+modules and records the reasons for keeping some workflows separate.
+
+### Shared screen behavior
+
+- `lib/records.ts` owns status filters and labels for archivable records.
+  Positions and shift templates use `hooks/useNamedRecords.ts` to search both
+  the name and display label while keeping the order returned by the desktop.
+- `components/ModalDialog.tsx` handles focus, Escape and outside clicks for
+  dialogs that open on mount. The owner supplies the close action, including
+  any unsaved-change prompt. Print and review dialogs render in the document
+  body so the app shell can be hidden during printing.
+- `schedule/usePlanData.ts` reads assignments at the revision returned with
+  undo history. It keeps the prior board visible during refresh and suspends
+  candidate reads until the new assignments, employees and policy arrive.
+  `PlanWorkspace.tsx` owns shift selection, navigation and the inspector.
+
 ### Navigation
 
 All routes, sidebar groups, Welcome Guide tour cards, Help topics, and Quick

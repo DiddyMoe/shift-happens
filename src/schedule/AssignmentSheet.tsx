@@ -2,36 +2,32 @@ import { capitalize } from "../lib/text";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { LoadError, RecordFeedback } from "../RecordControls";
-import { useCommandQuery } from "../hooks/useCommandQuery";
+import {
+  CandidateRest,
+  AnalysisDetails,
+  DeferredAnalysis,
+  Minimum,
+} from "./CandidateAnalysis";
 import { NotesInput } from "../components/RecordFields";
 import {
   type AssignmentIndex,
   employeeLabel,
-  positionLabel,
+  positionWithSlot,
   boardShiftClock,
   shiftClock,
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { editorFindingLabels } from "../lib/editorText";
-import { factEntries } from "../lib/findings";
 import { exclusionLabels, type GenerationWarning } from "../lib/generation";
-import { displayLocalDate, inclusiveEnd } from "../lib/localDate";
+import { displayLocalDate } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
-import { getCandidates } from "../lib/scheduleEditor";
 import type {
-  Analysis,
   Candidate,
   Candidates,
   EditorAction,
-  Finding,
-  Projection,
 } from "../lib/scheduleEditor";
-import {
-  computeCandidateRestContext,
-  prepareRestCalculation,
-  type SchedulingPolicy,
-} from "../lib/schedulingPolicy";
+import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import type { Employee } from "../lib/employees";
 import type { Assignment } from "../lib/schedules";
 
@@ -119,233 +115,36 @@ function candidateFitSummary(
   };
 }
 
-function CandidateRest({
-  id,
-  row,
-  rows,
-  policy,
-}: {
-  id: string;
-  row: Assignment;
-  rows: readonly Assignment[];
-  policy: SchedulingPolicy;
-}) {
-  const {
-    restBeforeMinutes: before,
-    restAfterMinutes: after,
-    workweekNightCount: nights,
-    overlap,
-    short,
-  } = useMemo(
-    () =>
-      computeCandidateRestContext(
-        id,
-        rows,
-        prepareRestCalculation(row, policy),
-      ),
-    [id, row, rows, policy],
-  );
-  return (
-    <div className={`cand-rest${short || overlap ? " is-short" : ""}`}>
-      <p>
-        <strong>Rest</strong> ·{" "}
-        {before === null
-          ? "No earlier shift"
-          : before < 0
-            ? "Earlier shift overlaps"
-            : formatHours(before) + " before"}{" "}
-        ·{" "}
-        {after === null
-          ? "No later shift"
-          : after < 0
-            ? "Later shift overlaps"
-            : formatHours(after) + " after"}
-      </p>
-      {short && (
-        <p>
-          Below {formatHours(policy.minimumRestMinutes)} rest. Manual
-          assignments allow override.
-        </p>
-      )}
-      <p>
-        {nights} night {nights === 1 ? "shift" : "shifts"} this workweek
-      </p>
-    </div>
-  );
-}
-
-export function Findings({
-  findings,
-  tone,
-}: {
-  findings: readonly Finding[];
-  tone: "blocker" | "warning";
-}) {
-  return (
-    <ul className={`finding-list is-${tone}`}>
-      {findings.map((f) => (
-        <li key={f.warning_id}>
-          <strong>{editorFindingLabels[f.code] ?? f.code}</strong>
-          <details>
-            <summary>Rule details</summary>
-            <dl className="facts">
-              {factEntries(f.context).map(([label, text]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{text}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-export function Minimum({
-  value,
-  source = false,
-}: {
-  value: Projection | null;
-  source?: boolean;
-}) {
-  if (!value) return null;
-  const amount = (n: number) =>
-    value.metric === "paid_minutes" ? formatHours(n) : String(n);
-  const end = inclusiveEnd(value.period_end_exclusive);
-  return (
-    <p className="field-help">
-      <strong>
-        {source ? "After removing this shift" : "Minimum target"}:
-      </strong>{" "}
-      {amount(value.after)} of{" "}
-      {value.required === null ? "no minimum" : amount(value.required)}
-      {value.metric === "paid_minutes" ? " paid" : " shifts"} (
-      {displayLocalDate(value.period_start)}
-      {end ? ` to ${end}` : ""}).
-      {value.complete
-        ? ` Remaining gap: ${amount(value.shortfall_before)} → ${amount(value.shortfall_after)}.`
-        : " Partial period — minimum is not enforced."}
-    </p>
-  );
-}
-
-function DeferredAnalysis({
-  list,
-  candidate,
-  onReload,
-}: {
-  list: Candidates;
-  candidate: Candidate;
-  onReload: () => void;
-}) {
-  const { schedule_id, assignment_id, schedule_revision, assignment_revision } =
-    list;
-  const id = candidate.employee_id;
-  const query = useCommandQuery(
-    JSON.stringify([
-      schedule_id,
-      assignment_id,
-      schedule_revision,
-      assignment_revision,
-      id,
-    ]),
-    () => getCandidates(schedule_id, assignment_id, id),
-  );
-  if (query.loading) return <p role="status">Loading rule details…</p>;
-  if (query.error)
-    return <LoadError message={query.error} onRetry={query.reload} />;
-  const data = query.data;
-  const full = data?.candidates[0];
-  // PTO and restrictions can change independently of schedule revisions.
-  const sameFindings = (a: readonly Finding[], b: readonly Finding[]) =>
-    a.length === b.length &&
-    a.every((f, i) => f.warning_id === b[i]?.warning_id);
-  if (
-    !full ||
-    full.details_deferred ||
-    full.employee_id !== id ||
-    data?.schedule_id !== schedule_id ||
-    data.assignment_id !== assignment_id ||
-    data.schedule_revision !== schedule_revision ||
-    data.assignment_revision !== assignment_revision ||
-    !sameFindings(candidate.blockers, full.blockers) ||
-    !sameFindings(candidate.warnings, full.warnings)
-  ) {
-    return (
-      <LoadError
-        message="The assignment or rules changed. Reload the schedule."
-        onRetry={onReload}
-      />
-    );
-  }
-  return <AnalysisDetails value={full} />;
-}
-
-function AnalysisDetails({ value }: { value: Analysis }) {
-  const weekEnd = inclusiveEnd(value.workweek_end_exclusive);
-  return (
-    <div className="analysis">
-      <div className="sheet-metrics">
-        <div className="sheet-metric">
-          <span className="sheet-metric-label">This workweek</span>
-          <span className="sheet-metric-val">
-            {formatHours(value.weekly_paid_minutes)}
-            {" ("}
-            {formatHours(value.weekly_overtime_minutes)} OT total)
-          </span>
-        </div>
-        <div className="sheet-metric">
-          <span className="sheet-metric-label">Schedule total</span>
-          <span className="sheet-metric-val">
-            {formatHours(value.projected_paid_minutes)} ·{" "}
-            {value.projected_assignment_count}{" "}
-            {value.projected_assignment_count === 1 ? "shift" : "shifts"}
-          </span>
-        </div>
-      </div>
-      {value.workweek_start && (
-        <p className="field-help">
-          Workweek {displayLocalDate(value.workweek_start)}
-          {weekEnd ? ` to ${weekEnd}` : ""} (
-          {value.workweek_complete ? "full week" : "partial week"}).
-        </p>
-      )}
-      {value.source_paid_minutes !== null && (
-        <p className="field-help">
-          Previous employee after removal:{" "}
-          {formatHours(value.source_paid_minutes)} across{" "}
-          {value.source_assignment_count}{" "}
-          {value.source_assignment_count === 1 ? "shift" : "shifts"}.
-        </p>
-      )}
-      <Minimum value={value.minimum} />
-      <Minimum value={value.source_minimum} source />
-      <p className="fine-print">
-        Totals, overtime, and minimums count this schedule only.
-      </p>
-      {value.blockers.length > 0 && (
-        <>
-          <h3>Cannot assign</h3>
-          <Findings findings={value.blockers} tone="blocker" />
-        </>
-      )}
-      {value.warnings.length > 0 && (
-        <>
-          <h3>Warnings to confirm</h3>
-          <Findings findings={value.warnings} tone="warning" />
-        </>
-      )}
-    </div>
-  );
-}
-
 type CandFilter =
   "available" | "all" | "eligible" | "requires_confirmation" | "blocked";
 
 const CANDIDATE_PAGE_SIZE = 50;
 const SWAP_PAGE_SIZE = 24;
+
+// A broad search may fill the first page after only a few shifts. Format
+// only the rows reached, then reuse their text as the manager keeps typing.
+function createSwapSearch() {
+  const cache = new WeakMap<Assignment, string>();
+  return (shift: Assignment) => {
+    let text = cache.get(shift);
+    if (text === undefined) {
+      text = [
+        shift.open_shift ? "Open shift" : employeeLabel(shift),
+        positionWithSlot(shift),
+        shift.schedule_date,
+        shiftClock(shift),
+        boardShiftClock(shift),
+        shift.shift_name_snapshot,
+        shift.position_name_snapshot,
+      ]
+        .join(" ")
+        .normalize("NFC")
+        .toLowerCase();
+      cache.set(shift, text);
+    }
+    return text;
+  };
+}
 
 /** The contents of the assignment inspector (docked pane or modal drawer). */
 export function AssignmentSheet({
@@ -415,6 +214,12 @@ export function AssignmentSheet({
   const [candSearch, setCandSearch] = useState("");
   const [candFilter, setCandFilter] = useState<CandFilter>("available");
   const [candLimit, setCandLimit] = useState(CANDIDATE_PAGE_SIZE);
+  const [extraId, setExtraId] = useState("");
+  function resetCandidatePage() {
+    onCandidateChange("");
+    setExtraId("");
+    setCandLimit(CANDIDATE_PAGE_SIZE);
+  }
   const [swapOpen, setSwapOpen] = useState(false);
   const [swapSearch, setSwapSearch] = useState("");
   const [swapLimit, setSwapLimit] = useState(SWAP_PAGE_SIZE);
@@ -456,7 +261,13 @@ export function AssignmentSheet({
     return entries.length > 0 ? entries : null;
   }, [row, generationWarnings]);
 
-  const { employeesById, findStaffIds, byPerson, rows: swapTargets } = roster;
+  const {
+    employeesById,
+    findStaffIds,
+    findRosterIds,
+    byPerson,
+    rows: swapTargets,
+  } = roster;
   // Keeping the current employee is a no-op. Its analysis reports hours,
   // but it doesn't check eligibility and mustn't count as a replacement.
   const assigned = candidateRead?.candidates.find(
@@ -493,8 +304,8 @@ export function AssignmentSheet({
     });
   }, [candSearch, candFilter, allCandidates, findStaffIds]);
 
-  // A recommendation from Minimums can select a person beyond the first page.
-  // Keep that row visible even after its analysis is collapsed.
+  // A Minimums recommendation may be far down the list. Append just that
+  // person until paging reaches them, keeping the row in place on collapse.
   const selectedIndex = useMemo(
     () =>
       candidateId
@@ -502,27 +313,34 @@ export function AssignmentSheet({
         : -1,
     [candidateId, filteredCandidates],
   );
-  if (selectedIndex >= candLimit) setCandLimit(selectedIndex + 1);
-
-  const visibleCandidates = useMemo(
-    () =>
-      filteredCandidates.slice(0, candLimit).map((candidate) => {
-        const employee = employeesById.get(candidate.employee_id);
-        return {
-          candidate,
-          employee,
-          fit: candidateFitSummary(candidate, row, employee),
-        };
-      }),
-    [filteredCandidates, candLimit, employeesById, row],
-  );
+  if (selectedIndex >= candLimit && extraId !== candidateId)
+    setExtraId(candidateId);
+  const visibleCandidates = useMemo(() => {
+    const page = filteredCandidates.slice(0, candLimit);
+    if (extraId && !page.some((c) => c.employee_id === extraId)) {
+      const extra = filteredCandidates.find((c) => c.employee_id === extraId);
+      if (extra) page.push(extra);
+    }
+    return page.map((candidate) => {
+      const employee = employeesById.get(candidate.employee_id);
+      return {
+        candidate,
+        employee,
+        fit: candidateFitSummary(candidate, row, employee),
+      };
+    });
+  }, [filteredCandidates, candLimit, extraId, employeesById, row]);
 
   const notesDirty = notes !== savedNotes;
 
+  const swapText = useMemo(
+    () => (swapOpen ? createSwapSearch() : null),
+    [swapOpen],
+  );
   const filteredSwapTargets = useMemo(() => {
-    if (!swapOpen || readOnly || row.locked) return [];
-    const q = swapSearch.trim().toLowerCase();
-    const staffIds = findStaffIds(swapSearch);
+    if (!swapText || readOnly || row.locked) return [];
+    const q = swapSearch.trim().normalize("NFC").toLowerCase();
+    const staffIds = findRosterIds(swapSearch);
     const matches: Assignment[] = [];
     for (const other of swapTargets) {
       if (other.id === row.id || other.locked) continue;
@@ -536,24 +354,22 @@ export function AssignmentSheet({
         !(
           other.assigned_employee_id &&
           staffIds?.has(other.assigned_employee_id)
-        )
-      ) {
-        const label = other.open_shift ? "Open shift" : employeeLabel(other);
-        const text = `${label} ${positionLabel(other)} ${other.schedule_date} ${shiftClock(other)} ${boardShiftClock(other)}`;
-        if (!text.toLowerCase().includes(q)) continue;
-      }
+        ) &&
+        !swapText(other).includes(q)
+      )
+        continue;
       matches.push(other);
       if (matches.length > swapLimit) break;
     }
     return matches;
   }, [
-    swapOpen,
+    swapText,
     swapTargets,
     swapSearch,
     swapLimit,
     readOnly,
     row,
-    findStaffIds,
+    findRosterIds,
   ]);
 
   const stepLabel =
@@ -570,8 +386,7 @@ export function AssignmentSheet({
           <div style={{ minWidth: 0 }}>
             <div className="sheet-header-title-row">
               <h2 id="sheet-title">
-                {row.position_display_snapshot ?? row.position_name_snapshot} ·{" "}
-                {row.shift_name_snapshot}
+                {positionWithSlot(row)} · {row.shift_name_snapshot}
               </h2>
               {row.open_shift ? (
                 <span className="tag tag-warn">Open</span>
@@ -761,8 +576,7 @@ export function AssignmentSheet({
                           className="cand-filter-pill"
                           aria-pressed={candFilter === val}
                           onClick={() => {
-                            onCandidateChange("");
-                            setCandLimit(CANDIDATE_PAGE_SIZE);
+                            resetCandidatePage();
                             setCandFilter(val);
                           }}
                         >
@@ -779,8 +593,7 @@ export function AssignmentSheet({
                           aria-label="Filter staff by name"
                           value={candSearch}
                           onChange={(e) => {
-                            onCandidateChange("");
-                            setCandLimit(CANDIDATE_PAGE_SIZE);
+                            resetCandidatePage();
                             setCandSearch(e.target.value);
                           }}
                         />
@@ -897,7 +710,7 @@ export function AssignmentSheet({
                           );
                         },
                       )}
-                      {filteredCandidates.length > candLimit && (
+                      {filteredCandidates.length > visibleCandidates.length && (
                         <button
                           type="button"
                           className="btn btn-sm"
@@ -905,7 +718,7 @@ export function AssignmentSheet({
                             setCandLimit((limit) => limit + CANDIDATE_PAGE_SIZE)
                           }
                         >
-                          Show more staff ({candLimit} of{" "}
+                          Show more staff ({visibleCandidates.length} of{" "}
                           {filteredCandidates.length} shown)
                         </button>
                       )}
@@ -914,8 +727,7 @@ export function AssignmentSheet({
                           type="button"
                           className="btn btn-sm btn-quiet"
                           onClick={() => {
-                            onCandidateChange("");
-                            setCandLimit(CANDIDATE_PAGE_SIZE);
+                            resetCandidatePage();
                             setCandFilter("blocked");
                           }}
                         >
@@ -1020,9 +832,10 @@ export function AssignmentSheet({
                       <strong>
                         {other.open_shift ? "Open shift" : employeeLabel(other)}
                       </strong>
-                      <span className="tag">{positionLabel(other)}</span>
+                      <span className="tag">{positionWithSlot(other)}</span>
                     </div>
                     <div className="cand-card-meta">
+                      <span>{other.shift_name_snapshot}</span>
                       <span>{displayLocalDate(other.schedule_date)}</span>
                       <span>{boardShiftClock(other)}</span>
                     </div>
@@ -1030,6 +843,7 @@ export function AssignmentSheet({
                   <button
                     type="button"
                     className="btn cand-quick-assign"
+                    aria-label={`Swap with ${other.open_shift ? "open shift" : employeeLabel(other)} · ${positionWithSlot(other)} · ${other.shift_name_snapshot} · ${other.schedule_date} · ${boardShiftClock(other)}`}
                     disabled={disabled}
                     onClick={() => onSwap(other)}
                   >
