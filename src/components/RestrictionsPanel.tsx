@@ -1,5 +1,11 @@
+import {
+  type ActiveStatus,
+  type RecordFilter,
+  isActive,
+  statusSuffix,
+} from "../lib/records";
 import { capitalize } from "../lib/text";
-import { NotesInput, ActiveStatusField } from "./RecordFields";
+import { StatusAndNotesFields } from "./RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useMemo, useRef, useState } from "react";
 import { staffLabels } from "../lib/staffLabels";
@@ -15,15 +21,9 @@ import { RecordStatusTag } from "./RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
-import {
-  listEmployees,
-  type ActiveStatus,
-  type Employee,
-  type RecordFilter,
-} from "../lib/employees";
+import { listEmployees, type Employee } from "../lib/employees";
 import type { CommandResult } from "../lib/ipc";
 import { colorStyle } from "../lib/magnetColor";
-import { isActive, statusSuffix } from "../lib/positionsCoverage";
 import { useRevealOnMount } from "../lib/reveal";
 
 /** A record an employee can be kept off, such as a shift template. */
@@ -75,6 +75,7 @@ export interface RestrictionTarget<
 }
 
 type Mutation = ReturnType<typeof useRecordMutation>;
+type RestrictionList<R> = ReturnType<typeof useCommandQuery<readonly R[]>>;
 
 /**
  * Cannot-work restrictions for one employee at a time. The employee comes
@@ -96,7 +97,7 @@ export function RestrictionsPanel<
   const [params, setParams] = useSearchParams();
   const employeeId = params.get("employee") ?? "";
   const employees = useCommandQuery("employees", () =>
-    listEmployees("all", null, ""),
+    listEmployees("all", null, "", { omit_notes: true }),
   );
   const targets = useCommandQuery(`targets#${sourceRefresh}`, () =>
     target.listTargets(),
@@ -183,6 +184,7 @@ export function RestrictionsPanel<
           target={target}
           employee={employee}
           targets={targets.data}
+          sourcesReady={!!employees.currentData && !!targets.currentData}
           edits={edits}
           mutation={mutation}
         />
@@ -202,13 +204,13 @@ export function EmployeeRestrictionSection<
   target,
   employee,
   edits,
-  onChanged,
+  currentRows,
   sourceRefresh = 0,
 }: {
   target: RestrictionTarget<T, R>;
   employee: Employee;
   edits: DraftSwitch;
-  onChanged: () => void;
+  currentRows: RestrictionList<R>;
   sourceRefresh?: number | undefined;
 }) {
   const targets = useCommandQuery(
@@ -217,27 +219,30 @@ export function EmployeeRestrictionSection<
   );
   useOtherScreenChanges(targets.reload);
   const mutation = useRecordMutation();
-  if (targets.error) {
-    return <LoadError message={targets.error} onRetry={targets.reload} />;
-  }
-  if (!targets.data) {
-    return (
-      <p className="status-line" role="status">
-        Loading {target.noun}s…
-      </p>
-    );
-  }
   return (
-    <RestrictionManager
-      key={`${target.sectionId}:${employee.id}`}
-      target={target}
-      employee={employee}
-      targets={targets.data}
-      mutation={mutation}
-      embedded
-      edits={edits}
-      onChanged={onChanged}
-    />
+    <>
+      {targets.error && (
+        <LoadError message={targets.error} onRetry={targets.reload} />
+      )}
+      {targets.data ? (
+        <RestrictionManager
+          key={`${target.sectionId}:${employee.id}`}
+          target={target}
+          employee={employee}
+          targets={targets.data}
+          sourcesReady={!!targets.currentData}
+          mutation={mutation}
+          edits={edits}
+          currentRows={currentRows}
+        />
+      ) : (
+        !targets.error && (
+          <p className="status-line" role="status">
+            Loading {target.noun}s…
+          </p>
+        )
+      )}
+    </>
   );
 }
 
@@ -250,23 +255,42 @@ function RestrictionManager<
   targets,
   mutation,
   edits,
-  onChanged,
-  embedded = false,
+  currentRows,
+  sourcesReady,
 }: {
   target: RestrictionTarget<T, R>;
   employee: Employee;
   targets: readonly T[];
   mutation: Mutation;
   edits: DraftSwitch;
-  onChanged?: () => void;
-  embedded?: boolean | undefined;
+  currentRows?: RestrictionList<R>;
+  sourcesReady: boolean;
 }) {
   const { busy, feedback, setFeedback, run } = mutation;
   const [filter, setFilter] = useState<RecordFilter>("current");
-  const [version, setVersion] = useState(0);
-  const rows = useCommandQuery(
-    JSON.stringify([employee.id, filter, version]),
-    () => target.list(employee.id, filter),
+  // The visible filter must never hide a duplicate from the editor. Include
+  // archived records only when the list actually needs them.
+  const scope = filter === "archived" || filter === "all" ? "all" : "current";
+  // In Employees the tab badge has already requested the current list.
+  const shared = scope === "current" ? currentRows : undefined;
+  const local = useCommandQuery(
+    shared ? null : JSON.stringify([employee.id, scope]),
+    () => target.list(employee.id, scope),
+  );
+  useOtherScreenChanges(local.reload);
+  const rows = shared ?? local;
+  const ready = sourcesReady && !!rows.currentData;
+  const visible = useMemo(
+    () =>
+      rows.data?.filter((r) => {
+        if (filter === "all") return true;
+        if (filter === "archived") return r.archived_at !== null;
+        return (
+          r.archived_at === null &&
+          (filter === "current" || r.active_status === filter)
+        );
+      }) ?? [],
+    [rows.data, filter],
   );
   const [draft, setDraft] = useState<{
     row: R | null;
@@ -282,6 +306,12 @@ function RestrictionManager<
   const focusHeading = () => focusAfterRender(() => heading.current);
   const employeeActive = isActive(employee);
   const activeTargets = targets.filter(isActive);
+  const restricted = useMemo(() => {
+    const ids = new Map<string, string>();
+    for (const row of rows.data ?? [])
+      if (isActive(row)) ids.set(target.targetOf(row), row.id);
+    return ids;
+  }, [rows.data, target]);
   const byId = new Map(targets.map((t) => [t.id, t]));
   const findTarget = (id: string) => byId.get(id);
   const targetName = (id: string) =>
@@ -302,8 +332,8 @@ function RestrictionManager<
   }
   function changed() {
     setDraft(null);
-    setVersion((v) => v + 1);
-    onChanged?.();
+    rows.reload();
+    if (!shared) currentRows?.reload();
   }
   async function save(values: RestrictionValues) {
     const row = draft?.row ?? null;
@@ -331,7 +361,7 @@ function RestrictionManager<
       <h3
         ref={heading}
         tabIndex={-1}
-        className={embedded ? "visually-hidden" : "restrictions-title"}
+        className={currentRows ? "visually-hidden" : "restrictions-title"}
       >
         Restrictions for {employee.display_name}
       </h3>
@@ -355,15 +385,12 @@ function RestrictionManager<
           <button
             className="btn"
             type="button"
-            disabled={busy || !employeeActive || activeTargets.length === 0}
+            disabled={
+              busy || !ready || !employeeActive || activeTargets.length === 0
+            }
             onClick={() => {
-              const restrictedIds = new Set(
-                (rows.data ?? [])
-                  .filter((r) => r.archived_at === null)
-                  .map((r) => target.targetOf(r)),
-              );
               const first =
-                activeTargets.find((t) => !restrictedIds.has(t.id)) ??
+                activeTargets.find((t) => !restricted.has(t.id)) ??
                 activeTargets[0];
               if (first)
                 open(null, {
@@ -386,9 +413,8 @@ function RestrictionManager<
         feedback={feedback}
         busy={busy}
         onReload={() => {
-          setDraft(null);
           setFeedback(null);
-          setVersion((v) => v + 1);
+          changed();
         }}
         reloadLabel="Reload restrictions and discard edits"
       />
@@ -398,7 +424,7 @@ function RestrictionManager<
         <p className="status-line" role="status">
           Loading restrictions…
         </p>
-      ) : rows.data.length === 0 ? (
+      ) : visible.length === 0 ? (
         <div className="empty">
           <p>No restrictions match this filter.</p>
         </div>
@@ -424,7 +450,7 @@ function RestrictionManager<
               </tr>
             </thead>
             <tbody>
-              {rows.data.map((r) => {
+              {visible.map((r) => {
                 const targetId = target.targetOf(r);
                 const linked = findTarget(targetId);
                 return (
@@ -505,7 +531,9 @@ function RestrictionManager<
         <RestrictionForm
           key={opened}
           label={Noun}
-          isNew={draft.row === null}
+          rowId={draft.row?.id}
+          restricted={restricted}
+          ready={ready}
           edits={edits}
           initial={draft.values}
           targets={targets}
@@ -545,7 +573,9 @@ function RestrictionManager<
 
 function RestrictionForm<T extends RestrictionTargetRecord>({
   label,
-  isNew,
+  rowId,
+  restricted,
+  ready,
   edits,
   initial,
   targets,
@@ -556,7 +586,9 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
 }: {
   /** Names the target field: "Shift template". */
   label: string;
-  isNew: boolean;
+  rowId: string | undefined;
+  restricted: ReadonlyMap<string, string>;
+  ready: boolean;
   edits: DraftSwitch;
   initial: RestrictionValues;
   targets: readonly T[];
@@ -566,6 +598,11 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
   onCancel: () => void;
 }) {
   const [values, setValues] = useGuardedDraft(initial, edits);
+  const existing = restricted.get(values.targetId);
+  const duplicate =
+    values.active_status === "active" &&
+    existing !== undefined &&
+    existing !== rowId;
   // The saved and the chosen target stay listed even when no longer active,
   // so the list always shows what Save sends.
   const options = targets.filter(
@@ -579,16 +616,19 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
       className="panel restriction-form"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave(values);
+        if (ready && !duplicate) onSave(values);
       }}
     >
       <fieldset className="form-section" disabled={busy}>
-        <legend>{isNew ? "New restriction" : "Edit restriction"}</legend>
+        <legend>
+          {rowId === undefined ? "New restriction" : "Edit restriction"}
+        </legend>
         <div className="fields">
           <label>
             {label}
             <select
               required
+              aria-invalid={duplicate}
               disabled={!employeeActive}
               value={values.targetId}
               onChange={(e) =>
@@ -603,25 +643,26 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
               ))}
             </select>
           </label>
-          <ActiveStatusField
-            value={values.active_status}
-            onChange={(status) =>
-              setValues((v) => ({ ...v, active_status: status }))
+          <StatusAndNotesFields
+            value={values}
+            onChange={(patch) =>
+              setValues((previous) => ({ ...previous, ...patch }))
             }
           />
-          <label className="span-all">
-            Notes
-            <NotesInput
-              value={values.notes}
-              onChange={(text) =>
-                setValues((v) => ({ ...v, notes: text || null }))
-              }
-            />
-          </label>
         </div>
       </fieldset>
       <div className="form-actions">
-        <button className="btn btn-primary" type="submit" disabled={busy}>
+        {duplicate && (
+          <p role="alert">
+            An active restriction already exists for this {label.toLowerCase()}.
+            Choose another or edit the existing restriction.
+          </p>
+        )}
+        <button
+          className="btn btn-primary"
+          type="submit"
+          disabled={busy || !ready || duplicate}
+        >
           {busy ? "Saving…" : "Save restriction"}
         </button>
         <button

@@ -1,8 +1,10 @@
+import { type RecordFilter } from "../lib/records";
 import type { DraftSwitch } from "../hooks/useDraftSwitch";
 import { useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { EmployeeRestrictionSection } from "../components/RestrictionsPanel";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
@@ -14,7 +16,6 @@ import {
   updateRestriction,
   type Employee,
   type EmployeeRestriction,
-  type RecordFilter,
   type RestrictionData,
 } from "../lib/employees";
 import {
@@ -87,14 +88,17 @@ export function EmployeeRestrictions({
   const [filter, setFilter] = useState<RecordFilter>("current");
 
   // Load counts across all 3 restriction kinds for live sub-tab badges.
-  const rows = useCommandQuery(
-    `${employee.id}:${employee.revision}:${filter}`,
+  const filteredTimes = useCommandQuery(
+    filter === "current"
+      ? null
+      : `${employee.id}:${employee.revision}:${filter}`,
     () => listRestrictions(employee.id, filter),
   );
   const timeCounts = useCommandQuery(
     `time-cnt:${employee.id}:${employee.revision}`,
     () => listRestrictions(employee.id, "current"),
   );
+  const rows = filter === "current" ? timeCounts : filteredTimes;
   const tplCounts = useCommandQuery(
     `tpl-cnt:${employee.id}:${employee.revision}`,
     () => templateTarget.list(employee.id, "current"),
@@ -142,6 +146,15 @@ export function EmployeeRestrictions({
       });
     });
   }
+  function refreshTimes() {
+    timeCounts.reload();
+    if (filter !== "current") filteredTimes.reload();
+  }
+  useOtherScreenChanges(() => {
+    refreshTimes();
+    tplCounts.reload();
+    posCounts.reload();
+  });
   function save(data: RestrictionData) {
     const restriction = draft?.restriction ?? null;
     void run(
@@ -153,8 +166,7 @@ export function EmployeeRestrictions({
         success: "Restriction saved.",
         onSuccess: () => {
           setDraft(null);
-          rows.reload();
-          timeCounts.reload();
+          refreshTimes();
           focusHeading(true);
         },
       },
@@ -166,8 +178,7 @@ export function EmployeeRestrictions({
       onSuccess: () => {
         setArchive(null);
         setDraft(null);
-        rows.reload();
-        timeCounts.reload();
+        refreshTimes();
         focusHeading();
       },
       onFailure: () => setArchive(null),
@@ -227,6 +238,7 @@ export function EmployeeRestrictions({
             <RecordFilterSelect
               label="Status"
               value={filter}
+              disabled={busy}
               onChange={setFilter}
             />
             <div className="toolbar-end">
@@ -246,8 +258,7 @@ export function EmployeeRestrictions({
             onReload={() => {
               setDraft(null);
               setFeedback(null);
-              rows.reload();
-              timeCounts.reload();
+              refreshTimes();
             }}
             reloadLabel="Reload restrictions and discard edits"
           />
@@ -348,7 +359,7 @@ export function EmployeeRestrictions({
       {subTab === "templates" && (
         <EmployeeRestrictionSection
           edits={edits}
-          onChanged={tplCounts.reload}
+          currentRows={tplCounts}
           target={templateTarget}
           employee={employee}
         />
@@ -357,7 +368,7 @@ export function EmployeeRestrictions({
       {subTab === "positions" && (
         <EmployeeRestrictionSection
           edits={edits}
-          onChanged={posCounts.reload}
+          currentRows={posCounts}
           target={positionTarget}
           employee={employee}
         />
