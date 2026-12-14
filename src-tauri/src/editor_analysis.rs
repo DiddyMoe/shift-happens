@@ -1,31 +1,30 @@
 //! One bounded replacement view for candidate reads, edits and assignment replay.
 use crate::{
-    availability_rules::RuleCode,
     employees::{ActiveStatus, Employee, RulePeriod},
+    entry_intervals::touched_days,
     error::{AppError, AppResult, DIAGNOSTIC_LIMIT, ErrorCode},
-    generation::{
-        self, ExclusionReason, RANK_AVAILABILITY_PREFERENCE, RANK_CONSECUTIVE,
-        RANK_MINIMUM_INCOMPLETE, RANK_OVERTIME, RANK_REQUESTED_PTO, RANK_TIME_PREFERENCE, Workload,
-    },
+    generation::{self, ExclusionReason, Workload},
     generation_inputs::{
         self, PlannedSlot, Policy, RuleInputs, RuleSourceIds, add, arithmetic_error, json_ids,
     },
     generation_snapshot::ASSIGNMENT_LIMIT,
     holidays::{self, HolidaySet},
     local_values::{
-        ANALYSIS_EMPLOYEE_LIMIT, ExpandedIntervalBudget, LocalDate, LocalDateTime, SourceRowBudget,
-        input_limit_error, wall_clock_minutes,
+        ExpandedIntervalBudget, LocalDate, LocalDateTime, LocalInterval, SourceRowBudget,
+        input_limit_error,
     },
-    rule_facts::MaterialFacts,
-    schedule_assignments::{Assignment, ValidatedCoverageSlot},
+    schedule_assignments::{Assignment, ReviewAssignment, ValidatedCoverageSlot},
     schedules::Schedule,
     scheduling_rules::RuleSources,
     settings::{self, SettingView},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{FromRow, QueryBuilder, Sqlite, Transaction};
+use sqlx::{FromRow, Sqlite, Transaction};
 use std::collections::BTreeMap;
+
+mod findings;
+use findings::needs_confirmation;
 
 pub(crate) fn editor_error(mut e: AppError) -> AppError {
     if matches!(e.code, ErrorCode::InputLimitExceeded) {
@@ -140,46 +139,58 @@ impl Default for Analysis {
         }
     }
 }
-// Serialized code strings are shared with generation when the rule is shared.
-#[derive(Clone, Copy)]
-enum WarningCode {
-    RequestedPto,
-    PreferredAvailability,
-    PreferredTime,
-    SameDay,
-    Consecutive,
-    Overtime,
-    Maximum,
-    SourceMinimum,
-    Incomplete,
-}
-impl WarningCode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::RequestedPto => RuleCode::RequestedPtoOverlap.as_str(),
-            Self::PreferredAvailability => RuleCode::PreferredAvailabilityNotMet.as_str(),
-            Self::PreferredTime => {
-                crate::validation::ValidationCode::PreferredTimeMismatch.as_str()
-            }
-            Self::SameDay => crate::validation::ValidationCode::MultipleShiftsSameDay.as_str(),
-            Self::Consecutive => "max_consecutive_workdays",
-            Self::Incomplete => crate::validation::ValidationCode::IncompleteData.as_str(),
-            Self::Overtime => "projected_overtime",
-            Self::Maximum => crate::validation::ValidationCode::MaximumPaidMinutesExceeded.as_str(),
-            Self::SourceMinimum => "source_employee_minimum_shortfall_worsened",
-        }
-    }
-}
+const SOURCE_MINIMUM: &str = "source_employee_minimum_shortfall_worsened";
+
 // Owned physical sources. Candidate reads release their transaction before build/evaluate.
 pub(crate) struct Sources {
-    pub rows: Vec<Assignment>,
+    rows: Vec<Assignment>,
+    targets: Vec<usize>,
     employees: Vec<Employee>,
     settings: Vec<SettingView>,
     rule_sources: RuleSources,
 }
-pub(crate) async fn load(
+pub(crate) async fn load_change(
     tx: &mut Transaction<'_, Sqlite>,
     schedule: &Schedule,
+    first: &str,
+    partner: Option<&str>,
+) -> AppResult<Sources> {
+    // Retain the requested order even if the swap partner occurs earlier.
+    load(tx, schedule, |rows| {
+        std::iter::once(first)
+            .chain(partner)
+            .map(|id| {
+                rows.iter().position(|row| row.id == id).ok_or_else(|| {
+                    AppError::new(
+                        ErrorCode::NotFound,
+                        "Select an assignment in this schedule.",
+                    )
+                })
+            })
+            .collect()
+    })
+    .await
+}
+
+pub(crate) async fn load_pto(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+    slots: &std::collections::BTreeSet<String>,
+) -> AppResult<Sources> {
+    load(tx, schedule, |rows| {
+        Ok(rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| slots.contains(&row.id).then_some(i))
+            .collect())
+    })
+    .await
+}
+
+async fn load(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+    select: impl FnOnce(&[Assignment]) -> AppResult<Vec<usize>>,
 ) -> AppResult<Sources> {
     let start = LocalDate::parse(&schedule.start_date)?;
     let end = LocalDate::parse(&schedule.end_date)?;
@@ -237,33 +248,7 @@ pub(crate) async fn load(
             "An assignment's retained source is missing.",
         ));
     }
-    let employee_filter = generation_inputs::SCHEDULE_EMPLOYEE_FILTER;
-    let count: i64 = QueryBuilder::<Sqlite>::new("SELECT count(*) FROM employees WHERE ")
-        .push(employee_filter)
-        .build_query_scalar()
-        .bind(&schedule.id)
-        .fetch_one(&mut **tx)
-        .await?;
-    if count > ANALYSIS_EMPLOYEE_LIMIT as i64 {
-        return Err(input_limit_error(
-            "employee_rows",
-            ANALYSIS_EMPLOYEE_LIMIT,
-            count as usize,
-        ));
-    }
-    let mut query = QueryBuilder::<Sqlite>::new("SELECT ");
-    query
-        .push(generation_inputs::EMPLOYEE_COLUMNS)
-        .push(",")
-        .push(generation_inputs::numeric_valid("employees"))
-        .push(" AS numeric_valid FROM employees WHERE ")
-        .push(employee_filter)
-        .push(" ORDER BY id");
-    let employee_rows = query
-        .build()
-        .bind(&schedule.id)
-        .fetch_all(&mut **tx)
-        .await?;
+    let employee_rows = generation_inputs::analysis_employee_rows(tx, Some(&schedule.id)).await?;
     let employees = employee_rows
         .iter()
         .map(Employee::from_row)
@@ -276,27 +261,46 @@ pub(crate) async fn load(
         }
     }
     let settings = settings::read_in_transaction(tx).await?;
-    let first = rows
-        .iter()
-        .map(|r| &r.structure.actual_start_datetime)
+    // Verify all retained records above and keep the full workload. Only the
+    // selected shifts consume rule rows and interval expansion budget.
+    let targets = select(&rows)?;
+    let mut sources = Sources {
+        rows,
+        targets,
+        employees,
+        settings,
+        rule_sources: RuleSources::default(),
+    };
+    if sources.targets.is_empty() {
+        return Ok(sources);
+    }
+    let selected = || sources.targets.iter().map(|&i| &sources.rows[i].structure);
+    let first = selected()
+        .map(|r| &r.actual_start_datetime)
         .min()
         .ok_or_else(arithmetic_error)?;
-    let last = rows
-        .iter()
-        .map(|r| &r.structure.actual_end_datetime)
+    let last = selected()
+        .map(|r| &r.actual_end_datetime)
         .max()
         .ok_or_else(arithmetic_error)?;
-    let first = LocalDateTime::parse(first)?.date().subtract_days(1)?;
-    let last = LocalDateTime::parse(last)?.date();
+    let (first, last) = touched_days(LocalInterval::new(
+        LocalDateTime::parse(first)?,
+        LocalDateTime::parse(last)?,
+    )?)?;
+    // A recurring restriction or leave starting the previous night can carry in.
+    let first = first.subtract_days(1)?;
+    let shift_ids = json_ids(selected().map(|r| r.shift_template_id.as_str()))?;
+    let position_ids = json_ids(selected().map(|r| r.shift_position_id.as_str()))?;
     let ids = json_ids(
-        employees
+        sources
+            .employees
             .iter()
             .filter(|e| active(e))
             .map(|e| e.id.as_str()),
     )?;
     let mut budget = SourceRowBudget::default();
     let mut reads = 0;
-    let rule_sources = generation_inputs::load_rule_sources(
+    sources.rule_sources = generation_inputs::load_rule_sources(
         tx,
         &mut budget,
         &mut reads,
@@ -309,21 +313,18 @@ pub(crate) async fn load(
         },
     )
     .await?;
-    Ok(Sources {
-        rows,
-        employees,
-        settings,
-        rule_sources,
-    })
+    Ok(sources)
 }
 pub(crate) fn active(e: &Employee) -> bool {
     e.archived_at.is_none() && e.data.active_status == ActiveStatus::Active
 }
 pub(crate) struct Replacement {
     pub rules: RuleInputs,
-    pub rows: Vec<Assignment>,
+    schedule_id: String,
+    rows: Vec<ReviewAssignment>,
     pub settings_revisions: BTreeMap<String, i64>,
     workloads: BTreeMap<String, Workload>,
+    targets: Vec<usize>,
     index: usize,
     start: LocalDate,
     end: LocalDate,
@@ -373,52 +374,88 @@ pub async fn shortfall_matches(
     let schedule = crate::schedules::read_schedule(&mut tx, &request.schedule_id).await?;
     crate::schedules::require_draft(&schedule)?;
     crate::metadata::check_revision(&schedule.id, schedule.revision, request.expected_revision)?;
-    let sources = load(&mut tx, &schedule).await.map_err(editor_error)?;
+    let page_size = (DIAGNOSTIC_LIMIT / count).min(32);
+    let mut total = 0;
+    let sources = load(&mut tx, &schedule, |rows| {
+        let mut targets = Vec::with_capacity(page_size);
+        for (index, a) in rows.iter().enumerate() {
+            if a.editable.open_shift
+                && a.editable.assigned_employee_id.is_none()
+                && !a.editable.locked
+                && a.structure.schedule_date >= request.period_start
+                && a.structure.schedule_date < request.period_end_exclusive
+            {
+                if total >= request.offset && targets.len() < page_size {
+                    targets.push(index);
+                }
+                total += 1;
+            }
+        }
+        Ok(targets)
+    })
+    .await
+    .map_err(editor_error)?;
     tx.rollback().await?;
     tauri::async_runtime::spawn_blocking(move || {
-        let openings: Vec<_> = sources
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, a)| {
-                (a.editable.open_shift
-                    && a.editable.assigned_employee_id.is_none()
-                    && !a.editable.locked
-                    && a.structure.schedule_date >= request.period_start
-                    && a.structure.schedule_date < request.period_end_exclusive)
-                    .then_some(index)
-            })
-            .collect();
-        let page_size = (DIAGNOSTIC_LIMIT / count).min(32);
         let mut page = ShortfallPage {
-            total: openings.len(),
+            total,
             checked: 0,
             matches: Vec::new(),
         };
-        let Some(remaining) = openings.get(request.offset..).filter(|s| !s.is_empty()) else {
+        if sources.targets.is_empty() {
             return Ok(page);
-        };
-        let targets = &remaining[..remaining.len().min(page_size)];
-        let mut review = sources.build_review(&schedule, targets, &[])?;
-        for &index in targets {
-            review.index = index;
+        }
+        let review = sources.build_review(&schedule, false)?;
+        let staff: Vec<_> = request
+            .employee_ids
+            .iter()
+            .filter_map(|id| review.employee_index(id))
+            .collect();
+        let empty = Workload::default();
+        for &index in &review.targets {
             page.checked += 1;
-            for id in &request.employee_ids {
-                let analysis = review.evaluate(Some(id), "replace_assignment")?;
-                if !matches!(analysis.status, CandidateStatus::Blocked)
-                    && let Some(p) = analysis.minimum
-                    && p.complete
-                    && p.period_start == request.period_start
-                    && p.period_end_exclusive == request.period_end_exclusive
-                    && p.shortfall_after < p.shortfall_before
+            for &employee_index in &staff {
+                let employee = &review.rules.employees[employee_index];
+                let Some(p) =
+                    review.minimum(employee, &review.rules.slots[index], MinimumChange::Assign)?
+                else {
+                    continue;
+                };
+                if !p.complete
+                    || p.period_start != request.period_start
+                    || p.period_end_exclusive != request.period_end_exclusive
+                    || p.shortfall_after >= p.shortfall_before
                 {
-                    page.matches.push(Opening {
-                        employee_id: id.clone(),
-                        assignment_id: review.rows[index].id.clone(),
-                        status: analysis.status,
-                        remaining: p.shortfall_after,
-                    });
+                    continue;
                 }
+                let state = review.workloads.get(&employee.id).unwrap_or(&empty);
+                let candidate = match generation::evaluate(
+                    &review.rules,
+                    state,
+                    index,
+                    employee_index,
+                    review.start,
+                    review.end,
+                    generation::EvaluationMode::Manual,
+                ) {
+                    Err(e) if matches!(e.code, ErrorCode::TwoWeekAnchorRequired) => continue,
+                    Err(e) => return Err(e),
+                    Ok(Err(_)) => return Err(arithmetic_error()),
+                    Ok(Ok(candidate)) => candidate,
+                };
+                if !candidate.exclusions.is_empty() {
+                    continue;
+                }
+                page.matches.push(Opening {
+                    employee_id: employee.id.clone(),
+                    assignment_id: review.rows[index].id.clone(),
+                    status: if needs_confirmation(&candidate) {
+                        CandidateStatus::RequiresConfirmation
+                    } else {
+                        CandidateStatus::Eligible
+                    },
+                    remaining: p.shortfall_after,
+                });
             }
         }
         Ok(page)
@@ -434,8 +471,12 @@ pub async fn shortfall_matches(
 }
 type PtoOptions = BTreeMap<String, Vec<(std::sync::Arc<str>, bool)>>;
 impl Sources {
-    pub(crate) fn pto_cost(&self, slots: usize) -> usize {
-        self.employees.len().saturating_mul(slots)
+    pub(crate) fn active_staff_count(&self) -> usize {
+        self.employees.iter().filter(|e| active(e)).count()
+    }
+
+    pub(crate) fn pto_cost(&self) -> usize {
+        self.employees.len().saturating_mul(self.targets.len())
     }
 
     /// Each affected slot belongs to the same absent person. Keeping that
@@ -444,7 +485,6 @@ impl Sources {
     pub(crate) fn pto_options(
         mut self,
         schedule: &Schedule,
-        targets: &std::collections::BTreeSet<String>,
         edited_id: Option<&str>,
     ) -> AppResult<PtoOptions> {
         // Moving leave to another person frees the original employee. The
@@ -452,16 +492,10 @@ impl Sources {
         if let Some(id) = edited_id {
             self.rule_sources.pto.retain(|entry| entry.id != id);
         }
-        let affected: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| targets.contains(&row.id).then_some(i))
-            .collect();
-        if affected.is_empty() {
+        if self.targets.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let review = self.build_review(schedule, &affected, &[])?;
+        let review = self.build_review(schedule, false)?;
         let staff: Vec<_> = review
             .rules
             .employees
@@ -472,10 +506,9 @@ impl Sources {
             .collect();
         let mut result = BTreeMap::new();
         let empty = Workload::default();
-        for index in affected {
+        for &index in &review.targets {
             let row = &review.rows[index];
             let source_review = match row
-                .editable
                 .assigned_employee_id
                 .as_deref()
                 .and_then(|id| review.employee_index(id))
@@ -491,7 +524,7 @@ impl Sources {
             };
             let mut options = Vec::new();
             for (employee, id) in &staff {
-                if row.editable.assigned_employee_id.as_deref() == Some(id.as_ref()) {
+                if row.assigned_employee_id.as_deref() == Some(id.as_ref()) {
                     continue;
                 }
                 let state = review.workloads.get(id.as_ref()).unwrap_or(&empty);
@@ -502,7 +535,7 @@ impl Sources {
                     *employee,
                     review.start,
                     review.end,
-                    true,
+                    generation::EvaluationMode::Manual,
                 )?
                 else {
                     continue;
@@ -516,15 +549,7 @@ impl Sources {
                 {
                     continue;
                 }
-                let review_needed = !candidate.overrides.is_empty()
-                    || !candidate.same_day.is_empty()
-                    || candidate.rank[..=RANK_OVERTIME]
-                        .iter()
-                        .any(|&value| value > 0)
-                    || candidate.rank[RANK_MINIMUM_INCOMPLETE] > 0
-                    || candidate.rank[RANK_AVAILABILITY_PREFERENCE] == 2
-                    || candidate.rank[RANK_TIME_PREFERENCE] == 2;
-                options.push((id.clone(), review_needed));
+                options.push((id.clone(), needs_confirmation(&candidate)));
             }
             if source_review {
                 // Keep candidates without additional warnings first in the short preview.
@@ -538,63 +563,25 @@ impl Sources {
         Ok(result)
     }
 
-    pub fn build(self, schedule: &Schedule, assignment_id: &str) -> AppResult<Replacement> {
-        let index = self
-            .rows
-            .iter()
-            .position(|r| r.id == assignment_id)
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::NotFound,
-                    "Select an assignment in this schedule.",
-                )
-            })?;
-        self.build_review(schedule, &[index], &[index])
+    pub fn build(self, schedule: &Schedule) -> AppResult<Replacement> {
+        self.build_review(schedule, true)
     }
-    pub fn build_swap(
-        self,
-        schedule: &Schedule,
-        first_id: &str,
-        second_id: &str,
-    ) -> AppResult<(Replacement, usize)> {
-        let first_index = self
-            .rows
-            .iter()
-            .position(|r| r.id == first_id)
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::NotFound,
-                    "Select an assignment in this schedule.",
-                )
-            })?;
-        let second_index = self
-            .rows
-            .iter()
-            .position(|r| r.id == second_id)
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::NotFound,
-                    "Select an assignment in this schedule.",
-                )
-            })?;
-        let targets = [first_index, second_index];
-        let replacement = self.build_review(schedule, &targets, &targets)?;
-        Ok((replacement, second_index))
-    }
-    fn build_review(
-        self,
-        schedule: &Schedule,
-        targets: &[usize],
-        vacated: &[usize],
-    ) -> AppResult<Replacement> {
+
+    fn build_review(self, schedule: &Schedule, vacate_targets: bool) -> AppResult<Replacement> {
+        let targets = &self.targets;
         let index = *targets.first().ok_or_else(arithmetic_error)?;
         let policy = Policy::from_settings(&self.settings)?;
         let start = LocalDate::parse(&schedule.start_date)?;
         let end = LocalDate::parse(&schedule.end_date)?;
         let mut slots = Vec::with_capacity(self.rows.len());
         let mut periods = BTreeMap::new();
-        for row in &self.rows {
-            let (slot, date, interval) = ValidatedCoverageSlot::from_assignment(row, schedule)?;
+        // Keep the assignment and its slot at the same index. Move the large
+        // structural snapshot once and release notes, names and metadata.
+        let mut rows = Vec::with_capacity(self.rows.len());
+        for row in self.rows {
+            let (slot, date, interval, assignment) =
+                ValidatedCoverageSlot::from_assignment(row, schedule)?;
+            rows.push(assignment);
             let (week, two_week) = match periods.entry(date) {
                 std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
                 std::collections::btree_map::Entry::Vacant(entry) => *entry.insert((
@@ -605,7 +592,7 @@ impl Sources {
                         .transpose()?,
                 )),
             };
-            let holiday_group = match row.structure.holiday_set_snapshot {
+            let holiday_group = match slot.structure().holiday_set_snapshot {
                 None | Some(HolidaySet::None) => None,
                 // Both years are already validated (LocalDate, settings), so this
                 // cannot fail; it only reuses the canonical parity mapping.
@@ -630,9 +617,9 @@ impl Sources {
         let mut expanded = ExpandedIntervalBudget::default();
         let indexes = self.rule_sources.into_indexes(&windows, &mut expanded)?;
         let mut workloads = BTreeMap::<String, Workload>::new();
-        for (i, row) in self.rows.iter().enumerate() {
-            if !vacated.contains(&i)
-                && let Some(id) = &row.editable.assigned_employee_id
+        for (i, row) in rows.iter().enumerate() {
+            if !(vacate_targets && targets.contains(&i))
+                && let Some(id) = &row.assigned_employee_id
             {
                 workloads
                     .entry(id.clone())
@@ -647,7 +634,9 @@ impl Sources {
                 policy,
                 indexes,
             },
-            rows: self.rows,
+            schedule_id: schedule.id.clone(),
+            rows,
+            targets: self.targets,
             settings_revisions: self
                 .settings
                 .into_iter()
@@ -670,151 +659,6 @@ impl Replacement {
             .ok()
     }
 
-    fn finding(
-        &self,
-        operation: &str,
-        code: &str,
-        target: Option<&str>,
-        context: Value,
-        rule: Option<RuleCode>,
-    ) -> AppResult<Finding> {
-        let row = &self.rows[self.index];
-        let slot = &self.rules.slots[self.index];
-        let mut facts = MaterialFacts::new(operation, code);
-        facts.text(&row.schedule_id);
-        facts.text(&row.id);
-        facts.text(target.unwrap_or("open"));
-        facts.interval(slot.interval);
-        facts.text(&serde_json::to_string(&context).map_err(|_| arithmetic_error())?);
-        let (source_ids, omitted_source_id_count) = if let (Some(rule), Some(id)) = (rule, target) {
-            self.rules
-                .indexes
-                .availability
-                .material_sources(id, slot.interval, rule, &mut facts)?
-        } else {
-            (Vec::new(), 0)
-        };
-        let mut context = context;
-        if let (Some(rule), Some(id)) = (rule, target)
-            && let Some(object) = context.as_object_mut()
-        {
-            object.insert(
-                "intervals".to_string(),
-                self.rules
-                    .indexes
-                    .availability
-                    .display_material(id, slot.interval, rule)?,
-            );
-        }
-        Ok(Finding {
-            code: code.to_string(),
-            warning_id: facts.finish(),
-            context,
-            source_ids,
-            omitted_source_id_count,
-        })
-    }
-    fn blocker(
-        &self,
-        operation: &str,
-        target: &str,
-        employee: &Employee,
-        reason: ExclusionReason,
-    ) -> AppResult<Finding> {
-        let row = &self.rows[self.index];
-        let slot = &self.rules.slots[self.index];
-        let code = serde_json::to_value(reason)
-            .map_err(|_| arithmetic_error())?
-            .as_str()
-            .ok_or_else(arithmetic_error)?
-            .to_string();
-        let mut context = json!({"employee_id":target,"assignment_id":row.id,"actual_start":slot.interval.start().format(),"actual_end":slot.interval.end().format()});
-        let mut sources = Vec::new();
-        let mut omitted = 0;
-        let mut facts = MaterialFacts::new(operation, &code);
-        facts.text(&row.schedule_id);
-        facts.text(&row.id);
-        facts.text(target);
-        facts.interval(slot.interval);
-        match reason {
-            ExclusionReason::CandidateEligibilityDataIncomplete => {
-                context = json!({"missing_fact": if self.rules.policy.anchor.is_none() && employee.data.maximum_period == RulePeriod::TwoWeek {"two_week_anchor"} else {"positive_availability"}, "hard_safety_unevaluable":true});
-            }
-            ExclusionReason::EmployeeRestriction => {
-                let ids = self.rules.indexes.restrictions.evaluate(
-                    target,
-                    row.structure.shift_category_snapshot,
-                    slot.interval,
-                )?;
-                for id in ids {
-                    if sources.len() < crate::error::DIAGNOSTIC_SOURCE_ID_LIMIT {
-                        sources.push(id.to_string());
-                    } else {
-                        omitted += 1;
-                    }
-                }
-                self.rules.indexes.restrictions.append_hard_material(
-                    target,
-                    row.structure.shift_category_snapshot,
-                    slot.interval,
-                    &mut facts,
-                )?;
-            }
-            ExclusionReason::ShiftTemplateRestriction | ExclusionReason::PositionRestriction => {
-                let (blocks, key) = if reason == ExclusionReason::PositionRestriction {
-                    (
-                        &self.rules.indexes.position_blocks,
-                        &row.structure.shift_position_id,
-                    )
-                } else {
-                    (
-                        &self.rules.indexes.template_blocks,
-                        &row.structure.shift_template_id,
-                    )
-                };
-                if let Some(ids) = blocks.get(target).and_then(|b| b.get(key)) {
-                    for id in ids {
-                        facts.text(id);
-                        facts.text(key);
-                        if sources.len() < crate::error::DIAGNOSTIC_SOURCE_ID_LIMIT {
-                            sources.push(id.clone());
-                        } else {
-                            omitted += 1;
-                        }
-                    }
-                }
-            }
-            ExclusionReason::ApprovedPtoConflict
-            | ExclusionReason::AvailabilityHardConflict
-            | ExclusionReason::ExplicitAvailabilityMissing => {
-                let rule = match reason {
-                    ExclusionReason::ApprovedPtoConflict => RuleCode::ApprovedPtoConflict,
-                    ExclusionReason::AvailabilityHardConflict => RuleCode::AvailabilityHardConflict,
-                    _ => RuleCode::ExplicitAvailabilityMissing,
-                };
-                context = self.rules.indexes.availability.display_material(
-                    target,
-                    slot.interval,
-                    rule,
-                )?;
-                self.rules.indexes.availability.append_hard_material(
-                    target,
-                    slot.interval,
-                    employee.data.requires_explicit_availability,
-                    &mut facts,
-                )?;
-            }
-            _ => {}
-        }
-        facts.text(&serde_json::to_string(&context).map_err(|_| arithmetic_error())?);
-        Ok(Finding {
-            code,
-            warning_id: facts.finish(),
-            context,
-            source_ids: sources,
-            omitted_source_id_count: omitted,
-        })
-    }
     fn minimum(
         &self,
         employee: &Employee,
@@ -876,7 +720,7 @@ impl Replacement {
             metric,
             period_start: period.start.format(),
             period_end_exclusive: period.end_exclusive.format(),
-            complete: period.start >= self.start && period.end_exclusive.days_since(self.end) <= 1,
+            complete: period.complete_in(self.start, self.end),
             before,
             after,
             required: Some(required),
@@ -894,8 +738,8 @@ impl Replacement {
         let row = &self.rows[self.index];
         let slot = &self.rules.slots[self.index];
         let mut result = Analysis::default();
-        let same = row.editable.assigned_employee_id.as_deref() == target;
-        if row.editable.locked && !same {
+        let same = row.assigned_employee_id.as_deref() == target;
+        if row.locked && !same {
             result.blockers.push(self.finding(
                 operation,
                 "assignment_locked",
@@ -906,7 +750,6 @@ impl Replacement {
         }
         if !same
             && let Some(source) = row
-                .editable
                 .assigned_employee_id
                 .as_ref()
                 .and_then(|id| self.employee_index(id).map(|i| &self.rules.employees[i]))
@@ -925,7 +768,7 @@ impl Replacement {
             {
                 result.warnings.push(self.finding(
                     operation,
-                    WarningCode::SourceMinimum.as_str(),
+                    SOURCE_MINIMUM,
                     target,
                     serde_json::to_value(p).map_err(|_| arithmetic_error())?,
                     None,
@@ -933,272 +776,122 @@ impl Replacement {
             }
         }
         if let Some(target) = target {
-            let employee_index = self
-                .employee_index(target)
-                .filter(|&i| active(&self.rules.employees[i]));
-            if let Some(employee_index) = employee_index {
-                let employee = &self.rules.employees[employee_index];
-                let empty = Workload::default();
-                let state = self.workloads.get(target).unwrap_or(&empty);
-                let whole = state
-                    .whole
-                    .projected(slot.slot.structure().shift_paid_minutes_snapshot)?;
-                let before_week = state.total(slot, RulePeriod::Week)?;
-                let week =
-                    before_week.projected(slot.slot.structure().shift_paid_minutes_snapshot)?;
-                result.projected_paid_minutes = whole.paid;
-                result.projected_assignment_count = whole.assignments;
-                result.weekly_paid_minutes = week.paid;
-                result.workweek_start = Some(slot.week.start.format());
-                result.workweek_end_exclusive = Some(slot.week.end_exclusive.format());
-                result.workweek_complete = slot.week.start >= self.start
-                    && slot.week.end_exclusive.days_since(self.end) <= 1;
-                result.weekly_overtime_minutes = week
-                    .paid
-                    .checked_sub(self.rules.policy.overtime)
-                    .ok_or_else(arithmetic_error)?
-                    .max(0);
-                result.minimum = self.minimum(employee, slot, MinimumChange::Assign)?;
-                if same {
-                    if let Some(minimum) = &mut result.minimum {
-                        minimum.before = minimum.after;
-                        minimum.shortfall_before = minimum.shortfall_after;
-                    }
-                    return Ok(result);
-                }
-                match generation::evaluate(
-                    &self.rules,
-                    state,
-                    self.index,
-                    employee_index,
-                    self.start,
-                    self.end,
-                    true,
-                ) {
-                    Err(e) if matches!(e.code, ErrorCode::TwoWeekAnchorRequired) => {
-                        result.blockers.push(self.finding(
-                            operation,
-                            "candidate_eligibility_data_incomplete",
-                            Some(target),
-                            json!({"missing_fact":"two_week_anchor"}),
-                            None,
-                        )?)
-                    }
-                    Err(e) => return Err(e),
-                    Ok(Err(_)) => return Err(arithmetic_error()),
-                    Ok(Ok(candidate)) => {
-                        for reason in &candidate.exclusions {
-                            result
-                                .blockers
-                                .push(self.blocker(operation, target, employee, *reason)?);
-                        }
-
-                        for reason in candidate.overrides {
-                            let (code, context) = match reason {
-                                ExclusionReason::WeekendOffRotation => (
-                                    "weekend_off_rotation",
-                                    json!({"date": slot.date.format(), "pattern": employee.data.weekend_rotation_pattern, "anchor": employee.data.weekend_rotation_anchor_date}),
-                                ),
-                                ExclusionReason::HolidayGroupMismatch => (
-                                    "holiday_group_mismatch",
-                                    json!({"date": slot.date.format(), "holiday_set": row.structure.holiday_set_snapshot, "required_group": slot.holiday_group, "employee_group": employee.data.holiday_group}),
-                                ),
-                                ExclusionReason::WeekdayAvailabilityMissing => (
-                                    "weekday_availability_missing",
-                                    json!({"date": slot.date.format(), "full_coverage": false}),
-                                ),
-                                ExclusionReason::MaximumPaidMinutesExceeded => {
-                                    let period = self
-                                        .rules
-                                        .policy
-                                        .period(slot.date, employee.data.maximum_period)?;
-                                    let before =
-                                        state.total(slot, employee.data.maximum_period)?.paid;
-                                    (
-                                        WarningCode::Maximum.as_str(),
-                                        json!({"period_start":period.start.format(),"period_end_exclusive":period.end_exclusive.format(),"maximum_paid_minutes":employee.data.maximum_paid_minutes,"before_paid_minutes":before,"after_paid_minutes":add(before,row.structure.shift_paid_minutes_snapshot)?}),
-                                    )
-                                }
-                                // A double shift, for example: staying on after a
-                                // shift to cover one that overlaps it.
-                                ExclusionReason::EmployeeAssignmentOverlap => {
-                                    let mut others = Vec::new();
-                                    for i in state.overlapping_slots(slot.interval) {
-                                        let other = &self.rows[i];
-                                        let interval = self.rules.slots[i].interval;
-                                        let minutes = wall_clock_minutes(
-                                            interval.start().max(slot.interval.start()),
-                                            interval.end().min(slot.interval.end()),
-                                        )?;
-                                        others.push(json!({"assignment_id":other.id,"start":other.structure.actual_start_datetime,"end":other.structure.actual_end_datetime,"overlap_minutes":minutes}));
-                                    }
-                                    (
-                                        "employee_assignment_overlap",
-                                        json!({"other_assignments":others}),
-                                    )
-                                }
-                                _ => return Err(arithmetic_error()),
-                            };
-                            let mut finding =
-                                self.finding(operation, code, Some(target), context, None)?;
-                            if reason == ExclusionReason::WeekdayAvailabilityMissing {
-                                let mut facts = MaterialFacts::new(operation, code);
-                                facts.text(&finding.warning_id);
-                                let coverage = self.rules.indexes.availability.positive_material(
-                                    target,
-                                    slot.interval,
-                                    &mut facts,
-                                )?;
-                                if let Some(context) = finding.context.as_object_mut() {
-                                    context.insert("coverage".to_string(), coverage);
-                                }
-                                finding.warning_id = facts.finish();
-                            }
-                            result.warnings.push(finding);
-                        }
-                        if !candidate.same_day.is_empty() {
-                            let mut others = candidate.same_day.clone();
-                            others.sort_by_key(|&i| {
-                                (
-                                    &self.rows[i].structure.actual_start_datetime,
-                                    &self.rows[i].id,
-                                )
-                            });
-                            let others: Vec<_> = others.iter().map(|&i| json!({"assignment_id":self.rows[i].id,"start":self.rows[i].structure.actual_start_datetime,"end":self.rows[i].structure.actual_end_datetime})).collect();
-                            result.warnings.push(self.finding(
-                                operation,
-                                WarningCode::SameDay.as_str(),
-                                Some(target),
-                                json!({"date":slot.date.format(),"other_assignments":others}),
-                                None,
-                            )?);
-                        }
-                        // Construct warning material only when the rule applies.
-                        let mut warn = |code: WarningCode, context, rule| -> AppResult<()> {
-                            result.warnings.push(self.finding(
-                                operation,
-                                code.as_str(),
-                                Some(target),
-                                context,
-                                rule,
-                            )?);
-                            Ok(())
-                        };
-                        if candidate.rank[RANK_MINIMUM_INCOMPLETE] > 0 {
-                            warn(
-                                WarningCode::Incomplete,
-                                json!({"missing_fact":"two_week_anchor","rule":"minimum"}),
-                                None,
-                            )?;
-                        }
-                        if candidate.rank[RANK_CONSECUTIVE] > 0 {
-                            warn(
-                                WarningCode::Consecutive,
-                                json!({"run_start":candidate.run.0.format(),"run_end":candidate.run.1.format(),"limit":self.rules.policy.consecutive,"excess":candidate.rank[RANK_CONSECUTIVE]}),
-                                None,
-                            )?;
-                        }
-                        if candidate.rank[RANK_REQUESTED_PTO] > 0 {
-                            warn(
-                                WarningCode::RequestedPto,
-                                json!({"requested_pto_overlap":true}),
-                                Some(RuleCode::RequestedPtoOverlap),
-                            )?;
-                        }
-                        if candidate.rank[RANK_OVERTIME] > 0 {
-                            warn(
-                                WarningCode::Overtime,
-                                json!({"period_start":result.workweek_start,"period_end_exclusive":result.workweek_end_exclusive,"before_paid_minutes":before_week.paid,"after_paid_minutes":week.paid,"threshold_minutes":self.rules.policy.overtime,"excess_minutes":result.weekly_overtime_minutes}),
-                                None,
-                            )?;
-                        }
-                        if candidate.rank[RANK_AVAILABILITY_PREFERENCE] == 2 {
-                            warn(
-                                WarningCode::PreferredAvailability,
-                                json!({"has_relevant_preferred_entries":true,"has_preferred_overlap":false}),
-                                Some(RuleCode::PreferredAvailabilityNotMet),
-                            )?;
-                        }
-                        if candidate.rank[RANK_TIME_PREFERENCE] == 2 {
-                            warn(
-                                WarningCode::PreferredTime,
-                                json!({"preferred_category":employee.data.preferred_time_of_day,"assignment_category":row.structure.shift_category_snapshot}),
-                                None,
-                            )?;
-                        }
-                    }
-                }
-            } else {
-                result.blockers.push(self.finding(
-                    operation,
-                    "employee_ineligible",
-                    Some(target),
-                    json!({"employee_id":target}),
-                    None,
-                )?);
-            }
+            self.evaluate_target(target, operation, same, &mut result)?;
         }
         result.finish()
     }
 
+    fn evaluate_target(
+        &self,
+        target: &str,
+        operation: &str,
+        same: bool,
+        result: &mut Analysis,
+    ) -> AppResult<()> {
+        let Some(employee_index) = self
+            .employee_index(target)
+            .filter(|&i| active(&self.rules.employees[i]))
+        else {
+            result.blockers.push(self.finding(
+                operation,
+                "employee_ineligible",
+                Some(target),
+                json!({"employee_id":target}),
+                None,
+            )?);
+            return Ok(());
+        };
+        let slot = &self.rules.slots[self.index];
+        let employee = &self.rules.employees[employee_index];
+        let empty = Workload::default();
+        let state = self.workloads.get(target).unwrap_or(&empty);
+        let whole = state
+            .whole
+            .projected(slot.slot.structure().shift_paid_minutes_snapshot)?;
+        let before_week = state.total(slot, RulePeriod::Week)?;
+        let week = before_week.projected(slot.slot.structure().shift_paid_minutes_snapshot)?;
+        result.projected_paid_minutes = whole.paid;
+        result.projected_assignment_count = whole.assignments;
+        result.weekly_paid_minutes = week.paid;
+        result.workweek_start = Some(slot.week.start.format());
+        result.workweek_end_exclusive = Some(slot.week.end_exclusive.format());
+        result.workweek_complete = slot.week.complete_in(self.start, self.end);
+        result.weekly_overtime_minutes = week
+            .paid
+            .checked_sub(self.rules.policy.overtime)
+            .ok_or_else(arithmetic_error)?
+            .max(0);
+        result.minimum = self.minimum(employee, slot, MinimumChange::Assign)?;
+        if same {
+            if let Some(minimum) = &mut result.minimum {
+                minimum.before = minimum.after;
+                minimum.shortfall_before = minimum.shortfall_after;
+            }
+            return Ok(());
+        }
+        match generation::evaluate(
+            &self.rules,
+            state,
+            self.index,
+            employee_index,
+            self.start,
+            self.end,
+            generation::EvaluationMode::Manual,
+        ) {
+            Err(e) if matches!(e.code, ErrorCode::TwoWeekAnchorRequired) => {
+                result.blockers.push(self.finding(
+                    operation,
+                    "candidate_eligibility_data_incomplete",
+                    Some(target),
+                    json!({"missing_fact":"two_week_anchor"}),
+                    None,
+                )?)
+            }
+            Err(e) => return Err(e),
+            Ok(Err(_)) => return Err(arithmetic_error()),
+            Ok(Ok(candidate)) => {
+                self.add_findings(operation, state, candidate, before_week.paid, result)?
+            }
+        }
+        Ok(())
+    }
+
     pub fn evaluate_pair_targets(
         mut self,
-        second_index: usize,
         target_first: Option<&str>,
         target_second: Option<&str>,
         operation: &str,
     ) -> AppResult<Analysis> {
         let first_index = self.index;
-        let orig_first_emp = self.rows[first_index].editable.assigned_employee_id.clone();
-        let orig_second_emp = self.rows[second_index]
-            .editable
-            .assigned_employee_id
-            .clone();
-        let locked_first = self.rows[first_index].editable.locked;
-        let locked_second = self.rows[second_index].editable.locked;
+        let second_index = *self.targets.get(1).ok_or_else(arithmetic_error)?;
+        let legs = [(first_index, target_first), (second_index, target_second)];
         let mut combined = Analysis::default();
-
         if first_index == second_index
-            || (orig_first_emp.as_deref() == target_first
-                && orig_second_emp.as_deref() == target_second)
+            || legs
+                .iter()
+                .all(|&(i, target)| self.rows[i].assigned_employee_id.as_deref() == target)
         {
             return Ok(combined);
         }
 
-        if locked_first && orig_first_emp.as_deref() != target_first {
-            self.index = first_index;
-            combined.blockers.push(self.finding(
-                operation,
-                "assignment_locked",
-                target_first,
-                json!({"assignment_id": self.rows[first_index].id}),
-                None,
-            )?);
-        }
-        if locked_second && orig_second_emp.as_deref() != target_second {
-            self.index = second_index;
-            combined.blockers.push(self.finding(
-                operation,
-                "assignment_locked",
-                target_second,
-                json!({"assignment_id": self.rows[second_index].id}),
-                None,
-            )?);
-        }
-
-        // Temporarily clear both vacated rows so per-leg evaluation does not emit
-        // single-sided source-minimum warnings or bogus overlap against the partner slot.
-        self.rows[first_index].editable.assigned_employee_id = None;
-        self.rows[first_index].editable.open_shift = true;
-        self.rows[first_index].editable.locked = false;
-        self.rows[second_index].editable.assigned_employee_id = None;
-        self.rows[second_index].editable.open_shift = true;
-        self.rows[second_index].editable.locked = false;
-
-        for (index, target) in [(first_index, target_first), (second_index, target_second)] {
-            let Some(target) = target else { continue };
+        // Both shifts are already absent from the workloads. Evaluate just
+        // the incoming employees here, then check net losses below.
+        for (index, target) in legs {
             self.index = index;
-            let leg = self.evaluate(Some(target), operation)?;
+            let row = &self.rows[index];
+            if row.locked && row.assigned_employee_id.as_deref() != target {
+                combined.blockers.push(self.finding(
+                    operation,
+                    "assignment_locked",
+                    target,
+                    json!({"assignment_id":row.id}),
+                    None,
+                )?);
+            }
+            let Some(target) = target else { continue };
+            let mut leg = Analysis::default();
+            self.evaluate_target(target, operation, false, &mut leg)?;
+            let leg = leg.finish()?;
             combined.blockers.extend(leg.blockers);
             combined.warnings.extend(leg.warnings);
             // The sheet displays projections for the first non-open target.
@@ -1214,55 +907,32 @@ impl Replacement {
             }
         }
 
-        // Net minimum shortfall check for each displaced employee (accounting for
-        // the partner shift they gain if it falls in the same minimum period).
-        for (orig_emp, lost_idx, gained_idx, new_target_on_lost) in [
-            (
-                orig_first_emp.as_deref(),
-                first_index,
-                if orig_first_emp.is_some() && orig_first_emp.as_deref() == target_second {
-                    Some(second_index)
-                } else {
-                    None
-                },
-                target_first,
-            ),
-            (
-                orig_second_emp.as_deref(),
-                second_index,
-                if orig_second_emp.is_some() && orig_second_emp.as_deref() == target_first {
-                    Some(first_index)
-                } else {
-                    None
-                },
-                target_second,
-            ),
-        ] {
-            if let Some(emp_id) = orig_emp
-                && new_target_on_lost != Some(emp_id)
-                && let Some(emp) = self
-                    .employee_index(emp_id)
-                    .map(|i| &self.rules.employees[i])
-                && let Some(p) = self.minimum(
-                    emp,
-                    &self.rules.slots[lost_idx],
-                    MinimumChange::RemoveVacated {
-                        replacement: gained_idx.map(|i| &self.rules.slots[i]),
-                    },
-                )?
-                && p.worsens_minimum()
+        for ((lost, target), (other, other_target)) in [(legs[0], legs[1]), (legs[1], legs[0])] {
+            let Some(id) = self.rows[lost].assigned_employee_id.as_deref() else {
+                continue;
+            };
+            if target == Some(id) {
+                continue;
+            }
+            let Some(employee) = self.employee_index(id) else {
+                continue;
+            };
+            let replacement = (other_target == Some(id)).then(|| &self.rules.slots[other]);
+            if let Some(p) = self.minimum(
+                &self.rules.employees[employee],
+                &self.rules.slots[lost],
+                MinimumChange::RemoveVacated { replacement },
+            )? && p.worsens_minimum()
             {
-                self.index = lost_idx;
+                self.index = lost;
                 combined.warnings.push(self.finding(
                     operation,
-                    WarningCode::SourceMinimum.as_str(),
-                    new_target_on_lost,
+                    SOURCE_MINIMUM,
+                    target,
                     serde_json::to_value(&p).map_err(|_| arithmetic_error())?,
                     None,
                 )?);
-                if combined.source_minimum.is_none() {
-                    combined.source_minimum = Some(p);
-                }
+                combined.source_minimum.get_or_insert(p);
             }
         }
 

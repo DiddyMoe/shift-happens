@@ -137,8 +137,10 @@ impl AssignmentStructure {
     }
     fn verified_times(&self, schedule: &Schedule) -> AppResult<(LocalDate, LocalInterval)> {
         let date = LocalDate::parse(&self.schedule_date)?;
-        if date < LocalDate::parse(&schedule.start_date)?
-            || date > LocalDate::parse(&schedule.end_date)?
+        // The schedule read (or generation) already validated both bounds.
+        // Canonical YYYY-MM-DD dates sort in calendar order.
+        if self.schedule_date < schedule.start_date
+            || self.schedule_date > schedule.end_date
             || !(1..=100).contains(&self.coverage_required_count_snapshot)
             || !(1..=self.coverage_required_count_snapshot)
                 .contains(&self.coverage_slot_index_snapshot)
@@ -376,6 +378,13 @@ pub async fn list_assignments(
     Ok(views)
 }
 
+/// Mutable facts needed alongside an immutable slot during replacement review.
+pub(crate) struct ReviewAssignment {
+    pub id: String,
+    pub assigned_employee_id: Option<String>,
+    pub locked: bool,
+}
+
 /// Cannot be constructed from IPC or a raw snapshot. Sources are loaded and
 /// validated in the caller's consistent transaction before a slot is trusted.
 pub struct ValidatedCoverageSlot {
@@ -386,17 +395,22 @@ impl ValidatedCoverageSlot {
     /// Retained structural snapshots are authoritative after generation. Current
     /// source activity, clocks and labels cannot rewrite an existing slot.
     pub(crate) fn from_assignment(
-        row: &Assignment,
+        row: Assignment,
         schedule: &Schedule,
-    ) -> AppResult<(Self, LocalDate, LocalInterval)> {
-        let (date, interval) = verified_assignment_times(row, schedule)?;
+    ) -> AppResult<(Self, LocalDate, LocalInterval, ReviewAssignment)> {
+        let (date, interval) = verified_assignment_times(&row, schedule)?;
         Ok((
             Self {
-                structure: row.structure.clone(),
+                structure: row.structure,
                 coverage_revision: 0,
             },
             date,
             interval,
+            ReviewAssignment {
+                id: row.id,
+                assigned_employee_id: row.editable.assigned_employee_id,
+                locked: row.editable.locked,
+            },
         ))
     }
     /// Validate one dated coverage line. Its headcount shares all structural

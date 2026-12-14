@@ -749,6 +749,10 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   Cleared on restart, metadata/lifecycle changes, or live database drift.
 
 ### Finalization (`finalize_schedule`)
+- `editor_analysis/findings.rs` lists the warnings for incoming employees.
+  Shortfall and PTO previews check that list without building detailed evidence.
+  Swap analysis checks both incoming employees against the vacated workload
+  before considering the net change to each outgoing employee's minimum.
 
 - **Adjacent schedules** compares the draft with selected, immediately adjacent
   final rosters. It shows rest, overlaps, weekly totals and consecutive runs
