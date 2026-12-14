@@ -205,7 +205,7 @@ export function useBoardRows({
         query &&
         !row.open &&
         !matchingStaff?.has(row.key) &&
-        !row.label.toLowerCase().includes(query)
+        !row.positionSearch?.includes(query)
       )
         return false;
       return true;
@@ -243,7 +243,7 @@ export function useBoardRows({
     filterText,
     exactStaffId,
     setFilter,
-    quickFilter,
+    quickFilter: selectedFilter,
     setQuickFilter,
     hideEmpty,
     setHideEmpty,
