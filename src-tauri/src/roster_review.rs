@@ -432,6 +432,14 @@ pub struct BoundaryShift {
     schedule_id: String,
     assigned_employee_id: String,
     employee_display_name_snapshot: Option<String>,
+    employee_first_name_snapshot: Option<String>,
+    employee_last_name_snapshot: Option<String>,
+    #[serde(skip)]
+    distance: i64,
+    #[serde(skip)]
+    night: bool,
+    #[serde(skip)]
+    long: bool,
     schedule_date: String,
     actual_start_datetime: String,
     actual_end_datetime: String,
@@ -445,6 +453,22 @@ struct EdgeRun {
     work: i64,
     night: i64,
     long: i64,
+}
+
+impl EdgeRun {
+    // Dates arrive in order from the edge. Multiple shifts on the same
+    // date count once, even if only the last is a night or a long shift.
+    fn include(&mut self, distance: i64, night: bool, long: bool) {
+        if self.work == distance {
+            self.work += 1;
+        }
+        if night && self.night == distance {
+            self.night += 1;
+        }
+        if long && self.long == distance {
+            self.long += 1;
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -635,7 +659,7 @@ async fn history_ranges(
 /// years of assignment details or notes.
 pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<Vec<DailyWork>> {
     let mut tx = pool.begin().await?;
-    let windows = history_ranges(&mut tx, request).await?;
+    let HistorySelection { windows, .. } = history_ranges(&mut tx, request).await?;
     let days = sqlx::query_as::<_, DailyWork>(
         "SELECT a.assigned_employee_id AS employee_id, max(a.employee_display_name_snapshot) AS name,
          a.schedule_date AS date, sum(a.shift_paid_minutes_snapshot) AS minutes, count(*) AS shifts,
@@ -682,18 +706,10 @@ pub async fn coverage_history(
     request: HistoryRequest,
 ) -> AppResult<CoverageHistory> {
     let mut tx = pool.begin().await?;
-    let windows = history_ranges(&mut tx, request).await?;
-    let publications = sqlx::query_as::<_, (String, String)>(
-        "SELECT schedule_id, published_on FROM roster_publication
-         WHERE schedule_id IN (SELECT value->>'id' FROM json_each(?))",
-    )
-    .bind(&windows)
-    .fetch_all(&mut *tx)
-    .await?;
-    for (_, date) in &publications {
-        LocalDate::parse(date)?;
-    }
-    let publications = publications.into_iter().collect();
+    let HistorySelection {
+        windows,
+        publications,
+    } = history_ranges(&mut tx, request).await?;
     let days = sqlx::query_as::<_, PositionDay>(
         "SELECT a.schedule_date AS date, a.shift_position_id AS position_id,
          max(coalesce(a.position_display_snapshot,a.position_name_snapshot)) AS position,
