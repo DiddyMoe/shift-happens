@@ -777,6 +777,8 @@ export function PlanWorkspace({
             ? "issue"
             : "shift",
     );
+    // An explicit jump can wrap to the same shift after manual paging.
+    setFocusRequest((request) => request + 1);
     setSelectedId(item.id);
     setSheetFor(item.id);
     setInspectorMode("shift");
@@ -1287,9 +1289,11 @@ export function PlanWorkspace({
                 schedules={schedules}
                 schedule={detail.schedule}
                 candidateRefresh={candidateRefresh}
+                reviewedCandidates={reviewedCandidates}
                 roster={detail.roster}
                 policy={detail.policy}
                 selectedId={shiftOpen ? selectedId : ""}
+                focusRequest={focusRequest}
                 focusShift={shiftOpen ? row : undefined}
                 reassignmentPreview={reassignmentPreview}
                 onJumpToNextIssue={jumpFromBoard}

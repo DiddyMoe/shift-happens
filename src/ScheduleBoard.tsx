@@ -74,9 +74,11 @@ export function ScheduleBoard({
   schedules = [],
   schedule,
   candidateRefresh,
+  reviewedCandidates,
   roster,
   policy,
   selectedId = "",
+  focusRequest = 0,
   focusShift,
   reassignmentPreview,
   onJumpToNextIssue,
@@ -94,9 +96,11 @@ export function ScheduleBoard({
   schedules?: readonly Schedule[];
   schedule: Schedule;
   candidateRefresh: number | null;
+  reviewedCandidates: () => Candidates | null;
   roster: AssignmentIndex;
   policy: SchedulingPolicy;
   selectedId?: string;
+  focusRequest?: number;
   reassignmentPreview?: ReassignmentPreview | null;
   focusShift?: Assignment | undefined;
   onJumpToNextIssue?: (kind: "error" | "warning" | "open" | "any") => void;
@@ -220,6 +224,7 @@ export function ScheduleBoard({
     effectiveWorkweekStart: policy.workweekStart,
     twoWeekAnchorDate: policy.twoWeekAnchorDate,
     selectedId,
+    focusRequest,
     focusShift,
     previewAnchor,
   });
@@ -268,7 +273,7 @@ export function ScheduleBoard({
       inline: "nearest",
       behavior,
     });
-  }, [preview, horizon, selectedId, view]);
+  }, [preview, horizon, selectedId, focusRequest, view]);
   const staffMetrics = useMemo(
     () =>
       view !== "employees"
@@ -846,6 +851,7 @@ export function ScheduleBoard({
             issues={issueDetails}
             coverageNotice={coverageNotice}
             selectedId={selectedId}
+            focusRequest={focusRequest}
             disabled={disabled}
             onDate={setAnchor}
             onSelect={(a) => {

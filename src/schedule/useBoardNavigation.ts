@@ -32,6 +32,7 @@ export function useBoardNavigation({
   effectiveWorkweekStart,
   twoWeekAnchorDate,
   selectedId,
+  focusRequest,
   focusShift,
   previewAnchor,
 }: {
@@ -43,6 +44,7 @@ export function useBoardNavigation({
   effectiveWorkweekStart: Weekday;
   twoWeekAnchorDate: string | null;
   selectedId: string;
+  focusRequest: number;
   focusShift: Assignment | undefined;
   previewAnchor: string | undefined;
 }) {
@@ -129,7 +131,7 @@ export function useBoardNavigation({
   // Changing between the operational day and the clock can change the
   // selected shift's date. Don't follow it again on manual date navigation.
   if (anchor > visibleEnd) setAnchor(visibleEnd);
-  const focusKey = selectedId + ":" + focusDate;
+  const focusKey = `${focusRequest}:${selectedId}:${focusDate}`;
   const [wasOnClock, setWasOnClock] = useState(onClock);
   const [followed, setFollowed] = useState(focusKey);
   if (focusKey !== followed || onClock !== wasOnClock) {
