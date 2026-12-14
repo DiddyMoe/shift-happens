@@ -108,7 +108,7 @@ export function useImpact(
 export function useRecurrence(data: EntryDraft, creating: boolean) {
   const [repeat, setRepeat] = useState(false);
   const [days, setDays] = useState<number[]>([]);
-  const [skip, setSkip] = useState<string[]>([]);
+  const [skip, setSkip] = useState(() => new Set<string>());
   const active = repeat && creating && "entry_type" in data;
   const { start_date: start, end_date: end } = data;
   const matches = useMemo(() => {
@@ -126,8 +126,10 @@ export function useRecurrence(data: EntryDraft, creating: boolean) {
     }
     return dates;
   }, [active, start, end, days]);
-  const selected = active
-    ? (matches?.filter((date) => !skip.includes(date)) ?? [])
-    : undefined;
+  const selected = useMemo(
+    () =>
+      active ? (matches?.filter((date) => !skip.has(date)) ?? []) : undefined,
+    [active, matches, skip],
+  );
   return { active, days, matches, skip, selected, setRepeat, setDays, setSkip };
 }

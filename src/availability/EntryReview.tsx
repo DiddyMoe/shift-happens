@@ -226,24 +226,11 @@ export function Recurrence({
                 Uncheck exceptions. You can edit one saved date or change it and
                 the following dates together.
               </p>
-              <div className="recurrence-dates">
-                {matches.map((date) => (
-                  <label key={date} className="choice-line">
-                    <input
-                      type="checkbox"
-                      checked={!skip.includes(date)}
-                      onChange={(e) =>
-                        setSkip(
-                          e.target.checked
-                            ? skip.filter((d) => d !== date)
-                            : [...skip, date],
-                        )
-                      }
-                    />
-                    {date}
-                  </label>
-                ))}
-              </div>
+              <RecurrenceDates
+                matches={matches}
+                skip={skip}
+                setSkip={setSkip}
+              />
             </>
           )}
         </div>
@@ -251,3 +238,32 @@ export function Recurrence({
     </>
   );
 }
+
+// Editing notes or hours leaves the (potentially year-long) date list intact.
+const RecurrenceDates = memo(function RecurrenceDates({
+  matches,
+  skip,
+  setSkip,
+}: Pick<ReturnType<typeof useRecurrence>, "skip" | "setSkip"> & {
+  matches: string[];
+}) {
+  return (
+    <div className="recurrence-dates">
+      {matches.map((date) => (
+        <label key={date} className="choice-line">
+          <input
+            type="checkbox"
+            checked={!skip.has(date)}
+            onChange={(e) => {
+              const next = new Set(skip);
+              if (e.target.checked) next.delete(date);
+              else next.add(date);
+              setSkip(next);
+            }}
+          />
+          {date}
+        </label>
+      ))}
+    </div>
+  );
+});
