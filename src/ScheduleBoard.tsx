@@ -870,6 +870,13 @@ export function ScheduleBoard({
             filterText={filterText}
             matchingStaff={matchingStaff}
             onSelectStaff={({ employeeId, displayName }) => {
+              const shifts = roster.byPerson.get(employeeId);
+              if (
+                shifts?.length &&
+                !assignmentsInRange(shifts, firstVisible, lastVisible).length
+              ) {
+                setAnchor(shifts[0]!.schedule_date);
+              }
               setQuickFilter("all");
               setHideEmpty(false);
               setFilter({ employeeId, displayName });
