@@ -18,19 +18,24 @@ if (!root) {
 
 applyTheme(rememberedTheme());
 applyShiftCardStyle(rememberedShiftCardStyle());
-// WebView2 handles HTML drag-and-drop for shift cards. Keep files and links
-// dropped from outside the app from navigating away from an open draft.
-window.addEventListener("drop", (event) => {
+// WebView2 handles HTML drag-and-drop for shift cards. Refuse files and links
+// dragged in from outside: unless dragover is canceled the drop event never
+// fires, and WebView2 navigates to the file, discarding any open draft.
+function refuseOutsideDrop(event: DragEvent) {
   if (
-    !(
-      event.target instanceof HTMLInputElement && event.target.type === "file"
-    ) &&
-    event.dataTransfer?.types.some(
+    (event.target instanceof HTMLInputElement &&
+      event.target.type === "file") ||
+    !event.dataTransfer?.types.some(
       (t) => t === "Files" || t === "text/uri-list",
     )
   )
-    event.preventDefault();
-});
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.dataTransfer.dropEffect = "none";
+}
+window.addEventListener("dragover", refuseOutsideDrop, true);
+window.addEventListener("drop", refuseOutsideDrop, true);
 // Keep desktop hash URLs while allowing editors to block navigation,
 // including Back and Quick Jump, before their draft is unmounted.
 const router = createHashRouter([{ path: "*", element: <StartupGate /> }]);
