@@ -74,9 +74,11 @@ impl Projection {
 
 // Edits build workloads without the slot. PTO previews reuse the intact
 // workload across all affected shifts, considering each removal separately.
-enum MinimumChange {
+enum MinimumChange<'a> {
     Assign,
-    RemoveVacated,
+    RemoveVacated {
+        replacement: Option<&'a PlannedSlot>,
+    },
     RemoveIncluded,
 }
 
@@ -97,6 +99,27 @@ pub struct Analysis {
     pub minimum: Option<Projection>,
     pub source_minimum: Option<Projection>,
 }
+impl Analysis {
+    fn finish(mut self) -> AppResult<Self> {
+        let count = add(self.blockers.len() as i64, self.warnings.len() as i64)?;
+        if count > DIAGNOSTIC_LIMIT as i64 {
+            return Err(output_limit(count as usize));
+        }
+        self.blockers
+            .sort_by(|a, b| (&a.code, &a.warning_id).cmp(&(&b.code, &b.warning_id)));
+        self.warnings
+            .sort_by(|a, b| (&a.code, &a.warning_id).cmp(&(&b.code, &b.warning_id)));
+        self.status = if !self.blockers.is_empty() {
+            CandidateStatus::Blocked
+        } else if !self.warnings.is_empty() {
+            CandidateStatus::RequiresConfirmation
+        } else {
+            CandidateStatus::Eligible
+        };
+        Ok(self)
+    }
+}
+
 impl Default for Analysis {
     fn default() -> Self {
         Self {
@@ -349,7 +372,7 @@ pub async fn shortfall_matches(
     let mut tx = pool.begin().await?;
     let schedule = crate::schedules::read_schedule(&mut tx, &request.schedule_id).await?;
     crate::schedules::require_draft(&schedule)?;
-    crate::employees::check_revision(&schedule.id, schedule.revision, request.expected_revision)?;
+    crate::metadata::check_revision(&schedule.id, schedule.revision, request.expected_revision)?;
     let sources = load(&mut tx, &schedule).await.map_err(editor_error)?;
     tx.rollback().await?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -372,11 +395,12 @@ pub async fn shortfall_matches(
             checked: 0,
             matches: Vec::new(),
         };
-        let Some(&start) = openings.get(request.offset) else {
+        let Some(remaining) = openings.get(request.offset..).filter(|s| !s.is_empty()) else {
             return Ok(page);
         };
-        let mut review = sources.build_with_vacated(&schedule, start, &[])?;
-        for &index in openings.iter().skip(request.offset).take(page_size) {
+        let targets = &remaining[..remaining.len().min(page_size)];
+        let mut review = sources.build_review(&schedule, targets, &[])?;
+        for &index in targets {
             review.index = index;
             page.checked += 1;
             for id in &request.employee_ids {
@@ -428,7 +452,16 @@ impl Sources {
         if let Some(id) = edited_id {
             self.rule_sources.pto.retain(|entry| entry.id != id);
         }
-        let review = self.build_with_vacated(schedule, 0, &[])?;
+        let affected: Vec<_> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| targets.contains(&row.id).then_some(i))
+            .collect();
+        if affected.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let review = self.build_review(schedule, &affected, &[])?;
         let staff: Vec<_> = review
             .rules
             .employees
@@ -439,10 +472,8 @@ impl Sources {
             .collect();
         let mut result = BTreeMap::new();
         let empty = Workload::default();
-        for (index, row) in review.rows.iter().enumerate() {
-            if !targets.contains(&row.id) {
-                continue;
-            }
+        for index in affected {
+            let row = &review.rows[index];
             let source_review = match row
                 .editable
                 .assigned_employee_id
@@ -518,7 +549,7 @@ impl Sources {
                     "Select an assignment in this schedule.",
                 )
             })?;
-        self.build_with_vacated(schedule, index, &[index])
+        self.build_review(schedule, &[index], &[index])
     }
     pub fn build_swap(
         self,
@@ -546,16 +577,17 @@ impl Sources {
                     "Select an assignment in this schedule.",
                 )
             })?;
-        let replacement =
-            self.build_with_vacated(schedule, first_index, &[first_index, second_index])?;
+        let targets = [first_index, second_index];
+        let replacement = self.build_review(schedule, &targets, &targets)?;
         Ok((replacement, second_index))
     }
-    fn build_with_vacated(
+    fn build_review(
         self,
         schedule: &Schedule,
-        index: usize,
+        targets: &[usize],
         vacated: &[usize],
     ) -> AppResult<Replacement> {
+        let index = *targets.first().ok_or_else(arithmetic_error)?;
         let policy = Policy::from_settings(&self.settings)?;
         let start = LocalDate::parse(&schedule.start_date)?;
         let end = LocalDate::parse(&schedule.end_date)?;
@@ -589,7 +621,10 @@ impl Sources {
                 holiday_group,
             });
         }
-        let mut windows: Vec<_> = slots.iter().map(|s| s.interval).collect();
+        // Rest, minimums and workload need the full roster. Only the shifts
+        // being evaluated need recurring restrictions, availability and PTO.
+        // The indexes include the previous night for each such interval.
+        let mut windows: Vec<_> = targets.iter().map(|&i| slots[i].interval).collect();
         // Adjacent slots of the same shift have identical analysis windows.
         windows.dedup_by_key(|i| (i.start(), i.end()));
         let mut expanded = ExpandedIntervalBudget::default();
@@ -784,7 +819,7 @@ impl Replacement {
         &self,
         employee: &Employee,
         slot: &PlannedSlot,
-        change: MinimumChange,
+        change: MinimumChange<'_>,
     ) -> AppResult<Option<Projection>> {
         let e = &employee.data;
         if !active(employee) || e.minimum_period == RulePeriod::None {
@@ -814,7 +849,23 @@ impl Replacement {
         };
         let (before, after) = match change {
             MinimumChange::Assign => (amount, add(amount, delta)?),
-            MinimumChange::RemoveVacated => (add(amount, delta)?, amount),
+            MinimumChange::RemoveVacated { replacement } => {
+                // Swap workloads omit both slots. Credit the gained shift only
+                // when it contributes to the same weekly or two-week minimum.
+                let after = if let Some(gained) = replacement
+                    && gained.period(e.minimum_period)?.start == period.start
+                {
+                    let credit = if e.minimum_paid_minutes.is_some() {
+                        gained.slot.structure().shift_paid_minutes_snapshot
+                    } else {
+                        1
+                    };
+                    add(amount, credit)?
+                } else {
+                    amount
+                };
+                (add(amount, delta)?, after)
+            }
             MinimumChange::RemoveIncluded => (
                 amount,
                 amount.checked_sub(delta).ok_or_else(arithmetic_error)?,
@@ -864,7 +915,11 @@ impl Replacement {
             let state = self.workloads.get(&source.id).unwrap_or(&empty);
             result.source_paid_minutes = Some(state.whole.paid);
             result.source_assignment_count = Some(state.whole.assignments);
-            result.source_minimum = self.minimum(source, slot, MinimumChange::RemoveVacated)?;
+            result.source_minimum = self.minimum(
+                source,
+                slot,
+                MinimumChange::RemoveVacated { replacement: None },
+            )?;
             if let Some(p) = &result.source_minimum
                 && p.worsens_minimum()
             {
@@ -1083,96 +1138,7 @@ impl Replacement {
                 )?);
             }
         }
-        let count = add(result.blockers.len() as i64, result.warnings.len() as i64)?;
-        if count > DIAGNOSTIC_LIMIT as i64 {
-            return Err(output_limit(count as usize));
-        }
-        result
-            .blockers
-            .sort_by(|a, b| (&a.code, &a.warning_id).cmp(&(&b.code, &b.warning_id)));
-        result
-            .warnings
-            .sort_by(|a, b| (&a.code, &a.warning_id).cmp(&(&b.code, &b.warning_id)));
-        result.status = if !result.blockers.is_empty() {
-            CandidateStatus::Blocked
-        } else if !result.warnings.is_empty() {
-            CandidateStatus::RequiresConfirmation
-        } else {
-            CandidateStatus::Eligible
-        };
-        Ok(result)
-    }
-
-    fn net_minimum_for_swap(
-        &self,
-        employee: &Employee,
-        lost_index: usize,
-        gained_index: Option<usize>,
-    ) -> AppResult<Option<Projection>> {
-        let e = &employee.data;
-        if !active(employee) || e.minimum_period == RulePeriod::None {
-            return Ok(None);
-        }
-        if e.minimum_period == RulePeriod::TwoWeek && self.rules.policy.anchor.is_none() {
-            return Ok(None);
-        }
-        let lost_slot = &self.rules.slots[lost_index];
-        let lost_period = self.rules.policy.period(lost_slot.date, e.minimum_period)?;
-        let empty = Workload::default();
-        let state = self.workloads.get(&employee.id).unwrap_or(&empty);
-        let base = state.total(lost_slot, e.minimum_period)?;
-        let before_total =
-            base.projected(lost_slot.slot.structure().shift_paid_minutes_snapshot)?;
-        let after_total = if let Some(gi) = gained_index {
-            let gained_slot = &self.rules.slots[gi];
-            let gained_period = self
-                .rules
-                .policy
-                .period(gained_slot.date, e.minimum_period)?;
-            if gained_period.start == lost_period.start
-                && gained_period.end_exclusive == lost_period.end_exclusive
-            {
-                base.projected(gained_slot.slot.structure().shift_paid_minutes_snapshot)?
-            } else {
-                base
-            }
-        } else {
-            base
-        };
-        let (metric, before, after, required) = if let Some(required) = e.minimum_paid_minutes {
-            (
-                "paid_minutes",
-                before_total.paid,
-                after_total.paid,
-                required,
-            )
-        } else {
-            (
-                "assignment_count",
-                before_total.assignments,
-                after_total.assignments,
-                e.minimum_assignment_count.ok_or_else(arithmetic_error)?,
-            )
-        };
-        Ok(Some(Projection {
-            employee_id: employee.id.clone(),
-            metric,
-            period_start: lost_period.start.format(),
-            period_end_exclusive: lost_period.end_exclusive.format(),
-            complete: lost_period.start >= self.start
-                && lost_period.end_exclusive.days_since(self.end) <= 1,
-            before,
-            after,
-            required: Some(required),
-            shortfall_before: required
-                .checked_sub(before)
-                .ok_or_else(arithmetic_error)?
-                .max(0),
-            shortfall_after: required
-                .checked_sub(after)
-                .ok_or_else(arithmetic_error)?
-                .max(0),
-        }))
+        result.finish()
     }
 
     pub fn evaluate_pair_targets(
@@ -1229,34 +1195,22 @@ impl Replacement {
         self.rows[second_index].editable.open_shift = true;
         self.rows[second_index].editable.locked = false;
 
-        if let Some(target_a) = target_first {
-            self.index = first_index;
-            let leg_a = self.evaluate(Some(target_a), operation)?;
-            combined.blockers.extend(leg_a.blockers);
-            combined.warnings.extend(leg_a.warnings);
-            combined.projected_paid_minutes = leg_a.projected_paid_minutes;
-            combined.projected_assignment_count = leg_a.projected_assignment_count;
-            combined.weekly_paid_minutes = leg_a.weekly_paid_minutes;
-            combined.weekly_overtime_minutes = leg_a.weekly_overtime_minutes;
-            combined.workweek_start = leg_a.workweek_start;
-            combined.workweek_end_exclusive = leg_a.workweek_end_exclusive;
-            combined.workweek_complete = leg_a.workweek_complete;
-            combined.minimum = leg_a.minimum;
-        }
-        if let Some(target_b) = target_second {
-            self.index = second_index;
-            let leg_b = self.evaluate(Some(target_b), operation)?;
-            combined.blockers.extend(leg_b.blockers);
-            combined.warnings.extend(leg_b.warnings);
-            if target_first.is_none() {
-                combined.projected_paid_minutes = leg_b.projected_paid_minutes;
-                combined.projected_assignment_count = leg_b.projected_assignment_count;
-                combined.weekly_paid_minutes = leg_b.weekly_paid_minutes;
-                combined.weekly_overtime_minutes = leg_b.weekly_overtime_minutes;
-                combined.workweek_start = leg_b.workweek_start;
-                combined.workweek_end_exclusive = leg_b.workweek_end_exclusive;
-                combined.workweek_complete = leg_b.workweek_complete;
-                combined.minimum = leg_b.minimum;
+        for (index, target) in [(first_index, target_first), (second_index, target_second)] {
+            let Some(target) = target else { continue };
+            self.index = index;
+            let leg = self.evaluate(Some(target), operation)?;
+            combined.blockers.extend(leg.blockers);
+            combined.warnings.extend(leg.warnings);
+            // The sheet displays projections for the first non-open target.
+            if index == first_index || target_first.is_none() {
+                combined.projected_paid_minutes = leg.projected_paid_minutes;
+                combined.projected_assignment_count = leg.projected_assignment_count;
+                combined.weekly_paid_minutes = leg.weekly_paid_minutes;
+                combined.weekly_overtime_minutes = leg.weekly_overtime_minutes;
+                combined.workweek_start = leg.workweek_start;
+                combined.workweek_end_exclusive = leg.workweek_end_exclusive;
+                combined.workweek_complete = leg.workweek_complete;
+                combined.minimum = leg.minimum;
             }
         }
 
@@ -1289,7 +1243,13 @@ impl Replacement {
                 && let Some(emp) = self
                     .employee_index(emp_id)
                     .map(|i| &self.rules.employees[i])
-                && let Some(p) = self.net_minimum_for_swap(emp, lost_idx, gained_idx)?
+                && let Some(p) = self.minimum(
+                    emp,
+                    &self.rules.slots[lost_idx],
+                    MinimumChange::RemoveVacated {
+                        replacement: gained_idx.map(|i| &self.rules.slots[i]),
+                    },
+                )?
                 && p.worsens_minimum()
             {
                 self.index = lost_idx;
@@ -1316,26 +1276,6 @@ impl Replacement {
             .warnings
             .retain(|f| seen_warnings.insert(f.warning_id.clone()));
 
-        let count = add(
-            combined.blockers.len() as i64,
-            combined.warnings.len() as i64,
-        )?;
-        if count > DIAGNOSTIC_LIMIT as i64 {
-            return Err(output_limit(count as usize));
-        }
-        combined
-            .blockers
-            .sort_by(|a, b| (&a.code, &a.warning_id).cmp(&(&b.code, &b.warning_id)));
-        combined
-            .warnings
-            .sort_by(|a, b| (&a.code, &a.warning_id).cmp(&(&b.code, &b.warning_id)));
-        combined.status = if !combined.blockers.is_empty() {
-            CandidateStatus::Blocked
-        } else if !combined.warnings.is_empty() {
-            CandidateStatus::RequiresConfirmation
-        } else {
-            CandidateStatus::Eligible
-        };
-        Ok(combined)
+        combined.finish()
     }
 }

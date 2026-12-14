@@ -45,6 +45,7 @@ export interface Analysis {
 export interface Candidate extends Analysis {
   readonly employee_id: string;
   readonly display_name: string;
+  readonly details_deferred: boolean;
 }
 export interface Candidates {
   readonly schedule_id: string;
@@ -116,9 +117,17 @@ export interface EditorOutcome {
     readonly expected_secondary_assignment_revision: number | null;
   } | null;
 }
-export const getCandidates = (scheduleId: string, assignmentId: string) =>
+export const getCandidates = (
+  scheduleId: string,
+  assignmentId: string,
+  employeeId?: string,
+) =>
   desktopInvoke<Candidates>("get_assignment_candidates", {
-    request: { schedule_id: scheduleId, assignment_id: assignmentId },
+    request: {
+      schedule_id: scheduleId,
+      assignment_id: assignmentId,
+      employee_id: employeeId,
+    },
   });
 export const getHistory = (scheduleId: string) =>
   desktopInvoke<HistoryState & { readonly schedule: Schedule }>(

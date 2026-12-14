@@ -2,8 +2,10 @@ import { capitalize } from "../lib/text";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { LoadError, RecordFeedback } from "../RecordControls";
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { useCommandQuery } from "../hooks/useCommandQuery";
+import { NotesInput } from "../components/RecordFields";
 import {
+  type AssignmentIndex,
   employeeLabel,
   positionLabel,
   boardShiftClock,
@@ -16,6 +18,7 @@ import { exclusionLabels, type GenerationWarning } from "../lib/generation";
 import { displayLocalDate, inclusiveEnd } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
+import { getCandidates } from "../lib/scheduleEditor";
 import type {
   Analysis,
   Candidate,
@@ -26,10 +29,10 @@ import type {
 } from "../lib/scheduleEditor";
 import {
   computeCandidateRestContext,
+  prepareRestCalculation,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 import type { Employee } from "../lib/employees";
-import { staffIdSearchIndex } from "../lib/staffLabels";
 import type { Assignment } from "../lib/schedules";
 
 const shortFindingLabels: Readonly<Record<string, string>> = {
@@ -134,7 +137,12 @@ function CandidateRest({
     overlap,
     short,
   } = useMemo(
-    () => computeCandidateRestContext(id, row, rows, policy),
+    () =>
+      computeCandidateRestContext(
+        id,
+        rows,
+        prepareRestCalculation(row, policy),
+      ),
     [id, row, rows, policy],
   );
   return (
@@ -223,6 +231,58 @@ export function Minimum({
   );
 }
 
+function DeferredAnalysis({
+  list,
+  candidate,
+  onReload,
+}: {
+  list: Candidates;
+  candidate: Candidate;
+  onReload: () => void;
+}) {
+  const { schedule_id, assignment_id, schedule_revision, assignment_revision } =
+    list;
+  const id = candidate.employee_id;
+  const query = useCommandQuery(
+    JSON.stringify([
+      schedule_id,
+      assignment_id,
+      schedule_revision,
+      assignment_revision,
+      id,
+    ]),
+    () => getCandidates(schedule_id, assignment_id, id),
+  );
+  if (query.loading) return <p role="status">Loading rule details…</p>;
+  if (query.error)
+    return <LoadError message={query.error} onRetry={query.reload} />;
+  const data = query.data;
+  const full = data?.candidates[0];
+  // PTO and restrictions can change independently of schedule revisions.
+  const sameFindings = (a: readonly Finding[], b: readonly Finding[]) =>
+    a.length === b.length &&
+    a.every((f, i) => f.warning_id === b[i]?.warning_id);
+  if (
+    !full ||
+    full.details_deferred ||
+    full.employee_id !== id ||
+    data?.schedule_id !== schedule_id ||
+    data.assignment_id !== assignment_id ||
+    data.schedule_revision !== schedule_revision ||
+    data.assignment_revision !== assignment_revision ||
+    !sameFindings(candidate.blockers, full.blockers) ||
+    !sameFindings(candidate.warnings, full.warnings)
+  ) {
+    return (
+      <LoadError
+        message="The assignment or rules changed. Reload the schedule."
+        onRetry={onReload}
+      />
+    );
+  }
+  return <AnalysisDetails value={full} />;
+}
+
 function AnalysisDetails({ value }: { value: Analysis }) {
   const weekEnd = inclusiveEnd(value.workweek_end_exclusive);
   return (
@@ -290,7 +350,7 @@ const SWAP_PAGE_SIZE = 24;
 /** The contents of the assignment inspector (docked pane or modal drawer). */
 export function AssignmentSheet({
   row,
-  employees,
+  roster,
   policy,
   onAssignNext,
   savedNotes,
@@ -312,8 +372,6 @@ export function AssignmentSheet({
   closeLabel,
   onClose,
   generationWarnings,
-  swapTargets,
-  byPerson,
   onSwap,
   onPrevShift,
   onNextShift,
@@ -321,7 +379,7 @@ export function AssignmentSheet({
   stepNoun = "shift",
 }: {
   row: Assignment;
-  employees: readonly Employee[];
+  roster: AssignmentIndex;
   policy: SchedulingPolicy;
   onAssignNext?: (() => void) | undefined;
   savedNotes: string;
@@ -343,8 +401,6 @@ export function AssignmentSheet({
   closeLabel: string;
   onClose: () => void;
   generationWarnings?: readonly GenerationWarning[] | undefined;
-  swapTargets?: readonly Assignment[] | undefined;
-  byPerson: ReadonlyMap<string, readonly Assignment[]>;
   onSwap?: ((target: Assignment) => void) | undefined;
   onPrevShift?: (() => void) | undefined;
   onNextShift?: (() => void) | undefined;
@@ -400,10 +456,7 @@ export function AssignmentSheet({
     return entries.length > 0 ? entries : null;
   }, [row, generationWarnings]);
 
-  const employeesById = useMemo(
-    () => new Map(employees.map((e) => [e.id, e])),
-    [employees],
-  );
+  const { employeesById, findStaffIds, byPerson, rows: swapTargets } = roster;
   // Keeping the current employee is a no-op. Its analysis reports hours,
   // but it doesn't check eligibility and mustn't count as a replacement.
   const assigned = candidateRead?.candidates.find(
@@ -427,10 +480,6 @@ export function AssignmentSheet({
     return { all: allCandidates.length, eligible, warn, blocked };
   }, [allCandidates]);
 
-  const findStaffIds = useMemo(
-    () => staffIdSearchIndex(employees),
-    [employees],
-  );
   const filteredCandidates = useMemo(() => {
     const matches = findStaffIds(candSearch);
     return allCandidates.filter((c) => {
@@ -471,7 +520,7 @@ export function AssignmentSheet({
   const notesDirty = notes !== savedNotes;
 
   const filteredSwapTargets = useMemo(() => {
-    if (!swapOpen || !swapTargets || readOnly || row.locked) return [];
+    if (!swapOpen || readOnly || row.locked) return [];
     const q = swapSearch.trim().toLowerCase();
     const staffIds = findStaffIds(swapSearch);
     const matches: Assignment[] = [];
@@ -833,7 +882,15 @@ export function AssignmentSheet({
                                     rows={byPerson.get(e.employee_id) ?? []}
                                     policy={policy}
                                   />
-                                  <AnalysisDetails value={e} />
+                                  {e.details_deferred ? (
+                                    <DeferredAnalysis
+                                      list={candidateRead}
+                                      candidate={e}
+                                      onReload={onReload}
+                                    />
+                                  ) : (
+                                    <AnalysisDetails value={e} />
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -894,9 +951,14 @@ export function AssignmentSheet({
             <dt>Ends</dt>
             <dd className="display">{when.end}</dd>
             <dt>Category</dt>
+            <dd>{capitalize(row.shift_category_snapshot)} shift</dd>
+            <dt>Assignment source</dt>
             <dd>
-              {capitalize(row.shift_category_snapshot)} shift ·{" "}
-              {row.manually_edited ? "Edited manually" : "Generated"}
+              {row.assignment_source === "manual"
+                ? "Manual"
+                : row.manually_edited
+                  ? "Generated · notes or lock edited"
+                  : "Generated"}
             </dd>
             <dt>Shift slot</dt>
             <dd>
@@ -926,7 +988,7 @@ export function AssignmentSheet({
           </dl>
         </details>
 
-        {!readOnly && !row.locked && onSwap && swapTargets && (
+        {!readOnly && !row.locked && onSwap && (
           <details
             className="sheet-section"
             onToggle={(event) => setSwapOpen(event.currentTarget.open)}
@@ -1011,12 +1073,12 @@ export function AssignmentSheet({
           >
             <label>
               Shift notes
-              <textarea
+              <NotesInput
+                label="Shift notes"
+                rows={2}
                 value={notes}
-                maxLength={4000}
-                placeholder={NOTES_PLACEHOLDER}
                 disabled={disabled || row.locked}
-                onChange={(e) => onNotesChange(e.target.value)}
+                onChange={onNotesChange}
               />
             </label>
             <div className="cluster sheet-actions">

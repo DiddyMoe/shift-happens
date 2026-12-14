@@ -11,6 +11,8 @@ const METRIC_AMOUNTS = new Set([
   "threshold",
   "excess",
   "shortfall",
+  "shortfall_before",
+  "shortfall_after",
   "required",
   "after",
   "before",

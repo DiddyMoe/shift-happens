@@ -700,8 +700,12 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
 
 ### Manual editor (`schedule_editor.rs`)
 
-- Supports assign, mark open, note, lock, and unlock with expected assignment
-  and schedule revisions.
+- Supports assign, mark open, note, lock, unlock and swap. The editor and
+  writer use `EditableTarget::changes` to distinguish unchanged values from
+  edits that require an unlock. A swap checks both assignment revisions and
+  advances the schedule revision once in the same transaction.
+- When estimating a minimum shortfall after a swap, the replacement shift
+  counts only if it falls in the same minimum period as the vacated shift.
 - **Hard blockers (cannot override):** Approved PTO, unavailable/hard blocks,
   missing blanket explicit availability, employee/shift/position restrictions,
   missing day/evening/night/ORTHO & OR/weekend/holiday capability, locked
@@ -719,6 +723,8 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   excluding display names/notes). Confirming submits those exact IDs and
   revisions; if underlying facts changed, fresh confirmation is required.
 - **Undo / Redo:** Session-only in memory, up to 100 actions per schedule.
+  A swap occupies one history entry. Replay checks both saved assignments
+  and applies both changes together.
   Cleared on restart, metadata/lifecycle changes, or live database drift.
 
 ### Finalization (`finalize_schedule`)

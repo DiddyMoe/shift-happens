@@ -33,19 +33,26 @@ impl Direction {
     }
 }
 #[derive(Clone)]
-pub(crate) struct SecondaryEntry {
+pub(crate) struct Change {
     pub assignment_id: String,
     pub before: EditableAssignmentState,
     pub after: EditableAssignmentState,
 }
+impl Change {
+    fn capture(before: &Assignment, after: &Assignment) -> Self {
+        Self {
+            assignment_id: after.id.clone(),
+            before: EditableAssignmentState::capture(before),
+            after: EditableAssignmentState::capture(after),
+        }
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Entry {
     pub id: String,
-    pub assignment_id: String,
     pub kind: ActionKind,
-    pub before: EditableAssignmentState,
-    pub after: EditableAssignmentState,
-    pub secondary: Option<SecondaryEntry>,
+    pub primary: Change,
+    pub secondary: Option<Change>,
     pub summary: Option<String>,
 }
 #[derive(Clone)]
@@ -81,12 +88,24 @@ pub struct HistoryState {
     pub unavailable: bool,
 }
 impl History {
-    fn head(&self, direction: Direction) -> Option<Head> {
+    fn entry(&self, direction: Direction) -> Option<&Entry> {
         let index = match direction {
             Direction::Undo => self.cursor.checked_sub(1)?,
             Direction::Redo => self.cursor,
         };
-        let entry = self.entries.get(index)?;
+        self.entries.get(index)
+    }
+    fn track(&mut self, row: &Assignment) {
+        self.rows.insert(
+            row.id.clone(),
+            Baseline {
+                revision: row.revision,
+                state: row.editable.clone(),
+            },
+        );
+    }
+    fn head(&self, direction: Direction) -> Option<Head> {
+        let entry = self.entry(direction)?;
         let (secondary_assignment_id, expected_secondary_assignment_revision) =
             if let Some(sec) = &entry.secondary {
                 (
@@ -99,8 +118,8 @@ impl History {
         Some(Head {
             entry_id: entry.id.clone(),
             direction,
-            assignment_id: entry.assignment_id.clone(),
-            expected_assignment_revision: self.rows.get(&entry.assignment_id)?.revision,
+            assignment_id: entry.primary.assignment_id.clone(),
+            expected_assignment_revision: self.rows.get(&entry.primary.assignment_id)?.revision,
             expected_schedule_revision: self.schedule_revision,
             action: entry.kind,
             secondary_assignment_id,
@@ -238,11 +257,7 @@ pub(crate) fn expected_entry(
             if head.entry_id != entry_id {
                 return None;
             }
-            let index = match direction {
-                Direction::Undo => history.cursor - 1,
-                Direction::Redo => history.cursor,
-            };
-            history.entries.get(index).cloned()
+            history.entry(direction).cloned()
         })
         .flatten();
     entry.ok_or_else(|| {
@@ -297,90 +312,34 @@ pub(crate) fn record_after_commit(
     before: &Assignment,
     after: &Assignment,
     kind: ActionKind,
+    partner: Option<(&Assignment, &Assignment)>,
 ) -> HistoryState {
-    let summary = single_summary(kind, after);
     STORE
         .maintain(|data| {
             let history = data.entry(schedule.id.clone()).or_default();
             history.entries.truncate(history.cursor);
             history.entries.push(Entry {
                 id: uuid::Uuid::new_v4().to_string(),
-                assignment_id: after.id.clone(),
                 kind,
-                before: EditableAssignmentState::capture(before),
-                after: EditableAssignmentState::capture(after),
-                secondary: None,
-                summary: Some(summary),
-            });
-            if history.entries.len() > HISTORY_LIMIT {
-                history.entries.remove(0);
-            }
-            history.cursor = history.entries.len();
-            history.schedule_revision = schedule.revision;
-            history.rows.insert(
-                after.id.clone(),
-                Baseline {
-                    revision: after.revision,
-                    state: after.editable.clone(),
-                },
-            );
-            history.rows.retain(|id, _| {
-                history.entries.iter().any(|e| {
-                    &e.assignment_id == id
-                        || e.secondary.as_ref().is_some_and(|s| &s.assignment_id == id)
-                })
-            });
-            history.state()
-        })
-        .unwrap_or_else(disabled)
-}
-pub(crate) fn record_swap_after_commit(
-    schedule: &Schedule,
-    before_first: &Assignment,
-    after_first: &Assignment,
-    before_second: &Assignment,
-    after_second: &Assignment,
-) -> HistoryState {
-    let summary = swap_summary(before_first, before_second);
-    STORE
-        .maintain(|data| {
-            let history = data.entry(schedule.id.clone()).or_default();
-            history.entries.truncate(history.cursor);
-            history.entries.push(Entry {
-                id: uuid::Uuid::new_v4().to_string(),
-                assignment_id: after_first.id.clone(),
-                kind: ActionKind::Swap,
-                before: EditableAssignmentState::capture(before_first),
-                after: EditableAssignmentState::capture(after_first),
-                secondary: Some(SecondaryEntry {
-                    assignment_id: after_second.id.clone(),
-                    before: EditableAssignmentState::capture(before_second),
-                    after: EditableAssignmentState::capture(after_second),
+                primary: Change::capture(before, after),
+                secondary: partner.map(|(before, after)| Change::capture(before, after)),
+                summary: Some(match partner {
+                    Some((other, _)) => swap_summary(before, other),
+                    None => single_summary(kind, after),
                 }),
-                summary: Some(summary),
             });
             if history.entries.len() > HISTORY_LIMIT {
                 history.entries.remove(0);
             }
             history.cursor = history.entries.len();
             history.schedule_revision = schedule.revision;
-            history.rows.insert(
-                after_first.id.clone(),
-                Baseline {
-                    revision: after_first.revision,
-                    state: after_first.editable.clone(),
-                },
-            );
-            history.rows.insert(
-                after_second.id.clone(),
-                Baseline {
-                    revision: after_second.revision,
-                    state: after_second.editable.clone(),
-                },
-            );
+            history.track(after);
+            if let Some((_, other)) = partner {
+                history.track(other);
+            }
             history.rows.retain(|id, _| {
                 history.entries.iter().any(|e| {
-                    &e.assignment_id == id
+                    &e.primary.assignment_id == id
                         || e.secondary.as_ref().is_some_and(|s| &s.assignment_id == id)
                 })
             });
@@ -391,10 +350,11 @@ pub(crate) fn record_swap_after_commit(
 pub(crate) fn replay_after_commit(
     schedule: &Schedule,
     after: &Assignment,
+    partner: Option<&Assignment>,
     direction: Direction,
     entry_id: &str,
 ) -> HistoryState {
-    let result = STORE
+    STORE
         .maintain(|data| {
             let history = data.get_mut(&schedule.id)?;
             if history
@@ -409,56 +369,12 @@ pub(crate) fn replay_after_commit(
                 Direction::Redo => history.cursor += 1,
             }
             history.schedule_revision = schedule.revision;
-            history.rows.insert(
-                after.id.clone(),
-                Baseline {
-                    revision: after.revision,
-                    state: after.editable.clone(),
-                },
-            );
+            history.track(after);
+            if let Some(other) = partner {
+                history.track(other);
+            }
             Some(history.state())
         })
-        .flatten();
-    result.unwrap_or_else(disabled)
-}
-pub(crate) fn replay_pair_after_commit(
-    schedule: &Schedule,
-    after_first: &Assignment,
-    after_second: &Assignment,
-    direction: Direction,
-    entry_id: &str,
-) -> HistoryState {
-    let result = STORE
-        .maintain(|data| {
-            let history = data.get_mut(&schedule.id)?;
-            if history
-                .head(direction)
-                .is_none_or(|h| h.entry_id != entry_id)
-            {
-                data.remove(&schedule.id);
-                return None;
-            }
-            match direction {
-                Direction::Undo => history.cursor -= 1,
-                Direction::Redo => history.cursor += 1,
-            }
-            history.schedule_revision = schedule.revision;
-            history.rows.insert(
-                after_first.id.clone(),
-                Baseline {
-                    revision: after_first.revision,
-                    state: after_first.editable.clone(),
-                },
-            );
-            history.rows.insert(
-                after_second.id.clone(),
-                Baseline {
-                    revision: after_second.revision,
-                    state: after_second.editable.clone(),
-                },
-            );
-            Some(history.state())
-        })
-        .flatten();
-    result.unwrap_or_else(disabled)
+        .flatten()
+        .unwrap_or_else(disabled)
 }

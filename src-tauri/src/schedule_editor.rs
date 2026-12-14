@@ -2,18 +2,18 @@
 use crate::{
     editor_analysis::{self, Analysis, CandidateStatus},
     editor_history::{self, Direction, HistoryState},
-    employees::{check_revision, normalize_optional_notes},
     error::{AppError, AppResult, CommandResult, DIAGNOSTIC_LIMIT, ErrorCode},
-    metadata::MetadataClock,
+    metadata::{MetadataClock, check_revision},
     schedule_assignments::{
-        self, Assignment, AssignmentWriteIntent, EditableTarget, EmployeeTarget,
+        self, Assignment, AssignmentWriteIntent, EditableAssignmentState, EditableTarget,
+        EmployeeTarget, PairWriteContext,
     },
     schedule_write::SCHEDULE_WRITES,
     schedules::{self, Schedule},
-    text::{normalize_required_text, stable_text_order_key},
+    text::{optional_notes, stable_text_order_key, trimmed_required_text},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -50,32 +50,21 @@ impl EditorAction {
             Self::Unlock => ActionKind::Unlock,
         }
     }
-    fn target(&self) -> EditableTarget {
-        match self {
-            Self::Assign { employee_id } => {
-                EditableTarget::Employee(EmployeeTarget::Assign(employee_id.clone()))
-            }
-            Self::Open => EditableTarget::Employee(EmployeeTarget::Open),
-            Self::Note { notes } => EditableTarget::Note(notes.clone()),
-            Self::Lock => EditableTarget::Lock(true),
-            Self::Unlock => EditableTarget::Lock(false),
-        }
-    }
-    fn same(&self, row: &Assignment) -> AppResult<bool> {
+    fn target(&self) -> AppResult<EditableTarget> {
         Ok(match self {
             Self::Assign { employee_id } => {
-                if normalize_required_text(employee_id)? != *employee_id {
+                if trimmed_required_text(employee_id)? != *employee_id {
                     return Err(AppError::new(
                         ErrorCode::InvalidEmployee,
                         "Choose an employee from the candidate list.",
                     ));
                 }
-                row.editable.assigned_employee_id.as_ref() == Some(employee_id)
+                EditableTarget::Employee(EmployeeTarget::Assign(employee_id.clone()))
             }
-            Self::Open => row.editable.open_shift,
-            Self::Note { notes } => normalize_optional_notes(notes.clone())? == row.editable.notes,
-            Self::Lock => row.editable.locked,
-            Self::Unlock => !row.editable.locked,
+            Self::Open => EditableTarget::Employee(EmployeeTarget::Open),
+            Self::Note { notes } => EditableTarget::Note(optional_notes(notes.as_deref())?),
+            Self::Lock => EditableTarget::Lock(true),
+            Self::Unlock => EditableTarget::Lock(false),
         })
     }
 }
@@ -120,6 +109,7 @@ pub struct ReplayRequest {
 pub struct CandidatesRequest {
     pub schedule_id: String,
     pub assignment_id: String,
+    pub employee_id: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +126,7 @@ pub struct EditorSnapshot {
 pub struct Candidate {
     pub employee_id: String,
     pub display_name: String,
+    pub details_deferred: bool,
     #[serde(flatten)]
     pub analysis: Analysis,
 }
@@ -249,23 +240,33 @@ pub async fn candidates(pool: &SqlitePool, request: CandidatesRequest) -> AppRes
         let replacement = sources.build(&schedule, &row.id)?;
         let mut candidates = Vec::new();
         let open = replacement.evaluate(None, "replace_assignment")?;
-        let mut diagnostic_count = open.blockers.len() + open.warnings.len();
+        let mut details_left = DIAGNOSTIC_LIMIT - open.blockers.len() - open.warnings.len();
         for e in replacement
             .rules
             .employees
             .iter()
             .filter(|e| editor_analysis::active(e))
+            .filter(|e| request.employee_id.as_ref().is_none_or(|id| id == &e.id))
         {
-            let analysis = replacement.evaluate(Some(&e.id), "replace_assignment")?;
-            diagnostic_count = diagnostic_count
-                .checked_add(analysis.blockers.len() + analysis.warnings.len())
-                .ok_or_else(|| editor_analysis::output_limit(usize::MAX))?;
-            if diagnostic_count > DIAGNOSTIC_LIMIT {
-                return Err(editor_analysis::output_limit(diagnostic_count));
+            let mut analysis = replacement.evaluate(Some(&e.id), "replace_assignment")?;
+            // A common rule can apply to hundreds of people. Keep every decision,
+            // code and warning ID, but defer bulky evidence for whole candidates
+            // once the list budget is spent. A single-person read gets all details.
+            let count = analysis.blockers.len() + analysis.warnings.len();
+            let details_deferred = request.employee_id.is_none() && count > details_left;
+            if details_deferred {
+                for finding in analysis.blockers.iter_mut().chain(&mut analysis.warnings) {
+                    finding.context = serde_json::json!({});
+                    finding.omitted_source_id_count += finding.source_ids.len();
+                    finding.source_ids = Vec::new();
+                }
+            } else {
+                details_left = details_left.saturating_sub(count);
             }
             candidates.push(Candidate {
                 employee_id: e.id.clone(),
                 display_name: e.data.display_name.clone(),
+                details_deferred,
                 analysis,
             });
         }
@@ -299,6 +300,61 @@ pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<Ed
     tx.rollback().await?;
     Ok(EditorSnapshot { schedule, history })
 }
+// Single and paired writes must evaluate the same targets when replayed.
+// An absent partner is distinct from a second shift being made open.
+async fn analyze_change(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+    first: &Assignment,
+    target: Option<&str>,
+    partner: Option<(&Assignment, Option<&str>)>,
+    operation: String,
+) -> AppResult<Analysis> {
+    let sources = editor_analysis::load(tx, schedule).await?;
+    let schedule = schedule.clone();
+    let first_id = first.id.clone();
+    let target = target.map(str::to_owned);
+    let partner = partner.map(|(row, employee)| (row.id.clone(), employee.map(str::to_owned)));
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some((second_id, second_target)) = partner {
+            let (replacement, second_index) =
+                sources.build_swap(&schedule, &first_id, &second_id)?;
+            replacement.evaluate_pair_targets(
+                second_index,
+                target.as_deref(),
+                second_target.as_deref(),
+                &operation,
+            )
+        } else {
+            sources
+                .build(&schedule, &first_id)?
+                .evaluate(target.as_deref(), &operation)
+        }
+    })
+    .await
+    .map_err(|_| {
+        AppError::new(
+            ErrorCode::ConfigurationInvalid,
+            "Assignment analysis could not complete.",
+        )
+    })?
+}
+
+fn pair_context<'a>(
+    schedule: &'a Schedule,
+    first: &'a Assignment,
+    second: &'a Assignment,
+) -> PairWriteContext<'a> {
+    PairWriteContext {
+        schedule_id: &schedule.id,
+        first_assignment_id: &first.id,
+        second_assignment_id: &second.id,
+        expected_schedule_revision: schedule.revision,
+        expected_first_revision: first.revision,
+        expected_second_revision: second.revision,
+    }
+}
+
 pub async fn edit(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
@@ -322,7 +378,8 @@ pub async fn edit(
             .await?;
         check_revision(&row.id, row.revision, request.expected_assignment_revision)?;
         editor_history::verify_live(&mut tx, &schedule).await?;
-        if request.action.same(&row)? {
+        let target = request.action.target()?;
+        if !target.changes(&row.editable)? {
             tx.rollback().await?;
             return Ok(response(
                 EditorOutcome {
@@ -337,35 +394,22 @@ pub async fn edit(
                 false,
             ));
         }
-        if row.editable.locked && !matches!(request.action, EditorAction::Unlock) {
-            return Err(AppError::new(
-                ErrorCode::AssignmentLocked,
-                "Unlock this assignment before changing it.",
-            ));
-        }
-        let analysis = match &request.action {
-            EditorAction::Assign { .. } | EditorAction::Open => {
-                let target = match &request.action {
-                    EditorAction::Assign { employee_id } => Some(employee_id.clone()),
-                    _ => None,
-                };
-                let sources = editor_analysis::load(&mut tx, &schedule).await?;
-                let owned_schedule = schedule.clone();
-                let assignment_id = row.id.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    sources
-                        .build(&owned_schedule, &assignment_id)?
-                        .evaluate(target.as_deref(), "replace_assignment")
-                })
-                .await
-                .map_err(|_| {
-                    AppError::new(
-                        ErrorCode::ConfigurationInvalid,
-                        "Assignment analysis could not complete.",
-                    )
-                })??
-            }
-            _ => Analysis::default(),
+        let analysis = if let EditableTarget::Employee(employee) = &target {
+            let replacement = match employee {
+                EmployeeTarget::Assign(id) => Some(id.as_str()),
+                EmployeeTarget::Open => None,
+            };
+            analyze_change(
+                &mut tx,
+                &schedule,
+                &row,
+                replacement,
+                None,
+                "replace_assignment".into(),
+            )
+            .await?
+        } else {
+            Analysis::default()
         };
         if matches!(analysis.status, CandidateStatus::Blocked) {
             return Err(blocked(&analysis));
@@ -392,18 +436,19 @@ pub async fn edit(
                 assignment_id: &row.id,
                 expected_schedule_revision: schedule.revision,
                 expected_assignment_revision: row.revision,
-                target: request.action.target(),
+                target,
             },
         )
         .await?;
         let committed_schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
+        let kind = request.action.kind();
         let mut outcome = EditorOutcome {
             schedule: committed_schedule,
             assignment: after,
             secondary_assignment: None,
             history: HistoryState::default(),
             analysis,
-            action: Some(request.action.clone()),
+            action: Some(request.action),
             replay: None,
         };
         if changed {
@@ -412,7 +457,8 @@ pub async fn edit(
                 &outcome.schedule,
                 &row,
                 &outcome.assignment,
-                request.action.kind(),
+                kind,
+                None,
             );
         } else {
             tx.rollback().await?;
@@ -495,29 +541,15 @@ pub async fn swap(
             ));
         }
 
-        let sources = editor_analysis::load(&mut tx, &schedule).await?;
-        let owned_schedule = schedule.clone();
-        let first_id = first.id.clone();
-        let second_id = second.id.clone();
-        let target_first = second.editable.assigned_employee_id.clone();
-        let target_second = first.editable.assigned_employee_id.clone();
-        let analysis = tauri::async_runtime::spawn_blocking(move || {
-            let (replacement, second_idx) =
-                sources.build_swap(&owned_schedule, &first_id, &second_id)?;
-            replacement.evaluate_pair_targets(
-                second_idx,
-                target_first.as_deref(),
-                target_second.as_deref(),
-                "swap_assignments",
-            )
-        })
-        .await
-        .map_err(|_| {
-            AppError::new(
-                ErrorCode::ConfigurationInvalid,
-                "Swap analysis could not complete.",
-            )
-        })??;
+        let analysis = analyze_change(
+            &mut tx,
+            &schedule,
+            &first,
+            second.editable.assigned_employee_id.as_deref(),
+            Some((&second, first.editable.assigned_employee_id.as_deref())),
+            "swap_assignments".into(),
+        )
+        .await?;
 
         if matches!(analysis.status, CandidateStatus::Blocked) {
             return Err(blocked(&analysis));
@@ -540,14 +572,7 @@ pub async fn swap(
         let (after_first, after_second, changed) = schedule_assignments::write_swap_assignments(
             &mut tx,
             clock,
-            schedule_assignments::PairWriteContext {
-                schedule_id: &schedule.id,
-                first_assignment_id: &first.id,
-                second_assignment_id: &second.id,
-                expected_schedule_revision: schedule.revision,
-                expected_first_revision: first.revision,
-                expected_second_revision: second.revision,
-            },
+            pair_context(&schedule, &first, &second),
         )
         .await?;
         let committed_schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
@@ -563,12 +588,12 @@ pub async fn swap(
         if changed {
             tx.commit().await?;
             if let Some(sec_after) = &outcome.secondary_assignment {
-                outcome.history = editor_history::record_swap_after_commit(
+                outcome.history = editor_history::record_after_commit(
                     &outcome.schedule,
                     &first,
                     &outcome.assignment,
-                    &second,
-                    sec_after,
+                    ActionKind::Swap,
+                    Some((&second, sec_after)),
                 );
             }
         } else {
@@ -582,6 +607,33 @@ pub async fn swap(
         Err(error) => Err(editor_analysis::editor_error(error)).into(),
     }
 }
+fn stale_head() -> AppError {
+    AppError::new(ErrorCode::HistoryStale, "Reload the current history head.")
+}
+
+async fn replay_target<'a>(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+    change: &'a editor_history::Change,
+    direction: Direction,
+    expected_revision: i64,
+) -> AppResult<(Assignment, &'a EditableAssignmentState)> {
+    let row = schedule_assignments::read_assignment(tx, schedule, &change.assignment_id).await?;
+    check_revision(&row.id, row.revision, expected_revision)?;
+    let (expected, target) = match direction {
+        Direction::Undo => (&change.after, &change.before),
+        Direction::Redo => (&change.before, &change.after),
+    };
+    if &row.editable != expected.state() {
+        editor_history::invalidate_after_commit(&schedule.id);
+        return Err(AppError::new(
+            ErrorCode::HistoryStale,
+            "The current editable state differs from this history. Undo and redo were cleared.",
+        ));
+    }
+    Ok((row, target))
+}
+
 pub async fn replay(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
@@ -609,164 +661,48 @@ pub async fn replay(
             schedule.revision,
             request.expected_schedule_revision,
         )?;
-        if entry.assignment_id != request.assignment_id {
-            return Err(AppError::new(
-                ErrorCode::HistoryStale,
-                "Reload the current history head.",
-            ));
+        if entry.primary.assignment_id != request.assignment_id
+            || entry.secondary.as_ref().map(|s| &s.assignment_id)
+                != request.secondary_assignment_id.as_ref()
+            || entry.secondary.is_some() != request.expected_secondary_assignment_revision.is_some()
+        {
+            return Err(stale_head());
         }
-        let row =
-            schedule_assignments::read_assignment(&mut tx, &schedule, &entry.assignment_id).await?;
-        check_revision(&row.id, row.revision, request.expected_assignment_revision)?;
-        let (expected, target) = match request.direction {
-            Direction::Undo => (&entry.after, &entry.before),
-            Direction::Redo => (&entry.before, &entry.after),
-        };
-        if &row.editable != expected.state() {
-            editor_history::invalidate_after_commit(&schedule.id);
-            return Err(AppError::new(
-                ErrorCode::HistoryStale,
-                "The current editable state differs from this history. Undo and redo were cleared.",
-            ));
-        }
-
-        if let Some(sec) = &entry.secondary {
-            if request.secondary_assignment_id.as_deref() != Some(sec.assignment_id.as_str()) {
-                return Err(AppError::new(
-                    ErrorCode::HistoryStale,
-                    "Reload the current history head.",
-                ));
-            }
-            let row_b =
-                schedule_assignments::read_assignment(&mut tx, &schedule, &sec.assignment_id)
-                    .await?;
-            let expected_sec_rev =
+        let (row, target) = replay_target(
+            &mut tx,
+            &schedule,
+            &entry.primary,
+            request.direction,
+            request.expected_assignment_revision,
+        )
+        .await?;
+        let partner = if let Some(change) = &entry.secondary {
+            let second = replay_target(
+                &mut tx,
+                &schedule,
+                change,
+                request.direction,
                 request
                     .expected_secondary_assignment_revision
-                    .ok_or_else(|| {
-                        AppError::new(ErrorCode::HistoryStale, "Reload the current history head.")
-                    })?;
-            check_revision(&row_b.id, row_b.revision, expected_sec_rev)?;
-            let (expected_b, target_b) = match request.direction {
-                Direction::Undo => (&sec.after, &sec.before),
-                Direction::Redo => (&sec.before, &sec.after),
-            };
-            if &row_b.editable != expected_b.state() {
-                editor_history::invalidate_after_commit(&schedule.id);
-                return Err(AppError::new(
-                    ErrorCode::HistoryStale,
-                    "The current editable state differs from this history. Undo and redo were cleared.",
-                ));
-            }
-            if row.editable.locked || row_b.editable.locked {
+                    .ok_or_else(stale_head)?,
+            )
+            .await?;
+            if row.editable.locked || second.0.editable.locked {
                 return Err(AppError::new(
                     ErrorCode::AssignmentLocked,
                     "Unlock both assignments before replaying this swap.",
                 ));
             }
-            let context = ReplayContext {
-                entry_id: entry.id.clone(),
-                direction: request.direction,
-                target_employee_id: target.state().assigned_employee_id.clone(),
-                target_open: target.state().open_shift,
-                expected_assignment_revision: row.revision,
-                expected_schedule_revision: schedule.revision,
-                secondary_assignment_id: Some(row_b.id.clone()),
-                expected_secondary_assignment_revision: Some(row_b.revision),
-            };
-            let sources = editor_analysis::load(&mut tx, &schedule).await?;
-            let owned_schedule = schedule.clone();
-            let first_id = row.id.clone();
-            let second_id = row_b.id.clone();
-            let target_first = target.state().assigned_employee_id.clone();
-            let target_second = target_b.state().assigned_employee_id.clone();
-            let operation = format!("replay:{}:{}", entry.id, request.direction.as_str());
-            let analysis = tauri::async_runtime::spawn_blocking(move || {
-                let (replacement, second_idx) =
-                    sources.build_swap(&owned_schedule, &first_id, &second_id)?;
-                replacement.evaluate_pair_targets(
-                    second_idx,
-                    target_first.as_deref(),
-                    target_second.as_deref(),
-                    &operation,
-                )
-            })
-            .await
-            .map_err(|_| {
-                AppError::new(
-                    ErrorCode::ConfigurationInvalid,
-                    "Replay analysis could not complete.",
-                )
-            })??;
-            if matches!(analysis.status, CandidateStatus::Blocked) {
-                return Err(blocked(&analysis));
+            Some(second)
+        } else {
+            if row.editable.locked && !entry.kind.is_lock() {
+                return Err(AppError::new(
+                    ErrorCode::AssignmentLocked,
+                    "Unlock this assignment before replaying this action.",
+                ));
             }
-            if !confirmed(&analysis, &ids) {
-                tx.rollback().await?;
-                return Ok(CommandResult::RequiresConfirmation {
-                    data: EditorOutcome {
-                        history: editor_history::state(&schedule.id),
-                        schedule,
-                        assignment: row,
-                        secondary_assignment: Some(row_b),
-                        analysis,
-                        action: None,
-                        replay: Some(context),
-                    },
-                });
-            }
-            let (after_first, after_second, changed) = schedule_assignments::write_replay_pair(
-                &mut tx,
-                clock,
-                schedule_assignments::PairWriteContext {
-                    schedule_id: &schedule.id,
-                    first_assignment_id: &row.id,
-                    second_assignment_id: &row_b.id,
-                    expected_schedule_revision: schedule.revision,
-                    expected_first_revision: row.revision,
-                    expected_second_revision: row_b.revision,
-                },
-                target,
-                target_b,
-            )
-            .await?;
-            let committed_schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
-            let mut outcome = EditorOutcome {
-                schedule: committed_schedule,
-                assignment: after_first,
-                secondary_assignment: Some(after_second),
-                history: HistoryState::default(),
-                analysis,
-                action: None,
-                replay: Some(context),
-            };
-            if changed {
-                tx.commit().await?;
-                if let Some(sec_after) = &outcome.secondary_assignment {
-                    outcome.history = editor_history::replay_pair_after_commit(
-                        &outcome.schedule,
-                        &outcome.assignment,
-                        sec_after,
-                        request.direction,
-                        &entry.id,
-                    );
-                }
-            } else {
-                tx.rollback().await?;
-                outcome.history = editor_history::state(&schedule.id);
-            }
-            return Ok(response(outcome, changed));
-        }
-
-        if row.editable.locked && !entry.kind.is_lock() {
-            return Err(AppError::new(
-                ErrorCode::AssignmentLocked,
-                "Unlock this assignment before replaying this action.",
-            ));
-        }
-        let changes_employee = row.editable.assigned_employee_id
-            != target.state().assigned_employee_id
-            || row.editable.open_shift != target.state().open_shift;
+            None
+        };
         let context = ReplayContext {
             entry_id: entry.id.clone(),
             direction: request.direction,
@@ -774,27 +710,23 @@ pub async fn replay(
             target_open: target.state().open_shift,
             expected_assignment_revision: row.revision,
             expected_schedule_revision: schedule.revision,
-            secondary_assignment_id: None,
-            expected_secondary_assignment_revision: None,
+            secondary_assignment_id: partner.as_ref().map(|(row, _)| row.id.clone()),
+            expected_secondary_assignment_revision: partner.as_ref().map(|(row, _)| row.revision),
         };
-        let analysis = if changes_employee {
-            let sources = editor_analysis::load(&mut tx, &schedule).await?;
-            let owned_schedule = schedule.clone();
-            let assignment_id = row.id.clone();
-            let employee_id = context.target_employee_id.clone();
-            let operation = format!("replay:{}:{}", entry.id, request.direction.as_str());
-            tauri::async_runtime::spawn_blocking(move || {
-                sources
-                    .build(&owned_schedule, &assignment_id)?
-                    .evaluate(employee_id.as_deref(), &operation)
-            })
-            .await
-            .map_err(|_| {
-                AppError::new(
-                    ErrorCode::ConfigurationInvalid,
-                    "Replay analysis could not complete.",
-                )
-            })??
+        let changes_employee = row.editable.assigned_employee_id != context.target_employee_id
+            || row.editable.open_shift != context.target_open;
+        let analysis = if partner.is_some() || changes_employee {
+            analyze_change(
+                &mut tx,
+                &schedule,
+                &row,
+                context.target_employee_id.as_deref(),
+                partner
+                    .as_ref()
+                    .map(|(other, state)| (other, state.state().assigned_employee_id.as_deref())),
+                format!("replay:{}:{}", entry.id, request.direction.as_str()),
+            )
+            .await?
         } else {
             Analysis::default()
         };
@@ -808,31 +740,44 @@ pub async fn replay(
                     history: editor_history::state(&schedule.id),
                     schedule,
                     assignment: row,
-                    secondary_assignment: None,
+                    secondary_assignment: partner.map(|(other, _)| other),
                     analysis,
                     action: None,
                     replay: Some(context),
                 },
             });
         }
-        let (after, changed) = schedule_assignments::write_assignment(
-            &mut tx,
-            clock,
-            AssignmentWriteIntent::Replay {
-                schedule_id: &schedule.id,
-                assignment_id: &row.id,
-                expected_schedule_revision: schedule.revision,
-                expected_assignment_revision: row.revision,
-                captured: target,
-                lock_transition: entry.kind.is_lock(),
-            },
-        )
-        .await?;
+        let (after, secondary_assignment, changed) = if let Some((other, other_target)) = partner {
+            let (first, second, changed) = schedule_assignments::write_replay_pair(
+                &mut tx,
+                clock,
+                pair_context(&schedule, &row, &other),
+                target,
+                other_target,
+            )
+            .await?;
+            (first, Some(second), changed)
+        } else {
+            let (after, changed) = schedule_assignments::write_assignment(
+                &mut tx,
+                clock,
+                AssignmentWriteIntent::Replay {
+                    schedule_id: &schedule.id,
+                    assignment_id: &row.id,
+                    expected_schedule_revision: schedule.revision,
+                    expected_assignment_revision: row.revision,
+                    captured: target,
+                    lock_transition: entry.kind.is_lock(),
+                },
+            )
+            .await?;
+            (after, None, changed)
+        };
         let committed_schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
         let mut outcome = EditorOutcome {
             schedule: committed_schedule,
             assignment: after,
-            secondary_assignment: None,
+            secondary_assignment,
             history: HistoryState::default(),
             analysis,
             action: None,
@@ -843,6 +788,7 @@ pub async fn replay(
             outcome.history = editor_history::replay_after_commit(
                 &outcome.schedule,
                 &outcome.assignment,
+                outcome.secondary_assignment.as_ref(),
                 request.direction,
                 &entry.id,
             );

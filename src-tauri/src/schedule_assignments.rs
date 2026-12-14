@@ -3,21 +3,24 @@
 //! authorizes individual edits and undo/redo replay.
 use crate::{
     coverage::{self, DayType},
-    employees::{
-        self, ActiveStatus, TimeOfDay, advance_source_metadata, check_revision,
-        normalize_optional_notes, validate_sort_order, verify_metadata,
-    },
+    employees::{self, ActiveStatus, TimeOfDay},
     error::{AppError, AppResult, ErrorCode},
     generation_snapshot::{ASSIGNMENT_LIMIT, GenerationSettingsSnapshot},
     holidays::{self, CoverageBehavior, HolidaySet},
     local_values::{LocalDate, LocalInterval},
-    metadata::{MetadataClock, clock_timestamp},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, clock_timestamp, next_revision,
+        validate_sort_order, verify_metadata,
+    },
     positions,
     schedules::{self, Schedule},
     shift_templates,
     shift_time::normalize_color,
-    text::{normalize_required_text, trimmed_required_text},
+    text::{
+        canonical_notes, normalize_optional_notes, normalize_required_text, trimmed_required_text,
+    },
 };
+use futures_util::TryStreamExt;
 use serde::Serialize;
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeSet;
@@ -224,7 +227,7 @@ impl AssignmentEditable {
                 exact_text(name.as_deref().ok_or_else(invalid)?)?;
             }
         }
-        if normalize_optional_notes(self.notes.clone())? != self.notes {
+        if !canonical_notes(self.notes.as_deref())? {
             return Err(invalid());
         }
         Ok(())
@@ -317,7 +320,14 @@ pub async fn list_assignments(
             count as usize,
         ));
     }
-    let rows = if let Some(employee) = request.employee_id {
+    // Only the full board has a known result size. Stream each assignment
+    // into its view without retaining a second roster-sized allocation.
+    let mut views = if request.employee_id.is_none() && request.carry_in_date.is_none() {
+        Vec::with_capacity(count as usize)
+    } else {
+        Vec::new()
+    };
+    let query = if let Some(employee) = request.employee_id {
         if request.carry_in_date.is_some() {
             return Err(invalid());
         }
@@ -330,8 +340,6 @@ pub async fn list_assignments(
         )
         .bind(&schedule.id)
         .bind(employee)
-        .fetch_all(&mut *tx)
-        .await?
     } else if let Some(date) = request.carry_in_date {
         // Coverage offsets are at most one day. Include unfilled positions
         // and shifts starting after midnight, excluding exact midnight ends.
@@ -349,21 +357,21 @@ pub async fn list_assignments(
              WHERE schedule_id=? AND schedule_date=? AND actual_end_datetime>?
              ORDER BY coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id")
             .bind(&schedule.id).bind(&schedule.end_date).bind(format!("{date}T00:00:00"))
-            .fetch_all(&mut *tx).await?
     } else {
         sqlx::query_as::<_,Assignment>(
             "SELECT * FROM schedule_assignments WHERE schedule_id=?
              ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id")
-            .bind(&schedule.id).fetch_all(&mut *tx).await?
+            .bind(&schedule.id)
     };
-    let mut views = Vec::with_capacity(rows.len());
-    for row in rows {
+    let mut rows = query.fetch(&mut *tx);
+    while let Some(row) = rows.try_next().await? {
         let (date, _) = verified_assignment_times(&row, &schedule).map_err(|_| stored_invalid())?;
         views.push(AssignmentView {
             operational_day_label: date.weekday().english_label(),
             assignment: row,
         });
     }
+    drop(rows);
     tx.rollback().await?;
     Ok(views)
 }
@@ -539,6 +547,26 @@ pub(crate) enum EditableTarget {
     Note(Option<String>),
     Lock(bool),
 }
+impl EditableTarget {
+    /// Analysis and persistence must agree on no-ops, even for a locked row.
+    pub(crate) fn changes(&self, current: &AssignmentEditable) -> AppResult<bool> {
+        let changed = match self {
+            Self::Employee(EmployeeTarget::Open) => !current.open_shift,
+            Self::Employee(EmployeeTarget::Assign(id)) => {
+                current.assigned_employee_id.as_ref() != Some(id)
+            }
+            Self::Note(notes) => current.notes != *notes,
+            Self::Lock(locked) => current.locked != *locked,
+        };
+        if changed && current.locked && !matches!(self, Self::Lock(false)) {
+            return Err(AppError::new(
+                ErrorCode::AssignmentLocked,
+                "Unlock this assignment before changing it.",
+            ));
+        }
+        Ok(changed)
+    }
+}
 /// Private backend-captured state, bound to the row from which history was read.
 /// Later history authorization owns whether this capture may be replayed.
 #[derive(Clone)]
@@ -630,44 +658,19 @@ pub(crate) async fn write_assignment(
                 expected_assignment_revision,
             )
             .await?;
-            let previous = row.editable.clone();
-            let same = match &target {
-                EditableTarget::Employee(EmployeeTarget::Open) => previous.open_shift,
-                EditableTarget::Employee(EmployeeTarget::Assign(id)) => {
-                    previous.assigned_employee_id.as_ref() == Some(id)
-                }
-                EditableTarget::Note(notes) => {
-                    previous.notes == normalize_optional_notes(notes.clone())?
-                }
-                EditableTarget::Lock(locked) => previous.locked == *locked,
-            };
-            if same {
+            if !target.changes(&row.editable)? {
                 return Ok((row, false));
             }
-            if previous.locked && !matches!(target, EditableTarget::Lock(false)) {
-                return Err(AppError::new(
-                    ErrorCode::AssignmentLocked,
-                    "Unlock this assignment before changing it.",
-                ));
-            }
-            let changes_employee = matches!(target, EditableTarget::Employee(_));
             match target {
                 EditableTarget::Employee(employee) => {
-                    employee_state(tx, employee, &mut row.editable).await?
+                    employee_state(tx, employee, &mut row.editable).await?;
+                    row.editable.assignment_source = AssignmentSource::Manual;
                 }
-                EditableTarget::Note(notes) => {
-                    row.editable.notes = normalize_optional_notes(notes)?
-                }
+                EditableTarget::Note(notes) => row.editable.notes = notes,
                 EditableTarget::Lock(locked) => row.editable.locked = locked,
             }
-            if row.editable == previous {
-                return Ok((row, false));
-            }
-            if changes_employee {
-                row.editable.assignment_source = AssignmentSource::Manual;
-            }
             row.editable.manually_edited = true;
-            persist_edit(tx, clock, &mut schedule, &mut row).await?;
+            persist_edits(tx, clock, &mut schedule, [&mut row]).await?;
             Ok((row, true))
         }
         AssignmentWriteIntent::Replay {
@@ -706,7 +709,7 @@ pub(crate) async fn write_assignment(
                 return Err(invalid());
             }
             row.editable = captured.state.clone();
-            persist_edit(tx, clock, &mut schedule, &mut row).await?;
+            persist_edits(tx, clock, &mut schedule, [&mut row]).await?;
             Ok((row, true))
         }
     }
@@ -725,32 +728,61 @@ async fn editable_assignment(
     check_revision(&row.id, row.revision, expected_assignment_revision)?;
     Ok((schedule, row))
 }
-async fn persist_edit(
+// One transaction, timestamp and schedule revision for a single edit or a swap.
+async fn persist_edits<const N: usize>(
     tx: &mut Transaction<'_, Sqlite>,
     clock: &dyn MetadataClock,
     schedule: &mut Schedule,
-    row: &mut Assignment,
+    rows: [&mut Assignment; N],
 ) -> AppResult<()> {
-    let previous_assignment = row.revision;
     let previous_schedule = schedule.revision;
-    row.editable.verify()?;
-    verify_retained_links(tx, row).await?;
-    advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
     advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
-    schedule.updated_at = row.updated_at.clone();
-    let e = &row.editable;
-    let result=sqlx::query("UPDATE schedule_assignments SET assigned_employee_id=?,employee_first_name_snapshot=?,employee_last_name_snapshot=?,employee_display_name_snapshot=?,locked=?,open_shift=?,manually_edited=?,assignment_source=?,notes=?,updated_at=?,revision=? WHERE id=? AND schedule_id=? AND revision=?")
-        .bind(&e.assigned_employee_id).bind(&e.employee_first_name_snapshot).bind(&e.employee_last_name_snapshot).bind(&e.employee_display_name_snapshot)
-        .bind(e.locked).bind(e.open_shift).bind(e.manually_edited).bind(e.assignment_source).bind(&e.notes)
-        .bind(&row.updated_at).bind(row.revision).bind(&row.id).bind(&row.schedule_id).bind(previous_assignment).execute(&mut **tx).await?;
-    if result.rows_affected() != 1 {
-        return Err(AppError::new(
-            ErrorCode::StaleRevision,
-            "Reload the assignment before editing.",
-        ));
+    for row in rows {
+        row.editable.verify()?;
+        verify_retained_links(tx, row).await?;
+        let previous_assignment = row.revision;
+        row.revision = next_revision(previous_assignment)?;
+        row.updated_at.clone_from(&schedule.updated_at);
+        let e = &row.editable;
+        let result = sqlx::query(
+            "UPDATE schedule_assignments SET assigned_employee_id=?,employee_first_name_snapshot=?,
+             employee_last_name_snapshot=?,employee_display_name_snapshot=?,locked=?,open_shift=?,
+             manually_edited=?,assignment_source=?,notes=?,updated_at=?,revision=?
+             WHERE id=? AND schedule_id=? AND revision=?",
+        )
+        .bind(&e.assigned_employee_id)
+        .bind(&e.employee_first_name_snapshot)
+        .bind(&e.employee_last_name_snapshot)
+        .bind(&e.employee_display_name_snapshot)
+        .bind(e.locked)
+        .bind(e.open_shift)
+        .bind(e.manually_edited)
+        .bind(e.assignment_source)
+        .bind(&e.notes)
+        .bind(&row.updated_at)
+        .bind(row.revision)
+        .bind(&row.id)
+        .bind(&schedule.id)
+        .bind(previous_assignment)
+        .execute(&mut **tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            return Err(AppError::new(
+                ErrorCode::StaleRevision,
+                "Reload the assignment before editing.",
+            ));
+        }
     }
-    let result=sqlx::query("UPDATE schedules SET updated_at=?,revision=? WHERE id=? AND revision=? AND status='draft' AND archived_at IS NULL")
-        .bind(&schedule.updated_at).bind(schedule.revision).bind(&schedule.id).bind(previous_schedule).execute(&mut **tx).await?;
+    let result = sqlx::query(
+        "UPDATE schedules SET updated_at=?,revision=?
+         WHERE id=? AND revision=? AND status='draft' AND archived_at IS NULL",
+    )
+    .bind(&schedule.updated_at)
+    .bind(schedule.revision)
+    .bind(&schedule.id)
+    .bind(previous_schedule)
+    .execute(&mut **tx)
+    .await?;
     if result.rows_affected() != 1 {
         return Err(AppError::new(
             ErrorCode::StaleRevision,
@@ -769,25 +801,34 @@ pub(crate) struct PairWriteContext<'a> {
     pub expected_second_revision: i64,
 }
 
-pub(crate) async fn write_swap_assignments(
+async fn editable_pair(
     tx: &mut Transaction<'_, Sqlite>,
-    clock: &dyn MetadataClock,
     ctx: PairWriteContext<'_>,
-) -> AppResult<(Assignment, Assignment, bool)> {
+) -> AppResult<(Schedule, Assignment, Assignment)> {
     if ctx.first_assignment_id == ctx.second_assignment_id {
         return Err(invalid());
     }
-    let mut schedule = schedules::read_schedule(tx, ctx.schedule_id).await?;
+    let schedule = schedules::read_schedule(tx, ctx.schedule_id).await?;
     check_revision(
         &schedule.id,
         schedule.revision,
         ctx.expected_schedule_revision,
     )?;
     schedules::require_draft(&schedule)?;
-    let mut first = read_assignment(tx, &schedule, ctx.first_assignment_id).await?;
+    let first = read_assignment(tx, &schedule, ctx.first_assignment_id).await?;
     check_revision(&first.id, first.revision, ctx.expected_first_revision)?;
-    let mut second = read_assignment(tx, &schedule, ctx.second_assignment_id).await?;
+    let second = read_assignment(tx, &schedule, ctx.second_assignment_id).await?;
     check_revision(&second.id, second.revision, ctx.expected_second_revision)?;
+
+    Ok((schedule, first, second))
+}
+
+pub(crate) async fn write_swap_assignments(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    ctx: PairWriteContext<'_>,
+) -> AppResult<(Assignment, Assignment, bool)> {
+    let (mut schedule, mut first, mut second) = editable_pair(tx, ctx).await?;
 
     if first.editable.assigned_employee_id == second.editable.assigned_employee_id
         && first.editable.open_shift == second.editable.open_shift
@@ -816,7 +857,7 @@ pub(crate) async fn write_swap_assignments(
     second.editable.assignment_source = AssignmentSource::Manual;
     second.editable.manually_edited = true;
 
-    persist_pair_edit(tx, clock, &mut schedule, &mut first, &mut second).await?;
+    persist_edits(tx, clock, &mut schedule, [&mut first, &mut second]).await?;
     Ok((first, second, true))
 }
 
@@ -827,25 +868,14 @@ pub(crate) async fn write_replay_pair(
     captured_first: &EditableAssignmentState,
     captured_second: &EditableAssignmentState,
 ) -> AppResult<(Assignment, Assignment, bool)> {
-    if ctx.first_assignment_id == ctx.second_assignment_id
-        || captured_first.schedule_id != ctx.schedule_id
+    if captured_first.schedule_id != ctx.schedule_id
         || captured_first.assignment_id != ctx.first_assignment_id
         || captured_second.schedule_id != ctx.schedule_id
         || captured_second.assignment_id != ctx.second_assignment_id
     {
         return Err(invalid());
     }
-    let mut schedule = schedules::read_schedule(tx, ctx.schedule_id).await?;
-    check_revision(
-        &schedule.id,
-        schedule.revision,
-        ctx.expected_schedule_revision,
-    )?;
-    schedules::require_draft(&schedule)?;
-    let mut first = read_assignment(tx, &schedule, ctx.first_assignment_id).await?;
-    check_revision(&first.id, first.revision, ctx.expected_first_revision)?;
-    let mut second = read_assignment(tx, &schedule, ctx.second_assignment_id).await?;
-    check_revision(&second.id, second.revision, ctx.expected_second_revision)?;
+    let (mut schedule, mut first, mut second) = editable_pair(tx, ctx).await?;
 
     if first.editable == captured_first.state && second.editable == captured_second.state {
         return Ok((first, second, false));
@@ -859,59 +889,8 @@ pub(crate) async fn write_replay_pair(
     first.editable = captured_first.state.clone();
     second.editable = captured_second.state.clone();
 
-    persist_pair_edit(tx, clock, &mut schedule, &mut first, &mut second).await?;
+    persist_edits(tx, clock, &mut schedule, [&mut first, &mut second]).await?;
     Ok((first, second, true))
-}
-
-async fn persist_pair_edit(
-    tx: &mut Transaction<'_, Sqlite>,
-    clock: &dyn MetadataClock,
-    schedule: &mut Schedule,
-    first: &mut Assignment,
-    second: &mut Assignment,
-) -> AppResult<()> {
-    let prev_first = first.revision;
-    let prev_second = second.revision;
-    let prev_schedule = schedule.revision;
-    first.editable.verify()?;
-    second.editable.verify()?;
-    verify_retained_links(tx, first).await?;
-    verify_retained_links(tx, second).await?;
-    advance_source_metadata(&mut first.revision, &mut first.updated_at, clock)?;
-    advance_source_metadata(&mut second.revision, &mut second.updated_at, clock)?;
-    advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
-    let timestamp = first
-        .updated_at
-        .as_str()
-        .max(second.updated_at.as_str())
-        .max(schedule.updated_at.as_str())
-        .to_string();
-    first.updated_at = timestamp.clone();
-    second.updated_at = timestamp.clone();
-    schedule.updated_at = timestamp;
-
-    for (row, prev_rev) in [(&*first, prev_first), (&*second, prev_second)] {
-        let e = &row.editable;
-        let result = sqlx::query("UPDATE schedule_assignments SET assigned_employee_id=?,employee_first_name_snapshot=?,employee_last_name_snapshot=?,employee_display_name_snapshot=?,locked=?,open_shift=?,manually_edited=?,assignment_source=?,notes=?,updated_at=?,revision=? WHERE id=? AND schedule_id=? AND revision=?")
-            .bind(&e.assigned_employee_id).bind(&e.employee_first_name_snapshot).bind(&e.employee_last_name_snapshot).bind(&e.employee_display_name_snapshot)
-            .bind(e.locked).bind(e.open_shift).bind(e.manually_edited).bind(e.assignment_source).bind(&e.notes)
-            .bind(&row.updated_at).bind(row.revision).bind(&row.id).bind(&row.schedule_id).bind(prev_rev).execute(&mut **tx).await?;
-        if result.rows_affected() != 1 {
-            return Err(AppError::new(
-                ErrorCode::StaleRevision,
-                "Reload the assignment before editing.",
-            ));
-        }
-    }
-    let result = sqlx::query("UPDATE schedules SET updated_at=?,revision=? WHERE id=? AND revision=? AND status='draft' AND archived_at IS NULL")
-        .bind(&schedule.updated_at).bind(schedule.revision).bind(&schedule.id).bind(prev_schedule).execute(&mut **tx).await?;
-    if result.rows_affected() != 1 {
-        return Err(AppError::new(
-            ErrorCode::StaleRevision,
-            "Reload the schedule before editing.",
-        ));
-    }
-    Ok(())
 }
 
 fn generated_row(schedule: &Schedule, assignment: PlannedAssignment) -> AppResult<Assignment> {
