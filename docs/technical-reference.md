@@ -722,8 +722,16 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   treated as `finalized_once = 1` conservatively. Database triggers enforce this
   rule in storage.
 
+Lifecycle changes in `schedules.rs` use `commit_lifecycle` to clear undo
+history after a successful commit while the schedule write guard is held.
+Canceled, failed and unchanged operations keep the existing history.
+
 ### Manual editor (`schedule_editor.rs`)
 
+- `editor_analysis/findings.rs` lists the warnings for incoming employees.
+  Shortfall and PTO previews check that list without building detailed evidence.
+  Swap analysis checks both incoming employees against the vacated workload
+  before considering the net change to each outgoing employee's minimum.
 - Supports assign, mark open, note, lock, unlock and swap. The editor and
   writer use `EditableTarget::changes` to distinguish unchanged values from
   edits that require an unlock. A swap checks both assignment revisions and
@@ -746,20 +754,17 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   and returns exact material-fact warning IDs (SHA-256 over relevant facts,
   excluding display names/notes). Confirming submits those exact IDs and
   revisions; if underlying facts changed, fresh confirmation is required.
-Lifecycle changes in `schedules.rs` use `commit_lifecycle` to clear undo
-history after a successful commit while the schedule write guard is held.
-Canceled, failed and unchanged operations keep the existing history.
-
+- **Editor writes** use `confirmed` for blocking findings and warning IDs.
+  `finish_write` reads the resulting schedule inside the transaction and
+  updates session history only after commit. A no-change write rolls back
+  and returns the existing history. Replay checks the live history head
+  before the schedule revision.
 - **Undo / Redo:** Session-only in memory, up to 100 actions per schedule.
   A swap occupies one history entry. Replay checks both saved assignments
   and applies both changes together.
   Cleared on restart, metadata/lifecycle changes, or live database drift.
 
 ### Finalization (`finalize_schedule`)
-- `editor_analysis/findings.rs` lists the warnings for incoming employees.
-  Shortfall and PTO previews check that list without building detailed evidence.
-  Swap analysis checks both incoming employees against the vacated workload
-  before considering the net change to each outgoing employee's minimum.
 
 - **Adjacent schedules** compares the draft with selected, immediately adjacent
   final rosters. It shows rest, overlaps, weekly totals and consecutive runs
@@ -782,11 +787,6 @@ Canceled, failed and unchanged operations keep the existing history.
 assigns each employee at most once per operational date. The preview adds up
 each date's excess shifts to show the minimum number that must stay open.
 It also shows peak simultaneous demand and links each peak shortage to the
-- **Editor writes** use `confirmed` for blocking findings and warning IDs.
-  `finish_write` reads the resulting schedule inside the transaction and
-  updates session history only after commit. A no-change write rolls back
-  and returns the existing history. Replay checks the live history head
-  before the schedule revision.
 contributing operational dates, including overnight work. A shift ending when
 another starts does not overlap it. Both limits can flag the same shifts, so
 the preview keeps the two counts separate. Eligibility, leave and rest rules
@@ -803,6 +803,13 @@ checks inside one `BEGIN IMMEDIATE` transaction. Generation and editor analysis 
 position blocks. Each caller supplies its date window, relevant IDs, and read
 budget. `generation.rs` runs deterministic greedy assignment in memory before
 inserting all slots at revision 1. Any error rolls back completely.
+
+`generation/workload.rs` tracks assigned intervals, runs of workdays and paid
+totals. `generation/candidate.rs` combines these with eligibility checks.
+The declaration order of `Rank` and its enums sets the comparison order.
+Generation, week copying and manual edits read named fields for their warnings.
+`LocalDateRange::complete_in` compares a pay period's exclusive end with the
+schedule's inclusive last day across preflight, ranking, editing and validation.
 
 ### Hard exclusions during generation
 
@@ -840,13 +847,6 @@ order:
 5. Lowest projected workweek paid minutes, schedule paid minutes, and shift
    count
 6. Soft-rule completeness, display name (alphabetical), and employee ID
-
-`generation/workload.rs` tracks assigned intervals, runs of workdays and paid
-totals. `generation/candidate.rs` combines these with eligibility checks.
-The declaration order of `Rank` and its enums sets the comparison order.
-Generation, week copying and manual edits read named fields for their warnings.
-`LocalDateRange::complete_in` compares a pay period's exclusive end with the
-schedule's inclusive last day across preflight, ranking, editing and validation.
 
 Preferences therefore outrank hour balancing and yield only to requested PTO,
 overtime, and staff who still need shifts to reach their minimum target.
@@ -933,6 +933,8 @@ Shared by manual backups, pre-migration backups, and XLSX/PDF exports:
   the same bundled `libsqlite3-sys` linkage as SQLx, copying 128 pages per step
   with a 5-second busy timeout and 60-second total budget.
 - Reads committed WAL data without altering the source database.
+- `write_verified_copy` owns the SQLite handles. The outer backup operation
+  handles cleanup, publication and the final receipt after those handles close.
 - Writes into a new temporary file (using `MEMORY` journal + exclusive locking
   for the empty temp only, then normalizing to `DELETE` journal mode), fsyncs,
   and re-opens read-only to verify SQLite header, journal mode, full integrity,
@@ -992,8 +994,6 @@ share the file limits. Print preview defaults to the staff wall grid.
   MIT/Apache-2.0, no external office or system-font dependency.
 
 ### Command-line utilities
-- `write_verified_copy` owns the SQLite handles. The outer backup operation
-  handles cleanup, publication and the final receipt after those handles close.
 
 The Windows executable exposes five local CLI operations (plus a debug-only
 development database initializer; close other running instances first):
