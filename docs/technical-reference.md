@@ -970,7 +970,11 @@ never swapped in place:
 ## Exports and printing
 
 Excel, PDF, and Print share one bounded read-only snapshot (`export_snapshot.rs`)
-that closes its SQLite transaction before formatting or file I/O.
+that closes its SQLite transaction before document generation or file I/O.
+The size preflight and batched reads share one ordering. Each captured shift
+is checked in `export_snapshot/row.rs` before its cells are built. An incomplete
+historical employee name triggers a diagnostic and a size-checked lookup of
+the current profile.
 
 Interactive file export defaults to **Staff copy**. The backend omits internal
 IDs, notes and editing history. Staff Excel uses 14 columns and staff PDF uses
@@ -978,6 +982,13 @@ a nine-column summary without assignment detail pages. The dialog samples up
 to eight shifts and checks the reviewed schedule revision on export. The
 table below describes **Manager detail**, also used by the CLI. Both audiences
 share the file limits. Print preview defaults to the staff wall grid.
+
+Changing the print layout requests a fresh snapshot for the selected layout.
+The wall grid groups shifts by the first row number for each employee in the
+snapshot, so identical names stay separate and a mid-roster rename preserves
+weekly totals. The grid and summary table skip manager notes and assignment
+details. The full shift log includes both. The compact manager PDF still
+includes its exceptions and notes appendix.
 
 | Format          | Row limit                 | Text limit | Notes                                                                                                                                                                                                                                                                            |
 | --------------- | ------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

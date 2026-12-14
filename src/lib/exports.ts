@@ -16,6 +16,7 @@ export interface DetailField {
 }
 export interface ExportRow {
   readonly detail_key: string;
+  readonly print_group?: number;
   readonly cells: readonly ExportCell[];
   readonly compact: readonly string[];
   readonly details: readonly DetailField[];
@@ -87,9 +88,14 @@ export const compactHeaders = [
 ] as const;
 export const cellText = (cell: ExportCell | undefined) =>
   cell ? String(cell.value) : "";
-export const buildPrintDto = (scheduleId: string) =>
+export type PrintLayoutMode = "wall_grid" | "summary" | "details";
+export const buildPrintDto = (scheduleId: string, mode: PrintLayoutMode) =>
   desktopInvoke<ExportSnapshot>("build_print_dto", {
-    request: { schedule_id: scheduleId },
+    request: {
+      schedule_id: scheduleId,
+      staff_copy: mode === "wall_grid",
+      compact_manager: mode === "summary",
+    },
   });
 export const previewExport = (
   schedule_id: string,

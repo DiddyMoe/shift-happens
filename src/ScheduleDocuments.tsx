@@ -1,8 +1,8 @@
-import { PrintPreview, type PrintLayoutMode } from "./schedule/PrintPreview";
+import { PrintPreview } from "./schedule/PrintPreview";
 import { displayLocalDate } from "./lib/localDate";
 import { onAppEvent } from "./lib/appEvents";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { OutputDialog } from "./ScheduleOutput";
+import { ModalDialog } from "./components/ModalDialog";
 import {
   Confirmation as RecordConfirmation,
   HowItWorks,
@@ -11,6 +11,7 @@ import { ScheduleStatusTag } from "./schedule/PlanTags";
 import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
 import {
   buildPrintDto,
+  type PrintLayoutMode,
   cellText,
   chooseExportDestination,
   compactHeaders,
@@ -418,9 +419,10 @@ export function ExportDialog({
   const label = (f: ExportFormat) => (f === "xlsx" ? "Excel" : "PDF");
   return (
     <>
-      <OutputDialog
+      <ModalDialog
+        portal
         className="dialog out-dialog export-audience"
-        labelledBy="export-title"
+        aria-labelledby="export-title"
         busy={busy}
         onClose={onClose}
       >
@@ -609,7 +611,7 @@ export function ExportDialog({
             {busy ? "Exporting…" : `Export as ${label(format)}…`}
           </button>
         </div>
-      </OutputDialog>
+      </ModalDialog>
       {confirmation && !changed && (
         <RecordConfirmation
           title={`Replace this existing ${label(confirmation.format)} file?`}
@@ -650,15 +652,16 @@ export function PrintDialog({
   onManagerPdf: () => void;
   onClose: () => void;
 }) {
+  const [layoutMode, setLayoutMode] = useState<PrintLayoutMode>("wall_grid");
   const {
     currentData,
     loading,
     error: notice,
     reload: retry,
   } = useAsyncQuery(
-    JSON.stringify([schedule.id, schedule.revision]),
+    JSON.stringify([schedule.id, schedule.revision, layoutMode]),
     async () => {
-      const result = await buildPrintDto(schedule.id);
+      const result = await buildPrintDto(schedule.id, layoutMode);
       if ("error" in result) return { failure: result.error, snapshot: null };
       if (result.status !== "success")
         throw new Error("Print preview could not be loaded.");
@@ -672,11 +675,11 @@ export function PrintDialog({
   const snapshot = currentData?.snapshot ?? null;
   const changed = useScheduleChanged(schedule, snapshot);
   const preview = changed ? null : snapshot;
-  const [layoutMode, setLayoutMode] = useState<PrintLayoutMode>("wall_grid");
   return (
-    <OutputDialog
+    <ModalDialog
+      portal
       className="print-dialog"
-      labelledBy="print-title"
+      aria-labelledby="print-title"
       busy={false}
       onClose={onClose}
     >
@@ -758,6 +761,6 @@ export function PrintDialog({
           </>
         )}
       </div>
-    </OutputDialog>
+    </ModalDialog>
   );
 }

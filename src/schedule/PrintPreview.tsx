@@ -16,10 +16,9 @@ import {
   exportHeaders,
   type ExportRow,
   type ExportSnapshot,
+  type PrintLayoutMode,
 } from "../lib/exports";
 import type { Weekday } from "../lib/ipc";
-
-export type PrintLayoutMode = "wall_grid" | "summary" | "details";
 
 function column(row: ExportRow, name: (typeof exportHeaders)[number]) {
   return cellText(row.cells[exportHeaders.indexOf(name)]);
@@ -86,10 +85,8 @@ function WallGridPreview({
       const staff = weekByDate.get(date);
       if (!staff) continue;
       const isOpen = column(row, "State") === "Open";
-      const id = isOpen
-        ? null
-        : row.details.find((field) => field.label === "Assigned employee ID")
-            ?.value || row.detail_key;
+      // Group by identity even when a display name changes mid-roster.
+      const id = isOpen ? null : String(row.print_group ?? row.detail_key);
       const name = isOpen ? "Open shifts" : column(row, "Employee");
       const captured = names.get(id);
       if (captured) captured.add(name);
