@@ -1,10 +1,11 @@
 //! Read-only availability/PTO eligibility. Complete source intervals survive expansion.
 use crate::{
     availability_pto::{
-        AvailabilityEntry, AvailabilityType, PtoEntry, PtoStatus, verify_availability, verify_pto,
+        AvailabilityEntry, AvailabilityType, PtoEntry, PtoStatus, verified_availability_shape,
+        verified_pto_shape,
     },
-    employees::{ActiveStatus, normalize_optional_notes, read_employee},
-    entry_intervals::{EvaluationWindows, push_sorted_interval, touched_days},
+    employees::{ActiveStatus, read_employee},
+    entry_intervals::{EntryShape, EvaluationWindows, push_sorted_interval, touched_days},
     error::{
         AppError, AppResult, DIAGNOSTIC_LIMIT, DIAGNOSTIC_SOURCE_ID_BYTES,
         DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode,
@@ -14,6 +15,7 @@ use crate::{
         LocalInterval, SourceRowBudget, input_limit_error,
     },
     rule_facts::MaterialFacts,
+    text::canonical_notes,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
@@ -326,60 +328,59 @@ impl AvailabilityPtoIndex {
         }
         let windows = EvaluationWindows::new(windows)?;
         let mut employees: BTreeMap<String, EmployeeIntervals> = BTreeMap::new();
+        let mut add_source =
+            |employee_id: &str, id: &str, kind: SourceKind, shape: EntryShape| -> AppResult<()> {
+                if employees.len() >= ANALYSIS_EMPLOYEE_LIMIT
+                    && !employees.contains_key(employee_id)
+                {
+                    return Err(input_limit_error(
+                        "employee_rows",
+                        ANALYSIS_EMPLOYEE_LIMIT,
+                        employees.len() + 1,
+                    ));
+                }
+                let target = employees.entry(employee_id.to_owned()).or_default();
+                for interval in shape.expand(&windows, budget)? {
+                    target.sources.push(SourceInterval {
+                        id: id.to_owned(),
+                        kind,
+                        interval,
+                    });
+                }
+                Ok(())
+            };
+        // Identities are table-local. Check duplicates even for inactive records.
         let mut seen = BTreeSet::new();
         for row in availability {
-            verify_availability(row)?;
-            if !seen.insert((0, row.id.as_str())) {
+            let shape = verified_availability_shape(row)?;
+            if !seen.insert(row.id.as_str()) {
                 return Err(duplicate_source());
             }
-            if row.archived_at.is_some() || row.data.active_status != ActiveStatus::Active {
-                continue;
-            }
-            if !employees.contains_key(&row.data.employee_id)
-                && employees.len() >= ANALYSIS_EMPLOYEE_LIMIT
-            {
-                return Err(input_limit_error(
-                    "employee_rows",
-                    ANALYSIS_EMPLOYEE_LIMIT,
-                    employees.len() + 1,
-                ));
-            }
-            let target = employees.entry(row.data.employee_id.clone()).or_default();
-            for interval in row.data.shape()?.expand(&windows, budget)? {
-                target.sources.push(SourceInterval {
-                    id: row.id.clone(),
-                    kind: SourceKind::Availability(row.data.entry_type),
-                    interval,
-                });
+            if row.archived_at.is_none() && row.data.active_status == ActiveStatus::Active {
+                add_source(
+                    &row.data.employee_id,
+                    &row.id,
+                    SourceKind::Availability(row.data.entry_type),
+                    shape,
+                )?;
             }
         }
+        seen.clear();
         for row in pto {
-            verify_pto(row)?;
-            if !seen.insert((1, row.id.as_str())) {
+            let shape = verified_pto_shape(row)?;
+            if !seen.insert(row.id.as_str()) {
                 return Err(duplicate_source());
             }
-            if row.archived_at.is_some()
-                || row.data.active_status != ActiveStatus::Active
-                || !matches!(row.data.status, PtoStatus::Requested | PtoStatus::Approved)
+            if row.archived_at.is_none()
+                && row.data.active_status == ActiveStatus::Active
+                && matches!(row.data.status, PtoStatus::Requested | PtoStatus::Approved)
             {
-                continue;
-            }
-            if !employees.contains_key(&row.data.employee_id)
-                && employees.len() >= ANALYSIS_EMPLOYEE_LIMIT
-            {
-                return Err(input_limit_error(
-                    "employee_rows",
-                    ANALYSIS_EMPLOYEE_LIMIT,
-                    employees.len() + 1,
-                ));
-            }
-            let target = employees.entry(row.data.employee_id.clone()).or_default();
-            for interval in row.data.shape()?.expand(&windows, budget)? {
-                target.sources.push(SourceInterval {
-                    id: row.id.clone(),
-                    kind: SourceKind::Pto(row.data.status),
-                    interval,
-                });
+                add_source(
+                    &row.data.employee_id,
+                    &row.id,
+                    SourceKind::Pto(row.data.status),
+                    shape,
+                )?;
             }
         }
         for target in employees.values_mut() {
@@ -590,7 +591,7 @@ pub async fn load_sources(
 }
 /// Keeps a note only if `verify_availability`/`verify_pto` would reject it.
 fn drop_valid_note(notes: &mut Option<String>) {
-    if normalize_optional_notes(notes.clone()).is_ok_and(|n| n == *notes) {
+    if canonical_notes(notes.as_deref()).unwrap_or(false) {
         *notes = None;
     }
 }

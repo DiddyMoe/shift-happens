@@ -600,6 +600,8 @@ and hour rules before generating.
   prior-day overnight carry-in) and shares the 250,000-interval expansion budget
   and 250,000-row source budget with `RestrictionIndex`. Exceeding a limit fails
   closed with no partial result.
+- `availability_rules.rs` uses the parsed intervals from `availability_pto.rs`.
+  It checks duplicate IDs within each table before filtering inactive entries.
 
 ---
 

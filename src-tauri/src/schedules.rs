@@ -1,15 +1,17 @@
 use crate::{
-    employees::{
-        IdRequest, RevisionRequest, advance_source_metadata, check_revision, mutation_result,
-        normalize_optional_notes, require_not_archived, validate_revision, verify_metadata,
-    },
-    error::{AppError, AppResult, CommandResult, ErrorCode},
+    employees::{IdRequest, RevisionRequest, require_not_archived},
+    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
     generation_snapshot::GenerationSettingsSnapshot,
     local_values::LocalDate,
-    metadata::{MetadataClock, parse_metadata_instant},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, parse_metadata_instant,
+        validate_revision, verify_metadata,
+    },
     schedule_write::SCHEDULE_WRITES,
     settings::{self, SettingValue},
-    text::normalize_required_text,
+    text::{
+        canonical_notes, normalize_optional_notes, normalize_required_text, trimmed_required_text,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
@@ -110,17 +112,17 @@ pub fn verify_schedule(row: &Schedule) -> AppResult<()> {
     if let Some(date) = &row.published_on {
         LocalDate::parse(date)?;
     }
-    if normalize_required_text(&row.id)? != row.id
-        || normalize_required_text(&row.name)? != row.name
-        || normalize_optional_notes(row.notes.clone())? != row.notes
-        || LocalDate::parse(&row.start_date)? > LocalDate::parse(&row.end_date)?
+    let start = LocalDate::parse(&row.start_date)?;
+    let end = LocalDate::parse(&row.end_date)?;
+    if trimmed_required_text(&row.id)? != row.id
+        || trimmed_required_text(&row.name)? != row.name
+        || !canonical_notes(row.notes.as_deref())?
+        || start > end
     {
         return Err(corrupt());
     }
     let snapshot = GenerationSettingsSnapshot::parse(&row.generation_settings_snapshot)
         .map_err(|_| corrupt())?;
-    let start = LocalDate::parse(&row.start_date)?;
-    let end = LocalDate::parse(&row.end_date)?;
     if snapshot.selected_coverage_by_date.len() as i64 != end.days_since(start) + 1
         || snapshot
             .selected_coverage_by_date
@@ -637,9 +639,8 @@ pub async fn change_current_in_transaction(
     if current.as_deref() == target {
         return Ok(false);
     }
-    let mut next_revision = revision;
-    let mut timestamp = String::new();
-    advance_source_metadata(&mut next_revision, &mut timestamp, clock)?;
+    let next_revision = crate::metadata::next_revision(revision)?;
+    let timestamp = crate::metadata::clock_timestamp(clock)?;
     let result = sqlx::query("UPDATE app_settings SET value=?,updated_at=?,revision=? WHERE key='current_schedule_id' AND revision=?")
         .bind(target).bind(timestamp).bind(next_revision).bind(revision).execute(&mut **tx).await?;
     if result.rows_affected() != 1 {

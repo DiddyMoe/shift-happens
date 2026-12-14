@@ -1,13 +1,14 @@
 use crate::{
     employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, advance_source_metadata,
-        check_revision, mutation_result, normalize_optional_notes, push_record_filter,
-        read_employee, require_not_archived, verify_metadata,
+        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, push_record_filter, read_employee,
+        require_not_archived,
     },
     entry_intervals::EntryShape,
-    error::{AppError, AppResult, CommandResult, ErrorCode},
-    metadata::{MetadataClock, clock_timestamp},
-    text::normalize_required_text,
+    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
+    },
+    text::{canonical_notes, normalize_optional_notes, trimmed_required_text},
 };
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ pub enum PtoStatus {
 }
 
 fn exact_id(id: &str) -> AppResult<()> {
-    if normalize_required_text(id)? != id {
+    if trimmed_required_text(id)? != id {
         return Err(AppError::new(
             ErrorCode::InvalidText,
             "Choose a saved record ID.",
@@ -170,27 +171,46 @@ pub struct ListAvailabilityRequest {
     pub start_date: Option<String>,
     pub end_date: Option<String>,
 }
-pub fn verify_availability(row: &AvailabilityEntry) -> AppResult<()> {
-    if row.data.clone().normalized().map_err(|_| {
-        AppError::new(
-            ErrorCode::ConfigurationInvalid,
-            "A stored availability entry requires investigation; it has not been changed.",
-        )
-    })? != row.data
-        || (row.archived_at.is_some() && row.data.active_status != ActiveStatus::Inactive)
+fn verify_entry_data(
+    employee_id: &str,
+    shape: AppResult<EntryShape>,
+    notes: Option<&str>,
+    active: ActiveStatus,
+    archived: bool,
+    message: &'static str,
+) -> AppResult<EntryShape> {
+    let invalid = || AppError::new(ErrorCode::ConfigurationInvalid, message);
+    exact_id(employee_id).map_err(|_| invalid())?;
+    let shape = shape.map_err(|_| invalid())?;
+    if !canonical_notes(notes).map_err(|_| invalid())?
+        || (archived && active != ActiveStatus::Inactive)
     {
-        return Err(AppError::new(
-            ErrorCode::ConfigurationInvalid,
-            "A stored availability entry requires investigation; it has not been changed.",
-        ));
+        return Err(invalid());
     }
+    Ok(shape)
+}
+
+pub fn verify_availability(row: &AvailabilityEntry) -> AppResult<()> {
+    verified_availability_shape(row).map(|_| ())
+}
+
+pub(crate) fn verified_availability_shape(row: &AvailabilityEntry) -> AppResult<EntryShape> {
+    let shape = verify_entry_data(
+        &row.data.employee_id,
+        row.data.shape(),
+        row.data.notes.as_deref(),
+        row.data.active_status,
+        row.archived_at.is_some(),
+        "A stored availability entry requires investigation; it has not been changed.",
+    )?;
     exact_id(&row.id)?;
     verify_metadata(
         &row.created_at,
         &row.updated_at,
         &row.archived_at,
         row.revision,
-    )
+    )?;
+    Ok(shape)
 }
 async fn read_availability(
     tx: &mut Transaction<'_, Sqlite>,
@@ -477,12 +497,7 @@ async fn update_following(
         proposed.start_date.clone_from(&item.data.start_date);
         proposed.end_date.clone_from(&item.data.end_date);
         proposed.shape()?;
-        if item.revision >= crate::employees::MAX_REVISION {
-            return Err(AppError::new(
-                ErrorCode::InvalidRevision,
-                "The revision limit has been reached.",
-            ));
-        }
+        crate::metadata::next_revision(item.revision)?;
     }
     let changed = sqlx::query(
         "UPDATE availability_entries
@@ -654,26 +669,26 @@ pub struct ListPtoRequest {
     pub end_date: Option<String>,
 }
 pub fn verify_pto(row: &PtoEntry) -> AppResult<()> {
-    if row.data.clone().normalized().map_err(|_| {
-        AppError::new(
-            ErrorCode::ConfigurationInvalid,
-            "A stored pto entry requires investigation; it has not been changed.",
-        )
-    })? != row.data
-        || (row.archived_at.is_some() && row.data.active_status != ActiveStatus::Inactive)
-    {
-        return Err(AppError::new(
-            ErrorCode::ConfigurationInvalid,
-            "A stored pto entry requires investigation; it has not been changed.",
-        ));
-    }
+    verified_pto_shape(row).map(|_| ())
+}
+
+pub(crate) fn verified_pto_shape(row: &PtoEntry) -> AppResult<EntryShape> {
+    let shape = verify_entry_data(
+        &row.data.employee_id,
+        row.data.shape(),
+        row.data.notes.as_deref(),
+        row.data.active_status,
+        row.archived_at.is_some(),
+        "A stored pto entry requires investigation; it has not been changed.",
+    )?;
     exact_id(&row.id)?;
     verify_metadata(
         &row.created_at,
         &row.updated_at,
         &row.archived_at,
         row.revision,
-    )
+    )?;
+    Ok(shape)
 }
 async fn read_pto(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<PtoEntry> {
     exact_id(id)?;
