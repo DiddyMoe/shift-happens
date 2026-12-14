@@ -1,7 +1,8 @@
+import { useFileSave } from "./hooks/useFileSave";
 import { PrintPreview } from "./schedule/PrintPreview";
 import { displayLocalDate } from "./lib/localDate";
 import { onAppEvent } from "./lib/appEvents";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ModalDialog } from "./components/ModalDialog";
 import {
   Confirmation as RecordConfirmation,
@@ -23,31 +24,34 @@ import {
   type ExportFormat,
   type ExportSnapshot,
 } from "./lib/exports";
-import {
-  unreachableResult,
-  type AppError,
-  type CommandResult,
-  type Weekday,
-} from "./lib/ipc";
+import { type AppError, type Weekday } from "./lib/ipc";
 import type { Schedule } from "./lib/schedules";
 import { CopyPath } from "./components/CopyPath";
 import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
 
-interface Confirmation {
-  scheduleId: string;
-  format: ExportFormat;
-  path: string;
-  token: string;
+/** Names the stored column a diagnostic points at in words a manager knows. */
+function fieldLabel(field: string, scheduleLevel: boolean): string {
+  const base = field.replace(/_snapshot$/, "");
+  if (base === "notes") return scheduleLevel ? "schedule notes" : "shift notes";
+  if (base === "name") return "schedule name";
+  if (base.startsWith("employee") || base === "assigned_employee_id")
+    return "employee name";
+  for (const part of ["position", "shift", "holiday", "coverage"]) {
+    if (base.startsWith(part)) return `${part} details`;
+  }
+  return base.endsWith("date") ? "date" : "record details";
 }
+
 function diagnosticSummary(d: ExportDiagnostic): string {
   const prefix = d.row ? `Shift ${d.row}: ` : "";
-  if (d.code === "formula_prefix_escaped") {
-    return `${prefix}Leading spreadsheet symbol in ${d.field} was formatted as plain text for safety.`;
+  switch (d.code) {
+    case "legacy_control_replaced":
+      return `${prefix}Unprintable characters in the ${fieldLabel(d.field, d.row === null)} appear as [U+…] markers.`;
+    case "incomplete_employee_snapshot":
+      return `${prefix}The saved employee name was incomplete, so the current name is shown.`;
+    case "unknown_assigned_employee":
+      return `${prefix}The assigned employee couldn’t be found and is shown as “Unknown employee”.`;
   }
-  if (d.code === "text_truncated") {
-    return `${prefix}Long text in ${d.field} was shortened to fit the file format.`;
-  }
-  return `${prefix}${d.field} (${d.code.replaceAll("_", " ")}).`;
 }
 
 function Diagnostics({
@@ -313,107 +317,34 @@ export function ExportDialog({
     ]),
     () => previewExport(schedule.id, format, staffCopy, compactManager),
   );
-  const [failure, setFailure] = useState<AppError | null>(null);
+  const save = useFileSave<ExportFile>("Export");
+  const { busy, failure, file, confirmation, notice, warnings, clearResult } =
+    save;
   const currentSample = sample.currentData;
   const changed =
     useScheduleChanged(schedule, currentSample) ||
     failure?.code === "stale_revision";
   const preview = changed ? null : currentSample;
-  const [busy, setBusy] = useState(false);
-  const active = useRef(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [warnings, setWarnings] = useState<readonly AppError[]>([]);
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const [file, setFile] = useState<ExportFile | null>(null);
-  function clearResult() {
-    setFile(null);
-    setFailure(null);
-    setNotice(null);
-    setWarnings([]);
-  }
-  // Results that arrive after the dialog closes are discarded.
-  const sequence = useRef(0);
-  useLayoutEffect(() => {
-    sequence.current += 1;
-    return () => {
-      sequence.current += 1;
-    };
-  }, []);
-  function showResult(
-    result: CommandResult<ExportFile>,
-    scheduleId: string,
-    format: ExportFormat,
-  ) {
-    setConfirmation(null);
-    switch (result.status) {
-      case "success":
-        setFile(result.data);
-        setWarnings(result.warnings ?? []);
-        setNotice("Export saved and verified.");
-        break;
-      case "requires_overwrite":
-        setConfirmation({
-          scheduleId,
-          format,
-          path: result.destination_path,
-          token: result.overwrite_token,
-        });
-        break;
-      case "canceled":
-        setNotice("Export canceled. No file was written.");
-        break;
-      case "failure":
-      case "blocked":
-      case "validation_error":
-      case "stale_revision":
-        setFailure(result.error);
-        break;
-      case "no_change":
-      case "requires_confirmation":
-        setNotice(
-          "Something unexpected happened. Check the destination folder before trying again.",
-        );
-        break;
-      default:
-        unreachableResult(result);
-    }
-  }
-  async function start(format: ExportFormat, confirmed?: Confirmation) {
-    if (active.current || !preview) return;
-    const serial = sequence.current;
-    active.current = true;
-    setBusy(true);
-    clearResult();
-    const id = confirmed?.scheduleId ?? schedule.id;
-    try {
-      const path =
-        confirmed?.path ??
-        (await chooseExportDestination(
+  function start() {
+    if (!preview) return;
+    void save.start(
+      () =>
+        chooseExportDestination(
           format,
           preview.schedule_name,
           staffCopy ? "Staff" : compactManager ? "Manager summary" : "Manager",
-        ));
-      if (sequence.current !== serial) return;
-      const result = await exportSchedule(
-        id,
-        format,
-        path,
-        staffCopy,
-        compactManager,
-        preview.revision,
-        confirmed?.token ?? null,
-      );
-      if (sequence.current === serial) showResult(result, id, format);
-    } catch {
-      if (sequence.current !== serial) return;
-      setConfirmation(null);
-      setNotice(
-        "Shift Happens didn't get a response from the export. Check the destination folder before trying again.",
-      );
-    } finally {
-      active.current = false;
-      setBusy(false);
-    }
+        ),
+      (path, token) =>
+        exportSchedule(
+          schedule.id,
+          format,
+          path,
+          staffCopy,
+          compactManager,
+          preview.revision,
+          token,
+        ),
+    );
   }
   const controlsDisabled = busy || !!confirmation || changed;
   const label = (f: ExportFormat) => (f === "xlsx" ? "Excel" : "PDF");
@@ -554,7 +485,7 @@ export function ExportDialog({
           <Failure
             error={failure}
             onRetry={() => {
-              setFailure(null);
+              clearResult();
               sample.reload();
             }}
           />
@@ -606,7 +537,7 @@ export function ExportDialog({
             type="button"
             className="btn btn-primary"
             disabled={controlsDisabled || !preview}
-            onClick={() => void start(format)}
+            onClick={start}
           >
             {busy ? "Exporting…" : `Export as ${label(format)}…`}
           </button>
@@ -614,18 +545,17 @@ export function ExportDialog({
       </ModalDialog>
       {confirmation && !changed && (
         <RecordConfirmation
-          title={`Replace this existing ${label(confirmation.format)} file?`}
-          confirmLabel={`Replace ${label(confirmation.format)} file`}
+          title={`Replace this existing ${label(format)} file?`}
+          confirmLabel={`Replace ${label(format)} file`}
           danger
           busy={busy}
-          onConfirm={() => void start(confirmation.format, confirmation)}
-          onCancel={() => {
-            setConfirmation(null);
-            setNotice("Export canceled. No file was written.");
+          onConfirm={() => {
+            if (preview) void save.confirm();
           }}
+          onCancel={save.cancel}
         >
           <p>Schedule: {schedule.name}</p>
-          <p className="literal">{confirmation.path}</p>
+          <p className="literal">{confirmation.destination_path}</p>
           <p>
             This replaces the existing file once the new export passes its
             checks. If the file changes first, you&rsquo;ll be asked to pick it

@@ -1,3 +1,4 @@
+import { useFileSave } from "./hooks/useFileSave";
 import { CopyPath } from "./components/CopyPath";
 import { useAsyncQuery } from "./hooks/useCommandQuery";
 import { useModalDialog } from "./hooks/useModalDialog";
@@ -6,16 +7,13 @@ import { Confirmation, LoadError } from "./RecordControls";
 import { useRef, useState } from "react";
 import {
   applyDatabaseRestore,
-  backupError,
   chooseBackupDestination,
   chooseRestoreSource,
   createManualBackup,
   getBackupScreen,
   stageDatabaseRestore,
   type BackupFile,
-  type BackupOutcome,
   type BackupRun,
-  type OverwriteConfirmation,
   type RestorePreview,
 } from "./lib/backup";
 import { readCommandResult, unreachableResult, type AppError } from "./lib/ipc";
@@ -104,11 +102,15 @@ export function Backup({
   });
   const { loading } = history;
   const screen = history.data?.screen;
-  const [busy, setBusy] = useState(false);
-  const active = useRef(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [failure, setFailure] = useState<AppError | null>(null);
-  const [operationWarnings, setWarnings] = useState<readonly AppError[]>([]);
+  const save = useFileSave<BackupFile>("Backup");
+  const {
+    busy,
+    notice,
+    failure,
+    file,
+    confirmation,
+    warnings: operationWarnings,
+  } = save;
   // A history read and a save can both report unavailable backup metadata.
   const warnings = [
     ...(history.data?.warnings ?? []).filter(
@@ -117,88 +119,19 @@ export function Backup({
     ),
     ...operationWarnings,
   ];
-  const [file, setFile] = useState<BackupFile | null>(null);
-  const [confirmation, setConfirmation] =
-    useState<OverwriteConfirmation | null>(null);
-  function showResult(result: BackupOutcome) {
-    setConfirmation(null);
-    switch (result.status) {
-      case "success":
-        setFile(result.data);
-        setWarnings(result.warnings ?? []);
-        setNotice(null);
-        break;
-      case "requires_overwrite":
-        setConfirmation(result);
-        setNotice(null);
-        break;
-      case "canceled":
-        setNotice("Backup canceled. No file was written.");
-        break;
-      case "failure":
-      case "blocked":
-      case "validation_error":
-      case "stale_revision":
-        setFailure(result.error);
-        setNotice(null);
-        break;
-      case "no_change":
-      case "requires_confirmation":
-        setNotice(
-          "Something unexpected happened. Check the file before trying again.",
+  async function start() {
+    if (!screen) return;
+    const status = confirmation
+      ? await save.confirm()
+      : await save.start(
+          () =>
+            chooseBackupDestination(
+              preservationFilename ?? screen.default_filename,
+            ),
+          createBackup,
         );
-        break;
-      default:
-        unreachableResult(result);
-    }
-  }
-  async function start(confirmed?: OverwriteConfirmation) {
-    if (active.current || !screen) return;
-    active.current = true;
-    setBusy(true);
-    setFailure(null);
-    setNotice(null);
-    setWarnings([]);
-    setFile(null);
-    try {
-      const path =
-        confirmed?.destination_path ??
-        (await chooseBackupDestination(
-          preservationFilename ?? screen.default_filename,
-        ));
-      const result = await createBackup(
-        path,
-        confirmed?.overwrite_token ?? null,
-      );
-      showResult(result);
-      if (
-        result.status !== "requires_overwrite" &&
-        result.status !== "canceled"
-      )
-        history.reload();
-    } catch {
-      setConfirmation(null);
-      setNotice(
-        "Shift Happens didn't get a response from the backup. Check the destination folder before trying again.",
-      );
-    } finally {
-      active.current = false;
-      setBusy(false);
-    }
-  }
-  async function cancelConfirmation() {
-    if (active.current) return;
-    active.current = true;
-    setBusy(true);
-    try {
-      showResult(await createBackup(null));
-    } catch {
-      setConfirmation(null);
-      setNotice("Backup canceled. No backup attempt started.");
-    } finally {
-      active.current = false;
-      setBusy(false);
-    }
+    if (status && status !== "requires_overwrite" && status !== "canceled")
+      history.reload();
   }
   return (
     <section
@@ -299,8 +232,8 @@ export function Backup({
           confirmLabel="Replace backup file"
           danger
           busy={busy}
-          onConfirm={() => void start(confirmation)}
-          onCancel={() => void cancelConfirmation()}
+          onConfirm={() => void start()}
+          onCancel={save.cancel}
         >
           <p>
             This replaces the selected file once the new backup is verified.
@@ -315,7 +248,7 @@ export function Backup({
       )}
       {failure && (
         <div className="notice notice-error" role="alert">
-          <p>{backupError(failure)}</p>
+          <p>{failure.message}</p>
           {failure.context.destination_path && (
             <p className="literal">{failure.context.destination_path}</p>
           )}
@@ -341,7 +274,7 @@ export function Backup({
 function BackupWarnings({ warnings }: { warnings: readonly AppError[] }) {
   return warnings.map((warning, index) => (
     <p key={index}>
-      {backupError(warning)}{" "}
+      {warning.message}{" "}
       <span className="literal">{warning.context.destination_path}</span>
     </p>
   ));

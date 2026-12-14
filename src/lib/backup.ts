@@ -1,5 +1,5 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { desktopInvoke, type AppError, type CommandResult } from "./ipc";
+import { desktopInvoke } from "./ipc";
 
 export interface ForeignKeyResult {
   readonly violation_count: number;
@@ -38,11 +38,6 @@ export interface BackupScreen {
   readonly last_manual_backup: BackupRun | null;
   readonly history_available: boolean;
 }
-export type BackupOutcome = CommandResult<BackupFile>;
-export type OverwriteConfirmation = Extract<
-  BackupOutcome,
-  { status: "requires_overwrite" }
->;
 export const getBackupScreen = () =>
   desktopInvoke<BackupScreen>("get_backup_screen");
 export const createManualBackup = (
@@ -61,9 +56,6 @@ export const chooseBackupDestination = (defaultFilename: string) =>
     defaultPath: defaultFilename,
     filters: [{ name: "Shift Happens backup", extensions: ["sqlite"] }],
   });
-export function backupError(error: AppError): string {
-  return error.message;
-}
 
 export interface RestorePreview {
   readonly staged_id: string;

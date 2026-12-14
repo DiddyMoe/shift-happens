@@ -5,8 +5,13 @@ export type ExportFormat = "xlsx" | "pdf";
 export type ExportCell =
   | { readonly kind: "text"; readonly value: string }
   | { readonly kind: "integer"; readonly value: number };
+/** Mirrors `ExportDiagnosticCode` in `export_snapshot.rs`. */
+export type ExportDiagnosticCode =
+  | "legacy_control_replaced"
+  | "incomplete_employee_snapshot"
+  | "unknown_assigned_employee";
 export interface ExportDiagnostic {
-  readonly code: string;
+  readonly code: ExportDiagnosticCode;
   readonly row: number | null;
   readonly field: string;
 }
