@@ -1,5 +1,5 @@
 import { useAsyncQuery } from "../hooks/useCommandQuery";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate, useSearchParams } from "react-router";
 import {
   DirtySwitchDialog,
@@ -163,7 +163,21 @@ export function ScheduleWorkspace() {
     if (next === "issues" && generated)
       setParams({ id: generated.id, open: "issues" }, { replace: true });
   }
-  const schedules = loaded?.schedules ?? [];
+  // Assignment edits return a new revision without reloading the dashboard.
+  // Keep duplicate plan labels current even after switching to another plan.
+  const [editedRevisions, setEditedRevisions] = useState(
+    () => new Map<string, number>(),
+  );
+  const schedules = useMemo(
+    () =>
+      loaded?.schedules.map((plan) => {
+        const revision = editedRevisions.get(plan.id);
+        return revision && revision > plan.revision
+          ? { ...plan, revision }
+          : plan;
+      }) ?? [],
+    [loaded, editedRevisions],
+  );
   const shown =
     dashboard?.shown?.schedule.id === resolvedId ? dashboard.shown : null;
   const initial =
@@ -220,6 +234,9 @@ export function ScheduleWorkspace() {
               : undefined
           }
           onDraftNotesChange={setNotesFor}
+          onEdited={({ id, revision }) =>
+            setEditedRevisions((prior) => new Map(prior).set(id, revision))
+          }
           onPlansChanged={reload}
           onDeleted={deleted}
           onGenerate={() => setGenerating(true)}

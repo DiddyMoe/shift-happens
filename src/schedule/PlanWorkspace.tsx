@@ -110,6 +110,7 @@ export function PlanWorkspace({
   generationWarnings,
   onPlansChanged,
   onDraftNotesChange,
+  onEdited,
   onDeleted,
   onGenerate,
   onSwitch,
@@ -373,6 +374,7 @@ export function PlanWorkspace({
     setInspectorMode("shift");
   }
   function applyEdit(command: EditCommand, data: EditorOutcome) {
+    onEdited(data.schedule);
     if (command.kind === "edit" && command.request.action.kind === "note")
       updateDraft(data.assignment.id);
     else if (command.kind === "replay") {
