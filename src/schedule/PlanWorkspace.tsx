@@ -1172,13 +1172,15 @@ export function PlanWorkspace({
         <Suspense fallback={<p role="status">Loading replacements…</p>}>
           <CallOff
             candidateRefresh={candidateRefresh}
-            initialShift={callOff}
+            initialShift={callOff.shift}
+            expectedEmployee={callOff.absent}
             roster={detail.roster}
             schedule={detail.schedule}
             policy={detail.policy}
             busy={disabled}
             feedback={feedback}
             onEdit={editFor}
+            onReload={reload}
             onClose={() => setCallOff(null)}
             onReview={(a) => {
               setCallOff(null);
@@ -1195,12 +1197,14 @@ export function PlanWorkspace({
           <RosterChanges
             source={showChanges}
             schedule={detail.schedule}
+            detail={planDetail}
             onClose={() => setShowChanges(null)}
           />
         </Suspense>
       )}
       {detail ? (
         <Finalization
+          planDetail={planDetail}
           unsavedNotes={noteDrafts}
           policy={detail.policy}
           schedules={schedules}

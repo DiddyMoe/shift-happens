@@ -675,13 +675,17 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   details exceed the remaining space, expanding that candidate loads their
   evidence separately. Saving always evaluates the assignment again.
 - **Cover a call-off** finds shifts whose actual intervals overlap the selected
-  employee's absence, including overnight work. It uses the existing assignment
+  employee's absence, including overnight work. A link from PTO review checks
+  that the selected shift still belongs to the employee requesting leave when
+  the dialog opens. It uses the existing assignment
   editor for each replacement, including warning confirmation and undo. Locked
   shifts require review and final schedules require reopening. Changing the
   results page or refreshing the candidates clears the selection. Projected hours
   and rest cover the open schedule. Check adjacent rosters during finalization.
 - **Compare drafts** accepts two active drafts with identical date ranges.
   It reads assignments and current validation for each, then checks revisions.
+  Multi-slot shifts show their slot number. Differences in saved notes count
+  as changes. The comparison links to the shift for the note text.
   Uncovered hours count missing people multiplied by the interval duration.
   An employee counts once per interval. Incomplete validation produces
   provisional totals. Shift links open a draft without setting it as current.

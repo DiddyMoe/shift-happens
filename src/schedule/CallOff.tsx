@@ -1,13 +1,18 @@
 import { useMemo, useState } from "react";
+import { LoadError } from "../RecordControls";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import {
   employeeLabel,
-  positionLabel,
+  positionWithSlot,
   type AssignmentIndex,
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { editorFindingLabels } from "../lib/editorText";
-import { displayLocalDateTime } from "../lib/localDateTime";
+import {
+  displayLocalDateTime,
+  formatLocalDateTime,
+  fromNativeDateTimeInput,
+} from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
 import type { Candidate, EditorAction } from "../lib/scheduleEditor";
 import {
@@ -19,7 +24,7 @@ import type { Assignment, Schedule } from "../lib/schedules";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 function span(a: Assignment) {
-  return `${positionLabel(a)} · ${displayLocalDateTime(a.actual_start_datetime)} – ${displayLocalDateTime(a.actual_end_datetime)}`;
+  return `${positionWithSlot(a)} · ${displayLocalDateTime(a.actual_start_datetime)} – ${displayLocalDateTime(a.actual_end_datetime)}`;
 }
 // The board groups shifts by operational date and position. A call-off
 // follows the actual clock, including shifts starting on the next day.
@@ -38,24 +43,28 @@ function gap(value: number | null) {
 export function CallOff({
   candidateRefresh,
   initialShift,
+  expectedEmployee,
   roster,
   schedule,
   policy,
   busy,
   feedback,
   onEdit,
+  onReload,
   onClose,
   onReview,
   onReopen,
 }: {
   candidateRefresh: number | null;
   initialShift: string;
+  expectedEmployee: string | null;
   roster: AssignmentIndex;
   schedule: Schedule;
   policy: SchedulingPolicy;
   busy: boolean;
   feedback: Feedback | null;
   onEdit: (a: Assignment, action: EditorAction) => void;
+  onReload: () => void;
   onClose: () => void;
   onReview: (a: Assignment) => void;
   onReopen: () => void;
@@ -75,6 +84,13 @@ export function CallOff({
     return options.sort((a, b) => a.name.localeCompare(b.name));
   }, [byPerson, employeesById]);
   const [initial] = useState(() => roster.get(initialShift));
+  // Only check the link on entry. Covering a shift here deliberately
+  // changes its assignee while the original absence stays selected.
+  const staleLink =
+    initialShift &&
+    (!initial?.assigned_employee_id ||
+      (expectedEmployee !== null &&
+        initial.assigned_employee_id !== expectedEmployee));
   // Retain the selected absence after its last shift is covered, but refresh
   // the other choices, including anyone just given their first shift.
   const [absent, setAbsent] = useState(
@@ -86,29 +102,44 @@ export function CallOff({
     first?.actual_start_datetime.slice(0, 16) ?? "",
   );
   const [to, setTo] = useState(first?.actual_end_datetime.slice(0, 16) ?? "");
+  const [customWindow, setCustomWindow] = useState(false);
   const [selected, setSelected] = useState(initialShift);
   // A refreshed candidate list must require a fresh selection, even if the
   // same employee appears among the options for another shift.
   const [choice, setChoice] = useState<Candidate | null>(null);
-  const [search, setSearch] = useState("");
+  const [replacementSearch, setReplacementSearch] = useState<{
+    shiftId: string;
+    text: string;
+  } | null>(null);
   const [showBlocked, setShowBlocked] = useState(false);
-  const valid = !!from && !!to && from < to;
+  const start = fromNativeDateTimeInput(from);
+  const end = fromNativeDateTimeInput(to);
+  const startTime = start.ok ? formatLocalDateTime(start.value) : "";
+  const endTime = end.ok ? formatLocalDateTime(end.value) : "";
+  const valid = !!startTime && !!endTime && startTime < endTime;
   const affected = useMemo(
     () =>
       valid
         ? (byPerson.get(person) ?? [])
             .filter(
               (a) =>
-                a.actual_start_datetime.slice(0, 16) < to &&
-                a.actual_end_datetime.slice(0, 16) > from,
+                a.actual_start_datetime < endTime &&
+                a.actual_end_datetime > startTime,
             )
             .sort((a, b) =>
               a.actual_start_datetime.localeCompare(b.actual_start_datetime),
             )
         : [],
-    [valid, person, byPerson, to, from],
+    [valid, person, byPerson, endTime, startTime],
   );
-  const target = affected.find((a) => a.id === selected) ?? affected[0];
+  const target = staleLink
+    ? undefined
+    : (affected.find((a) => a.id === selected) ?? affected[0]);
+  // Covering a shift can advance the picker without a select change event.
+  const search =
+    replacementSearch && replacementSearch.shiftId === target?.id
+      ? replacementSearch.text
+      : "";
   const query = useAssignmentCandidates(schedule, target, candidateRefresh);
   const candidates = query.data?.candidates;
   const ranked = useMemo(() => {
@@ -155,7 +186,10 @@ export function CallOff({
           a.c.weekly_paid_minutes - b.c.weekly_paid_minutes,
       );
   }, [candidates, target, person, byPerson, policy, label]);
-  const possible = ranked.filter((r) => !r.blocked).length;
+  const possible = useMemo(
+    () => ranked.reduce((n, r) => n + Number(!r.blocked), 0),
+    [ranked],
+  );
   const visible = useMemo(() => {
     const matches = findStaffIds(search);
     return ranked.filter(
@@ -168,14 +202,22 @@ export function CallOff({
   function reset() {
     setSelected("");
     setChoice(null);
-    setSearch("");
+    setReplacementSearch(null);
+  }
+  function resetToFirstShift(id: string) {
+    const next = firstShift(byPerson.get(id));
+    if (!next) return;
+    reset();
+    setCustomWindow(false);
+    setFrom(next.actual_start_datetime.slice(0, 16));
+    setTo(next.actual_end_datetime.slice(0, 16));
   }
   return (
     <ReviewDialog title="Cover a call-off" onClose={onClose} busy={busy}>
-      {initialShift && !initial?.assigned_employee_id ? (
-        <p>
-          This shift is no longer assigned. Review the schedule before
-          continuing.
+      {staleLink ? (
+        <p role="alert">
+          This assignment has changed. Review the schedule before covering the
+          absence.
         </p>
       ) : !absent ? (
         <p>This schedule has no assigned shifts.</p>
@@ -192,13 +234,9 @@ export function CallOff({
               <select
                 value={person}
                 onChange={(e) => {
-                  reset();
                   setAbsent(staff.find((p) => p.id === e.target.value));
-                  const next = firstShift(byPerson.get(e.target.value));
-                  if (next) {
-                    setFrom(next.actual_start_datetime.slice(0, 16));
-                    setTo(next.actual_end_datetime.slice(0, 16));
-                  }
+                  if (customWindow) reset();
+                  else resetToFirstShift(e.target.value);
                 }}
               >
                 {!byPerson.has(person) && (
@@ -218,6 +256,7 @@ export function CallOff({
                 value={from}
                 onChange={(e) => {
                   reset();
+                  setCustomWindow(true);
                   setFrom(e.target.value);
                 }}
               />
@@ -229,10 +268,20 @@ export function CallOff({
                 value={to}
                 onChange={(e) => {
                   reset();
+                  setCustomWindow(true);
                   setTo(e.target.value);
                 }}
               />
             </label>
+            {customWindow && byPerson.has(person) && (
+              <button
+                className="btn btn-sm"
+                type="button"
+                onClick={() => resetToFirstShift(person)}
+              >
+                Use first shift
+              </button>
+            )}
           </fieldset>
           {feedback && (
             <p
@@ -245,7 +294,7 @@ export function CallOff({
             </p>
           )}
           {!valid ? (
-            <p>Enter an end time after the start.</p>
+            <p>Enter valid dates and times with the end after the start.</p>
           ) : !target ? (
             <p role="status">No remaining assignments overlap this absence.</p>
           ) : (
@@ -258,6 +307,7 @@ export function CallOff({
                   onChange={(e) => {
                     setSelected(e.target.value);
                     setChoice(null);
+                    setReplacementSearch(null);
                   }}
                 >
                   {affected.map((a) => (
@@ -289,10 +339,13 @@ export function CallOff({
                   {query.loading || candidateRefresh === null ? (
                     <p role="status">Checking replacements…</p>
                   ) : !candidates ? (
-                    <p className="notice notice-error">
-                      {query.error ||
-                        "This schedule changed. Reload it before reviewing replacements."}
-                    </p>
+                    <LoadError
+                      message={
+                        query.error ||
+                        "This schedule changed. Reload it before reviewing replacements."
+                      }
+                      onRetry={onReload}
+                    />
                   ) : (
                     <>
                       <div className="cluster">
@@ -307,7 +360,10 @@ export function CallOff({
                           aria-label="Find a replacement"
                           value={search}
                           onChange={(e) => {
-                            setSearch(e.target.value);
+                            setReplacementSearch({
+                              shiftId: target.id,
+                              text: e.target.value,
+                            });
                             setChoice(null);
                           }}
                         />
@@ -328,6 +384,15 @@ export function CallOff({
                         weekly hours. Rest and projected hours include only this
                         schedule. Overlapping shifts cannot be selected here.
                       </p>
+                      {!visible.length && (
+                        <p role="status">
+                          {search.trim()
+                            ? "No visible replacements match this search."
+                            : ranked.length
+                              ? "All replacements are blocked. Select Show blocked to review why."
+                              : "No other employees are available to review."}
+                        </p>
+                      )}
                       <ReviewTable
                         key={JSON.stringify([
                           target.id,

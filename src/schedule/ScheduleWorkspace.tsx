@@ -112,6 +112,7 @@ export function ScheduleWorkspace() {
     const next = new URLSearchParams(params);
     next.delete("open");
     next.delete("assignment");
+    next.delete("absent");
     setParams(next, { replace: true });
   }, [settled, params, setParams]);
   // After switching plans, focus moves to the new plan's name. After a plan
