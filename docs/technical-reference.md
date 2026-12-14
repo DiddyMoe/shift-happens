@@ -41,9 +41,6 @@ the [README](../README.md).
 | Board and output          | `ScheduleBoard.tsx` coordinates the grid. `schedule/Magnet.tsx` renders each shift and `schedule/useAvailabilityOverlay.ts` ranks overlapping availability and leave entries. `schedule/PrintPreview.tsx` renders captured export data. File generation remains in Rust.                                                       |
 | Local commands            | `src-tauri/src/cli.rs` selects the operation and handles overwrite confirmation. Backup and export retry once using the exact path and token returned by the first attempt. Startup owns the instance and database locks.                                                                                                      |
 
-The [refactoring review](refactoring-review.md) maps the main scheduling
-modules and records the reasons for keeping some workflows separate.
-
 ### Shared screen behavior
 
 - `lib/records.ts` owns status filters and labels for archivable records.
