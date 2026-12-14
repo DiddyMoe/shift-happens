@@ -25,13 +25,16 @@ export default [
   {
     files: ["src/**/*.{ts,tsx}"],
     languageOptions: { globals: globals.browser },
-    rules: { "@typescript-eslint/no-explicit-any": "error" },
+    plugins: { "react-hooks": reactHooks },
+    rules: {
+      ...reactHooks.configs.recommended.rules,
+      "@typescript-eslint/no-explicit-any": "error",
+    },
   },
   {
     files: ["src/**/*.tsx"],
-    plugins: { "react-hooks": reactHooks, "react-refresh": reactRefresh },
+    plugins: { "react-refresh": reactRefresh },
     rules: {
-      ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": "error",
     },
   },
