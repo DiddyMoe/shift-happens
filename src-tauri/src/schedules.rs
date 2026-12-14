@@ -506,11 +506,7 @@ pub async fn finalize_schedule(
         schedule.finalized_once = true;
         advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
         save_lifecycle(&mut tx, &schedule, request.expected_revision).await?;
-        tx.commit().await?;
-        // Still under the coordinator; poisoned/panicking history is quarantined.
-        let warnings = crate::editor_history::invalidate_after_commit(&schedule.id)
-            .into_iter()
-            .collect();
+        let warnings = commit_lifecycle(tx, &schedule.id).await?;
         Ok(CommandResult::Success {
             data: FinalizationOutcome {
                 schedule,
@@ -525,6 +521,16 @@ pub async fn finalize_schedule(
         Err(error) => Err(error).into(),
     }
 }
+/// The caller still holds the schedule write guard. Only a committed
+/// lifecycle change invalidates undo history, and failure to clear history
+/// must never make a successful database write look retryable.
+async fn commit_lifecycle(tx: Transaction<'_, Sqlite>, id: &str) -> AppResult<Vec<AppError>> {
+    tx.commit().await?;
+    Ok(crate::editor_history::invalidate_after_commit(id)
+        .into_iter()
+        .collect())
+}
+
 async fn save_lifecycle(
     tx: &mut Transaction<'_, Sqlite>,
     row: &Schedule,
@@ -562,10 +568,7 @@ pub async fn update_schedule(
             row.notes = notes;
             advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             save_lifecycle(&mut tx, &row, request.expected_revision).await?;
-            tx.commit().await?;
-            let warnings = crate::editor_history::invalidate_after_commit(&row.id)
-                .into_iter()
-                .collect();
+            let warnings = commit_lifecycle(tx, &row.id).await?;
             Ok((row, true, warnings))
         }
         .await,
@@ -613,10 +616,7 @@ pub async fn reopen_schedule(
             row.published_on = None;
             advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             save_lifecycle(&mut tx, &row, request.expected_revision).await?;
-            tx.commit().await?;
-            let warnings = crate::editor_history::invalidate_after_commit(&row.id)
-                .into_iter()
-                .collect();
+            let warnings = commit_lifecycle(tx, &row.id).await?;
             Ok((row, true, warnings))
         }
         .await,
@@ -713,10 +713,7 @@ pub async fn archive_schedule(
             advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             row.archived_at = Some(row.updated_at.clone());
             save_lifecycle(&mut tx, &row, request.expected_revision).await?;
-            tx.commit().await?;
-            let warnings = crate::editor_history::invalidate_after_commit(&row.id)
-                .into_iter()
-                .collect();
+            let warnings = commit_lifecycle(tx, &row.id).await?;
             Ok((row, true, warnings))
         }
         .await,
@@ -822,11 +819,7 @@ pub async fn delete_schedule(
         if remaining != 0 {
             return Err(corrupt());
         }
-        tx.commit().await?;
-        // Still under the coordinator; history for a deleted plan is unreachable.
-        let warnings = crate::editor_history::invalidate_after_commit(&row.id)
-            .into_iter()
-            .collect();
+        let warnings = commit_lifecycle(tx, &row.id).await?;
         Ok(CommandResult::Success {
             data: ScheduleDeletion {
                 id: row.id,

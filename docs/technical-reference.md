@@ -743,6 +743,10 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   and returns exact material-fact warning IDs (SHA-256 over relevant facts,
   excluding display names/notes). Confirming submits those exact IDs and
   revisions; if underlying facts changed, fresh confirmation is required.
+Lifecycle changes in `schedules.rs` use `commit_lifecycle` to clear undo
+history after a successful commit while the schedule write guard is held.
+Canceled, failed and unchanged operations keep the existing history.
+
 - **Undo / Redo:** Session-only in memory, up to 100 actions per schedule.
   A swap occupies one history entry. Replay checks both saved assignments
   and applies both changes together.
