@@ -216,13 +216,14 @@ export function useBoardNavigation({
   const firstVisible = days.find((d) => d.inRange)?.date;
   const lastVisible = days.filter((d) => d.inRange).at(-1)?.date;
   const handoffAssignments = useMemo(() => {
-    if (view !== "handoff" || !firstVisible) return [];
-    // Actual times can fall one day after the operational date. Include the
-    // previous day's shifts even when the clock opens on a new week.
-    const first = onClock
-      ? moveDate(firstVisible, -1) || firstVisible
-      : firstVisible;
-    return assignmentsInRange(assignments, first, lastVisible);
+    if (view !== "handoff" || !firstVisible || !lastVisible) return [];
+    // Coverage can spill into the next calendar day. Include both sides
+    // of a week boundary when checking for operational-day double bookings.
+    const first = moveDate(firstVisible, -1) || firstVisible;
+    const last = onClock
+      ? lastVisible
+      : moveDate(lastVisible, 1) || lastVisible;
+    return assignmentsInRange(assignments, first, last);
   }, [view, assignments, firstVisible, lastVisible, onClock]);
 
   return {

@@ -4,9 +4,14 @@ import { useMemo, useState } from "react";
 import { previousDate } from "../availability/intervalPreview";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
-import { employeeLabel, isOpen, positionLabel } from "../lib/board";
+import { employeeLabel, isOpen, positionWithSlot } from "../lib/board";
 import { staffLabels } from "../lib/staffLabels";
-import { type Assignment, type Schedule } from "../lib/schedules";
+import {
+  planChoiceDetails,
+  planLabel,
+  type Assignment,
+  type Schedule,
+} from "../lib/schedules";
 import {
   type AssignmentIssue,
   blockingAssignments,
@@ -38,6 +43,7 @@ async function loadPrevious(schedule: Schedule, date: string) {
 }
 
 export function OnDuty({
+  clockMode,
   positionRank,
   date,
   days,
@@ -51,7 +57,9 @@ export function OnDuty({
   onSelect,
   disabled,
   selectedId,
+  focusRequest,
 }: {
+  clockMode: boolean;
   positionRank: (id: string) => number;
   date: string;
   days: readonly { date: string; inRange: boolean; weekday: number }[];
@@ -65,8 +73,9 @@ export function OnDuty({
   onSelect: ((assignment: Assignment) => void) | undefined;
   disabled: boolean;
   selectedId: string;
+  focusRequest: number;
 }) {
-  const [minute, setMinute] = useState(localClock);
+  const [chosenMinute, setMinute] = useState<number | null>(null);
   const [choice, setChoice] = useState("");
   const first = date === startDate;
   const carryOut = date > endDate;
@@ -82,17 +91,21 @@ export function OnDuty({
       ),
     [schedules, previousDay, startDate],
   );
-  const prior = first ? options.find((s) => s.id === choice) : undefined;
+  const details = useMemo(() => planChoiceDetails(options), [options]);
+  // Keep the selected final reviewed across day and mode switches. Only
+  // the first calendar day can include its shifts in coverage.
+  const prior = options.find((s) => s.id === choice);
   const adjacent = useAsyncQuery(
     prior ? JSON.stringify([prior.id, prior.revision, startDate]) : null,
     () => loadPrevious(prior!, startDate),
   );
   useOtherScreenChanges(adjacent.reload);
-  const extra = adjacent.currentData;
+  const extra = clockMode && first ? adjacent.currentData : null;
   // Stored workplace times are ISO civil values. An exact end belongs to the next shift.
   // Index by actual date once, so moving the cursor only visits this day's shifts.
   const byDate = useMemo(() => {
     const map = new Map<string, Assignment[]>();
+    if (!clockMode) return map;
     function add(key: string, row: Assignment) {
       const group = map.get(key);
       if (group) group.push(row);
@@ -106,7 +119,7 @@ export function OnDuty({
         add(end, a);
     }
     return map;
-  }, [assignments]);
+  }, [assignments, clockMode]);
   const dayRows = useMemo(() => {
     const current = byDate.get(date) ?? [];
     const combined = extra?.rows.length
@@ -122,6 +135,15 @@ export function OnDuty({
       ? staffLabels([], combined).assignments(combined)
       : combined;
   }, [byDate, date, extra, positionRank]);
+  const [followed, setFollowed] = useState("");
+  if (!clockMode) {
+    // The date can change back to the shift's start day on reopening.
+    // Recheck the cursor even when the inspector still holds the same ID.
+    if (followed) setFollowed("");
+    return null;
+  }
+  const minute = chosenMinute ?? localClock();
+  if (chosenMinute === null) setMinute(minute);
   const time = clock(minute);
   const at = date + "T" + time + ":00";
   const active = dayRows.filter(
@@ -129,9 +151,9 @@ export function OnDuty({
   );
   // Only move the clock on selection. Moving the slider or browsing another
   // date with the inspector open must leave the user's chosen time intact.
-  const [followed, setFollowed] = useState("");
-  if (selectedId !== followed) {
-    setFollowed(selectedId);
+  const focusKey = `${focusRequest}:${selectedId}`;
+  if (focusKey !== followed) {
+    setFollowed(focusKey);
     const shift = dayRows.find((a) => a.id === selectedId);
     if (shift && !active.includes(shift)) {
       const start = shift.actual_start_datetime;
@@ -231,7 +253,8 @@ export function OnDuty({
                   <option value="">Choose a schedule</option>
                   {options.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} · {s.end_date}
+                      {planLabel(s)}
+                      {details.has(s.id) && " · " + details.get(s.id)}
                     </option>
                   ))}
                 </select>
@@ -297,7 +320,7 @@ export function OnDuty({
                 onClick={() => onSelect?.(a)}
               >
                 <span>
-                  <strong>{positionLabel(a)}</strong> ·{" "}
+                  <strong>{positionWithSlot(a)}</strong> ·{" "}
                   {isOpen(a) ? "Open shift" : employeeLabel(a)}
                 </span>
                 <span>{displayShiftInterval(a)}</span>

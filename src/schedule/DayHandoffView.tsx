@@ -4,9 +4,10 @@ import {
   boardShiftClock,
   employeeLabel,
   isOpen,
-  positionLabel,
+  positionWithSlot,
 } from "../lib/board";
 import { handoffTimeline } from "../lib/handoffTimeline";
+import { moveDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import { OnDuty } from "./OnDuty";
 import type { Assignment, Schedule } from "../lib/schedules";
@@ -53,6 +54,7 @@ type HandoffProps = {
   issues: ReadonlyMap<string, AssignmentIssue> | undefined;
   coverageNotice: string | undefined;
   selectedId: string;
+  focusRequest: number;
   disabled: boolean;
   onDate: (date: string) => void;
   onSelect: ((a: Assignment) => void) | undefined;
@@ -81,7 +83,8 @@ export function DayHandoffView(props: HandoffProps) {
           On duty at…
         </button>
       </div>
-      {props.clockMode ? <OnDuty {...props} /> : <OperationalDay {...props} />}
+      <OnDuty {...props} />
+      {!props.clockMode && <OperationalDay {...props} />}
     </>
   );
 }
@@ -99,16 +102,43 @@ function OperationalDay({
   onNext,
 }: HandoffProps) {
   const byDate = useMemo(() => {
-    const groups = new Map<string, Assignment[]>();
+    const groups = new Map<
+      string,
+      {
+        rows: Assignment[];
+        assigned: number;
+        problems: number;
+        error: boolean;
+      }
+    >();
     for (const assignment of assignments) {
-      const group = groups.get(assignment.schedule_date);
-      if (group) group.push(assignment);
-      else groups.set(assignment.schedule_date, [assignment]);
+      const day = assignment.schedule_date;
+      let group = groups.get(day);
+      if (!group) {
+        group = { rows: [], assigned: 0, problems: 0, error: false };
+        groups.set(day, group);
+      }
+      group.rows.push(assignment);
+      const open = isOpen(assignment);
+      const issue = issues?.get(assignment.id);
+      if (!open) group.assigned++;
+      if (open || issue) group.problems++;
+      if (issue?.severity === "error") group.error = true;
     }
     return groups;
-  }, [assignments]);
+  }, [assignments, issues]);
   const model = useMemo(
-    () => handoffTimeline(date, byDate.get(date) ?? [], positionRank, issues),
+    () =>
+      handoffTimeline(
+        date,
+        byDate.get(date)?.rows ?? [],
+        positionRank,
+        issues,
+        [
+          byDate.get(moveDate(date, -1))?.rows ?? [],
+          byDate.get(moveDate(date, 1))?.rows ?? [],
+        ],
+      ),
     [date, byDate, positionRank, issues],
   );
   if (!model)
@@ -157,12 +187,12 @@ function OperationalDay({
     <div className="handoff">
       <div className="handoff-days" role="group" aria-label="Operational day">
         {days.map((d) => {
-          const rows = byDate.get(d.date) ?? [];
-          const assigned = rows.filter((a) => !isOpen(a)).length;
-          const problems = rows.filter((a) => isOpen(a) || issues?.has(a.id));
-          const error = problems.some(
-            (a) => issues?.get(a.id)?.severity === "error",
-          );
+          const {
+            rows = [],
+            assigned = 0,
+            problems = 0,
+            error,
+          } = byDate.get(d.date) ?? {};
           return (
             <button
               type="button"
@@ -177,9 +207,9 @@ function OperationalDay({
               </strong>
               <span>
                 {assigned}/{rows.length}{" "}
-                {problems.length > 0 && (
+                {problems > 0 && (
                   <b className={error ? "is-error" : "is-warn"}>
-                    {error ? "!" : "▲"} {problems.length}
+                    {error ? "!" : "▲"} {problems}
                   </b>
                 )}
               </span>
@@ -199,6 +229,12 @@ function OperationalDay({
         {coverageNotice && (
           <p role="status" className="notice notice-warn">
             {coverageNotice}
+          </p>
+        )}
+        {model.crossDayOverlap && (
+          <p role="status" className="notice notice-warn">
+            A staff member is double-booked across operational days. During the
+            overlap, staffing counts them on the earlier day only.
           </p>
         )}
         {!lanes.length ? (
@@ -279,7 +315,7 @@ function OperationalDay({
                   {midnight}
                   {badges.map(({ s, center, level }) => {
                     const missing = s.gap?.shift;
-                    const label = `${clock(s.start)}–${clock(s.end)} · ${s.validCovered} of ${s.required} covered${missing ? " · " + s.gap?.reason + " · " + positionLabel(missing) : ""}`;
+                    const label = `${clock(s.start)}–${clock(s.end)} · ${s.validCovered} of ${s.required} covered${missing ? " · " + s.gap?.reason + " · " + positionWithSlot(missing) : ""}`;
                     return (
                       <button
                         type="button"
@@ -342,7 +378,7 @@ function OperationalDay({
                         const issue = issues?.get(a.id);
                         const name = isOpen(a) ? "Open" : employeeLabel(a);
                         const title = [
-                          lane.name,
+                          positionWithSlot(a),
                           name,
                           boardShiftClock(a),
                           a.locked ? "Locked" : "",
@@ -402,7 +438,7 @@ function OperationalDay({
                 disabled={disabled || !onSelect}
                 onClick={() => onSelect?.(a)}
               >
-                {positionLabel(a)} · {isOpen(a) ? "Open" : issue?.labels[0]}
+                {positionWithSlot(a)} · {isOpen(a) ? "Open" : issue?.labels[0]}
                 {issue && issue.labels.length > 1
                   ? ` +${issue.labels.length - 1}`
                   : ""}
