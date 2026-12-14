@@ -16,6 +16,13 @@ import { anchoredTwoWeekRange } from "../lib/schedulingPolicy";
 
 import type { BoardView, BoardHorizon } from "./useBoardPreferences";
 
+export interface BoardDay {
+  date: string;
+  weekday: number;
+  inRange: boolean;
+  startsWeek: boolean;
+}
+
 export function useBoardNavigation({
   assignments,
   startDate,
@@ -199,7 +206,7 @@ export function useBoardNavigation({
 
   const days = useMemo(() => {
     if (!range) return [];
-    const result: { date: string; weekday: number; inRange: boolean }[] = [];
+    const result: BoardDay[] = [];
     for (let d = 0; d < horizonDays; d += 1) {
       const value = addLocalDays(range.originDate, shownPage * horizonDays + d);
       if (!value.ok) continue;
@@ -207,6 +214,7 @@ export function useBoardNavigation({
       result.push({
         date,
         weekday: localWeekday(value.value),
+        startsWeek: d > 0 && d % 7 === 0,
         inRange: date >= range.start && date <= range.end,
       });
     }

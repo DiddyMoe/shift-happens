@@ -1,5 +1,11 @@
 import type { AssignmentIssue } from "./lib/validation";
-import { shortWeekdays, shortMonths } from "./lib/calendar";
+import { boardCoverage } from "./schedule/boardCoverage";
+import {
+  BoardHeader,
+  BoardFooter,
+  BoardRowHeader,
+  BoardLegend,
+} from "./schedule/BoardGrid";
 import { useBoardKeys } from "./schedule/useBoardKeys";
 import {
   useBoardPreferences,
@@ -26,21 +32,18 @@ import { MenuChevron, Popover } from "./Popover";
 import {
   type AssignmentIndex,
   assignmentsInRange,
-  initials,
+  boardShiftClock,
   employeeLabel,
   isOpen,
-  positionLabel,
-  shiftClock,
+  positionWithSlot,
 } from "./lib/board";
-import { formatHours } from "./lib/duration";
 import type { Employee } from "./lib/employees";
-import { magnetStyle } from "./lib/magnetColor";
 import type { Assignment, Schedule } from "./lib/schedules";
+import type { Candidates } from "./lib/scheduleEditor";
 import {
   computeFairnessSummary,
   computeStaffWindowMetrics,
   type SchedulingPolicy,
-  type StaffWindowMetrics,
 } from "./lib/schedulingPolicy";
 const DayHandoffView = lazy(() =>
   import("./schedule/DayHandoffView").then((m) => ({
@@ -61,49 +64,6 @@ export interface ReassignmentPreview {
   readonly targetStatus: "eligible" | "requires_confirmation";
   readonly sourceEmployeeId: string | null;
 }
-// A former employee may have historical shifts only on another page.
-const noHours: StaffWindowMetrics = {
-  visiblePaidMinutes: 0,
-  visibleShiftCount: 0,
-  targetMinutes: null,
-  overtimeMinutes: 0,
-  underMinimum: false,
-};
-
-function StaffHoursRing({
-  name,
-  pct,
-  tone,
-}: {
-  name: string;
-  pct: number;
-  tone: string;
-}) {
-  return (
-    <svg
-      className="staff-ring"
-      width="30"
-      height="30"
-      viewBox="0 0 30 30"
-      aria-hidden="true"
-    >
-      <circle cx="15" cy="15" r="13" stroke="var(--rule)" />
-      <circle
-        cx="15"
-        cy="15"
-        r="13"
-        pathLength="100"
-        stroke={`var(--${tone})`}
-        strokeDasharray={`${pct} 100`}
-        transform="rotate(-90 15 15)"
-      />
-      <text x="15" y="19" textAnchor="middle">
-        {initials(name)}
-      </text>
-    </svg>
-  );
-}
-
 /**
  * The schedule staffing board: 1W / 2W / 4W horizons aligned to workweek &
  * two-week pay period anchor, Staff / Position / Fairness views, Y-axis
@@ -339,75 +299,16 @@ export function ScheduleBoard({
     [view, roster, policy, startDate, endDate],
   );
 
-  // Daily coverage summary per visible date
-  const dailyCoverage = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        total: number;
-        filled: number;
-        open: number;
-        holiday: string | null;
-        firstOpen: Assignment | null;
-        errors: number;
-        warnings: number;
-        firstError: Assignment | null;
-        firstWarning: Assignment | null;
-        slotTones: ("ok" | "warn" | "error")[];
-      }
-    >();
-    if (!gridView) return map;
-    for (const d of visibleDateStrings) {
-      map.set(d, {
-        total: 0,
-        filled: 0,
-        open: 0,
-        holiday: null,
-        firstOpen: null,
-        errors: 0,
-        warnings: 0,
-        firstError: null,
-        firstWarning: null,
-        slotTones: [],
-      });
-    }
-    for (const a of assignmentsInRange(
-      assignments,
-      firstVisible,
-      lastVisible,
-    )) {
-      const bucket = map.get(a.schedule_date);
-      if (!bucket) continue;
-      bucket.holiday ??= a.holiday_name_snapshot;
-      bucket.total += 1;
-      const severity = issueDetails?.get(a.id)?.severity;
-      if (severity === "error") {
-        bucket.errors++;
-        bucket.firstError ??= a;
-      }
-      if (severity === "warning") {
-        bucket.warnings++;
-        bucket.firstWarning ??= a;
-      }
-      bucket.slotTones.push(
-        severity === "error" ? "error" : isOpen(a) || severity ? "warn" : "ok",
-      );
-      if (isOpen(a)) {
-        bucket.open += 1;
-        if (!bucket.firstOpen) bucket.firstOpen = a;
-      } else {
-        bucket.filled += 1;
-      }
-    }
-    return map;
-  }, [
-    gridView,
-    assignments,
-    firstVisible,
-    lastVisible,
-    visibleDateStrings,
-    issueDetails,
-  ]);
+  const dailyCoverage = useMemo(
+    () =>
+      boardCoverage(
+        assignments,
+        gridView ? visibleDateStrings : [],
+        issueDetails,
+        horizon !== "4w",
+      ),
+    [gridView, horizon, assignments, visibleDateStrings, issueDetails],
+  );
 
   const {
     rows,
@@ -472,26 +373,6 @@ export function ScheduleBoard({
     startDate,
     endDate,
   ]);
-
-  const legendTemplates = useMemo(() => {
-    if (!showLegend || !gridView) return [];
-    const seen = new Map<
-      string,
-      { name: string; clock: string; color: string | null }
-    >();
-    for (const a of assignments) {
-      if (isOpen(a)) continue;
-      const key = `${a.shift_name_snapshot}|${a.shift_color_snapshot ?? ""}`;
-      if (!seen.has(key)) {
-        seen.set(key, {
-          name: a.shift_name_snapshot,
-          clock: shiftClock(a),
-          color: a.shift_color_snapshot,
-        });
-      }
-    }
-    return [...seen.values()];
-  }, [assignments, showLegend, gridView]);
 
   const blockerCount = useMemo(() => {
     let errors = 0;
@@ -1006,127 +887,19 @@ export function ScheduleBoard({
                   <col key={d.date} />
                 ))}
               </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col" className="board-corner">
-                    {view === "employees" ? "Staff & hours" : "Position"}
-                  </th>
-                  {days.map((d, idx) => {
-                    const isWeekStart =
-                      horizon !== "1w" && idx > 0 && idx % 7 === 0;
-                    const weekNum = Math.floor(idx / 7) + 1;
-                    const coverage = dailyCoverage.get(d.date);
-                    const tones = coverage?.slotTones ?? [];
-                    const holiday = coverage?.holiday;
-                    const showMonth =
-                      idx === 0 ||
-                      d.date.slice(0, 7) !== days[idx - 1]?.date.slice(0, 7);
-                    const monthLabel =
-                      shortMonths[Number(d.date.slice(5, 7)) - 1] ?? "";
-                    return (
-                      <th
-                        key={d.date}
-                        scope="col"
-                        className={[
-                          d.weekday === 0 || d.weekday === 6
-                            ? "is-weekend"
-                            : "",
-                          d.date === previewDate ? "is-focused-col" : "",
-                          d.date === today ? "is-today" : "",
-                          isWeekStart ? "is-week-start" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        title={`${shortWeekdays[d.weekday]} ${d.date} ${holiday ?? ""}`}
-                        aria-label={`${shortWeekdays[d.weekday]} ${d.date}${d.date === today ? ", today" : ""}${holiday ? `, ${holiday}` : ""}`}
-                      >
-                        <span className="board-day-eyebrow">
-                          {showMonth ? (
-                            <span className="board-month-pill">
-                              {monthLabel}
-                            </span>
-                          ) : null}
-                          {isWeekStart ? (
-                            <span className="board-week-tag">Wk {weekNum}</span>
-                          ) : null}
-                        </span>
-                        <span className="board-day">
-                          <span className="board-day-name">
-                            {horizon === "4w"
-                              ? shortWeekdays[d.weekday]?.[0]
-                              : shortWeekdays[d.weekday]}
-                          </span>
-                          <span className="board-day-num">
-                            {d.date.slice(8)}
-                          </span>
-                        </span>
-                        {horizon !== "4w" && (
-                          <span
-                            className="day-coverage-ticks"
-                            aria-hidden="true"
-                          >
-                            {Array.from(
-                              { length: Math.min(12, tones.length) },
-                              (_, i) => {
-                                const group =
-                                  tones.length <= 12
-                                    ? [tones[i]]
-                                    : tones.slice(
-                                        Math.floor((i * tones.length) / 12),
-                                        Math.floor(
-                                          ((i + 1) * tones.length) / 12,
-                                        ),
-                                      );
-                                return (
-                                  <span
-                                    key={i}
-                                    className={
-                                      group.includes("error")
-                                        ? "is-error"
-                                        : group.includes("warn")
-                                          ? "is-warn"
-                                          : coverageNotice
-                                            ? "is-pending"
-                                            : ""
-                                    }
-                                  />
-                                );
-                              },
-                            )}
-                          </span>
-                        )}
-                        {holiday && (
-                          <span className="board-day-note">{holiday}</span>
-                        )}
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
+              <BoardHeader
+                days={days}
+                horizon={horizon}
+                view={view}
+                today={today}
+                previewDate={previewDate}
+                dailyCoverage={dailyCoverage}
+                coverageNotice={coverageNotice}
+              />
               <tbody>
                 {rows.map((row) => {
-                  const original =
-                    view === "employees" && !row.open
-                      ? (staffMetrics?.get(row.key) ?? noHours)
-                      : undefined;
                   const moving = row.key === sourceKey;
                   const receiving = row.key === targetKey;
-                  const affected = moving || receiving;
-                  const metrics =
-                    affected && original
-                      ? (projected?.get(row.key) ?? original)
-                      : original;
-                  const pct =
-                    metrics?.targetMinutes && metrics.targetMinutes > 0
-                      ? Math.min(
-                          100,
-                          Math.floor(
-                            (metrics.visiblePaidMinutes /
-                              metrics.targetMinutes) *
-                              100,
-                          ),
-                        )
-                      : null;
                   const candStatus =
                     draggingShift && view === "employees" && dragCandidates
                       ? (dragCandidates.get(row.key) ?? "blocked")
@@ -1154,100 +927,16 @@ export function ScheduleBoard({
                         .filter(Boolean)
                         .join(" ")}
                     >
-                      <th scope="row">
-                        <div className="staff-row-head">
-                          {metrics && (
-                            <StaffHoursRing
-                              name={row.label}
-                              pct={pct ?? 0}
-                              tone={
-                                affected
-                                  ? "highlight"
-                                  : metrics.overtimeMinutes
-                                    ? "danger"
-                                    : metrics.underMinimum
-                                      ? "warn"
-                                      : pct === 100
-                                        ? "ok"
-                                        : "marker"
-                              }
-                            />
-                          )}
-                          <div className="staff-label">
-                            <div className="staff-row-top">
-                              <span
-                                className="staff-row-name"
-                                title={row.label}
-                              >
-                                {row.label}
-                              </span>
-                            </div>
-                            {row.copyNames && (
-                              <span
-                                className="board-row-meta"
-                                title={[...row.copyNames].join(" / ")}
-                              >
-                                Staff copy · {[...row.copyNames].join(" / ")}
-                              </span>
-                            )}
-                            {row.open ? (
-                              <span className="board-row-meta">
-                                {openInWindow} open in view
-                              </span>
-                            ) : metrics ? (
-                              <>
-                                <div className="staff-hours-row">
-                                  <span title="Paid hours in view. Minimum targets appear only for whole workweeks or pay periods.">
-                                    {affected && original && (
-                                      <span
-                                        className={
-                                          metrics.overtimeMinutes
-                                            ? "delta-ot"
-                                            : "delta"
-                                        }
-                                      >
-                                        {formatHours(
-                                          original.visiblePaidMinutes,
-                                        )}{" "}
-                                        →{" "}
-                                      </span>
-                                    )}
-                                    {formatHours(metrics.visiblePaidMinutes)}
-                                    {!affected && metrics.targetMinutes !== null
-                                      ? ` / ${formatHours(metrics.targetMinutes)}`
-                                      : ""}
-                                  </span>
-                                  {metrics.overtimeMinutes > 0 ? (
-                                    <span
-                                      className="staff-ot-badge"
-                                      title={`${formatHours(metrics.overtimeMinutes)} overtime across workweeks touching this view, including scheduled days outside the view`}
-                                    >
-                                      OT
-                                    </span>
-                                  ) : metrics.underMinimum ? (
-                                    <span
-                                      className="staff-under-badge"
-                                      title="Below minimum target in a complete period"
-                                    >
-                                      Low
-                                    </span>
-                                  ) : null}
-                                </div>
-                              </>
-                            ) : (
-                              <span className="board-row-meta">
-                                {row.weekItems.length}{" "}
-                                {row.weekItems.length === 1
-                                  ? "shift"
-                                  : "shifts"}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </th>
-                      {days.map((d, idx) => {
-                        const isWeekStart =
-                          horizon !== "1w" && idx > 0 && idx % 7 === 0;
+                      <BoardRowHeader
+                        row={row}
+                        view={view}
+                        openInWindow={openInWindow}
+                        affected={moving || receiving}
+                        staffMetrics={staffMetrics}
+                        projected={projected}
+                      />
+                      {days.map((d) => {
+                        const isWeekStart = d.startsWeek;
                         const items = row.byDate.get(d.date) ?? [];
                         const proposed =
                           receiving && previewDate === d.date ? preview : null;
@@ -1385,161 +1074,18 @@ export function ScheduleBoard({
                   );
                 })}
               </tbody>
-              <tfoot>
-                <tr>
-                  <th scope="row">Daily coverage</th>
-                  {days.map((d, idx) => {
-                    const isWeekStart =
-                      horizon !== "1w" && idx > 0 && idx % 7 === 0;
-                    const cov = dailyCoverage.get(d.date);
-                    if (!d.inRange || !cov || cov.total === 0) {
-                      return (
-                        <td
-                          key={d.date}
-                          className={`muted${isWeekStart ? " is-week-start" : ""}`}
-                        >
-                          —
-                        </td>
-                      );
-                    }
-                    const jump =
-                      cov.firstError ?? cov.firstOpen ?? cov.firstWarning;
-                    const state = cov.errors
-                      ? "error"
-                      : cov.open
-                        ? "gap"
-                        : cov.warnings
-                          ? "warning"
-                          : coverageNotice
-                            ? "pending"
-                            : "ok";
-                    const symbol = {
-                      error: "!",
-                      gap: "+",
-                      warning: "▲",
-                      pending: "…",
-                      ok: "✓",
-                    }[state];
-                    const summary = [
-                      d.date,
-                      cov.filled + "/" + cov.total + " filled",
-                      cov.errors + " blocking",
-                      cov.open + " open",
-                      cov.warnings +
-                        (cov.warnings === 1 ? " warning" : " warnings"),
-                      coverageNotice,
-                      jump &&
-                        (cov.errors
-                          ? "Review first blocker"
-                          : cov.open
-                            ? "Review first opening"
-                            : "Review first warning"),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <td
-                        key={d.date}
-                        className={isWeekStart ? "is-week-start" : undefined}
-                      >
-                        <button
-                          type="button"
-                          className={`cov-foot-btn is-${state}`}
-                          data-board-key={"coverage-" + d.date}
-                          tabIndex={-1}
-                          disabled={!jump || !onSelect || disabled}
-                          title={summary}
-                          aria-label={summary}
-                          onClick={() => {
-                            cancelSwap();
-                            if (jump) onSelect?.(jump);
-                          }}
-                        >
-                          <span aria-hidden="true">{symbol}</span>
-                          <span>
-                            {cov.filled}/{cov.total}
-                          </span>
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              </tfoot>
+              <BoardFooter
+                days={days}
+                dailyCoverage={dailyCoverage}
+                coverageNotice={coverageNotice}
+                disabled={disabled}
+                onSelect={onSelect}
+                cancelSwap={cancelSwap}
+              />
             </table>
           </div>
           {showLegend && assignments.length > 0 && (
-            <div
-              className="board-legend"
-              aria-label="Board legend and shortcuts"
-            >
-              <div className="board-legend-items">
-                {legendTemplates.slice(0, 6).map((tpl) => (
-                  <span
-                    key={`${tpl.name}|${tpl.color ?? ""}`}
-                    className="board-legend-chip"
-                    title={`${tpl.name} (${tpl.clock})`}
-                  >
-                    <span
-                      className="board-legend-swatch"
-                      style={magnetStyle(tpl.color)}
-                      aria-hidden="true"
-                    />
-                    <span>{tpl.name}</span>
-                  </span>
-                ))}
-                {legendTemplates.length > 6 && (
-                  <span className="board-legend-more">
-                    +{legendTemplates.length - 6} more
-                  </span>
-                )}
-                <span className="board-legend-sep" aria-hidden="true" />
-                <span className="board-legend-chip">
-                  <span
-                    className="magnet-issue-badge is-error"
-                    aria-hidden="true"
-                  >
-                    !
-                  </span>
-                  <span>Error</span>
-                </span>
-                <span className="board-legend-chip">
-                  <span
-                    className="magnet-issue-badge is-warning"
-                    aria-hidden="true"
-                  >
-                    ▲
-                  </span>
-                  <span>Warning</span>
-                </span>
-                <span className="board-legend-chip">
-                  <span aria-hidden="true">☾</span>
-                  <span>Night</span>
-                </span>
-                <span className="board-legend-chip">
-                  <span className="board-legend-open" aria-hidden="true" />
-                  <span>Open</span>
-                </span>
-              </div>
-              {!readOnly && (
-                <div className="board-legend-keys">
-                  <span>
-                    <kbd>R</kbd> Reassign
-                  </span>
-                  <span>
-                    <kbd>S</kbd> Swap
-                  </span>
-                  <span>
-                    <kbd>L</kbd> Lock
-                  </span>
-                  <span>
-                    <kbd>O</kbd> Open
-                  </span>
-                  <span className="board-legend-drag-hint">
-                    · Drag to move or swap
-                  </span>
-                </div>
-              )}
-            </div>
+            <BoardLegend assignments={assignments} readOnly={readOnly} />
           )}
           {assignments.length === 0 ? (
             <p className="status-line">This schedule has no shifts.</p>

@@ -555,8 +555,12 @@
     opacity: 0.6;
   }
   .board-legend-more {
-    color: var(--ink-3);
     font-size: 11.5px;
+  }
+  .board-legend-overflow .board-legend-chip {
+    padding: 4px 6px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .board-legend-keys {
     display: flex;
