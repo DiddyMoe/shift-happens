@@ -22,7 +22,7 @@ export type EditCommand =
       kind: "replay";
       request: Omit<ReplayRequest, "acknowledged_warning_ids">;
     };
-type Pending = EditCommand & { outcome: EditorOutcome };
+type Pending = EditCommand & { outcome: EditorOutcome; advance: boolean };
 
 // Confirmation replays the exact request, including the original revisions.
 function send(
@@ -57,7 +57,11 @@ export function useAssignmentEdits({
   const [pending, setPending] = useState<Pending | null>(null);
   const cancelPending = useCallback(() => setPending(null), []);
 
-  function outcome(result: CommandResult<EditorOutcome>, command: EditCommand) {
+  function outcome(
+    result: CommandResult<EditorOutcome>,
+    command: EditCommand,
+    advance: boolean,
+  ) {
     switch (result.status) {
       case "success":
       case "no_change":
@@ -91,7 +95,7 @@ export function useAssignmentEdits({
         });
         return;
       case "requires_confirmation":
-        setPending({ ...command, outcome: result.data });
+        setPending({ ...command, outcome: result.data, advance });
         return;
       case "stale_revision":
       case "blocked":
@@ -122,7 +126,7 @@ export function useAssignmentEdits({
           if (result.status === "success") onOutdated();
           return;
         }
-        outcome(result, command);
+        outcome(result, command, advance);
         if (result.status === "success" && advance) await onAdvance(isCurrent);
       } catch (e) {
         if (isCurrent()) {
@@ -192,7 +196,7 @@ export function useAssignmentEdits({
     )
       return;
     const ids = pending.outcome.analysis.warnings.map((w) => w.warning_id);
-    void submit(pending, false, ids);
+    void submit(pending, pending.advance, ids);
   }
   return { pending, cancelPending, editFor, performSwap, replay, confirm };
 }
