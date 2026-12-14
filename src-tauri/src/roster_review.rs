@@ -331,21 +331,31 @@ pub async fn impact(
     }
     let mut options = BTreeMap::new();
     let mut remaining = crate::local_values::GENERATION_CANDIDATE_LIMIT;
+    let mut minimum_staff = 1;
     for (id, slots) in targets {
+        if remaining < minimum_staff {
+            break;
+        }
+        if slots.len().saturating_mul(minimum_staff) > remaining {
+            continue;
+        }
         let schedule = crate::schedules::read_schedule(&mut tx, &id).await?;
         // Replacement suggestions are advisory. A roster beyond the editor's
         // analysis limits must still be visible when reviewing leave.
-        let sources = match crate::editor_analysis::load(&mut tx, &schedule).await {
+        let sources = match crate::editor_analysis::load_pto(&mut tx, &schedule, &slots).await {
             Err(e) if matches!(e.code, ErrorCode::InputLimitExceeded) => continue,
             result => result?,
         };
-        let Some(left) = remaining.checked_sub(sources.pto_cost(slots.len())) else {
-            break;
+        let Some(left) = remaining.checked_sub(sources.pto_cost()) else {
+            // A smaller roster can still fit. Every roster includes at least
+            // the active staff, plus any inactive assignees on that roster.
+            minimum_staff = sources.active_staff_count().max(1);
+            continue;
         };
         remaining = left;
         let edited_id = edited_id.clone();
         let choices = tauri::async_runtime::spawn_blocking(move || {
-            sources.pto_options(&schedule, &slots, edited_id.as_deref())
+            sources.pto_options(&schedule, edited_id.as_deref())
         })
         .await
         .map_err(|_| crate::generation_inputs::arithmetic_error())?;
@@ -357,44 +367,46 @@ pub async fn impact(
     tx.rollback().await?;
     // Rows are ordered by actual start. The farthest prior end is enough to
     // flag both sides of every overlap, even across alternate rosters.
-    let mut latest = BTreeMap::<&str, usize>::new();
-    let mut shared = vec![BTreeSet::new(); hits.len()];
+    // Each employee occurs once in a shift's options. Mark the option in
+    // place by index instead of building another tree of names for every hit.
+    let mut latest = BTreeMap::<&str, (usize, usize)>::new();
+    let mut shared = Vec::with_capacity(hits.len());
     for (index, row) in hits.iter().enumerate() {
-        let Some(choices) = options.get(&row.id) else {
-            continue;
-        };
-        for (id, _) in choices {
-            if let Some(&prior) = latest.get(id.as_ref()) {
+        let choices = options.get(&row.id).map_or(&[][..], Vec::as_slice);
+        shared.push(vec![false; choices.len()]);
+        for (choice, (id, _)) in choices.iter().enumerate() {
+            if let Some(&(prior, prior_choice)) = latest.get(id.as_ref()) {
                 let end = &hits[prior].actual_end_datetime;
                 if end > &row.actual_start_datetime {
-                    shared[index].insert(id.as_ref());
-                    shared[prior].insert(id.as_ref());
+                    shared[index][choice] = true;
+                    shared[prior][prior_choice] = true;
                 }
                 if end >= &row.actual_end_datetime {
                     continue;
                 }
             }
-            latest.insert(id.as_ref(), index);
+            latest.insert(id.as_ref(), (index, choice));
         }
     }
     for (row, shared) in hits.iter_mut().zip(shared) {
         let Some(choices) = options.get(&row.id) else {
             continue;
         };
-        let preview = choices
-            .iter()
-            .filter(|(_, review)| !review)
-            .chain(choices.iter().filter(|(_, review)| *review))
+        let flagged = choices.iter().zip(&shared);
+        let preview = flagged
+            .clone()
+            .filter(|((_, review), _)| !review)
+            .chain(flagged.filter(|((_, review), _)| *review))
             .take(8)
-            .map(|(id, review)| ReplacementName {
+            .map(|((id, review), shared)| ReplacementName {
                 employee_id: id.to_string(),
                 review: *review,
-                shared: shared.contains(id.as_ref()),
+                shared: *shared,
             })
             .collect();
         row.replacements = Some(ReplacementSummary {
             count: choices.len(),
-            shared: shared.len(),
+            shared: shared.into_iter().filter(|flag| *flag).count(),
             preview,
         });
     }
