@@ -1,16 +1,17 @@
 use crate::{
     coverage::{DayType, read_coverage_template},
-    employees::{
-        ActiveStatus, HolidayGroup, IdRequest, RecordFilter, RevisionRequest, record_filter_values,
-        require_not_archived,
-    },
+    employees::HolidayGroup,
     error::{
         AppError, AppResult, CommandResult, DIAGNOSTIC_LIMIT, DIAGNOSTIC_SOURCE_ID_BYTES,
-        DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode, mutation_result,
+        DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode,
     },
     local_values::{ANALYSIS_SOURCE_LIMIT, LocalDate, Weekday, input_limit_error},
     metadata::{MetadataClock, advance_source_metadata, check_revision, clock_timestamp},
     positions::verify_source_shape,
+    records::{
+        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
+        push_record_filter, require_not_archived,
+    },
     settings::{SettingValue, read_in_transaction},
     text::{
         compare_text_with_ids, normalize_optional_notes, normalize_required_text,
@@ -18,7 +19,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -314,11 +315,22 @@ pub async fn list_holidays(
     if let Some(year) = request.year {
         validate_year(year)?;
     }
-    let (archive, active) = record_filter_values(request.filter);
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM holidays WHERE 1");
+    push_record_filter(&mut query, request.filter);
+    if let Some(set) = request.holiday_set {
+        query.push(" AND holiday_set=").push_bind(set);
+    }
+    if let Some(behavior) = request.coverage_behavior {
+        query.push(" AND coverage_behavior=").push_bind(behavior);
+    }
+    query
+        .push(" ORDER BY name_order_key,id LIMIT ")
+        .push_bind((ANALYSIS_SOURCE_LIMIT + 1) as i64);
     let mut tx = pool.begin().await?;
-    let rows = sqlx::query_as::<_,Holiday>("SELECT * FROM holidays WHERE (?1 IS NULL OR (archived_at IS NOT NULL)=?1) AND (?2 IS NULL OR active_status=?2) AND (?3 IS NULL OR holiday_set=?3) AND (?4 IS NULL OR coverage_behavior=?4) ORDER BY name_order_key,id LIMIT ?5")
-        .bind(archive).bind(active).bind(request.holiday_set).bind(request.coverage_behavior)
-        .bind((ANALYSIS_SOURCE_LIMIT + 1) as i64).fetch_all(&mut *tx).await?;
+    let rows = query
+        .build_query_as::<Holiday>()
+        .fetch_all(&mut *tx)
+        .await?;
     if rows.len() > ANALYSIS_SOURCE_LIMIT {
         return Err(input_limit_error(
             "source_rows",
@@ -431,52 +443,41 @@ pub async fn update_holiday(
     clock: &dyn MetadataClock,
     request: UpdateHolidayRequest,
 ) -> CommandResult<Holiday> {
-    mutation_result(
-        async {
-            let data = request.holiday.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_holiday(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            let changed = row.data != data;
-            row.data = data;
-            // Even a normalized no-change activation request rechecks current sources.
-            validate_reference(&mut tx, &row).await?;
-            if !changed {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_holiday(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, request.holiday.normalized(), async |tx, data| {
+        let mut row = read_holiday(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        let changed = row.data != data;
+        row.data = data;
+        // Even a normalized no-change activation request rechecks current sources.
+        validate_reference(tx, &row).await?;
+        if !changed {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_holiday(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub async fn archive_holiday(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<Holiday> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_holiday(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.active_status = ActiveStatus::Inactive;
-            write_holiday(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_holiday(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.active_status = ActiveStatus::Inactive;
+        write_holiday(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 
 #[derive(Deserialize)]

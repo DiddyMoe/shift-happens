@@ -1,14 +1,18 @@
+mod series;
+pub use series::{Occurrence, SeriesRequest, create_series, preview_series};
+
 use crate::{
-    employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, push_record_filter, read_employee,
-        require_not_archived,
-    },
+    employees::read_employee,
     entry_intervals::EntryShape,
-    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
-    generation_inputs::{AVAILABILITY_COLUMNS, PTO_COLUMNS},
+    error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
     },
+    records::{
+        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
+        push_record_filter, require_not_archived,
+    },
+    schedule_sources::{AVAILABILITY_COLUMNS, PTO_COLUMNS},
     text::{canonical_notes, normalize_optional_notes, trimmed_required_text},
 };
 use futures_util::TryStreamExt;
@@ -420,197 +424,50 @@ pub async fn create_availability(
     tx.commit().await?;
     Ok(row)
 }
-#[derive(Serialize, Deserialize, FromRow, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Occurrence {
-    id: String,
-    start_date: String,
-    revision: i64,
-}
-
-fn changed_series() -> AppError {
-    AppError::new(
-        ErrorCode::StaleRevision,
-        "The repeating dates changed. Reload the entry and review the dates again.",
-    )
-}
-
-async fn following_dates(
-    tx: &mut Transaction<'_, Sqlite>,
-    row: &AvailabilityEntry,
-) -> AppResult<Vec<Occurrence>> {
-    let series = row.series_id.as_ref().ok_or_else(changed_series)?;
-    // Check the local day again on save in case the preview crossed midnight.
-    let today: String = sqlx::query_scalar("SELECT date('now','localtime')")
-        .fetch_one(&mut **tx)
-        .await?;
-    if row.data.start_date < today {
-        return Err(AppError::new(
-            ErrorCode::InvalidInterval,
-            "Choose today or a future occurrence to change following dates.",
-        ));
-    }
-    let dates = sqlx::query_as::<_, Occurrence>(
-        "SELECT id,start_date,revision FROM availability_entries
-         WHERE series_id=? AND employee_id=? AND start_date>=? AND archived_at IS NULL
-         ORDER BY start_date LIMIT 371",
-    )
-    .bind(series)
-    .bind(&row.data.employee_id)
-    .bind(&row.data.start_date)
-    .fetch_all(&mut **tx)
-    .await?;
-    if dates.len() > crate::local_values::SCHEDULE_DAY_LIMIT
-        || dates.first().is_none_or(|d| d.id != row.id)
-    {
-        return Err(changed_series());
-    }
-    Ok(dates)
-}
-
-pub async fn preview_series(
-    pool: &SqlitePool,
-    request: RevisionRequest,
-) -> AppResult<Vec<Occurrence>> {
-    let mut tx = pool.begin().await?;
-    let row = read_availability(&mut tx, &request.id).await?;
-    check_revision(&row.id, row.revision, request.expected_revision)?;
-    require_not_archived(&row.archived_at)?;
-    let dates = following_dates(&mut tx, &row).await?;
-    tx.rollback().await?;
-    Ok(dates)
-}
-
-async fn update_following(
-    tx: &mut Transaction<'_, Sqlite>,
-    clock: &dyn MetadataClock,
-    row: &AvailabilityEntry,
-    data: &AvailabilityData,
-    expected_count: usize,
-) -> AppResult<AvailabilityEntry> {
-    // Split the tail so a subsequent edit to the earlier pattern cannot
-    // overwrite the new pattern. Every occurrence keeps its own date.
-    let new_series = uuid::Uuid::new_v4().to_string();
-    // Verify each stored record and resulting interval before applying one
-    // update. The write lock keeps the reviewed membership stable.
-    let items = sqlx::query_as::<_, AvailabilityEntry>(
-        "SELECT * FROM availability_entries
-         WHERE series_id=? AND employee_id=? AND start_date>=? AND archived_at IS NULL",
-    )
-    .bind(&row.series_id)
-    .bind(&data.employee_id)
-    .bind(&data.start_date)
-    .fetch_all(&mut **tx)
-    .await?;
-    for item in &items {
-        verify_availability(item)?;
-        let mut proposed = data.clone();
-        proposed.start_date.clone_from(&item.data.start_date);
-        proposed.end_date.clone_from(&item.data.end_date);
-        proposed.shape()?;
-        crate::metadata::next_revision(item.revision)?;
-    }
-    let changed = sqlx::query(
-        "UPDATE availability_entries
-         SET is_full_day=?, start_time=?, end_time=?, active_status=?, notes=?, entry_type=?,
-             updated_at=?, revision=revision+1, series_id=?
-         WHERE series_id=? AND employee_id=? AND start_date>=? AND archived_at IS NULL",
-    )
-    .bind(data.is_full_day)
-    .bind(&data.start_time)
-    .bind(&data.end_time)
-    .bind(data.active_status)
-    .bind(&data.notes)
-    .bind(data.entry_type)
-    .bind(clock_timestamp(clock)?)
-    .bind(new_series)
-    .bind(&row.series_id)
-    .bind(&data.employee_id)
-    .bind(&data.start_date)
-    .execute(&mut **tx)
-    .await?;
-    if changed.rows_affected() != expected_count as u64 {
-        return Err(changed_series());
-    }
-    read_availability(tx, &row.id).await
-}
-
 pub async fn update_availability(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: UpdateAvailabilityRequest,
 ) -> CommandResult<AvailabilityEntry> {
-    mutation_result(
-        async {
-            let data = request.entry.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_availability(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            // Recheck on every write leaving an entry active, even a normalized no-op.
-            require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
-            if let Some(expected) = request.following {
-                if data.employee_id != row.data.employee_id
-                    || data.start_date != row.data.start_date
-                    || data.end_date != row.data.end_date
-                {
-                    return Err(AppError::new(
-                        ErrorCode::InvalidInterval,
-                        "Keep the employee and date unchanged when editing following dates.",
-                    ));
-                }
-                // Re-read the entire preview under the write lock, including exceptions
-                // detached or archived since it was displayed.
-                let dates = following_dates(&mut tx, &row).await?;
-                if dates != expected {
-                    return Err(changed_series());
-                }
-                if row.data == data {
-                    tx.rollback().await?;
-                    return Ok((row, false));
-                }
-                row = update_following(&mut tx, clock, &row, &data, dates.len()).await?;
-                tx.commit().await?;
-                return Ok((row, true));
-            }
-            if row.data == data {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            // Individual edits are exceptions, including moves to another date.
-            row.series_id = None;
-            row.data = data;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_availability(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, request.entry.normalized(), async |tx, data| {
+        let mut row = read_availability(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        // Recheck on every write leaving an entry active, even a normalized no-op.
+        require_entry_employee(tx, &data.employee_id, data.active_status).await?;
+        if let Some(expected) = request.following {
+            return series::update_following(tx, clock, row, &data, expected).await;
         }
-        .await,
-    )
+        if row.data == data {
+            return Ok(Change::Unchanged(row));
+        }
+        // Individual edits are exceptions, including moves to another date.
+        row.series_id = None;
+        row.data = data;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_availability(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub async fn archive_availability(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<AvailabilityEntry> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_availability(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.active_status = ActiveStatus::Inactive;
-            write_availability(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_availability(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.active_status = ActiveStatus::Inactive;
+        write_availability(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
@@ -808,51 +665,40 @@ pub async fn update_pto(
     clock: &dyn MetadataClock,
     request: UpdatePtoRequest,
 ) -> CommandResult<PtoEntry> {
-    mutation_result(
-        async {
-            let data = request.entry.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_pto(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            // Recheck on every write leaving an entry active, even a normalized no-op.
-            require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
-            if row.data == data {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            row.data = data;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_pto(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, request.entry.normalized(), async |tx, data| {
+        let mut row = read_pto(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        // Recheck on every write leaving an entry active, even a normalized no-op.
+        require_entry_employee(tx, &data.employee_id, data.active_status).await?;
+        if row.data == data {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        row.data = data;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_pto(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub async fn archive_pto(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<PtoEntry> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_pto(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.active_status = ActiveStatus::Inactive;
-            write_pto(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_pto(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.active_status = ActiveStatus::Inactive;
+        write_pto(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 
 pub async fn validate_entries(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()> {
@@ -890,85 +736,4 @@ fn availability_row(
         revision: 1,
     };
     Ok(row)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SeriesRequest {
-    entry: AvailabilityData,
-    dates: Vec<String>,
-}
-
-/// Individual source dates keep exceptions editable by the ordinary editor.
-/// A series either commits in full or leaves no partial set of restrictions.
-pub async fn create_series(
-    pool: &SqlitePool,
-    clock: &dyn MetadataClock,
-    request: SeriesRequest,
-) -> AppResult<AvailabilityEntry> {
-    let data = request.entry.normalized()?;
-    if request.dates.is_empty()
-        || request.dates.len() > crate::local_values::SCHEDULE_DAY_LIMIT
-        || request.dates.windows(2).any(|w| w[0] >= w[1])
-        || request
-            .dates
-            .iter()
-            .any(|date| date < &data.start_date || date > &data.end_date)
-    {
-        return Err(AppError::new(
-            ErrorCode::InvalidInterval,
-            "Choose 1–370 distinct dates in order within this range.",
-        ));
-    }
-    // Each occurrence differs only by date and ID. Bind the shared fields
-    // once, including long notes, and keep a single creation time.
-    let mut first = availability_row(clock, data)?;
-    first.series_id = Some(uuid::Uuid::new_v4().to_string());
-    first.data.start_date.clone_from(&request.dates[0]);
-    first.data.end_date.clone_from(&request.dates[0]);
-    let d = &first.data;
-    let mut dates = Vec::with_capacity(request.dates.len());
-    for (index, date) in request.dates.into_iter().enumerate() {
-        EntryShape::parse(
-            &date,
-            &date,
-            d.is_full_day,
-            d.start_time.as_deref(),
-            d.end_time.as_deref(),
-        )?;
-        let id = if index == 0 {
-            first.id.clone()
-        } else {
-            uuid::Uuid::new_v4().to_string()
-        };
-        dates.push((id, date));
-    }
-    verify_availability(&first)?;
-    let occurrences = serde_json::to_string(&dates).map_err(|_| changed_series())?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    require_entry_employee(&mut tx, &d.employee_id, d.active_status).await?;
-    let inserted = sqlx::query(
-        "INSERT INTO availability_entries
-         (id,employee_id,start_date,end_date,is_full_day,start_time,end_time,active_status,
-          notes,entry_type,created_at,updated_at,archived_at,revision,series_id)
-         SELECT value->>0, ?1, value->>1, value->>1, ?2, ?3, ?4, ?5,
-                ?6, ?7, ?8, ?8, NULL, 1, ?9 FROM json_each(?10)",
-    )
-    .bind(&d.employee_id)
-    .bind(d.is_full_day)
-    .bind(&d.start_time)
-    .bind(&d.end_time)
-    .bind(d.active_status)
-    .bind(&d.notes)
-    .bind(d.entry_type)
-    .bind(&first.created_at)
-    .bind(&first.series_id)
-    .bind(occurrences)
-    .execute(&mut *tx)
-    .await?;
-    if inserted.rows_affected() != dates.len() as u64 {
-        return Err(changed_series());
-    }
-    tx.commit().await?;
-    Ok(first)
 }

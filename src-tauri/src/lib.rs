@@ -29,6 +29,7 @@ pub mod local_values;
 pub mod metadata;
 pub mod position_restrictions;
 pub mod positions;
+pub mod records;
 mod restore;
 mod roster_import;
 mod roster_labels;

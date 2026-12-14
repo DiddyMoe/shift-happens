@@ -1,8 +1,4 @@
 use crate::{
-    employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, push_record_filter,
-        require_not_archived,
-    },
     error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
     local_values::{LocalDate, LocalDateTime, LocalInterval, LocalTime, wall_clock_minutes},
     metadata::{
@@ -10,6 +6,10 @@ use crate::{
         validate_sort_order,
     },
     positions::{Position, configuration_error, read_position, verify_source_shape},
+    records::{
+        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
+        push_record_filter, require_not_archived,
+    },
     shift_templates::{
         DependencySource, ShiftTemplate, ShiftTemplateData, read_template,
         require_can_deactivate_source, source_deactivation_dependencies,
@@ -300,72 +300,59 @@ pub async fn update_template(
     clock: &dyn MetadataClock,
     request: UpdateCoverageTemplateRequest,
 ) -> CommandResult<CoverageTemplate> {
-    mutation_result(
-        async {
-            let data = request.template.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_coverage_template(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            validate_weekday_defaults(&mut tx).await?;
-            if row.data == data {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            if row.is_default
-                && (row.data.day_type != data.day_type
-                    || data.active_status != ActiveStatus::Active)
-            {
-                return Err(default_error(row.data.day_type));
-            }
-            if data.active_status == ActiveStatus::Inactive {
-                require_can_deactivate_source(&mut tx, DependencySource::CoverageTemplate, &row.id)
-                    .await?;
-            }
-            if data.day_type != DayType::HolidayCustom {
-                require_can_deactivate_source(&mut tx, DependencySource::HolidayCoverage, &row.id)
-                    .await?;
-            }
-            row.data = data;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_template(&mut tx, &row, false).await?;
-            validate_weekday_defaults(&mut tx).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, request.template.normalized(), async |tx, data| {
+        let mut row = read_coverage_template(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        validate_weekday_defaults(tx).await?;
+        if row.data == data {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        if row.is_default
+            && (row.data.day_type != data.day_type || data.active_status != ActiveStatus::Active)
+        {
+            return Err(default_error(row.data.day_type));
+        }
+        if row.data.active_status == ActiveStatus::Active
+            && data.active_status == ActiveStatus::Inactive
+        {
+            require_can_deactivate_source(tx, DependencySource::CoverageTemplate, &row.id).await?;
+        }
+        if data.day_type != DayType::HolidayCustom {
+            require_can_deactivate_source(tx, DependencySource::HolidayCoverage, &row.id).await?;
+        }
+        row.data = data;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_template(tx, &row, false).await?;
+        validate_weekday_defaults(tx).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub async fn archive_template(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<CoverageTemplate> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_coverage_template(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            validate_weekday_defaults(&mut tx).await?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            if row.is_default {
-                return Err(default_error(row.data.day_type));
-            }
-            require_can_deactivate_source(&mut tx, DependencySource::CoverageTemplate, &row.id)
-                .await?;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.active_status = ActiveStatus::Inactive;
-            write_template(&mut tx, &row, false).await?;
-            validate_weekday_defaults(&mut tx).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_coverage_template(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        validate_weekday_defaults(tx).await?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        if row.is_default {
+            return Err(default_error(row.data.day_type));
+        }
+        require_can_deactivate_source(tx, DependencySource::CoverageTemplate, &row.id).await?;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.active_status = ActiveStatus::Inactive;
+        write_template(tx, &row, false).await?;
+        validate_weekday_defaults(tx).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub async fn set_default_template(
     pool: &SqlitePool,
@@ -1027,75 +1014,64 @@ pub async fn update_item(
     clock: &dyn MetadataClock,
     request: UpdateCoverageItemRequest,
 ) -> CommandResult<CoverageItem> {
-    mutation_result(
-        async {
-            let data = request.item.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_item(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            validate_weekday_defaults(&mut tx).await?;
-            if row.data == data {
-                validate_item_sources(&mut tx, &row).await?;
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            if row.data.coverage_template_id != data.coverage_template_id
-                || data.active_status == ActiveStatus::Inactive
-            {
-                require_can_remove_holiday_item(&mut tx, &row).await?;
-            }
-            // Relabeling or reordering the same shift leaves its count intact.
-            row.data.display_label.clone_from(&data.display_label);
-            row.data.notes.clone_from(&data.notes);
-            row.data.sort_order = data.sort_order;
-            let presentation_only = row.data == data;
-            row.data = data;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_item(&mut tx, &row, false).await?;
-            if presentation_only {
-                sqlx::query(
-                    "UPDATE date_coverage SET item_revision=? WHERE item_id=? AND item_revision=?",
-                )
-                .bind(row.revision)
-                .bind(&row.id)
-                .bind(request.expected_revision)
-                .execute(&mut *tx)
-                .await?;
-            }
-            validate_weekday_defaults(&mut tx).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, request.item.normalized(), async |tx, data| {
+        let mut row = read_item(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        validate_weekday_defaults(tx).await?;
+        if row.data == data {
+            validate_item_sources(tx, &row).await?;
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        if row.data.coverage_template_id != data.coverage_template_id
+            || data.active_status == ActiveStatus::Inactive
+        {
+            require_can_remove_holiday_item(tx, &row).await?;
+        }
+        // Relabeling or reordering the same shift leaves its count intact.
+        row.data.display_label.clone_from(&data.display_label);
+        row.data.notes.clone_from(&data.notes);
+        row.data.sort_order = data.sort_order;
+        let presentation_only = row.data == data;
+        row.data = data;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_item(tx, &row, false).await?;
+        if presentation_only {
+            sqlx::query(
+                "UPDATE date_coverage SET item_revision=? WHERE item_id=? AND item_revision=?",
+            )
+            .bind(row.revision)
+            .bind(&row.id)
+            .bind(request.expected_revision)
+            .execute(&mut **tx)
+            .await?;
+        }
+        validate_weekday_defaults(tx).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub async fn archive_item(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<CoverageItem> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_item(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            validate_weekday_defaults(&mut tx).await?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            require_can_remove_holiday_item(&mut tx, &row).await?;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.active_status = ActiveStatus::Inactive;
-            write_item(&mut tx, &row, false).await?;
-            validate_weekday_defaults(&mut tx).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_item(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        validate_weekday_defaults(tx).await?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        require_can_remove_holiday_item(tx, &row).await?;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.active_status = ActiveStatus::Inactive;
+        write_item(tx, &row, false).await?;
+        validate_weekday_defaults(tx).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 /// Proposed source edits must preserve every active item's explicit interval.
 pub async fn validate_shift_change(

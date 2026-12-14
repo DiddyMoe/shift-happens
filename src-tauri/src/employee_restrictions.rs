@@ -1,9 +1,7 @@
 use crate::{
-    employees::{
-        ActiveStatus, RecordFilter, RevisionRequest, TimeOfDay, read_employee, require_not_archived,
-    },
+    employees::{TimeOfDay, read_employee},
     entry_intervals::{EvaluationWindows, touched_days},
-    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    error::{AppError, AppResult, CommandResult, ErrorCode},
     local_values::{
         ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDate, LocalDateTime, LocalInterval,
         LocalTime, Weekday, input_limit_error,
@@ -11,10 +9,14 @@ use crate::{
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
     },
+    records::{
+        ActiveStatus, Change, RecordFilter, RevisionRequest, mutate_record, push_record_filter,
+        require_not_archived,
+    },
     text::normalize_optional_notes,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -129,15 +131,15 @@ pub async fn list_restrictions(
 ) -> AppResult<Vec<EmployeeRestriction>> {
     let mut tx = pool.begin().await?;
     read_employee(&mut tx, &request.employee_id).await?;
-    let (archive, active) = match request.filter {
-        RecordFilter::Current => (Some(false), None),
-        RecordFilter::Active => (Some(false), Some(ActiveStatus::Active)),
-        RecordFilter::Inactive => (Some(false), Some(ActiveStatus::Inactive)),
-        RecordFilter::Archived => (Some(true), None),
-        RecordFilter::All => (None, None),
-    };
-    let rows = sqlx::query_as::<_, EmployeeRestriction>("SELECT * FROM employee_restrictions WHERE employee_id=?1 AND (?2 IS NULL OR (archived_at IS NOT NULL)=?2) AND (?3 IS NULL OR active_status=?3) ORDER BY restriction_kind, time_of_day, weekday, start_time, end_time, id")
-        .bind(request.employee_id).bind(archive).bind(active).fetch_all(&mut *tx).await?;
+    let mut query =
+        QueryBuilder::<Sqlite>::new("SELECT * FROM employee_restrictions WHERE employee_id=");
+    query.push_bind(request.employee_id);
+    push_record_filter(&mut query, request.filter);
+    let rows = query
+        .push(" ORDER BY restriction_kind, time_of_day, weekday, start_time, end_time, id")
+        .build_query_as::<EmployeeRestriction>()
+        .fetch_all(&mut *tx)
+        .await?;
     tx.rollback().await?;
     for row in &rows {
         verify_restriction(row)?;
@@ -226,53 +228,42 @@ pub async fn update_restriction(
     clock: &dyn MetadataClock,
     request: UpdateRestrictionRequest,
 ) -> CommandResult<EmployeeRestriction> {
-    mutation_result(
-        async {
-            let data = request.restriction.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut r = read_restriction(&mut tx, &request.id).await?;
-            check_revision(&r.id, r.revision, request.expected_revision)?;
-            require_not_archived(&r.archived_at)?;
-            let employee = read_employee(&mut tx, &r.employee_id).await?;
-            require_not_archived(&employee.archived_at)?;
-            if r.data == data {
-                tx.rollback().await?;
-                return Ok((r, false));
-            }
-            r.data = data;
-            advance_source_metadata(&mut r.revision, &mut r.updated_at, clock)?;
-            write_restriction(&mut tx, &r, false).await?;
-            tx.commit().await?;
-            Ok((r, true))
+    mutate_record(pool, request.restriction.normalized(), async |tx, data| {
+        let mut r = read_restriction(tx, &request.id).await?;
+        check_revision(&r.id, r.revision, request.expected_revision)?;
+        require_not_archived(&r.archived_at)?;
+        let employee = read_employee(tx, &r.employee_id).await?;
+        require_not_archived(&employee.archived_at)?;
+        if r.data == data {
+            return Ok(Change::Unchanged(r));
         }
-        .await,
-    )
+        r.data = data;
+        advance_source_metadata(&mut r.revision, &mut r.updated_at, clock)?;
+        write_restriction(tx, &r, false).await?;
+        Ok(Change::Saved(r))
+    })
+    .await
 }
 pub async fn archive_restriction(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<EmployeeRestriction> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut r = read_restriction(&mut tx, &request.id).await?;
-            check_revision(&r.id, r.revision, request.expected_revision)?;
-            let employee = read_employee(&mut tx, &r.employee_id).await?;
-            require_not_archived(&employee.archived_at)?;
-            if r.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((r, false));
-            }
-            advance_source_metadata(&mut r.revision, &mut r.updated_at, clock)?;
-            r.archived_at = Some(r.updated_at.clone());
-            r.data.active_status = ActiveStatus::Inactive;
-            write_restriction(&mut tx, &r, false).await?;
-            tx.commit().await?;
-            Ok((r, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut r = read_restriction(tx, &request.id).await?;
+        check_revision(&r.id, r.revision, request.expected_revision)?;
+        let employee = read_employee(tx, &r.employee_id).await?;
+        require_not_archived(&employee.archived_at)?;
+        if r.archived_at.is_some() {
+            return Ok(Change::Unchanged(r));
         }
-        .await,
-    )
+        advance_source_metadata(&mut r.revision, &mut r.updated_at, clock)?;
+        r.archived_at = Some(r.updated_at.clone());
+        r.data.active_status = ActiveStatus::Inactive;
+        write_restriction(tx, &r, false).await?;
+        Ok(Change::Saved(r))
+    })
+    .await
 }
 
 #[derive(Debug)]

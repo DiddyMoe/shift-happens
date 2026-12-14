@@ -477,6 +477,13 @@ overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
 
 ## Employees and restrictions
 
+`records.rs` defines shared record IDs, revision requests and status filters.
+For updates and archives, `mutate_record` accepts the normalized input before
+opening a SQLite write transaction. Each service checks revisions and its
+own dependencies inside that transaction. `Change::Saved` commits and
+`Change::Unchanged` rolls back. Schedule edits use `schedule_write.rs`
+separately to coordinate history and restore.
+
 **Import roster** reads the first sheet of an unencrypted XLSX workbook, a
 UTF-8 CSV or TSV file, or pasted spreadsheet rows. The limit is 1,000 employees
 and 2 MB. Use plain text values with the header shown below.
@@ -598,6 +605,9 @@ and hour rules before generating.
   370 days. Uncheck exceptions before saving. The command writes each date as
   an independent record in one transaction, so the schedule engine, backups
   and single-date edits all use the existing entry model.
+  `availability_pto/series.rs` handles creation, preview and edits to the
+  remaining dates. Saving rechecks the preview's ordered IDs, dates and
+  revisions under the write lock. A changed series splits at the edited date.
 - **Review & approve** opens the PTO form. Affected shifts are read from
   non-archived drafts and finals for the selected employee. The query includes
   prior-night starts and checks actual, half-open civil intervals. A shift

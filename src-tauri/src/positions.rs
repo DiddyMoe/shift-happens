@@ -1,12 +1,12 @@
 use crate::{
-    employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, push_record_filter,
-        require_not_archived,
-    },
-    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp,
         validate_sort_order, verify_metadata,
+    },
+    records::{
+        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
+        push_record_filter, require_not_archived,
     },
     shift_templates::{DependencySource, require_can_deactivate_source},
     text::{
@@ -201,28 +201,24 @@ pub async fn update_position(
     clock: &dyn MetadataClock,
     request: UpdatePositionRequest,
 ) -> CommandResult<Position> {
-    mutation_result(
-        async {
-            let data = request.position.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_position(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            if row.data == data {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            if data.active_status == ActiveStatus::Inactive {
-                require_can_deactivate_source(&mut tx, DependencySource::Position, &row.id).await?;
-            }
-            row.data = data;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_position(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, request.position.normalized(), async |tx, data| {
+        let mut row = read_position(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        if row.data == data {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        if row.data.active_status == ActiveStatus::Active
+            && data.active_status == ActiveStatus::Inactive
+        {
+            require_can_deactivate_source(tx, DependencySource::Position, &row.id).await?;
+        }
+        row.data = data;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_position(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 /// Move two adjacent active rows together, including when positions share an
 /// order number. Only extend the change into neighboring rows to break ties.
@@ -278,25 +274,20 @@ pub async fn archive_position(
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<Position> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_position(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            require_can_deactivate_source(&mut tx, DependencySource::Position, &row.id).await?;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.active_status = ActiveStatus::Inactive;
-            write_position(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_position(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        require_can_deactivate_source(tx, DependencySource::Position, &row.id).await?;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.active_status = ActiveStatus::Inactive;
+        write_position(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 const POSITION_SEEDS: &[(&str, &str)] = &[
     ("position_t1", "T1"),

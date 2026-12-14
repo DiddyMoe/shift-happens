@@ -15,6 +15,10 @@ pub use crate::metadata::{
     MAX_REVISION, advance_source_metadata, check_revision, validate_revision, validate_sort_order,
     verify_metadata,
 };
+pub use crate::records::{
+    ActiveStatus, IdRequest, RecordFilter, RevisionRequest, require_not_archived,
+};
+use crate::records::{Change, mutate_record, push_record_filter};
 pub use crate::text::{normalize_optional_label, normalize_optional_notes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -24,13 +28,6 @@ pub enum EmploymentType {
     FullTime,
     PartTime,
     Prn,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
-#[serde(rename_all = "snake_case")]
-#[sqlx(rename_all = "snake_case")]
-pub enum ActiveStatus {
-    Active,
-    Inactive,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -184,27 +181,6 @@ pub struct UpdateEmployeeRequest {
     pub expected_revision: i64,
     pub employee: EmployeeData,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RevisionRequest {
-    pub id: String,
-    pub expected_revision: i64,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IdRequest {
-    pub id: String,
-}
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RecordFilter {
-    #[default]
-    Current,
-    Active,
-    Inactive,
-    Archived,
-    All,
-}
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListEmployeesRequest {
@@ -341,15 +317,6 @@ impl EmployeeData {
     }
 }
 
-pub fn require_not_archived(archived_at: &Option<String>) -> AppResult<()> {
-    if archived_at.is_some() {
-        return Err(AppError::new(
-            ErrorCode::RecordArchived,
-            "Archived records are read-only.",
-        ));
-    }
-    Ok(())
-}
 pub async fn read_employee(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<Employee> {
     normalize_required_text(id)?;
     let employee = sqlx::query_as::<_, Employee>("SELECT * FROM employees WHERE id = ?")
@@ -554,40 +521,39 @@ pub async fn create_employee(
     Ok(employee)
 }
 
-async fn commit_employee_change(
-    tx: Transaction<'_, Sqlite>,
+async fn apply_employee_change(
+    tx: &mut Transaction<'_, Sqlite>,
     clock: &dyn MetadataClock,
     mut employee: Employee,
     data: EmployeeData,
-) -> AppResult<(Employee, bool)> {
-    let mut tx = tx;
+) -> AppResult<Change<Employee>> {
     if employee.data == data {
-        tx.rollback().await?;
-        return Ok((employee, false));
+        return Ok(Change::Unchanged(employee));
     }
     advance_source_metadata(&mut employee.revision, &mut employee.updated_at, clock)?;
     employee.data = data;
-    write_employee(&mut tx, &employee).await?;
-    tx.commit().await?;
-    Ok((employee, true))
+    write_employee(tx, &employee).await?;
+    Ok(Change::Saved(employee))
 }
 pub async fn update_employee(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: UpdateEmployeeRequest,
 ) -> CommandResult<Employee> {
-    mutation_result(
-        async {
-            let data = request.employee.normalized()?;
+    mutate_record(
+        pool,
+        request.employee.normalized_for_save().and_then(|data| {
             validate_revision(request.expected_revision)?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let employee = read_employee(&mut tx, &request.id).await?;
+            Ok(data)
+        }),
+        async |tx, data| {
+            let employee = read_employee(tx, &request.id).await?;
             check_revision(&employee.id, employee.revision, request.expected_revision)?;
             require_not_archived(&employee.archived_at)?;
-            commit_employee_change(tx, clock, employee, data).await
-        }
-        .await,
+            apply_employee_change(tx, clock, employee, data).await
+        },
     )
+    .await
 }
 
 #[derive(Serialize)]
@@ -625,20 +591,17 @@ pub async fn reset_employment_defaults(
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<Employee> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let employee = read_employee(&mut tx, &request.id).await?;
-            check_revision(&employee.id, employee.revision, request.expected_revision)?;
-            require_not_archived(&employee.archived_at)?;
-            let mut data = employee.data.clone();
-            data.reset_minimum();
-            // A manager's retained maximum can conflict with the proposed default minimum.
-            let data = data.normalized()?;
-            commit_employee_change(tx, clock, employee, data).await
-        }
-        .await,
-    )
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let employee = read_employee(tx, &request.id).await?;
+        check_revision(&employee.id, employee.revision, request.expected_revision)?;
+        require_not_archived(&employee.archived_at)?;
+        let mut data = employee.data.clone();
+        data.reset_minimum();
+        // A manager's retained maximum can conflict with the proposed default minimum.
+        let data = data.normalized_for_save()?;
+        apply_employee_change(tx, clock, employee, data).await
+    })
+    .await
 }
 
 /// Restrictions describe this employee and remain historical on archive.
@@ -647,24 +610,19 @@ pub async fn archive_employee(
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<Employee> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut employee = read_employee(&mut tx, &request.id).await?;
-            check_revision(&employee.id, employee.revision, request.expected_revision)?;
-            if employee.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((employee, false));
-            }
-            advance_source_metadata(&mut employee.revision, &mut employee.updated_at, clock)?;
-            employee.archived_at = Some(employee.updated_at.clone());
-            employee.data.active_status = ActiveStatus::Inactive;
-            write_employee(&mut tx, &employee).await?;
-            tx.commit().await?;
-            Ok((employee, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut employee = read_employee(tx, &request.id).await?;
+        check_revision(&employee.id, employee.revision, request.expected_revision)?;
+        if employee.archived_at.is_some() {
+            return Ok(Change::Unchanged(employee));
         }
-        .await,
-    )
+        advance_source_metadata(&mut employee.revision, &mut employee.updated_at, clock)?;
+        employee.archived_at = Some(employee.updated_at.clone());
+        employee.data.active_status = ActiveStatus::Inactive;
+        write_employee(tx, &employee).await?;
+        Ok(Change::Saved(employee))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -796,32 +754,6 @@ pub async fn delete_employee(
     match delete(pool, request).await {
         Ok(result) => result,
         Err(error) => Err(error).into(),
-    }
-}
-
-// Shared source-record helpers used by positions and coverage configuration.
-pub fn record_filter_values(filter: RecordFilter) -> (Option<bool>, Option<ActiveStatus>) {
-    match filter {
-        RecordFilter::Current => (Some(false), None),
-        RecordFilter::Active => (Some(false), Some(ActiveStatus::Active)),
-        RecordFilter::Inactive => (Some(false), Some(ActiveStatus::Inactive)),
-        RecordFilter::Archived => (Some(true), None),
-        RecordFilter::All => (None, None),
-    }
-}
-
-// Keep the indexed columns bare so SQLite can seek by archive and active status.
-pub(crate) fn push_record_filter(query: &mut QueryBuilder<Sqlite>, filter: RecordFilter) {
-    let (archive, active) = record_filter_values(filter);
-    if let Some(archived) = archive {
-        query.push(if archived {
-            " AND archived_at IS NOT NULL"
-        } else {
-            " AND archived_at IS NULL"
-        });
-    }
-    if let Some(status) = active {
-        query.push(" AND active_status=").push_bind(status);
     }
 }
 

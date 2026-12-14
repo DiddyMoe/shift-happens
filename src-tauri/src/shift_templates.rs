@@ -1,11 +1,12 @@
 use crate::{
-    employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, TimeOfDay, push_record_filter,
-        require_not_archived,
-    },
-    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    employees::TimeOfDay,
+    error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
+    },
+    records::{
+        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
+        push_record_filter, require_not_archived,
     },
     shift_time::{ShiftTimeCalculation, calculate_shift_time, normalize_color},
     text::{
@@ -275,21 +276,12 @@ pub async fn source_deactivation_dependencies(
         omitted_source_id_count,
     })
 }
-pub async fn template_deactivation_dependencies(
-    tx: &mut Transaction<'_, Sqlite>,
-    id: &str,
-) -> AppResult<SourceDependencies> {
-    source_deactivation_dependencies(tx, DependencySource::ShiftTemplate, id).await
-}
 pub async fn require_can_deactivate_source(
     tx: &mut Transaction<'_, Sqlite>,
     source: DependencySource,
     id: &str,
 ) -> AppResult<()> {
-    let dependencies = match source {
-        DependencySource::ShiftTemplate => template_deactivation_dependencies(tx, id).await?,
-        _ => source_deactivation_dependencies(tx, source, id).await?,
-    };
+    let dependencies = source_deactivation_dependencies(tx, source, id).await?;
     if dependencies.count > 0 {
         let mut error = AppError::new(
             ErrorCode::ActiveDependencies,
@@ -304,84 +296,71 @@ pub async fn require_can_deactivate_source(
     }
     Ok(())
 }
-async fn require_can_deactivate(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<()> {
-    require_can_deactivate_source(tx, DependencySource::ShiftTemplate, id).await
-}
 pub async fn update_template(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: UpdateShiftTemplateRequest,
 ) -> CommandResult<ShiftTemplate> {
-    mutation_result(
-        async {
-            let (data, calculated) = request.template.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_template(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            if row.data == data {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            if row.data.active_status == ActiveStatus::Active
-                && data.active_status == ActiveStatus::Inactive
-            {
-                require_can_deactivate(&mut tx, &row.id).await?;
-            }
-            if row.data.start_time != data.start_time || row.data.end_time != data.end_time {
-                crate::coverage::validate_shift_change(&mut tx, &row.id, &data).await?;
-            }
-            // Only presentation fields may carry a saved headcount forward.
-            row.data.display_label.clone_from(&data.display_label);
-            row.data.color_hex.clone_from(&data.color_hex);
-            row.data.notes.clone_from(&data.notes);
-            let presentation_only = row.data == data;
-            row.data = data;
-            row.unpaid_lunch_minutes = calculated.unpaid_lunch_minutes;
-            row.paid_minutes = calculated.paid_minutes;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_template(&mut tx, &row, false).await?;
-            if presentation_only {
-                sqlx::query(
-                    "UPDATE date_coverage SET shift_revision=? WHERE shift_revision=?
-                     AND item_id IN (SELECT id FROM coverage_template_items WHERE shift_template_id=?)",
-                )
-                .bind(row.revision)
-                .bind(request.expected_revision)
-                .bind(&row.id)
-                .execute(&mut *tx)
-                .await?;
-            }
-            tx.commit().await?;
-            Ok((row, true))
+    let normalized = request.template.normalized();
+    mutate_record(pool, normalized, async |tx, (data, calculated)| {
+        let mut row = read_template(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        if row.data == data {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        if row.data.active_status == ActiveStatus::Active
+            && data.active_status == ActiveStatus::Inactive
+        {
+            require_can_deactivate_source(tx, DependencySource::ShiftTemplate, &row.id).await?;
+        }
+        if row.data.start_time != data.start_time || row.data.end_time != data.end_time {
+            crate::coverage::validate_shift_change(tx, &row.id, &data).await?;
+        }
+        // Only presentation fields may carry a saved headcount forward.
+        row.data.display_label.clone_from(&data.display_label);
+        row.data.color_hex.clone_from(&data.color_hex);
+        row.data.notes.clone_from(&data.notes);
+        let presentation_only = row.data == data;
+        row.data = data;
+        row.unpaid_lunch_minutes = calculated.unpaid_lunch_minutes;
+        row.paid_minutes = calculated.paid_minutes;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_template(tx, &row, false).await?;
+        if presentation_only {
+            sqlx::query(
+                "UPDATE date_coverage SET shift_revision=? WHERE shift_revision=?
+                 AND item_id IN (SELECT id FROM coverage_template_items WHERE shift_template_id=?)",
+            )
+            .bind(row.revision)
+            .bind(request.expected_revision)
+            .bind(&row.id)
+            .execute(&mut **tx)
+            .await?;
+        }
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub async fn archive_template(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<ShiftTemplate> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_template(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            require_can_deactivate(&mut tx, &row.id).await?;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.active_status = ActiveStatus::Inactive;
-            write_template(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_template(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        require_can_deactivate_source(tx, DependencySource::ShiftTemplate, &row.id).await?;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.active_status = ActiveStatus::Inactive;
+        write_template(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 
 struct Seed {

@@ -1,18 +1,19 @@
 //! Shared lifecycle for employee links to shift templates and positions.
 use crate::{
-    employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, read_employee,
-        record_filter_values, require_not_archived,
-    },
-    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    employees::read_employee,
+    error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
+    },
+    records::{
+        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
+        push_record_filter, require_not_archived,
     },
     text::normalize_required_text,
 };
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -34,14 +35,8 @@ macro_rules! restriction_sql {
             $column,
             ", id"
         );
-        const LIST: &str = concat!(
-            "SELECT * FROM ",
-            $table,
-            " WHERE employee_id=?1 AND (?2 IS NULL OR (archived_at IS NOT NULL)=?2)",
-            " AND (?3 IS NULL OR active_status=?3) ORDER BY ",
-            $column,
-            ", id"
-        );
+        const LIST: &str = concat!("SELECT * FROM ", $table, " WHERE employee_id=");
+        const LIST_ORDER: &str = concat!(" ORDER BY ", $column, ", id");
         const DUPLICATE: &str = concat!(
             "SELECT EXISTS(SELECT 1 FROM ",
             $table,
@@ -77,6 +72,7 @@ pub(crate) trait Target:
 {
     const READ: &'static str;
     const LIST: &'static str;
+    const LIST_ORDER: &'static str;
     const ALL: &'static str;
     const DUPLICATE: &'static str;
     const INSERT: &'static str;
@@ -182,13 +178,14 @@ pub(crate) async fn list_restrictions<D: Target>(
     pool: &SqlitePool,
     request: ListRequest,
 ) -> AppResult<Vec<Restriction<D>>> {
-    let (archive, active) = record_filter_values(request.filter);
     let mut tx = pool.begin().await?;
     read_employee(&mut tx, &request.employee_id).await?;
-    let rows = sqlx::query_as::<_, Restriction<D>>(D::LIST)
-        .bind(request.employee_id)
-        .bind(archive)
-        .bind(active)
+    let mut query = QueryBuilder::<Sqlite>::new(D::LIST);
+    query.push_bind(request.employee_id);
+    push_record_filter(&mut query, request.filter);
+    let rows = query
+        .push(D::LIST_ORDER)
+        .build_query_as::<Restriction<D>>()
         .fetch_all(&mut *tx)
         .await?;
     tx.rollback().await?;
@@ -261,58 +258,46 @@ pub(crate) async fn update_restriction<D: Target>(
     clock: &dyn MetadataClock,
     request: UpdateRequest<D>,
 ) -> CommandResult<Restriction<D>> {
-    mutation_result(
-        async {
-            let data = request.restriction.normalized()?;
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_restriction::<D>(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            require_not_archived(&row.archived_at)?;
-            if row.data == data {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            // Retained links may keep notes/status edits after source retirement; only
-            // moved or reactivated links need active sources (mirrors the SQL trigger).
-            if row.data.target_id() != data.target_id()
-                || (row.data.status() == ActiveStatus::Inactive
-                    && data.status() == ActiveStatus::Active)
-            {
-                data.require_active_sources(&mut tx, &row.employee_id)
-                    .await?;
-            }
-            row.data = data;
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            write_restriction(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, request.restriction.normalized(), async |tx, data| {
+        let mut row = read_restriction::<D>(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        require_not_archived(&row.archived_at)?;
+        if row.data == data {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        // Retained links may keep notes/status edits after source retirement; only
+        // moved or reactivated links need active sources (mirrors the SQL trigger).
+        if row.data.target_id() != data.target_id()
+            || (row.data.status() == ActiveStatus::Inactive
+                && data.status() == ActiveStatus::Active)
+        {
+            data.require_active_sources(tx, &row.employee_id).await?;
+        }
+        row.data = data;
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        write_restriction(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 pub(crate) async fn archive_restriction<D: Target>(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<Restriction<D>> {
-    mutation_result(
-        async {
-            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let mut row = read_restriction::<D>(&mut tx, &request.id).await?;
-            check_revision(&row.id, row.revision, request.expected_revision)?;
-            if row.archived_at.is_some() {
-                tx.rollback().await?;
-                return Ok((row, false));
-            }
-            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-            row.archived_at = Some(row.updated_at.clone());
-            row.data.deactivate();
-            write_restriction(&mut tx, &row, false).await?;
-            tx.commit().await?;
-            Ok((row, true))
+    mutate_record(pool, Ok(request), async |tx, request| {
+        let mut row = read_restriction::<D>(tx, &request.id).await?;
+        check_revision(&row.id, row.revision, request.expected_revision)?;
+        if row.archived_at.is_some() {
+            return Ok(Change::Unchanged(row));
         }
-        .await,
-    )
+        advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+        row.archived_at = Some(row.updated_at.clone());
+        row.data.deactivate();
+        write_restriction(tx, &row, false).await?;
+        Ok(Change::Saved(row))
+    })
+    .await
 }
 
 pub(crate) async fn validate_restrictions<D: Target>(
