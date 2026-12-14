@@ -78,10 +78,11 @@ export function CoverageItemsTable({
   const heading = useRef<HTMLHeadingElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const focusHeading = () => focusAfterRender(() => heading.current);
-  const resetKey = `${template.id}:${reloadToken}`;
-  const [seenReset, setSeenReset] = useState(resetKey);
-  if (seenReset !== resetKey) {
-    setSeenReset(resetKey);
+  const [seen, setSeen] = useState({ templateId: template.id, reloadToken });
+  if (seen.templateId !== template.id || seen.reloadToken !== reloadToken) {
+    // Keep the status on reload, but show current items on a new template.
+    if (seen.templateId !== template.id) setFilter("current");
+    setSeen({ templateId: template.id, reloadToken });
     setDraft(null);
     setFeedback(null);
     setConfirmation(null);
