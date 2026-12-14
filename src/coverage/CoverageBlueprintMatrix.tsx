@@ -1,3 +1,4 @@
+import { isActive } from "../lib/records";
 import { mondayFirst as WEEKDAYS } from "../lib/calendar";
 import type { Weekday } from "../lib/ipc";
 import { useDialogDraft } from "../hooks/useWindowDraft";
@@ -18,7 +19,6 @@ import {
   coverageItemData,
   createCoverageItem,
   dayLabels,
-  isActive,
   isOvernightShift,
   listCoverageItems,
   copyMondayCoverage,

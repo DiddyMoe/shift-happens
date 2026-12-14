@@ -1,11 +1,12 @@
 import {
+  type ActiveStatus,
+  type RecordFilter,
   revisionRequest,
   type RecordMetadata,
   type SeededRecord,
 } from "./records";
 import { mondayFirst, weekdayLabels, weekdayNames } from "./calendar";
 import { desktopInvoke, type Weekday } from "./ipc";
-import type { ActiveStatus, RecordFilter } from "./employees";
 import type { ShiftTemplate } from "./shiftTemplates";
 import {
   addLocalDays,
@@ -189,37 +190,6 @@ export const previewCoverageInterval = (
       actual_end_day_offset,
     },
   });
-export function matchesFilter(
-  row: { active_status: ActiveStatus; archived_at: string | null },
-  filter: RecordFilter,
-): boolean {
-  switch (filter) {
-    case "all":
-      return true;
-    case "archived":
-      return row.archived_at !== null;
-    case "current":
-      return row.archived_at === null;
-    case "active":
-      return row.archived_at === null && row.active_status === "active";
-    case "inactive":
-      return row.archived_at === null && row.active_status === "inactive";
-  }
-}
-export const isActive = (row: {
-  active_status: ActiveStatus;
-  archived_at: string | null;
-}) => row.active_status === "active" && row.archived_at === null;
-/** Marks an inactive or archived record in a choice list: " (inactive)". */
-export const statusSuffix = (row: {
-  active_status: ActiveStatus;
-  archived_at: string | null;
-}) =>
-  row.archived_at
-    ? " (archived)"
-    : row.active_status === "inactive"
-      ? " (inactive)"
-      : "";
 export function referenceDate(day: DayType): string {
   const date = parseLocalDate("2026-10-05");
   if (!date.ok) throw new Error(date.error.message);

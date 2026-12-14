@@ -1,5 +1,5 @@
 import { RecordNameField } from "../RecordControls";
-import { NotesInput, ActiveStatusField } from "../components/RecordFields";
+import { StatusAndNotesFields } from "../components/RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { type RefObject } from "react";
 import {
@@ -73,22 +73,13 @@ export function CoverageTemplateForm({
               ))}
             </select>
           </label>
-          <ActiveStatusField
-            disabled={!!row?.is_default}
-            value={data.active_status}
-            onChange={(status) =>
-              setData((d) => ({ ...d, active_status: status }))
+          <StatusAndNotesFields
+            value={data}
+            statusDisabled={!!row?.is_default}
+            onChange={(patch) =>
+              setData((previous) => ({ ...previous, ...patch }))
             }
           />
-          <label className="span-all">
-            Notes
-            <NotesInput
-              value={data.notes}
-              onChange={(text) =>
-                setData((d) => ({ ...d, notes: text || null }))
-              }
-            />
-          </label>
         </div>
       </fieldset>
       <div className="form-actions">

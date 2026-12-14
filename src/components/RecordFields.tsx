@@ -1,7 +1,7 @@
+import { activeStatusLabels, type ActiveStatus } from "../lib/records";
 import { nativeTime, canonicalTime } from "../lib/localTime";
 import { LabelSelect } from "../employees/LabelSelect";
 import { NOTES_PLACEHOLDER } from "../lib/appManifest";
-import { activeStatusLabels, type ActiveStatus } from "../lib/employees";
 import { notesError } from "../lib/text";
 
 export function ActiveStatusField({
@@ -83,6 +83,41 @@ export function NotesInput({
         onChange={(event) => onChange(event.target.value)}
       />
       {error && <span role="alert">{error}</span>}
+    </>
+  );
+}
+
+interface StatusAndNotes {
+  active_status: ActiveStatus;
+  notes: string | null;
+}
+
+export function StatusAndNotesFields({
+  value,
+  onChange,
+  statusDisabled = false,
+  rows = 3,
+}: {
+  value: StatusAndNotes;
+  onChange: (patch: Partial<StatusAndNotes>) => void;
+  statusDisabled?: boolean;
+  rows?: number;
+}) {
+  return (
+    <>
+      <ActiveStatusField
+        disabled={statusDisabled}
+        value={value.active_status}
+        onChange={(active_status) => onChange({ active_status })}
+      />
+      <label className="span-all">
+        Notes
+        <NotesInput
+          value={value.notes}
+          rows={rows}
+          onChange={(text) => onChange({ notes: text || null })}
+        />
+      </label>
     </>
   );
 }

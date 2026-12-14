@@ -1,6 +1,10 @@
-import { revisionRequest, type RecordMetadata } from "./records";
+import {
+  type ActiveStatus,
+  type RecordFilter,
+  revisionRequest,
+  type RecordMetadata,
+} from "./records";
 import { desktopInvoke, readCommandResult, type CommandResult } from "./ipc";
-import type { ActiveStatus, RecordFilter } from "./employees";
 
 export type AvailabilityType =
   "available" | "unavailable" | "preferred" | "hard_block";

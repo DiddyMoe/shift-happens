@@ -1,3 +1,9 @@
+import {
+  type RecordFilter,
+  isActive,
+  matchesFilter,
+  statusSuffix,
+} from "../lib/records";
 import { useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { DateCoverage } from "./DateCoverage";
@@ -10,7 +16,6 @@ import {
 } from "../RecordControls";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useRecordMutation } from "../hooks/useRecordMutation";
-import type { RecordFilter } from "../lib/employees";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
 import {
   archiveCoverageTemplate,
@@ -18,10 +23,7 @@ import {
   createCoverageTemplate,
   dayLabels,
   dayTypes,
-  isActive,
-  matchesFilter,
   setDefaultCoverageTemplate,
-  statusSuffix,
   updateCoverageTemplate,
   type CoverageTemplate,
   type CoverageTemplateData,

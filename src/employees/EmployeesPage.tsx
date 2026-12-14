@@ -1,3 +1,4 @@
+import { type RecordFilter } from "../lib/records";
 import { pendingDrafts, useWindowDraft } from "../hooks/useWindowDraft";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
 import { RosterImport } from "./RosterImport";
@@ -28,7 +29,6 @@ import {
   type EmployeeDeletion,
   type EmploymentDefaults,
   type EmploymentType,
-  type RecordFilter,
   type ResetPreview,
 } from "../lib/employees";
 import { readCommandResult } from "../lib/ipc";

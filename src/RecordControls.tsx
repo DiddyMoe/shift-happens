@@ -369,3 +369,40 @@ export function HowItWorks({
     </details>
   );
 }
+
+/** The caller describes dependencies and the effect on existing records. */
+export function RecordStatusConfirmation({
+  kind,
+  subject,
+  dirty = false,
+  busy,
+  onConfirm,
+  onCancel,
+  children,
+}: {
+  kind: "archive" | "inactive";
+  subject: string;
+  dirty?: boolean;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  children: ReactNode;
+}) {
+  const archive = kind === "archive";
+  return (
+    <Confirmation
+      title={archive ? `Archive ${subject}?` : `Make ${subject} inactive?`}
+      confirmLabel={archive ? `Archive ${subject}` : "Make inactive"}
+      busyLabel={archive ? "Archiving…" : "Saving…"}
+      danger={archive}
+      busy={busy}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    >
+      {archive && dirty && (
+        <p>Archiving will discard unsaved changes to this {subject}.</p>
+      )}
+      {children}
+    </Confirmation>
+  );
+}

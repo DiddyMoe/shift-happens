@@ -1,6 +1,11 @@
-import { revisionRequest, type SeededRecord } from "./records";
+import {
+  type ActiveStatus,
+  type RecordFilter,
+  revisionRequest,
+  type SeededRecord,
+} from "./records";
 import { desktopInvoke, type Weekday } from "./ipc";
-import type { ActiveStatus, EmployeeData, RecordFilter } from "./employees";
+import type { EmployeeData } from "./employees";
 import { listCoverageTemplates } from "./positionsCoverage";
 
 export type HolidayGroup = EmployeeData["holiday_group"];

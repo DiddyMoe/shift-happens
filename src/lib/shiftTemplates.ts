@@ -1,10 +1,12 @@
 import {
+  type ActiveStatus,
+  type RecordFilter,
   revisionRequest,
   type RecordMetadata,
   type SeededRecord,
 } from "./records";
 import { desktopInvoke } from "./ipc";
-import type { ActiveStatus, RecordFilter, TimeOfDay } from "./employees";
+import type { TimeOfDay } from "./employees";
 import type { ShiftTimeCalculation } from "./shiftTime";
 
 export interface ShiftTemplateData {

@@ -1,5 +1,8 @@
 import type { RefObject } from "react";
-import { RecordStatusTag } from "../components/RecordStatusTag";
+import {
+  RecordStatusTag,
+  UnsavedIndicator,
+} from "../components/RecordStatusTag";
 import type { HolidayListEntry, HolidaySet } from "../lib/holidays";
 import { holidaySets } from "./labels";
 
@@ -52,13 +55,7 @@ export function HolidayList({
                 >
                   <span className="record-title">
                     {row.name}
-                    {selected && dirty && (
-                      <span
-                        className="dirty-dot"
-                        title="Unsaved changes"
-                        aria-label="Unsaved changes"
-                      />
-                    )}
+                    {selected && dirty && <UnsavedIndicator />}
                     <RecordStatusTag record={row} />
                   </span>
                   <span className="record-meta hol-item-meta">

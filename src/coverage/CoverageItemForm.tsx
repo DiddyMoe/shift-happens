@@ -1,7 +1,7 @@
+import { isActive, statusSuffix } from "../lib/records";
 import { SortOrderField } from "./SortOrderField";
 import {
-  NotesInput,
-  ActiveStatusField,
+  StatusAndNotesFields,
   DisplayLabelField,
 } from "../components/RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
@@ -11,9 +11,7 @@ import { useRevealOnMount } from "../lib/reveal";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
 import {
   dayLabels,
-  isActive,
   isOvernightShift,
-  statusSuffix,
   type CoverageItem,
   type CoverageItemData,
   type CoverageTemplate,
@@ -243,21 +241,12 @@ export function CoverageItemForm({
               setData((d) => ({ ...d, display_label: label }))
             }
           />
-          <ActiveStatusField
-            value={data.active_status}
-            onChange={(status) =>
-              setData((d) => ({ ...d, active_status: status }))
+          <StatusAndNotesFields
+            value={data}
+            onChange={(patch) =>
+              setData((previous) => ({ ...previous, ...patch }))
             }
           />
-          <label className="span-all">
-            Notes
-            <NotesInput
-              value={data.notes}
-              onChange={(text) =>
-                setData((d) => ({ ...d, notes: text || null }))
-              }
-            />
-          </label>
         </div>
       </fieldset>
       <IntervalPreview

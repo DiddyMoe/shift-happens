@@ -1,14 +1,15 @@
+import { type RecordFilter } from "../lib/records";
 import { SortOrderField } from "./SortOrderField";
-import { textSearchKey } from "../lib/text";
+import { useNamedRecords } from "../hooks/useNamedRecords";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import {
   NotesInput,
   ActiveStatusField,
   DisplayLabelField,
 } from "../components/RecordFields";
-import { useEffect, useId, useMemo, useState, type RefObject } from "react";
+import { useEffect, useId, useState, type RefObject } from "react";
 import {
-  Confirmation,
+  RecordStatusConfirmation,
   DirtySwitchDialog,
   RecordFeedback,
   RecordFilterSelect,
@@ -16,15 +17,16 @@ import {
   SaveStatusPill,
 } from "../RecordControls";
 import { DirtyBar } from "../components/DirtyBar";
-import { RecordStatusTag } from "../components/RecordStatusTag";
+import {
+  RecordStatusTag,
+  UnsavedIndicator,
+} from "../components/RecordStatusTag";
 import type { MutationOptions } from "../hooks/useRecordMutation";
-import type { RecordFilter } from "../lib/employees";
 import type { Feedback } from "../lib/recordFeedback";
 import {
   archivePosition,
   createPosition,
   getPosition,
-  matchesFilter,
   positionData,
   updatePosition,
   type Position,
@@ -158,27 +160,7 @@ export function PositionsSection({
       );
   }
 
-  const index = useMemo(
-    () =>
-      positions.map((row) => ({
-        row,
-        name: textSearchKey(row.name),
-        label: textSearchKey(row.display_label ?? ""),
-      })),
-    [positions],
-  );
-  const q = textSearchKey(search.trim());
-  const visible = useMemo(
-    () =>
-      index
-        .filter(
-          ({ row, name, label }) =>
-            matchesFilter(row, filter) &&
-            (!q || name.includes(q) || label.includes(q)),
-        )
-        .map(({ row }) => row),
-    [index, filter, q],
-  );
+  const visible = useNamedRecords(positions, filter, search) ?? [];
   return (
     <section className="section" aria-labelledby="positions-title">
       <header className="section-header">
@@ -260,13 +242,7 @@ export function PositionsSection({
                         <span className="display">
                           {row.display_label ?? row.name}
                         </span>
-                        {selected && formDirty && (
-                          <span
-                            className="dirty-dot"
-                            title="Unsaved changes"
-                            aria-label="Unsaved changes"
-                          />
-                        )}
+                        {selected && formDirty && <UnsavedIndicator />}
                         <RecordStatusTag record={row} />
                       </span>
                       {row.display_label !== null && (
@@ -306,36 +282,20 @@ export function PositionsSection({
         </div>
       </div>
       {confirmation && (
-        <Confirmation
-          title={
-            confirmation.kind === "archive"
-              ? "Archive position?"
-              : "Make position inactive?"
-          }
-          confirmLabel={
-            confirmation.kind === "archive"
-              ? "Archive position"
-              : "Make inactive"
-          }
-          busyLabel={confirmation.kind === "archive" ? "Archiving…" : "Saving…"}
-          danger={confirmation.kind === "archive"}
+        <RecordStatusConfirmation
+          kind={confirmation.kind}
+          subject="position"
+          dirty={formDirty}
           busy={busy}
-          onConfirm={() => {
-            void confirm();
-          }}
-          onCancel={() => {
-            setConfirmation(null);
-          }}
+          onConfirm={() => void confirm()}
+          onCancel={() => setConfirmation(null)}
         >
-          {confirmation.kind === "archive" && formDirty && (
-            <p>Archiving will discard unsaved changes to this position.</p>
-          )}
           <p>
             {confirmation.kind === "archive"
               ? "Archive or move this position’s active coverage first. Archiving can’t be undone."
               : "You can make it active again later."}
           </p>
-        </Confirmation>
+        </RecordStatusConfirmation>
       )}
       {switchDialog && (
         <DirtySwitchDialog

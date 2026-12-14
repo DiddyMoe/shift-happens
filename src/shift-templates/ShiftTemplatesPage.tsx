@@ -1,25 +1,28 @@
+import { type RecordFilter } from "../lib/records";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import { templateRestrictions } from "../components/restrictionTargets";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
-import { Activity, useMemo, useState } from "react";
-import { textSearchKey } from "../lib/text";
+import { Activity, useState } from "react";
+import { useNamedRecords } from "../hooks/useNamedRecords";
 import { useSearchParams } from "react-router";
 import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import {
-  Confirmation,
+  RecordStatusConfirmation,
   DirtySwitchDialog,
   DirtyPageGuard,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
 } from "../RecordControls";
-import { RecordStatusTag } from "../components/RecordStatusTag";
+import {
+  RecordStatusTag,
+  UnsavedIndicator,
+} from "../components/RecordStatusTag";
 import { RestrictionsPanel } from "../components/RestrictionsPanel";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import type { MutationOptions } from "../hooks/useRecordMutation";
 import { formatHours } from "../lib/duration";
-import type { RecordFilter } from "../lib/employees";
 import { colorStyle } from "../lib/magnetColor";
 import {
   archiveShiftTemplate,
@@ -83,28 +86,7 @@ export function ShiftTemplates() {
   );
   const list = needsArchive ? withArchive : totalCurrent;
   const templates = needsArchive && list.stale ? null : list.data;
-  const index = useMemo(
-    () =>
-      templates?.map((row) => ({
-        row,
-        name: textSearchKey(row.name),
-        label: textSearchKey(row.display_label ?? ""),
-      })),
-    [templates],
-  );
-  const rows = useMemo(() => {
-    const query = textSearchKey(search.trim());
-    return (
-      index
-        ?.filter(
-          ({ row, name, label }) =>
-            ((filter !== "active" && filter !== "inactive") ||
-              row.active_status === filter) &&
-            (!query || name.includes(query) || label.includes(query)),
-        )
-        .map(({ row }) => row) ?? null
-    );
-  }, [filter, index, search]);
+  const rows = useNamedRecords(templates, filter, search);
   const [selection, setSelection] = useState<{
     row: ShiftTemplate | null;
     data: ShiftTemplateData;
@@ -338,13 +320,7 @@ export function ShiftTemplates() {
                               <span className="tpl-item-name">
                                 {row.display_label ?? row.name}
                               </span>
-                              {selected && formDirty && (
-                                <span
-                                  className="dirty-dot"
-                                  title="Unsaved changes"
-                                  aria-label="Unsaved changes"
-                                />
-                              )}
+                              {selected && formDirty && <UnsavedIndicator />}
                               <RecordStatusTag record={row} />
                             </span>
                             {row.display_label && (
@@ -427,30 +403,14 @@ export function ShiftTemplates() {
         />
       )}
       {confirmation && (
-        <Confirmation
-          title={
-            confirmation.kind === "archive"
-              ? "Archive template?"
-              : "Make template inactive?"
-          }
-          confirmLabel={
-            confirmation.kind === "archive"
-              ? "Archive template"
-              : "Make inactive"
-          }
-          busyLabel={confirmation.kind === "archive" ? "Archiving…" : "Saving…"}
-          danger={confirmation.kind === "archive"}
+        <RecordStatusConfirmation
+          kind={confirmation.kind}
+          subject="template"
+          dirty={formDirty}
           busy={busy}
-          onConfirm={() => {
-            void confirm();
-          }}
-          onCancel={() => {
-            setConfirmation(null);
-          }}
+          onConfirm={() => void confirm()}
+          onCancel={() => setConfirmation(null)}
         >
-          {confirmation.kind === "archive" && formDirty && (
-            <p>Archiving will discard unsaved changes to this template.</p>
-          )}
           <p>
             {confirmation.row.name} won&rsquo;t be offered for new coverage or
             restrictions. Move or archive its active coverage items first.
@@ -460,7 +420,7 @@ export function ShiftTemplates() {
               ? "Archiving can’t be undone. Past schedules keep their copy."
               : "You can make it active again later."}
           </p>
-        </Confirmation>
+        </RecordStatusConfirmation>
       )}
       {switchDialog && (
         <DirtySwitchDialog

@@ -1,8 +1,9 @@
+import { type RecordFilter, isActive, matchesFilter } from "../lib/records";
 import type { DraftSwitch } from "../hooks/useDraftSwitch";
 import { useMemo, useRef, useState } from "react";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
-  Confirmation,
+  RecordStatusConfirmation,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
@@ -10,7 +11,6 @@ import {
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useRecordMutation } from "../hooks/useRecordMutation";
-import type { RecordFilter } from "../lib/employees";
 import { colorStyle } from "../lib/magnetColor";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
 import {
@@ -19,10 +19,8 @@ import {
   coverageItemData,
   createCoverageItem,
   dayLabels,
-  isActive,
   isOvernightShift,
   listCoverageItems,
-  matchesFilter,
   updateCoverageItem,
   type CoverageItem,
   type CoverageItemData,
@@ -362,23 +360,11 @@ export function CoverageItemsTable({
         />
       )}
       {confirmation && (
-        <Confirmation
-          title={
-            confirmation.kind === "archive"
-              ? "Archive coverage item?"
-              : "Make coverage item inactive?"
-          }
-          confirmLabel={
-            confirmation.kind === "archive"
-              ? "Archive coverage item"
-              : "Make inactive"
-          }
-          busyLabel={confirmation.kind === "archive" ? "Archiving…" : "Saving…"}
-          danger={confirmation.kind === "archive"}
+        <RecordStatusConfirmation
+          kind={confirmation.kind}
+          subject="coverage item"
           busy={busy}
-          onConfirm={() => {
-            void confirm();
-          }}
+          onConfirm={() => void confirm()}
           onCancel={() => setConfirmation(null)}
         >
           <p>
@@ -388,7 +374,7 @@ export function CoverageItemsTable({
               ? "Archiving can’t be undone. Past schedules keep their copy."
               : "You can make it active again later."}
           </p>
-        </Confirmation>
+        </RecordStatusConfirmation>
       )}
     </section>
   );

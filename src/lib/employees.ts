@@ -1,12 +1,14 @@
-import { revisionRequest, type RecordMetadata } from "./records";
+import {
+  revisionRequest,
+  type RecordMetadata,
+  type ActiveStatus,
+  type RecordFilter,
+} from "./records";
 import { desktopInvoke, type Weekday } from "./ipc";
 
 export type EmploymentType = "full_time" | "part_time" | "prn";
-export type ActiveStatus = "active" | "inactive";
 export type TimeOfDay = "day" | "evening" | "night";
 export type RulePeriod = "week" | "two_week" | "none";
-export type RecordFilter =
-  "current" | "active" | "inactive" | "archived" | "all";
 export type HolidayGroup = "a" | "b" | "none";
 export type WeekendPattern = "none" | "every_other_weekend";
 export type RestrictionKind = "time_of_day_block" | "recurring_day_time_block";
@@ -66,10 +68,6 @@ export const employmentLabels: Record<EmploymentType, string> = {
   full_time: "Full-time",
   part_time: "Part-time",
   prn: "PRN",
-};
-export const activeStatusLabels: Record<ActiveStatus, string> = {
-  active: "Active",
-  inactive: "Inactive",
 };
 export const timeOfDayLabels: Record<TimeOfDay, string> = {
   day: "Day",

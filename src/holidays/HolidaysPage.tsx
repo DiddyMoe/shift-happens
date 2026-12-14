@@ -1,3 +1,4 @@
+import { type RecordFilter, matchesFilter } from "../lib/records";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import { useMemo, useState } from "react";
 import { textSearchKey } from "../lib/text";
@@ -11,7 +12,6 @@ import {
 } from "../RecordControls";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import type { RecordFilter } from "../lib/employees";
 import {
   archiveHoliday,
   createHoliday,
@@ -28,7 +28,6 @@ import {
   type HolidaySet,
 } from "../lib/holidays";
 import { readCommandResult } from "../lib/ipc";
-import { matchesFilter } from "../lib/positionsCoverage";
 import { CollisionList } from "./CollisionList";
 import { HolidayForm } from "./HolidayForm";
 import { HolidayList } from "./HolidayList";

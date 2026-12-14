@@ -1,3 +1,43 @@
+export type ActiveStatus = "active" | "inactive";
+export type RecordFilter =
+  "current" | "active" | "inactive" | "archived" | "all";
+export const activeStatusLabels: Record<ActiveStatus, string> = {
+  active: "Active",
+  inactive: "Inactive",
+};
+
+export interface RecordStatus {
+  active_status: ActiveStatus;
+  archived_at: string | null;
+}
+
+export function matchesFilter(
+  row: RecordStatus,
+  filter: RecordFilter,
+): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "archived":
+      return row.archived_at !== null;
+    case "current":
+      return row.archived_at === null;
+    case "active":
+      return row.archived_at === null && row.active_status === "active";
+    case "inactive":
+      return row.archived_at === null && row.active_status === "inactive";
+  }
+}
+export const isActive = (row: RecordStatus) =>
+  row.active_status === "active" && row.archived_at === null;
+/** Marks an inactive or archived record in a choice list: " (inactive)". */
+export const statusSuffix = (row: RecordStatus) =>
+  row.archived_at
+    ? " (archived)"
+    : row.active_status === "inactive"
+      ? " (inactive)"
+      : "";
+
 /** Metadata returned by the desktop for editable, archivable records. */
 export interface RecordMetadata {
   readonly id: string;

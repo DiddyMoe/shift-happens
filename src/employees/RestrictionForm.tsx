@@ -1,8 +1,4 @@
-import {
-  TimeInput,
-  NotesInput,
-  ActiveStatusField,
-} from "../components/RecordFields";
+import { TimeInput, StatusAndNotesFields } from "../components/RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useId, useRef } from "react";
 import {
@@ -103,22 +99,13 @@ export function RestrictionForm({
               </div>
             </>
           )}
-          <ActiveStatusField
-            value={data.active_status}
-            onChange={(status) =>
-              setData((d) => ({ ...d, active_status: status }))
+          <StatusAndNotesFields
+            value={data}
+            rows={2}
+            onChange={(patch) =>
+              setData((previous) => ({ ...previous, ...patch }))
             }
           />
-          <label className="span-all">
-            Notes
-            <NotesInput
-              value={data.notes}
-              onChange={(text) =>
-                setData((d) => ({ ...d, notes: text || null }))
-              }
-              rows={2}
-            />
-          </label>
         </div>
       </fieldset>
       <div className="form-actions">
