@@ -75,7 +75,8 @@ export function IntervalPreview({
             max="9999-12-31"
             value={date}
             disabled={busy}
-            onChange={(e) => setDate(e.target.value)}
+            // A cleared field keeps the last date instead of asking for none.
+            onChange={(e) => e.target.value && setDate(e.target.value)}
           />
         </label>
       </div>
