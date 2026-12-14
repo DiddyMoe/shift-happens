@@ -23,6 +23,7 @@ use crate::{
     shift_templates::ShiftTemplate,
     template_restrictions::TemplateRestriction,
 };
+use futures_util::TryStreamExt;
 use serde::Serialize;
 use sqlx::{FromRow, QueryBuilder, Row, Sqlite, Transaction, sqlite::SqliteRow};
 use std::collections::{BTreeMap, BTreeSet};
@@ -185,8 +186,9 @@ pub(crate) fn restriction_weekdays(first: LocalDate, last: LocalDate) -> AppResu
     }
     json_ids(weekdays)
 }
-/// All callers pass repository-owned SQL fragments, never manager text. Count
-/// each physical row once before materializing it in the same transaction view.
+/// All callers pass repository-owned SQL fragments, never manager text.
+/// Stream in stable ID order, allowing one extra row to detect overflow
+/// without repeating the source filters in a separate count query.
 async fn load_counted<T>(
     tx: &mut Transaction<'_, Sqlite>,
     budget: &mut SourceRowBudget,
@@ -200,63 +202,45 @@ where
     *sql_reads = add(*sql_reads, 1)?;
     let (table, columns, filter) = source;
     let (first, last, ids) = window;
-    let mut count_query = QueryBuilder::<Sqlite>::new(
-        "SELECT count(*),coalesce(sum(length(cast(id AS BLOB))>?4),0) FROM ",
-    );
-    count_query
-        .push(table)
-        .push(" WHERE ")
-        .push(filter)
-        .push(" AND ?1<=?2 AND ?3 IS NOT NULL");
-    let (count, invalid_ids): (i64, i64) = count_query
-        .build_query_as()
-        .bind(first)
-        .bind(last)
-        .bind(ids)
-        .bind(crate::error::DIAGNOSTIC_SOURCE_ID_BYTES as i64)
-        .fetch_one(&mut **tx)
-        .await?;
-    if invalid_ids != 0 {
-        return Err(AppError::new(
-            ErrorCode::ConfigurationInvalid,
-            "A generation source ID exceeds the supported diagnostic byte limit.",
-        ));
-    }
-    budget.reserve(count)?;
-    // The count and fetch share a transaction and identical filters.
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    *sql_reads = add(*sql_reads, 1)?;
+    let remaining = budget.limit - budget.count;
     let mut query = QueryBuilder::<Sqlite>::new("SELECT ");
     query
         .push(columns)
         .push(",")
         .push(numeric_valid(table))
-        .push(" AS numeric_valid FROM ")
+        .push(" AS numeric_valid,length(cast(id AS BLOB)) AS id_bytes FROM ")
         .push(table)
         .push(" WHERE ")
         .push(filter)
-        .push(" AND ?1<=?2 AND ?3 IS NOT NULL ORDER BY id");
-    query
+        .push(" AND ?1<=?2 AND ?3 IS NOT NULL ORDER BY id LIMIT ?4");
+    let mut rows = query
         .build()
         .bind(first)
         .bind(last)
         .bind(ids)
-        .try_map(|row: SqliteRow| {
-            if row.try_get::<i64, _>("numeric_valid")? != 1 {
-                return Err(sqlx::Error::Decode("noncanonical stored number".into()));
-            }
-            T::from_row(&row)
-        })
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(|_| {
-            AppError::new(
+        .bind(remaining as i64 + 1)
+        .fetch(&mut **tx);
+    let invalid = || {
+        AppError::new(
+            ErrorCode::ConfigurationInvalid,
+            "A generation source has unsupported or corrupt fields; nothing was created.",
+        )
+    };
+    let mut result = Vec::new();
+    while let Some(row) = rows.try_next().await? {
+        budget.reserve(1)?;
+        if row.try_get::<i64, _>("id_bytes")? > crate::error::DIAGNOSTIC_SOURCE_ID_BYTES as i64 {
+            return Err(AppError::new(
                 ErrorCode::ConfigurationInvalid,
-                "A generation source has unsupported or corrupt fields; nothing was created.",
-            )
-        })
+                "A generation source ID exceeds the supported diagnostic byte limit.",
+            ));
+        }
+        if row.try_get::<i64, _>("numeric_valid").ok() != Some(1) {
+            return Err(invalid());
+        }
+        result.push(T::from_row(&row).map_err(|_| invalid())?);
+    }
+    Ok(result)
 }
 
 pub(crate) struct PlannedSlot {
@@ -374,8 +358,14 @@ fn capacity(lines: &[PlannedSlot], staff: usize) -> AppResult<Capacity> {
 
 #[derive(Serialize)]
 pub struct GenerationReadiness {
-    pub adjusted_dates: Vec<String>,
     pub capacity: Capacity,
+    #[serde(flatten)]
+    summary: PreflightSummary,
+}
+
+#[derive(Serialize)]
+pub(crate) struct PreflightSummary {
+    pub adjusted_dates: Vec<String>,
     pub active_employee_count: usize,
     pub planned_slot_count: usize,
     pub candidate_evaluation_count: usize,
@@ -480,7 +470,7 @@ pub(crate) struct RuleInputs {
 pub(crate) struct Inputs {
     pub rules: RuleInputs,
     pub snapshot: GenerationSettingsSnapshot,
-    pub readiness: GenerationReadiness,
+    pub summary: PreflightSummary,
     pub source_count: usize,
     pub sql_read_count: i64,
     pub expanded_count: usize,
@@ -498,14 +488,19 @@ impl std::ops::Deref for Inputs {
 pub(crate) struct Preflight(Inputs);
 
 impl Preflight {
-    pub(crate) fn into_readiness(self) -> GenerationReadiness {
-        self.0.readiness
+    // Only the readiness screen displays capacity. Sweep compact lines before
+    // expansion and keep this work out of generation and week-copy writes.
+    pub(crate) fn into_readiness(self) -> AppResult<GenerationReadiness> {
+        Ok(GenerationReadiness {
+            capacity: capacity(&self.0.slots, self.0.employees.len())?,
+            summary: self.0.summary,
+        })
     }
 
     pub(crate) fn expand(self) -> AppResult<Inputs> {
         let mut inputs = self.0;
         let slots = &mut inputs.rules.slots;
-        let count = inputs.readiness.planned_slot_count;
+        let count = inputs.summary.planned_slot_count;
         if slots.len() != count {
             // Append each opening's successor in place. Each line starts at
             // index one and stops at its validated (possibly adjusted) count.
@@ -572,7 +567,7 @@ pub(crate) async fn preflight(
         .ok_or_else(arithmetic_error)?
         .revision;
     if let Some(expected) = expected_current {
-        employees::check_revision("current_schedule_id", current_revision, expected)?;
+        crate::metadata::check_revision("current_schedule_id", current_revision, expected)?;
     }
     sql_reads = add(sql_reads, 2)?;
     let count: i64 = sqlx::query_scalar(
@@ -1069,9 +1064,8 @@ pub(crate) async fn preflight(
                 }
             }
         }
-        let readiness = GenerationReadiness {
+        let summary = PreflightSummary {
             adjusted_dates,
-            capacity: capacity(&slots, employees.len())?,
             active_employee_count: employees.len(),
             planned_slot_count: planned_count as usize,
             candidate_evaluation_count: evaluations as usize,
@@ -1089,7 +1083,7 @@ pub(crate) async fn preflight(
                 indexes,
             },
             snapshot,
-            readiness,
+            summary,
             source_count,
             sql_read_count: sql_reads,
             expanded_count: expanded.count,

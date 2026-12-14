@@ -361,15 +361,41 @@ pub async fn load_validation_snapshot(
     };
     macro_rules! sources {
         ($table:literal,$cols:expr,$filter:expr,$type:ty,$target:ident,$verify:expr,$hard:expr) => {{
-            let rows = load_rows(
+            let result = load_rows(
                 tx,
                 &mut budget,
                 ($table, $cols, $filter),
                 (&first, &last, &ids, &restriction_days),
                 schedule_id,
+                |r| {
+                    let id: &str = r.try_get("id")?;
+                    let numeric_valid =
+                        r.try_get::<i64, _>("validation_numeric_valid").ok() == Some(1);
+                    match <$type>::from_row(r).ok().filter(|v| {
+                        numeric_valid
+                            && id.len() <= crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
+                            && ($verify)(v)
+                    }) {
+                        Some(v) => snapshot.rule_sources.$target.push(v),
+                        None => snapshot.source_problems.push(SourceProblem {
+                            employee: r.try_get("employee_id")?,
+                            id: id.to_owned(),
+                            kind: $table,
+                            hard: ($hard)(r),
+                            material: serde_json::from_str(r.try_get("validation_material")?)
+                                .map_err(|_| {
+                                    AppError::new(
+                                        ErrorCode::ConfigurationInvalid,
+                                        "Stored rule facts could not be read.",
+                                    )
+                                })?,
+                        }),
+                    }
+                    Ok(())
+                },
             )
             .await;
-            match rows {
+            match result {
                 Err(e) if matches!(e.code, ErrorCode::InputLimitExceeded) => {
                     snapshot.stopped = Some((
                         e.context.limit_kind.unwrap_or("source_rows"),
@@ -379,37 +405,7 @@ pub async fn load_validation_snapshot(
                     return Ok(snapshot);
                 }
                 Err(e) => return Err(e),
-                Ok(rows) => {
-                    for r in rows {
-                        let id: String = r.try_get("id")?;
-                        let employee: String = r.try_get("employee_id")?;
-                        let hard = ($hard)(&r);
-                        let numeric_valid =
-                            r.try_get::<i64, _>("validation_numeric_valid").ok() == Some(1);
-                        match <$type>::from_row(&r).ok().filter(|v| {
-                            numeric_valid
-                                && id.len() <= crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
-                                && ($verify)(v)
-                        }) {
-                            Some(v) => snapshot.rule_sources.$target.push(v),
-                            None => snapshot.source_problems.push(SourceProblem {
-                                employee,
-                                id,
-                                kind: $table,
-                                hard,
-                                material: serde_json::from_str(
-                                    &r.try_get::<String, _>("validation_material")?,
-                                )
-                                .map_err(|_| {
-                                    AppError::new(
-                                        ErrorCode::ConfigurationInvalid,
-                                        "Stored rule facts could not be read.",
-                                    )
-                                })?,
-                            }),
-                        }
-                    }
-                }
+                Ok(()) => {}
             }
         }};
     }
@@ -572,29 +568,12 @@ async fn load_rows(
     source: (&str, &str, &str),
     window: (&str, &str, &str, &str),
     schedule_id: &str,
-) -> AppResult<Vec<SqliteRow>> {
+    mut consume: impl FnMut(&SqliteRow) -> AppResult<()>,
+) -> AppResult<()> {
     let (table, columns, filter) = source;
     let (first, last, ids, restriction_days) = window;
-    // Every source query below is scoped to the assigned employee IDs.
     if ids == "[]" {
-        return Ok(Vec::new());
-    }
-    let count_sql = format!(
-        "SELECT count(*) FROM {table} WHERE ({filter}) AND ?1<=?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL"
-    );
-    let count: i64 = sqlx::QueryBuilder::<Sqlite>::new("")
-        .push(&count_sql)
-        .build_query_scalar()
-        .bind(first)
-        .bind(last)
-        .bind(ids)
-        .bind(schedule_id)
-        .bind(restriction_days)
-        .fetch_one(&mut **tx)
-        .await?;
-    budget.reserve(count)?;
-    if count == 0 {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let numeric = generation_inputs::numeric_valid(table);
     let material_columns: &[&str] = match table {
@@ -635,11 +614,18 @@ async fn load_rows(
         }
         _ => &[],
     };
+    let scope = format!(
+        "FROM {table} WHERE ({filter}) AND ?1<=?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL"
+    );
+    // Decode directly into the snapshot. Only an overflow needs a second
+    // pass to report the exact count for the entire source.
+    let remaining = budget.limit - budget.count;
     let sql = format!(
-        "SELECT {columns}, {numeric} AS validation_numeric_valid, {} AS validation_material FROM {table} WHERE ({filter}) AND ?1<=?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL ORDER BY id",
+        "SELECT {columns}, {numeric} AS validation_numeric_valid, {} AS validation_material {scope} ORDER BY id LIMIT ?6",
         projection(material_columns, "")
     );
-    Ok(sqlx::QueryBuilder::<Sqlite>::new("")
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new("");
+    let mut rows = query
         .push(&sql)
         .build()
         .bind(first)
@@ -647,8 +633,28 @@ async fn load_rows(
         .bind(ids)
         .bind(schedule_id)
         .bind(restriction_days)
-        .fetch_all(&mut **tx)
-        .await?)
+        .bind(remaining as i64 + 1)
+        .fetch(&mut **tx);
+    let mut count = 0;
+    while let Some(row) = rows.try_next().await? {
+        if count == remaining {
+            drop(rows);
+            let total: i64 = sqlx::QueryBuilder::<Sqlite>::new("SELECT count(*) ")
+                .push(&scope)
+                .build_query_scalar()
+                .bind(first)
+                .bind(last)
+                .bind(ids)
+                .bind(schedule_id)
+                .bind(restriction_days)
+                .fetch_one(&mut **tx)
+                .await?;
+            return budget.reserve(total);
+        }
+        consume(&row)?;
+        count += 1;
+    }
+    budget.reserve(count as i64)
 }
 
 pub async fn validate_schedule(

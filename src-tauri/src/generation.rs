@@ -1034,8 +1034,10 @@ pub async fn get_generation_readiness(
     let mut tx = pool.begin().await?;
     let result = generation_inputs::preflight(&mut tx, start, end, None).await;
     tx.rollback().await?;
-    result
-        .map(generation_inputs::Preflight::into_readiness)
+    let inputs = result.map_err(generation_inputs::generation_error)?;
+    tauri::async_runtime::spawn_blocking(move || inputs.into_readiness())
+        .await
+        .map_err(|_| arithmetic_error())?
         .map_err(generation_inputs::generation_error)
 }
 pub async fn generate_schedule(
@@ -1130,7 +1132,7 @@ pub async fn generate_schedule(
             warning_counts: selection.warnings.counts,
             total_warning_count: selection.warnings.total,
             details_truncated: selection.warnings.truncated,
-            partial_minimum_periods: inputs.readiness.partial_minimum_periods,
+            partial_minimum_periods: inputs.summary.partial_minimum_periods,
             diagnostics,
         };
         tx.commit().await?;
