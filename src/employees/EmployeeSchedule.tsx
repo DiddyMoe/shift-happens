@@ -13,6 +13,7 @@ import { formatHours } from "../lib/duration";
 import { useLocalToday } from "../hooks/useLocalToday";
 import type { Assignment, Schedule } from "../lib/schedules";
 import {
+  affectedAssignments,
   validateSchedule,
   validationCodeLabel,
   type Finding,
@@ -50,22 +51,15 @@ function AssignedShifts({
     () => validateSchedule(schedule.id),
   );
   useOtherScreenChanges(validation.reload);
-  const checked =
-    shifts.length &&
-    !validation.stale &&
-    !validation.error &&
-    !validation.loading
-      ? validation.data
-      : null;
+  const checked = shifts.length ? validation.currentData : null;
   const tagsByShift = useMemo(() => {
     const tags = new Map<string, Finding[]>();
     if (!checked) return tags;
     const employeeId = shifts[0]?.assigned_employee_id;
     for (const shift of shifts) tags.set(shift.id, []);
     for (const finding of checked.findings) {
-      if (finding.assignment_id) tags.get(finding.assignment_id)?.push(finding);
-      if (finding.counterpart_assignment_id)
-        tags.get(finding.counterpart_assignment_id)?.push(finding);
+      for (const id of affectedAssignments(finding))
+        tags.get(id)?.push(finding);
       if (
         finding.code !== "overtime_week_exceeded" ||
         finding.employee_id !== employeeId

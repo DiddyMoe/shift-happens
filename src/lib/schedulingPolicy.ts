@@ -1,8 +1,6 @@
 import { weekdayOffset } from "./calendar";
-import { onAppEvent } from "./appEvents";
-import { useCommandQuery } from "../hooks/useCommandQuery";
-import { useEffect, useMemo } from "react";
-import { getSettings, type SettingView, type Weekday } from "./ipc";
+import type { SettingView, Weekday } from "./ipc";
+import type { AssignmentIndex } from "./board";
 import type { Employee } from "./employees";
 import {
   addLocalDays,
@@ -12,7 +10,7 @@ import {
   localWeekday,
   parseLocalDate,
 } from "./localDate";
-import { parseLocalDateTime } from "./localDateTime";
+import { wallClockMinutes } from "./localDateTime";
 import type { Assignment } from "./schedules";
 
 export interface SchedulingPolicy {
@@ -25,7 +23,7 @@ export interface SchedulingPolicy {
   readonly holidayRotationStartYear: number;
 }
 
-export const DEFAULT_POLICY: SchedulingPolicy = {
+const DEFAULT_POLICY: SchedulingPolicy = {
   maxConsecutiveWorkdays: 5,
   quickTurnaroundRuleEnabled: true,
   minimumRestMinutes: 600,
@@ -41,34 +39,7 @@ export interface PeriodRange {
   readonly endExclusive: string;
 }
 
-/**
- * Loads the manager scheduling policy settings once and stays synchronized
- * whenever `update_manager_setting` succeeds elsewhere in the app.
- */
-export function useSchedulingPolicy(): SchedulingPolicy {
-  const { data, reload } = useCommandQuery("policy", getSettings);
-  useEffect(
-    () =>
-      onAppEvent("operation", (detail) => {
-        if (
-          detail?.status === "success" &&
-          detail.command === "update_manager_setting" &&
-          detail.id !== "publication_lead_days" &&
-          detail.id !== "theme_preference" &&
-          detail.id !== "welcome_completed"
-        ) {
-          reload();
-        }
-      }),
-    [reload],
-  );
-  return useMemo(
-    () => (data ? policyFromSettings(data) : DEFAULT_POLICY),
-    [data],
-  );
-}
-
-function policyFromSettings(
+export function policyFromSettings(
   settings: readonly SettingView[],
 ): SchedulingPolicy {
   const policy = { ...DEFAULT_POLICY };
@@ -432,14 +403,13 @@ export interface FairnessSummary {
  * employees with 0 shifts (matching Rust validation completeness).
  */
 export function computeFairnessSummary(
-  assignments: readonly Assignment[],
-  activeEmployees: readonly Employee[],
+  roster: AssignmentIndex,
   policy: SchedulingPolicy,
   scheduleStart: string,
   scheduleEnd: string,
 ): FairnessSummary {
-  const empById = new Map<string, Employee>();
-  for (const e of activeEmployees) empById.set(e.id, e);
+  const totalSlots = roster.rows.length;
+  const filledSlots = totalSlots - roster.openRows.length;
 
   const dates: string[] = [];
   const startParsed = parseLocalDate(scheduleStart);
@@ -455,123 +425,71 @@ export function computeFairnessSummary(
   const calendar = periodCalendar(dates, policy, scheduleStart, scheduleEnd);
   const weekends = new Set(dates.filter(isWeekendOperationalDate));
 
-  let filledSlots = 0;
   let prefTotal = 0;
   let prefMatched = 0;
-
-  interface Acc {
-    displayName: string;
-    paidMinutes: number;
-    shiftCount: number;
-    weekendShifts: number;
-    nightShifts: number;
-    holidayShifts: number;
-    prefChecked: number;
-    prefHits: number;
-    byWeek: Totals;
-    byTwoWeek: Totals;
-  }
-  const accMap = new Map<string, Acc>();
-  const ensure = (id: string, name: string): Acc => {
-    let acc = accMap.get(id);
-    if (!acc) {
-      acc = {
-        displayName: name,
-        paidMinutes: 0,
-        shiftCount: 0,
-        weekendShifts: 0,
-        nightShifts: 0,
-        holidayShifts: 0,
-        prefChecked: 0,
-        prefHits: 0,
-        byWeek: new Map(),
-        byTwoWeek: new Map(),
-      };
-      accMap.set(id, acc);
-    }
-    return acc;
-  };
-
-  for (const e of activeEmployees) {
-    ensure(e.id, e.display_name);
-  }
-
-  for (const a of assignments) {
-    if (a.open_shift || !a.assigned_employee_id) continue;
-    filledSlots += 1;
-    const emp = empById.get(a.assigned_employee_id);
-    const name =
-      emp?.display_name ??
-      a.roster_label ??
-      a.employee_display_name_snapshot ??
-      "Assigned employee";
-    const acc = ensure(a.assigned_employee_id, name);
-    acc.paidMinutes += a.shift_paid_minutes_snapshot;
-    acc.shiftCount += 1;
-    if (weekends.has(a.schedule_date)) acc.weekendShifts += 1;
-    if (a.shift_night_snapshot) {
-      acc.nightShifts += 1;
-    }
-    if (a.holiday_id) acc.holidayShifts += 1;
-    if (emp?.preferred_time_of_day) {
-      acc.prefChecked += 1;
-      prefTotal += 1;
-      if (emp.preferred_time_of_day === a.shift_category_snapshot) {
-        acc.prefHits += 1;
-        prefMatched += 1;
-      }
-    }
-    const { week, twoWeek } = calendar.lookup(a.schedule_date);
-    if (week) recordShift(acc.byWeek, week, a.shift_paid_minutes_snapshot);
-    if (twoWeek)
-      recordShift(acc.byTwoWeek, twoWeek, a.shift_paid_minutes_snapshot);
-  }
-
   let totalOvertimeMinutes = 0;
   let minWeekends = Number.POSITIVE_INFINITY;
   let maxWeekends = 0;
   const rows: FairnessRow[] = [];
 
-  for (const [empId, acc] of accMap) {
-    const emp = empById.get(empId);
-    const ot = weeklyOvertime(acc.byWeek, policy);
-    totalOvertimeMinutes += ot;
+  for (const [employeeId, displayName] of roster.employeeNames) {
+    const emp = roster.employeesById.get(employeeId);
+    const shifts = roster.byPerson.get(employeeId) ?? [];
+    const byWeek: Totals = new Map();
+    const byTwoWeek: Totals = new Map();
+    let paidMinutes = 0;
+    let weekendShifts = 0;
+    let nightShifts = 0;
+    let holidayShifts = 0;
+    let prefHits = 0;
+    for (const a of shifts) {
+      const paid = a.shift_paid_minutes_snapshot;
+      paidMinutes += paid;
+      if (weekends.has(a.schedule_date)) weekendShifts++;
+      if (a.shift_night_snapshot) nightShifts++;
+      if (a.holiday_id) holidayShifts++;
+      if (emp?.preferred_time_of_day === a.shift_category_snapshot) prefHits++;
+      const { week, twoWeek } = calendar.lookup(a.schedule_date);
+      if (week) recordShift(byWeek, week, paid);
+      if (twoWeek) recordShift(byTwoWeek, twoWeek, paid);
+    }
 
+    const overtimeMinutes = weeklyOvertime(byWeek, policy);
+    totalOvertimeMinutes += overtimeMinutes;
+    const prefChecked = emp?.preferred_time_of_day ? shifts.length : 0;
+    prefTotal += prefChecked;
+    prefMatched += prefHits;
     if (emp?.can_work_weekends) {
-      minWeekends = Math.min(minWeekends, acc.weekendShifts);
-      maxWeekends = Math.max(maxWeekends, acc.weekendShifts);
+      minWeekends = Math.min(minWeekends, weekendShifts);
+      maxWeekends = Math.max(maxWeekends, weekendShifts);
     }
 
     rows.push({
-      employeeId: empId,
-      displayName: acc.displayName,
+      employeeId,
+      displayName,
       employmentType: emp?.employment_type ?? null,
       holidayGroup: emp?.holiday_group ?? null,
-      paidMinutes: acc.paidMinutes,
-      minimum: minimumProgress(emp, calendar, acc.byWeek, acc.byTwoWeek),
-      overtimeMinutes: ot,
-      shiftCount: acc.shiftCount,
-      weekendShifts: acc.weekendShifts,
-      nightShifts: acc.nightShifts,
-      holidayShifts: acc.holidayShifts,
+      paidMinutes,
+      minimum: minimumProgress(emp, calendar, byWeek, byTwoWeek),
+      overtimeMinutes,
+      shiftCount: shifts.length,
+      weekendShifts,
+      nightShifts,
+      holidayShifts,
       preferenceMatchPct:
-        acc.prefChecked > 0
-          ? Math.round((acc.prefHits / acc.prefChecked) * 100)
-          : null,
+        prefChecked > 0 ? Math.round((prefHits / prefChecked) * 100) : null,
     });
   }
 
   rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
-    totalSlots: assignments.length,
+    totalSlots,
     filledSlots,
     coveragePct:
-      assignments.length > 0
-        ? filledSlots === assignments.length
-          ? 100
-          : Math.min(99, Math.round((filledSlots / assignments.length) * 100))
-        : 100,
+      filledSlots === totalSlots
+        ? 100
+        : Math.min(99, Math.round((filledSlots / totalSlots) * 100)),
     totalOvertimeMinutes,
     minWeekends: Number.isFinite(minWeekends) ? minWeekends : 0,
     maxWeekends,
@@ -581,21 +499,31 @@ export function computeFairnessSummary(
   };
 }
 
-/** Local civil minutes, independent of UTC offsets and daylight-saving changes. */
-export function wallClockMinutes(value: string) {
-  const parsed = parseLocalDateTime(value);
-  if (!parsed.ok) return null;
-  const { date, time } = parsed.value;
-  return localDateOrdinal(date) * 1440 + time.hour * 60 + time.minute;
+// The target's local timestamps and week are shared by the entire candidate list.
+export function prepareRestCalculation(
+  targetShift: Assignment,
+  policy: SchedulingPolicy,
+) {
+  return {
+    targetShift,
+    policy,
+    week: workweekRange(targetShift.schedule_date, policy.workweekStart),
+    start: wallClockMinutes(targetShift.actual_start_datetime),
+    end: wallClockMinutes(targetShift.actual_end_datetime),
+  };
 }
 
 export function computeCandidateRestContext(
   employeeId: string,
-  targetShift: Assignment,
   allAssignments: readonly Assignment[],
-  policy: SchedulingPolicy,
+  {
+    targetShift,
+    policy,
+    week,
+    start,
+    end,
+  }: ReturnType<typeof prepareRestCalculation>,
 ) {
-  const week = workweekRange(targetShift.schedule_date, policy.workweekStart);
   let workweekNightCount = Number(targetShift.shift_night_snapshot);
   let latestEnd: string | null = null;
   let recoveryBefore = false;
@@ -626,14 +554,10 @@ export function computeCandidateRestContext(
     } else if (earliestStart === null || from < earliestStart)
       earliestStart = from;
   }
-  function gap(from: string | null, to: string | null) {
-    if (!from || !to) return null;
-    const start = wallClockMinutes(from);
-    const end = wallClockMinutes(to);
-    return start === null || end === null ? null : end - start;
-  }
-  const before = gap(latestEnd, targetShift.actual_start_datetime);
-  const after = gap(targetShift.actual_end_datetime, earliestStart);
+  const prior = latestEnd === null ? null : wallClockMinutes(latestEnd);
+  const next = earliestStart === null ? null : wallClockMinutes(earliestStart);
+  const before = prior === null || start === null ? null : start - prior;
+  const after = next === null || end === null ? null : next - end;
   const overlap =
     (before !== null && before < 0) || (after !== null && after < 0);
   const short =

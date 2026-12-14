@@ -335,6 +335,8 @@ under a policy requiring application-level encryption.
 - **Wall-clock minutes:** All shift lengths, paid hours, and rest gaps use
   wall-clock minutes with no daylight-saving adjustments.
 - **Intervals:** Half-open `[start, end)`. Adjacent intervals do not overlap.
+  Use `displayShiftInterval` from `localDateTime.ts` for actual shift times.
+  It includes the end date whenever a shift crosses midnight.
 - **Two-week periods:** Anchored to the configured two-week pay period start
   date; dates before the anchor use floor division.
 - **Text & ordering (`text.rs`):** Normalizes notes, enforces Unicode length
@@ -661,6 +663,14 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
 
 ### Replacement, comparison and reuse
 
+- `loadReviewedAssignments` in `lib/validation.ts` pairs revision-checked
+  assignments with a separate validation read for Compare drafts and the
+  previous final in On Duty. It rechecks the schedule after both reads so
+  a changed or archived schedule cannot supply the combined result.
+- **Assignment candidates** include every applicable rule label and eligibility
+  decision. The list includes up to 1,000 detailed findings. When a candidate's
+  details exceed the remaining space, expanding that candidate loads their
+  evidence separately. Saving always evaluates the assignment again.
 - **Cover a call-off** finds shifts whose actual intervals overlap the selected
   employee's absence, including overnight work. It uses the existing assignment
   editor for each replacement, including warning confirmation and undo. Locked

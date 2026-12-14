@@ -1,3 +1,4 @@
+import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useBlocker, useNavigate, useSearchParams } from "react-router";
 import {
@@ -9,11 +10,10 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { pendingDrafts } from "../hooks/useWindowDraft";
 import type { GenerationResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
-import { errorText, type Feedback } from "../lib/recordFeedback";
+import type { Feedback } from "../lib/recordFeedback";
 import {
   getScheduleDashboard,
   listSchedules,
-  type DashboardData,
   type Schedule,
 } from "../lib/schedules";
 import { PlanWorkspace } from "./PlanWorkspace";
@@ -38,15 +38,26 @@ export function ScheduleWorkspace() {
   const navigate = useNavigate();
   const requestedId = params.get("id");
   const openRequest = params.get("open");
-  const [refresh, setRefresh] = useState(0);
   const [setupRefresh, setSetupRefresh] = useState(0);
-  const [loaded, setLoaded] = useState<{
-    dashboard: DashboardData;
-    schedules: readonly Schedule[];
-    archivedCount: number;
-  } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  // After deletion even a temporary fallback to the last result could
+  // reopen the removed plan. Ordinary refreshes keep the current editor.
+  const [lastDeleted, setLastDeleted] = useState("");
+  const { data, stale, loading, error, reload } = useAsyncQuery(
+    lastDeleted,
+    async () => {
+      const dashboard = readCommandResult(await getScheduleDashboard(true));
+      const schedules = [
+        ...dashboard.recent.map((item) => item.schedule),
+        ...dashboard.older,
+      ];
+      const archivedCount =
+        !dashboard.shown && schedules.length === 0
+          ? readCommandResult(await listSchedules("archived")).length
+          : 0;
+      return { dashboard, schedules, archivedCount };
+    },
+  );
+  const loaded = stale ? null : data;
   const [notice, setNotice] = useState<Feedback | null>(null);
   const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState<Schedule | null>(null);
@@ -66,45 +77,9 @@ export function ScheduleWorkspace() {
   const live = useRef<HTMLParagraphElement>(null);
   // Plan edits and current-schedule changes don't affect setup readiness.
   useOtherScreenChanges(() => {
-    setRefresh((value) => value + 1);
+    reload();
     setSetupRefresh((value) => value + 1);
   });
-  useEffect(() => {
-    let canceled = false;
-    async function load() {
-      setLoading(true);
-      try {
-        const dashboard = readCommandResult(await getScheduleDashboard(true));
-        const value = {
-          dashboard,
-          schedules: [
-            ...dashboard.recent.map((item) => item.schedule),
-            ...dashboard.older,
-          ],
-        };
-        // With no open plans, the empty state points to archived ones.
-        const archivedCount =
-          !value.dashboard.shown && value.schedules.length === 0
-            ? readCommandResult(await listSchedules("archived")).length
-            : 0;
-        if (!canceled) {
-          setLoaded({ ...value, archivedCount });
-          setError("");
-        }
-      } catch (e) {
-        if (!canceled) {
-          setLoaded(null);
-          setError(errorText(e));
-        }
-      } finally {
-        if (!canceled) setLoading(false);
-      }
-    }
-    void load();
-    return () => {
-      canceled = true;
-    };
-  }, [refresh]);
   const dashboard = loaded?.dashboard;
   const current = dashboard?.current ?? null;
   const resolvedId = requestedId ?? dashboard?.shown?.schedule.id ?? null;
@@ -162,13 +137,13 @@ export function ScheduleWorkspace() {
     current?.setting_revision ?? null,
     (result, changed) => {
       setNotice(result);
-      if (changed) setRefresh((v) => v + 1);
+      if (changed) reload();
     },
   );
   function created(result: GenerationResult) {
     setGenerated(result.schedule);
     setLastGenerationResult(result);
-    setRefresh((v) => v + 1);
+    reload();
     void leaveAfterConfirmation(
       `/?id=${encodeURIComponent(result.schedule.id)}`,
     );
@@ -182,8 +157,7 @@ export function ScheduleWorkspace() {
     // The list still names the deleted plan, so the workspace waits for a
     // fresh one before choosing what to show.
     pendingFocus.current = "removed";
-    setLoaded(null);
-    setRefresh((v) => v + 1);
+    setLastDeleted(schedule.id);
     void leaveAfterConfirmation("/", true);
   }
   function closeGenerate(next: "draft" | "issues" | null) {
@@ -215,13 +189,11 @@ export function ScheduleWorkspace() {
         busy={selection.busy}
         onReload={() => {
           setNotice(null);
-          setRefresh((v) => v + 1);
+          reload();
         }}
         reloadLabel="Reload"
       />
-      {error && (
-        <LoadError message={error} onRetry={() => setRefresh((v) => v + 1)} />
-      )}
+      {error && <LoadError message={error} onRetry={reload} />}
       {loaded && resolvedId && (
         <SetupChecklist variant="banner" refresh={setupRefresh} />
       )}
@@ -251,7 +223,7 @@ export function ScheduleWorkspace() {
               : undefined
           }
           onDraftNotesChange={setNotesFor}
-          onPlansChanged={() => setRefresh((v) => v + 1)}
+          onPlansChanged={reload}
           onDeleted={deleted}
           onGenerate={() => setGenerating(true)}
           onSwitch={() => {

@@ -1,13 +1,11 @@
 import { useMemo, useState } from "react";
 import {
   assignmentsInRange,
-  employeeLabel,
+  type AssignmentIndex,
   isOpen,
   positionLabel,
 } from "../lib/board";
-import type { Employee } from "../lib/employees";
 import type { Assignment } from "../lib/schedules";
-import { staffSearchIndex } from "../lib/staffLabels";
 import type { BoardView } from "./useBoardPreferences";
 
 const sortKey = (text: string) => text.normalize("NFC").toLowerCase();
@@ -15,16 +13,70 @@ const sortKey = (text: string) => text.normalize("NFC").toLowerCase();
 interface Row {
   key: string;
   label: string;
-  copyNames?: Set<string>;
+  copyNames?: ReadonlySet<string> | undefined;
   open: boolean;
+  items: readonly Assignment[];
+}
+
+function compareLabels(x: Row, y: Row) {
+  const a = sortKey(x.label);
+  const b = sortKey(y.label);
+  return a < b ? -1 : a > b ? 1 : x.key < y.key ? -1 : x.key > y.key ? 1 : 0;
+}
+
+function staffRows(roster: AssignmentIndex): Row[] {
+  // Zero-shift staff must remain available as drop targets.
+  const rows = Array.from(roster.employeeNames, ([key, label]) => ({
+    key,
+    label,
+    copyNames: roster.copyNames.get(key),
+    open: false,
+    items: roster.byPerson.get(key) ?? [],
+  }));
+  return [
+    { key: "open", label: "Open shifts", open: true, items: roster.openRows },
+    ...rows.sort(compareLabels),
+  ];
+}
+
+interface PositionRow extends Row {
   order: number;
   items: Assignment[];
 }
 
+function positionRows(
+  assignments: readonly Assignment[],
+  positionRank: (id: string) => number,
+): Row[] {
+  const positions = new Map<string, PositionRow>();
+  for (const a of assignments) {
+    const key = a.shift_position_id;
+    const row = positions.get(key);
+    if (row) {
+      row.order = Math.min(row.order, a.coverage_sort_order_snapshot);
+      row.items.push(a);
+    } else {
+      positions.set(key, {
+        key,
+        label: positionLabel(a),
+        open: false,
+        order: a.coverage_sort_order_snapshot,
+        items: [a],
+      });
+    }
+  }
+  return [...positions.values()].sort(
+    (a, b) =>
+      positionRank(a.key) - positionRank(b.key) ||
+      a.order - b.order ||
+      compareLabels(a, b),
+  );
+}
+
 export function useBoardRows({
   view,
-  assignments,
-  activeEmployees,
+  positionRank,
+  roster,
   firstVisible,
   lastVisible,
   selectedId,
@@ -35,8 +87,8 @@ export function useBoardRows({
   canOpen,
 }: {
   view: BoardView;
-  assignments: readonly Assignment[];
-  activeEmployees: readonly Employee[];
+  positionRank: (id: string) => number;
+  roster: AssignmentIndex;
   firstVisible: string | undefined;
   lastVisible: string | undefined;
   selectedId: string;
@@ -61,67 +113,10 @@ export function useBoardRows({
   const [hideEmpty, setHideEmpty] = useState(false);
 
   const boardRows = useMemo(() => {
-    if (view !== "employees" && view !== "positions") return [];
-    const map = new Map<string, Row>();
-    const openRow: Row = {
-      key: "open",
-      label: "Open shifts",
-      open: true,
-      order: -1,
-      items: [],
-    };
-    if (view === "employees") {
-      // Seed active employees so zero-shift staff are visible & droppable
-      for (const e of activeEmployees) {
-        map.set(e.id, {
-          key: e.id,
-          label: e.display_name,
-          open: false,
-          order: 0,
-          items: [],
-        });
-      }
-    }
-    for (const a of assignments) {
-      if (view === "employees" && isOpen(a)) {
-        openRow.items.push(a);
-        continue;
-      }
-      const key =
-        view === "employees"
-          ? (a.assigned_employee_id ?? "")
-          : a.shift_position_id;
-      const rowLabel =
-        view === "employees" ? employeeLabel(a) : positionLabel(a);
-      const row: Row = map.get(key) ?? {
-        key,
-        label: rowLabel,
-        open: false,
-        order: a.coverage_sort_order_snapshot,
-        items: [],
-      };
-      row.order = Math.min(row.order, a.coverage_sort_order_snapshot);
-      // The row uses today's profile. Staff documents use the name captured
-      // on each shift, including names saved before a profile was renamed.
-      if (view === "employees") {
-        const printed = a.staff_copy_label ?? a.employee_display_name_snapshot;
-        if (printed) (row.copyNames ??= new Set<string>()).add(printed);
-      }
-      row.items.push(a);
-      map.set(key, row);
-    }
-    for (const row of map.values()) {
-      if (row.copyNames?.size === 1 && row.copyNames.has(row.label))
-        delete row.copyNames;
-    }
-    const sorted = [...map.values()].sort((x, y) => {
-      if (view === "positions" && x.order !== y.order) return x.order - y.order;
-      const a = sortKey(x.label);
-      const b = sortKey(y.label);
-      return a < b ? -1 : a > b ? 1 : x.key < y.key ? -1 : 1;
-    });
-    return view === "employees" ? [openRow, ...sorted] : sorted;
-  }, [assignments, activeEmployees, view]);
+    if (view === "employees") return staffRows(roster);
+    if (view === "positions") return positionRows(roster.rows, positionRank);
+    return [];
+  }, [roster, view, positionRank]);
 
   // Keyboard selection, filtering and replacement previews only need the
   // visible window. Rebuild it when the page or assignments change.
@@ -162,16 +157,10 @@ export function useBoardRows({
       if (quickFilter === "issues") return Boolean(issueDetails?.has(a.id));
       return true;
     };
-    const priority = (key: string) =>
-      key === sourceKey ? 0 : key === targetKey ? 1 : 2;
-    const ordered =
-      sourceKey || targetKey
-        ? [...windowRows].sort((a, b) => priority(a.key) - priority(b.key))
-        : windowRows;
-    if (showDropTargets || quickFilter === "all") return ordered;
-    return ordered.map((row) => {
-      if (priority(row.key) < 2) return row;
-      const include = (a: Assignment) => a.id === selectedId || matchesQuick(a);
+    if (showDropTargets || quickFilter === "all") return windowRows;
+    const include = (a: Assignment) => a.id === selectedId || matchesQuick(a);
+    return windowRows.map((row) => {
+      if (row.weekItems.every(include)) return row;
       const byDate = new Map<string, Assignment[]>();
       const weekItems: Assignment[] = [];
       for (const [date, group] of row.byDate) {
@@ -183,37 +172,21 @@ export function useBoardRows({
       }
       return { ...row, weekItems, byDate };
     });
-  }, [
-    windowRows,
-    showDropTargets,
-    selectedId,
-    sourceKey,
-    targetKey,
-    quickFilter,
-    issueDetails,
-  ]);
+  }, [windowRows, showDropTargets, selectedId, quickFilter, issueDetails]);
 
-  const findStaff = useMemo(
-    () => staffSearchIndex(activeEmployees),
-    [activeEmployees],
-  );
   const matchingStaff = useMemo(
     () =>
-      view !== "positions" && !exactStaffId && filterText.trim()
-        ? new Set(findStaff(filterText).map((e) => e.id))
+      view !== "positions" && !exactStaffId
+        ? roster.findRosterIds(filterText)
         : null,
-    [view, exactStaffId, filterText, findStaff],
+    [view, exactStaffId, filterText, roster],
   );
-  const rows = useMemo(() => {
+  const filteredRows = useMemo(() => {
     const query = filterText.trim().toLowerCase();
     return quickRows.filter((row) => {
       // A full schedule still needs a target for reopening its first shift.
       if (row.open && !row.items.length) return showDropTargets && canOpen;
-      if (
-        row.key === sourceKey ||
-        row.key === targetKey ||
-        (selectedId && row.weekItems.some((a) => a.id === selectedId))
-      )
+      if (selectedId && row.weekItems.some((a) => a.id === selectedId))
         return true;
       if (
         !showDropTargets &&
@@ -226,10 +199,7 @@ export function useBoardRows({
         query &&
         !row.open &&
         !matchingStaff?.has(row.key) &&
-        !row.label.toLowerCase().includes(query) &&
-        !Array.from(row.copyNames ?? []).some((name) =>
-          name.toLowerCase().includes(query),
-        )
+        !row.label.toLowerCase().includes(query)
       )
         return false;
       return true;
@@ -243,13 +213,25 @@ export function useBoardRows({
     matchingStaff,
     hideEmpty,
     selectedId,
-    sourceKey,
-    targetKey,
     quickFilter,
   ]);
 
+  // Candidate hover changes only the two pinned rows. Show their complete
+  // days without sorting or re-filtering every shift for each preview.
+  const rows = useMemo(() => {
+    if (!sourceKey && !targetKey) return filteredRows;
+    const pinned = [];
+    const source = windowRows.find((row) => row.key === sourceKey);
+    const target = windowRows.find((row) => row.key === targetKey);
+    if (source) pinned.push(source);
+    if (target && target !== source) pinned.push(target);
+    for (const row of filteredRows) {
+      if (row.key !== sourceKey && row.key !== targetKey) pinned.push(row);
+    }
+    return pinned;
+  }, [windowRows, filteredRows, sourceKey, targetKey]);
+
   return {
-    boardRows,
     rows,
     matchingStaff,
     filterText,

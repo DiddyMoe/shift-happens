@@ -1,12 +1,15 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from "react";
 import type { Assignment, Schedule } from "../lib/schedules";
+import type { AssignmentIndex } from "../lib/board";
 import type { Candidate } from "../lib/scheduleEditor";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import type { BoardView } from "./useBoardPreferences";
@@ -14,7 +17,8 @@ import type { BoardView } from "./useBoardPreferences";
 type ShiftAction = (shift: Assignment) => void;
 
 export function useBoardInteractions({
-  assignments,
+  wrapRef,
+  roster,
   view,
   schedule,
   candidateRefresh,
@@ -25,7 +29,8 @@ export function useBoardInteractions({
   onQuickLockToggle,
   onSwapShifts,
 }: {
-  assignments: readonly Assignment[];
+  wrapRef: RefObject<HTMLDivElement | null>;
+  roster: AssignmentIndex;
   view: BoardView;
   schedule: Schedule;
   candidateRefresh: number | null;
@@ -50,17 +55,45 @@ export function useBoardInteractions({
     null,
   );
 
-  const keyboardSwapSource = useMemo(() => {
-    if (!swapSelection || readOnly) return null;
-    return (
-      assignments.find(
-        (item) =>
-          item.id === swapSelection.id &&
-          item.revision === swapSelection.revision &&
-          !item.locked,
-      ) ?? null
-    );
-  }, [swapSelection, assignments, readOnly]);
+  const source =
+    swapSelection && !readOnly ? roster.get(swapSelection.id) : null;
+  const keyboardSwapSource =
+    source && !source.locked && source.revision === swapSelection?.revision
+      ? source
+      : null;
+
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const cancelSwap = useCallback(() => {
+    setKeyboardSwapSource(null);
+    // Removing the focused banner button would strand focus on the body.
+    if (
+      cancelButton.current &&
+      document.activeElement === cancelButton.current
+    ) {
+      const wrap = wrapRef.current;
+      const stop = wrap?.querySelector<HTMLButtonElement>(
+        'button[data-board-key][tabindex="0"]:enabled',
+      );
+      (stop ?? wrap)?.focus();
+    }
+  }, [wrapRef]);
+
+  // A swap can span pages. Escape still cancels from the pager, filters,
+  // and banner, before the workspace handles it as "close inspector".
+  useEffect(() => {
+    if (!keyboardSwapSource) return;
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        document.querySelector("dialog[open], :popover-open")
+      )
+        return;
+      event.preventDefault();
+      cancelSwap();
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [keyboardSwapSource, cancelSwap]);
 
   // Position rows only support swaps. Eligibility shading is advisory while
   // dragging over employees. The editor checks again when committing a drop.
@@ -80,17 +113,12 @@ export function useBoardInteractions({
   const handleCardClick = useCallback(
     (a: Assignment) => {
       if (keyboardSwapSource) {
-        if (keyboardSwapSource.id === a.id) {
-          setKeyboardSwapSource(null);
-          return;
-        }
-        if (!a.locked && onSwapShifts) {
-          const src = keyboardSwapSource;
-          setKeyboardSwapSource(null);
-          onSwapShifts(src, a);
-          return;
-        }
         setKeyboardSwapSource(null);
+        if (keyboardSwapSource.id === a.id) return;
+        if (!a.locked && onSwapShifts) {
+          onSwapShifts(keyboardSwapSource, a);
+          return;
+        }
       }
       onSelect?.(a);
     },
@@ -105,35 +133,31 @@ export function useBoardInteractions({
       if (!readOnly && !disabled) {
         if (key === "r") {
           e.preventDefault();
+          setKeyboardSwapSource(null);
           onSelect?.(a);
           return;
         }
         if (key === "l" && onQuickLockToggle) {
           e.preventDefault();
+          setKeyboardSwapSource(null);
           onQuickLockToggle(a);
           return;
         }
         if (key === "o" && !a.locked && !a.open_shift && onQuickOpen) {
           e.preventDefault();
+          setKeyboardSwapSource(null);
           onQuickOpen(a);
           return;
         }
         if (key === "s" && !a.locked && onSwapShifts) {
           e.preventDefault();
-          if (!keyboardSwapSource) {
-            setKeyboardSwapSource(a);
-          } else if (keyboardSwapSource.id === a.id) {
-            setKeyboardSwapSource(null);
-          } else {
-            const src = keyboardSwapSource;
-            setKeyboardSwapSource(null);
-            onSwapShifts(src, a);
-          }
-          return;
+          if (keyboardSwapSource) handleCardClick(a);
+          else setKeyboardSwapSource(a);
         }
       }
     },
     [
+      handleCardClick,
       keyboardSwapSource,
       readOnly,
       disabled,
@@ -173,7 +197,8 @@ export function useBoardInteractions({
     draggingShift,
     dragCandidates,
     keyboardSwapSource,
-    cancelSwap: () => setKeyboardSwapSource(null),
+    cancelButton,
+    cancelSwap,
     handleCardClick,
     handleCardKeyDown,
     startCardDrag,

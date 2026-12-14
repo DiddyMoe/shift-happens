@@ -1,11 +1,13 @@
 import {
   addLocalDays,
+  localDateOrdinal,
   formatLocalDate,
   parseLocalDate,
   type LocalDate,
 } from "./localDate.ts";
 import {
   parseLocalTime,
+  localTimeMinutes,
   toNativeTimeInput,
   type LocalTime,
 } from "./localTime.ts";
@@ -80,6 +82,25 @@ export function displayLocalDateTime(value: string): string {
   if (!parsed.ok) return "Invalid local datetime";
   // Shift times have minute precision. Preserve any nonzero seconds in findings.
   return (parsed.value.second ? value : value.slice(0, 16)).replace("T", " ");
+}
+
+/** Preserve both dates for overnight shifts, including a midnight end. */
+export function displayShiftInterval(shift: {
+  actual_start_datetime: string;
+  actual_end_datetime: string;
+}) {
+  const start = displayLocalDateTime(shift.actual_start_datetime);
+  const end = displayLocalDateTime(shift.actual_end_datetime);
+  const sameDay = start.slice(0, 10) === end.slice(0, 10) && start[10] === " ";
+  return start + " – " + (sameDay ? end.slice(11) : end);
+}
+
+/** Local civil minutes, independent of UTC offsets and daylight-saving changes. */
+export function wallClockMinutes(value: string) {
+  const parsed = parseLocalDateTime(value);
+  if (!parsed.ok) return null;
+  const { date, time } = parsed.value;
+  return localDateOrdinal(date) * 1440 + localTimeMinutes(time);
 }
 
 export function compareLocalDateTimes(

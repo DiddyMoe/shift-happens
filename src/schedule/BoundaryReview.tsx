@@ -1,3 +1,4 @@
+import { wallClockMinutes, displayLocalDateTime } from "../lib/localDateTime";
 import { useMemo, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
@@ -9,11 +10,7 @@ import {
 } from "../lib/localDate";
 import type { Assignment, Schedule } from "../lib/schedules";
 import { staffLabels } from "../lib/staffLabels";
-import {
-  wallClockMinutes,
-  workweekRange,
-  type SchedulingPolicy,
-} from "../lib/schedulingPolicy";
+import { workweekRange, type SchedulingPolicy } from "../lib/schedulingPolicy";
 import { LoadError } from "../RecordControls";
 
 type RunKind = "work" | "night" | "long";
@@ -82,10 +79,7 @@ function useNeighbor(options: readonly Schedule[], previous: boolean) {
     control,
     selected,
     query,
-    edge:
-      selected && !query.stale && !query.loading && !query.error
-        ? query.data
-        : null,
+    edge: query.currentData,
   };
 }
 
@@ -249,7 +243,6 @@ function analyze(
       return current;
     return prior;
   }
-  const time = (s: string) => s.slice(0, 16).replace("T", " ");
   function checkRest(prior: Shift, current: Shift, name: string) {
     if (
       prior.schedule_id === current.schedule_id ||
@@ -269,7 +262,7 @@ function analyze(
       prior.assignment_source === "manual" ||
       current.assignment_source === "manual";
     alerts.push(
-      `${name} · ${formatHours(start - end)} rest from ${time(prior.actual_end_datetime)} to ${time(current.actual_start_datetime)} (target ${formatHours(policy.minimumRestMinutes)}${manual ? ", manual override" : ""})`,
+      `${name} · ${formatHours(start - end)} rest from ${displayLocalDateTime(prior.actual_end_datetime)} to ${displayLocalDateTime(current.actual_start_datetime)} (target ${formatHours(policy.minimumRestMinutes)}${manual ? ", manual override" : ""})`,
     );
   }
   for (const items of grouped.values()) {
@@ -295,7 +288,7 @@ function analyze(
         }
         if (prior.schedule_id !== current.schedule_id)
           alerts.push(
-            `${name} · Overlap from ${time(current.actual_start_datetime)} to ${time(prior.actual_end_datetime < current.actual_end_datetime ? prior.actual_end_datetime : current.actual_end_datetime)}`,
+            `${name} · Overlap from ${displayLocalDateTime(current.actual_start_datetime)} to ${displayLocalDateTime(prior.actual_end_datetime < current.actual_end_datetime ? prior.actual_end_datetime : current.actual_end_datetime)}`,
           );
       }
       active.push(current);

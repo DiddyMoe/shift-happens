@@ -1,15 +1,18 @@
 import { useMemo, useState } from "react";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
-import { employeeLabel, positionLabel } from "../lib/board";
+import {
+  employeeLabel,
+  positionLabel,
+  type AssignmentIndex,
+} from "../lib/board";
 import { formatHours } from "../lib/duration";
-import type { Employee } from "../lib/employees";
-import { staffIdSearchIndex } from "../lib/staffLabels";
 import { editorFindingLabels } from "../lib/editorText";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
 import type { Candidate, EditorAction } from "../lib/scheduleEditor";
 import {
   computeCandidateRestContext,
+  prepareRestCalculation,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 import type { Assignment, Schedule } from "../lib/schedules";
@@ -18,17 +21,25 @@ import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 function span(a: Assignment) {
   return `${positionLabel(a)} · ${displayLocalDateTime(a.actual_start_datetime)} – ${displayLocalDateTime(a.actual_end_datetime)}`;
 }
+// The board groups shifts by operational date and position. A call-off
+// follows the actual clock, including shifts starting on the next day.
+function firstShift(shifts: readonly Assignment[] | undefined) {
+  return shifts?.length
+    ? shifts.reduce((first, shift) =>
+        shift.actual_start_datetime < first.actual_start_datetime
+          ? shift
+          : first,
+      )
+    : undefined;
+}
 function gap(value: number | null) {
   return value === null ? "—" : value < 0 ? "Overlap" : formatHours(value);
 }
 export function CallOff({
   candidateRefresh,
   initialShift,
-  employees,
-  label,
+  roster,
   schedule,
-  initial: initialRow,
-  byPerson,
   policy,
   busy,
   feedback,
@@ -39,11 +50,8 @@ export function CallOff({
 }: {
   candidateRefresh: number | null;
   initialShift: string;
-  employees: readonly Employee[];
-  label: (id: string, display: string) => string;
+  roster: AssignmentIndex;
   schedule: Schedule;
-  initial: Assignment | undefined;
-  byPerson: ReadonlyMap<string, readonly Assignment[]>;
   policy: SchedulingPolicy;
   busy: boolean;
   feedback: Feedback | null;
@@ -52,28 +60,28 @@ export function CallOff({
   onReview: (a: Assignment) => void;
   onReopen: () => void;
 }) {
+  const { byPerson, employeesById, findStaffIds, label } = roster;
   const staff = useMemo(() => {
-    const current = new Map(employees.map((e) => [e.id, e.display_name]));
     const options = [];
     for (const [id, shifts] of byPerson) {
       const first = shifts[0];
       if (!first) continue;
       const captured = employeeLabel(first);
-      const profile = current.get(id);
+      const profile = employeesById.get(id)?.display_name;
       const name =
         profile && profile !== captured ? `${profile} · ${captured}` : captured;
       options.push({ id, name });
     }
     return options.sort((a, b) => a.name.localeCompare(b.name));
-  }, [byPerson, employees]);
-  const [initial] = useState(initialRow);
+  }, [byPerson, employeesById]);
+  const [initial] = useState(() => roster.get(initialShift));
   // Retain the selected absence after its last shift is covered, but refresh
   // the other choices, including anyone just given their first shift.
   const [absent, setAbsent] = useState(
     () => staff.find((p) => p.id === initial?.assigned_employee_id) ?? staff[0],
   );
   const person = absent?.id ?? "";
-  const first = initial ?? byPerson.get(person)?.[0];
+  const [first] = useState(() => initial ?? firstShift(byPerson.get(person)));
   const [from, setFrom] = useState(
     first?.actual_start_datetime.slice(0, 16) ?? "",
   );
@@ -88,11 +96,15 @@ export function CallOff({
   const affected = useMemo(
     () =>
       valid
-        ? (byPerson.get(person) ?? []).filter(
-            (a) =>
-              a.actual_start_datetime.slice(0, 16) < to &&
-              a.actual_end_datetime.slice(0, 16) > from,
-          )
+        ? (byPerson.get(person) ?? [])
+            .filter(
+              (a) =>
+                a.actual_start_datetime.slice(0, 16) < to &&
+                a.actual_end_datetime.slice(0, 16) > from,
+            )
+            .sort((a, b) =>
+              a.actual_start_datetime.localeCompare(b.actual_start_datetime),
+            )
         : [],
     [valid, person, byPerson, to, from],
   );
@@ -101,6 +113,7 @@ export function CallOff({
   const candidates = query.data?.candidates;
   const ranked = useMemo(() => {
     if (!candidates || !target) return [];
+    const rest = prepareRestCalculation(target, policy);
     return candidates
       .filter((c) => c.employee_id !== person)
       .map((c) => {
@@ -111,9 +124,8 @@ export function CallOff({
           short,
         } = computeCandidateRestContext(
           c.employee_id,
-          target,
           byPerson.get(c.employee_id) ?? [],
-          policy,
+          rest,
         );
         const blocked = c.status === "blocked" || overlap;
         const findings = [...c.blockers, ...c.warnings];
@@ -144,10 +156,6 @@ export function CallOff({
       );
   }, [candidates, target, person, byPerson, policy, label]);
   const possible = ranked.filter((r) => !r.blocked).length;
-  const findStaffIds = useMemo(
-    () => staffIdSearchIndex(employees),
-    [employees],
-  );
   const visible = useMemo(() => {
     const matches = findStaffIds(search);
     return ranked.filter(
@@ -186,7 +194,7 @@ export function CallOff({
                 onChange={(e) => {
                   reset();
                   setAbsent(staff.find((p) => p.id === e.target.value));
-                  const next = byPerson.get(e.target.value)?.[0];
+                  const next = firstShift(byPerson.get(e.target.value));
                   if (next) {
                     setFrom(next.actual_start_datetime.slice(0, 16));
                     setTo(next.actual_end_datetime.slice(0, 16));

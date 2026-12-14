@@ -1,5 +1,5 @@
-import { desktopInvoke } from "./ipc";
-import type { Schedule } from "./schedules";
+import { desktopInvoke, readCommandResult } from "./ipc";
+import { getSchedule, listAssignments, type Schedule } from "./schedules";
 export type ValidationCode =
   | "invalid_schedule_state"
   | "corrupt_assignment_state"
@@ -144,6 +144,32 @@ export function provisionalCoverage(result: ValidationResult | null) {
 export const validateSchedule = (id: string) =>
   desktopInvoke<ValidationResult>("validate_schedule", { request: { id } });
 
+/** The assignment list is revision-bound, but validation uses a separate
+ * snapshot. Recheck the selected schedule after both reads have finished. */
+export async function loadReviewedAssignments(
+  plan: Schedule,
+  carryInDate?: string,
+) {
+  const [rows, validation] = await Promise.all([
+    listAssignments(plan.id, carryInDate, plan.revision).then(
+      readCommandResult,
+    ),
+    validateSchedule(plan.id).then(readCommandResult),
+  ]);
+  const latest = readCommandResult(await getSchedule(plan.id));
+  if (
+    latest.revision !== plan.revision ||
+    latest.status !== plan.status ||
+    latest.archived_at
+  )
+    throw new Error(
+      carryInDate
+        ? "The previous schedule changed. Reopen the board to choose a current final."
+        : "A draft changed. Reopen the comparison.",
+    );
+  return { rows, validation };
+}
+
 export interface FinalizationOutcome {
   readonly schedule: Schedule;
   readonly validation: ValidationResult | null;
@@ -169,16 +195,21 @@ export interface AssignmentIssue {
   readonly messages: readonly string[];
 }
 
+// A finding can identify neither, one, or both shifts in a pair.
+export function affectedAssignments(finding: Finding): string[] {
+  const first = finding.assignment_id;
+  const other = finding.counterpart_assignment_id;
+  if (!first) return other ? [other] : [];
+  return other && other !== first ? [first, other] : [first];
+}
+
 // An overlap or rest violation applies to both shifts in the pair.
 export function blockingAssignments(report: ValidationResult) {
   const blocked = new Map<string, { severity: "error" }>();
   for (const finding of report.findings) {
     if (finding.severity !== "error") continue;
-    for (const id of [
-      finding.assignment_id,
-      finding.counterpart_assignment_id,
-    ]) {
-      if (id) blocked.set(id, { severity: "error" });
+    for (const id of affectedAssignments(finding)) {
+      blocked.set(id, { severity: "error" });
     }
   }
   return blocked;
@@ -198,11 +229,7 @@ export function indexAssignmentIssues(
   >();
   for (const finding of report?.findings ?? []) {
     const label = validationCodeLabel(finding.code);
-    for (const id of [
-      finding.assignment_id,
-      finding.counterpart_assignment_id,
-    ]) {
-      if (!id) continue;
+    for (const id of affectedAssignments(finding)) {
       const issue = issues.get(id);
       if (!issue) {
         issues.set(id, {

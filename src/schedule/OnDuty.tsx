@@ -1,21 +1,17 @@
+import { displayShiftInterval } from "../lib/localDateTime";
 import { shortWeekdays } from "../lib/calendar";
 import { useMemo, useState } from "react";
 import { previousDate } from "../availability/intervalPreview";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { employeeLabel, isOpen, positionLabel } from "../lib/board";
-import { readCommandResult } from "../lib/ipc";
 import { staffLabels } from "../lib/staffLabels";
-import {
-  getSchedule,
-  listAssignments,
-  type Assignment,
-  type Schedule,
-} from "../lib/schedules";
+import { type Assignment, type Schedule } from "../lib/schedules";
 import {
   type AssignmentIssue,
   blockingAssignments,
   provisionalCoverage,
-  validateSchedule,
+  loadReviewedAssignments,
 } from "../lib/validation";
 import { LoadError } from "../RecordControls";
 
@@ -28,31 +24,21 @@ const clock = (minutes: number) =>
   String(Math.floor(minutes / 60)).padStart(2, "0") +
   ":" +
   String(minutes % 60).padStart(2, "0");
-const stamp = (value: string) => value.slice(0, 16).replace("T", " ");
 
 async function loadPrevious(schedule: Schedule, date: string) {
-  const [rows, validation] = await Promise.all([
-    listAssignments(schedule.id, date),
-    validateSchedule(schedule.id),
-  ]);
-  const current = readCommandResult(await getSchedule(schedule.id));
-  if (
-    current.revision !== schedule.revision ||
-    current.status !== "final" ||
-    current.archived_at
-  )
-    throw new Error(
-      "The previous schedule changed. Reopen the board to choose a current final.",
-    );
-  const report = readCommandResult(validation);
+  const { rows, validation: report } = await loadReviewedAssignments(
+    schedule,
+    date,
+  );
   return {
-    rows: readCommandResult(rows),
+    rows,
     blocked: blockingAssignments(report),
     provisional: provisionalCoverage(report),
   };
 }
 
 export function OnDuty({
+  positionRank,
   date,
   days,
   startDate,
@@ -66,6 +52,7 @@ export function OnDuty({
   disabled,
   selectedId,
 }: {
+  positionRank: (id: string) => number;
   date: string;
   days: readonly { date: string; inRange: boolean; weekday: number }[];
   startDate: string;
@@ -97,13 +84,11 @@ export function OnDuty({
   );
   const prior = first ? options.find((s) => s.id === choice) : undefined;
   const adjacent = useAsyncQuery(
-    prior ? prior.id + ":" + prior.revision : null,
+    prior ? JSON.stringify([prior.id, prior.revision, startDate]) : null,
     () => loadPrevious(prior!, startDate),
   );
-  const extra =
-    prior && !adjacent.stale && !adjacent.loading && !adjacent.error
-      ? adjacent.data
-      : null;
+  useOtherScreenChanges(adjacent.reload);
+  const extra = adjacent.currentData;
   // Stored workplace times are ISO civil values. An exact end belongs to the next shift.
   // Index by actual date once, so moving the cursor only visits this day's shifts.
   const byDate = useMemo(() => {
@@ -129,13 +114,14 @@ export function OnDuty({
       : [...current];
     combined.sort(
       (a, b) =>
+        positionRank(a.shift_position_id) - positionRank(b.shift_position_id) ||
         a.coverage_sort_order_snapshot - b.coverage_sort_order_snapshot ||
         a.actual_start_datetime.localeCompare(b.actual_start_datetime),
     );
     return extra?.rows.length
       ? staffLabels([], combined).assignments(combined)
       : combined;
-  }, [byDate, date, extra]);
+  }, [byDate, date, extra, positionRank]);
   const time = clock(minute);
   const at = date + "T" + time + ":00";
   const active = dayRows.filter(
@@ -314,10 +300,7 @@ export function OnDuty({
                   <strong>{positionLabel(a)}</strong> ·{" "}
                   {isOpen(a) ? "Open shift" : employeeLabel(a)}
                 </span>
-                <span>
-                  {stamp(a.actual_start_datetime)} –{" "}
-                  {stamp(a.actual_end_datetime)}
-                </span>
+                <span>{displayShiftInterval(a)}</span>
                 <span className="cluster">
                   {a.schedule_date < date && (
                     <span className="tag">

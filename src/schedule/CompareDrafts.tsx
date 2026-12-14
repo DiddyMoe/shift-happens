@@ -1,7 +1,11 @@
+import { wallClockMinutes } from "../lib/localDateTime";
+import { formatLocalTimestamp } from "../lib/fileDetails";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useAsyncQuery } from "../hooks/useCommandQuery";
-import { readCommandResult } from "../lib/ipc";
+import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
+import { LoadError } from "../RecordControls";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { getSettings } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
 import { staffLabels } from "../lib/staffLabels";
 import {
@@ -13,48 +17,29 @@ import {
 import { computeCoverageSegments } from "../lib/handoffTimeline";
 import {
   draftWorkload,
-  useSchedulingPolicy,
-  wallClockMinutes,
+  policyFromSettings,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
-import {
-  getSchedule,
-  planLabel,
-  listAssignments,
-  type Assignment,
-  type Schedule,
-} from "../lib/schedules";
+import { planLabel, type Assignment, type Schedule } from "../lib/schedules";
 import {
   blockingAssignments,
   provisionalCoverage,
-  validateSchedule,
+  loadReviewedAssignments,
   type ValidationResult,
 } from "../lib/validation";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
-function useDraft(plan: Schedule | undefined, policy: SchedulingPolicy) {
+function useDraft(plan: Schedule | undefined, policy: SchedulingPolicy | null) {
   const query = useAsyncQuery(
     plan ? plan.id + ":" + plan.revision : null,
     async () => {
       if (!plan) throw new Error("Choose a draft.");
-      const [rows, validation] = await Promise.all([
-        listAssignments(plan.id).then(readCommandResult),
-        validateSchedule(plan.id).then(readCommandResult),
-      ]);
-      const latest = readCommandResult(await getSchedule(plan.id));
-      if (
-        latest.revision !== plan.revision ||
-        latest.status !== "draft" ||
-        latest.archived_at
-      )
-        throw new Error("A draft changed. Reopen the comparison.");
-      return { rows, validation };
+      return loadReviewedAssignments(plan);
     },
   );
-  const data =
-    !plan || query.loading || query.error || query.stale ? null : query.data;
+  const data = query.currentData;
   const summary = useMemo(
-    () => data && summarize(data, policy),
+    () => data && policy && summarize(data, policy),
     [data, policy],
   );
   return { ...query, data, summary };
@@ -237,7 +222,12 @@ export function CompareDrafts({
   plans: readonly Schedule[];
   onClose: () => void;
 }) {
-  const policy = useSchedulingPolicy();
+  const settings = useCommandQuery("policy", getSettings);
+  const policy = useMemo(
+    () =>
+      settings.currentData ? policyFromSettings(settings.currentData) : null,
+    [settings.currentData],
+  );
   const drafts = plans.filter((p) => p.status === "draft" && !p.archived_at);
   const counts = new Map<string, number>();
   for (const p of drafts) counts.set(range(p), (counts.get(range(p)) ?? 0) + 1);
@@ -251,6 +241,13 @@ export function CompareDrafts({
   const b = others.find((p) => p.id === second) ?? others[0];
   const left = useDraft(a, policy);
   const right = useDraft(b, policy);
+  // PTO, eligibility and policy changes can affect both reports without
+  // changing either draft's revision.
+  useOtherScreenChanges(() => {
+    settings.reload();
+    left.reload();
+    right.reload();
+  });
   const summaryA = left.summary;
   const summaryB = right.summary;
   const changes = useMemo(() => {
@@ -273,7 +270,7 @@ export function CompareDrafts({
         {list.map((p) => (
           <option key={p.id} value={p.id}>
             {planLabel(p)} · rev {p.revision} ·{" "}
-            {new Date(p.created_at).toLocaleString()}
+            {formatLocalTimestamp(p.created_at)}
           </option>
         ))}
       </select>
@@ -296,13 +293,17 @@ export function CompareDrafts({
             Only drafts with matching dates appear. Opening a shift leaves the
             current schedule unchanged.
           </p>
-          {(left.loading || right.loading) && (
+          {settings.error && (
+            <LoadError message={settings.error} onRetry={settings.reload} />
+          )}
+          {(settings.loading || left.loading || right.loading) && (
             <p role="status">Checking both drafts…</p>
           )}
-          {(left.error || right.error) && (
-            <p role="alert" className="notice notice-error">
-              {left.error || right.error}
-            </p>
+          {left.error && (
+            <LoadError message={left.error} onRetry={left.reload} />
+          )}
+          {right.error && (
+            <LoadError message={right.error} onRetry={right.reload} />
           )}
           {changes && summaryA && summaryB && (
             <>

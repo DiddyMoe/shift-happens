@@ -1,5 +1,6 @@
+import { displayShiftInterval } from "../lib/localDateTime";
 import { shortWeekdays } from "../lib/calendar";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import type { EntryDraft } from "../lib/availabilityPto";
 import type { Employee } from "../lib/employees";
@@ -25,33 +26,22 @@ export function ImpactPreview({
 }) {
   const { query, approved } = impact;
   const windows = useMemo(() => {
-    if (!approved.data || approved.stale || approved.loading || approved.error)
-      return null;
+    if (!approved.currentData) return null;
     const active = new Set(
       employees
         .filter((e) => !e.archived_at && e.active_status === "active")
         .map((e) => e.id),
     );
-    return approvedWindows(approved.data, (id) => active.has(id));
-  }, [
-    employees,
-    approved.data,
-    approved.stale,
-    approved.loading,
-    approved.error,
-  ]);
+    return approvedWindows(approved.currentData, (id) => active.has(id));
+  }, [employees, approved.currentData]);
   if (!impact.visible) return null;
   if (query.error)
     return <LoadError message={query.error} onRetry={query.reload} />;
-  if (query.loading || query.stale || !query.data)
+  if (!query.currentData)
     return <p role="status">Checking shifts and possible replacements…</p>;
-  const names = new Map(employees.map((e) => [e.id, e.display_name]));
   const count =
     impact.coworkerCount ??
     (windows && overlappingCoworkers(data, windows, editedId));
-  const withoutCover = query.data.filter(
-    (a) => a.replacements?.count === 0,
-  ).length;
   return (
     <section className="roster-review" aria-live="polite">
       {approved.error ? (
@@ -64,8 +54,31 @@ export function ImpactPreview({
           approved PTO.
         </p>
       )}
-      <strong>Affected shifts · {query.data.length}</strong>
-      {!query.data.length ? (
+      <AffectedShifts
+        shifts={query.currentData}
+        employees={employees}
+        onLeave={onLeave}
+      />
+    </section>
+  );
+}
+
+// Notes and approval status do not change the replacement review.
+const AffectedShifts = memo(function AffectedShifts({
+  shifts,
+  employees,
+  onLeave,
+}: {
+  shifts: NonNullable<ReturnType<typeof useImpact>["query"]["data"]>;
+  employees: readonly Employee[];
+  onLeave: (to: string) => void;
+}) {
+  const names = new Map(employees.map((e) => [e.id, e.display_name]));
+  const withoutCover = shifts.filter((a) => a.replacements?.count === 0).length;
+  return (
+    <>
+      <strong>Affected shifts · {shifts.length}</strong>
+      {!shifts.length ? (
         <p>No overlapping shifts in active schedules.</p>
       ) : (
         <>
@@ -79,7 +92,7 @@ export function ImpactPreview({
             each roster and checked again when assigning.
           </p>
           <ul className="impact-list">
-            {query.data.map((a) => (
+            {shifts.map((a) => (
               <li key={a.id}>
                 <Link
                   onClick={(e) => {
@@ -88,12 +101,7 @@ export function ImpactPreview({
                   }}
                   to={`/?id=${encodeURIComponent(a.schedule_id)}&assignment=${encodeURIComponent(a.id)}`}
                 >
-                  {a.actual_start_datetime.replace("T", " ").slice(0, 16)} –{" "}
-                  {a.actual_end_datetime.slice(0, 10) ===
-                  a.actual_start_datetime.slice(0, 10)
-                    ? a.actual_end_datetime.slice(11, 16)
-                    : a.actual_end_datetime.replace("T", " ").slice(0, 16)}{" "}
-                  · {a.position}
+                  {displayShiftInterval(a)} · {a.position}
                 </Link>
                 <small>
                   {a.schedule_name} · {a.status === "draft" ? "Draft" : "Final"}
@@ -161,9 +169,9 @@ export function ImpactPreview({
           <small>Save any changes before opening a shift.</small>
         </>
       )}
-    </section>
+    </>
   );
-}
+});
 
 export function Recurrence({
   series,

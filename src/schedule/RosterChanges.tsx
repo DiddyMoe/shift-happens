@@ -1,3 +1,4 @@
+import { displayShiftInterval } from "../lib/localDateTime";
 import { useMemo, useState } from "react";
 import { useLocalToday } from "../hooks/useLocalToday";
 import { Publication } from "./Publication";
@@ -158,12 +159,7 @@ function shifts(rows: ShiftChange[]) {
   return rows.length
     ? rows.map((row) => (
         <div key={row.assignment_id}>
-          {row.actual_start_datetime.slice(0, 16).replace("T", " ")}–
-          {row.actual_end_datetime.slice(0, 10) ===
-          row.actual_start_datetime.slice(0, 10)
-            ? row.actual_end_datetime.slice(11, 16)
-            : row.actual_end_datetime.slice(0, 16).replace("T", " ")}{" "}
-          · {row.position}
+          {displayShiftInterval(row)} · {row.position}
         </div>
       ))
     : "—";
@@ -193,8 +189,7 @@ export function RosterChanges({
         { request: { id: schedule.id, expected_revision: schedule.revision } },
       ),
   );
-  const data =
-    result.loading || result.error || result.stale ? null : result.data;
+  const data = result.currentData;
   const revision = data?.final_revision;
   const report = useMemo(
     () => (data && revision ? summarize(data) : null),

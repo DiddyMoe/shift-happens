@@ -7,6 +7,8 @@ import {
 } from "./schedule/useBoardPreferences";
 import { useBoardNavigation } from "./schedule/useBoardNavigation";
 import { useBoardInteractions } from "./schedule/useBoardInteractions";
+import { useCommandQuery } from "./hooks/useCommandQuery";
+import { listPositions } from "./lib/positionsCoverage";
 import { useBoardRows } from "./schedule/useBoardRows";
 import { useAvailabilityOverlay } from "./schedule/useAvailabilityOverlay";
 import { Magnet } from "./schedule/Magnet";
@@ -22,6 +24,7 @@ import {
 } from "react";
 import { MenuChevron, Popover } from "./Popover";
 import {
+  type AssignmentIndex,
   assignmentsInRange,
   initials,
   employeeLabel,
@@ -36,7 +39,6 @@ import type { Assignment, Schedule } from "./lib/schedules";
 import {
   computeFairnessSummary,
   computeStaffWindowMetrics,
-  DEFAULT_POLICY,
   type SchedulingPolicy,
   type StaffWindowMetrics,
 } from "./lib/schedulingPolicy";
@@ -112,10 +114,8 @@ export function ScheduleBoard({
   schedules = [],
   schedule,
   candidateRefresh,
-  assignments,
-  hasOpenShifts,
-  activeEmployees = [],
-  policy = DEFAULT_POLICY,
+  roster,
+  policy,
   selectedId = "",
   focusShift,
   reassignmentPreview,
@@ -134,10 +134,8 @@ export function ScheduleBoard({
   schedules?: readonly Schedule[];
   schedule: Schedule;
   candidateRefresh: number | null;
-  assignments: readonly Assignment[];
-  hasOpenShifts: boolean;
-  activeEmployees?: readonly Employee[] | undefined;
-  policy?: SchedulingPolicy | undefined;
+  roster: AssignmentIndex;
+  policy: SchedulingPolicy;
   selectedId?: string;
   reassignmentPreview?: ReassignmentPreview | null;
   focusShift?: Assignment | undefined;
@@ -156,6 +154,7 @@ export function ScheduleBoard({
   label: string;
 }) {
   const { start_date: startDate, end_date: endDate } = schedule;
+  const { rows: assignments, employeesById } = roster;
   const boardRef = useRef<HTMLDivElement>(null);
   const [compactTools, setCompactTools] = useState(false);
   useLayoutEffect(() => {
@@ -187,10 +186,12 @@ export function ScheduleBoard({
     cardStyle,
     setCardStyle,
   } = useBoardPreferences();
+  const wrapRef = useRef<HTMLDivElement>(null);
   const {
     draggingShift,
     dragCandidates,
     keyboardSwapSource,
+    cancelButton,
     cancelSwap,
     handleCardClick,
     handleCardKeyDown,
@@ -200,7 +201,8 @@ export function ScheduleBoard({
     leaveTarget,
     dropOnCard,
   } = useBoardInteractions({
-    assignments,
+    wrapRef,
+    roster,
     view,
     schedule,
     candidateRefresh,
@@ -212,6 +214,21 @@ export function ScheduleBoard({
     onSwapShifts,
   });
 
+  // Use the same ordering as Coverage, including its name and ID tie breaks.
+  // Names and shift details still come from the schedule snapshots.
+  const showPositions = view === "positions" || view === "handoff";
+  const positions = useCommandQuery(
+    showPositions && candidateRefresh !== null
+      ? String(candidateRefresh)
+      : null,
+    () => listPositions(),
+  );
+  const positionRank = useMemo(() => {
+    const order = new Map(
+      positions.data?.map((position, i) => [position.id, i]),
+    );
+    return (id: string) => order.get(id) ?? Number.MAX_SAFE_INTEGER;
+  }, [positions.data]);
   const gridView = view === "employees" || view === "positions";
   const previewAnchor =
     view === "employees"
@@ -246,12 +263,6 @@ export function ScheduleBoard({
     previewAnchor,
   });
 
-  const employeesById = useMemo(() => {
-    const map = new Map<string, Employee>();
-    for (const e of activeEmployees) map.set(e.id, e);
-    return map;
-  }, [activeEmployees]);
-
   const visibleDateStrings = useMemo(
     () => days.filter((d) => d.inRange).map((d) => d.date),
     [days],
@@ -262,7 +273,6 @@ export function ScheduleBoard({
     visibleDateStrings,
   );
   const { ghostMap } = overlay;
-  const wrapRef = useRef<HTMLDivElement>(null);
   const preview =
     view === "employees" &&
     previewAnchor &&
@@ -324,15 +334,9 @@ export function ScheduleBoard({
   const fairnessSummary = useMemo(
     () =>
       view === "fairness"
-        ? computeFairnessSummary(
-            assignments,
-            activeEmployees,
-            policy,
-            startDate,
-            endDate,
-          )
+        ? computeFairnessSummary(roster, policy, startDate, endDate)
         : null,
-    [view, assignments, activeEmployees, policy, startDate, endDate],
+    [view, roster, policy, startDate, endDate],
   );
 
   // Daily coverage summary per visible date
@@ -406,7 +410,6 @@ export function ScheduleBoard({
   ]);
 
   const {
-    boardRows,
     rows,
     matchingStaff,
     filterText,
@@ -418,8 +421,8 @@ export function ScheduleBoard({
     setHideEmpty,
   } = useBoardRows({
     view,
-    assignments,
-    activeEmployees,
+    positionRank,
+    roster,
     firstVisible,
     lastVisible,
     selectedId,
@@ -433,18 +436,19 @@ export function ScheduleBoard({
   // Reuse the board's full workweek and minimum calculations for the two affected people.
   const projected = useMemo(() => {
     if (!preview) return null;
-    const affectedRows = boardRows.filter(
-      (row) => !row.open && (row.key === sourceKey || row.key === targetKey),
-    );
+    const ids = new Set([preview.targetEmployeeId]);
+    if (preview.sourceEmployeeId) ids.add(preview.sourceEmployeeId);
     const affected = new Map<string, Employee>();
-    for (const id of [sourceKey, targetKey]) {
-      const employee = id && employeesById.get(id);
+    for (const id of ids) {
+      const employee = employeesById.get(id);
       if (employee) affected.set(employee.id, employee);
     }
     return computeStaffWindowMetrics(
       (first, last) => {
-        const changes = affectedRows
-          .flatMap((row) => assignmentsInRange(row.items, first, last))
+        const changes = [...ids]
+          .flatMap((id) =>
+            assignmentsInRange(roster.byPerson.get(id) ?? [], first, last),
+          )
           .filter((a) => a.id !== preview.assignment.id);
         changes.push({
           ...preview.assignment,
@@ -461,9 +465,7 @@ export function ScheduleBoard({
     );
   }, [
     preview,
-    sourceKey,
-    targetKey,
-    boardRows,
+    roster,
     visibleDateStrings,
     employeesById,
     policy,
@@ -750,7 +752,10 @@ export function ScheduleBoard({
                   title={`Next blocked shift · ${blockerCount} across the schedule`}
                   aria-label={`Next blocked shift · ${blockerCount} across the schedule`}
                   disabled={disabled}
-                  onClick={() => onJumpToNextIssue("error")}
+                  onClick={() => {
+                    cancelSwap();
+                    onJumpToNextIssue("error");
+                  }}
                 >
                   Next blocked shift ›
                 </button>
@@ -762,7 +767,10 @@ export function ScheduleBoard({
                   title={`Next shift with a warning · ${warningCount} across the schedule`}
                   aria-label={`${blockerCount ? "Next shift with a warning" : "Next flagged shift"} · ${warningCount} across the schedule`}
                   disabled={disabled}
-                  onClick={() => onJumpToNextIssue("warning")}
+                  onClick={() => {
+                    cancelSwap();
+                    onJumpToNextIssue("warning");
+                  }}
                 >
                   {blockerCount
                     ? "Next shift with a warning"
@@ -893,6 +901,12 @@ export function ScheduleBoard({
           {coverageNotice}
         </p>
       )}
+      {showPositions && positions.error && (
+        <LoadError
+          message={`Position order could not be refreshed. ${positions.error}`}
+          onRetry={positions.reload}
+        />
+      )}
       {overlay.error && (
         <LoadError
           message={`Availability and PTO could not be displayed. ${overlay.error}`}
@@ -915,7 +929,8 @@ export function ScheduleBoard({
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => cancelSwap()}
+            ref={cancelButton}
+            onClick={cancelSwap}
           >
             Cancel swap
           </button>
@@ -926,6 +941,7 @@ export function ScheduleBoard({
         <Suspense fallback={<p role="status">Loading schedule view…</p>}>
           {" "}
           <DayHandoffView
+            positionRank={positionRank}
             clockMode={clockMode}
             onClockMode={setClockMode}
             startDate={startDate}
@@ -945,7 +961,7 @@ export function ScheduleBoard({
             }}
             onNext={
               onJumpToNextIssue &&
-              (blockerCount + warningCount > 0 || hasOpenShifts)
+              (blockerCount + warningCount > 0 || roster.openRows.length > 0)
                 ? () => onJumpToNextIssue("any")
                 : undefined
             }
@@ -975,15 +991,6 @@ export function ScheduleBoard({
             className="board-wrap"
             ref={wrapRef}
             {...keyboard}
-            onKeyDown={(event) => {
-              // Arrow keys and End can move focus to daily coverage mid-swap.
-              if (event.key === "Escape" && keyboardSwapSource) {
-                event.preventDefault();
-                cancelSwap();
-                return;
-              }
-              keyboard.onKeyDown(event);
-            }}
             tabIndex={-1}
             aria-label={label}
             role="region"
@@ -1443,7 +1450,10 @@ export function ScheduleBoard({
                           disabled={!jump || !onSelect || disabled}
                           title={summary}
                           aria-label={summary}
-                          onClick={() => jump && onSelect?.(jump)}
+                          onClick={() => {
+                            cancelSwap();
+                            if (jump) onSelect?.(jump);
+                          }}
                         >
                           <span aria-hidden="true">{symbol}</span>
                           <span>

@@ -21,6 +21,7 @@ const clock = (value: Date) =>
   `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
 
 type IssueFilterKind = "all" | "error" | "rule_warning" | "open_shift";
+const noNames = new Map<string, string>();
 
 export interface IssueView {
   tab: "findings" | "minimums" | "rules";
@@ -46,7 +47,6 @@ export function IssuesPanel({
   status,
   error,
   checkedAt,
-  employeeNames,
   onRun,
   onOpenAssignment,
   onClose,
@@ -62,8 +62,6 @@ export function IssuesPanel({
   status: IssuesStatus;
   error: string;
   checkedAt: Date | null;
-  /** Display names of the plan's employees, by id. */
-  employeeNames: ReadonlyMap<string, string>;
   onRun: () => void;
   /** `returnTo` names the control to focus when the panel opens again. */
   onOpenAssignment: (
@@ -73,6 +71,7 @@ export function IssuesPanel({
   ) => void;
   onClose: () => void;
 }) {
+  const employeeNames = roster?.employeeNames ?? noNames;
   const { tab, filterKind } = view;
   const setTab = (tab: IssueView["tab"]) => onViewChange({ ...view, tab });
   function filter(
@@ -86,16 +85,24 @@ export function IssuesPanel({
     tab,
     setTab,
   );
-  const { employeeIds, codes, shortfalls, openShiftCount } = useMemo(() => {
-    const staff = new Set<string>();
+  const { matching, codes, shortfalls, openShiftCount } = useMemo(() => {
+    const matching: Finding[] = [];
     const present = new Set<Finding["code"]>();
     const shortfalls: Finding[] = [];
     let openShiftCount = 0;
     for (const f of result?.findings ?? []) {
-      present.add(f.code);
       if (f.code === "open_shift") openShiftCount++;
+      const kind =
+        f.code === "open_shift"
+          ? "open_shift"
+          : f.severity === "error"
+            ? "error"
+            : "rule_warning";
+      if (filterKind === "all" || kind === filterKind) {
+        matching.push(f);
+        present.add(f.code);
+      }
       if (f.employee_id) {
-        staff.add(f.employee_id);
         if (
           f.code === "full_time_week_minimum_not_met" ||
           f.code === "part_time_two_week_minimum_not_met" ||
@@ -104,16 +111,24 @@ export function IssuesPanel({
           shortfalls.push(f);
       }
     }
-    const employeeIds = [...staff].sort((a, b) =>
-      (employeeNames.get(a) ?? a).localeCompare(employeeNames.get(b) ?? b),
-    );
     const codes = result?.codes.filter((c) => present.has(c.code)) ?? [];
-    return { employeeIds, codes, shortfalls, openShiftCount };
-  }, [result, employeeNames]);
+    return { matching, codes, shortfalls, openShiftCount };
+  }, [result, filterKind]);
   const code =
     result && view.code && !codes.some((c) => c.code === view.code)
       ? ""
       : view.code;
+  // Only offer compatible choices. Open shifts, for example, never
+  // belong to the employee selected on a previous warning.
+  const { byType, employeeIds } = useMemo(() => {
+    const byType = code ? matching.filter((f) => f.code === code) : matching;
+    const staff = new Set<string>();
+    for (const f of byType) if (f.employee_id) staff.add(f.employee_id);
+    const employeeIds = [...staff].sort((a, b) =>
+      (employeeNames.get(a) ?? a).localeCompare(employeeNames.get(b) ?? b),
+    );
+    return { byType, employeeIds };
+  }, [matching, code, employeeNames]);
   const employee =
     result && view.employee && !employeeIds.includes(view.employee)
       ? ""
@@ -123,21 +138,10 @@ export function IssuesPanel({
     () =>
       tab !== "findings"
         ? []
-        : (result?.findings.filter((f) => {
-            if (filterKind === "error" && f.severity !== "error") return false;
-            if (filterKind === "open_shift" && f.code !== "open_shift")
-              return false;
-            if (
-              filterKind === "rule_warning" &&
-              (f.severity !== "warning" || f.code === "open_shift")
-            ) {
-              return false;
-            }
-            if (code && f.code !== code) return false;
-            if (employee && f.employee_id !== employee) return false;
-            return true;
-          }) ?? []),
-    [tab, result, filterKind, code, employee],
+        : employee
+          ? byType.filter((f) => f.employee_id === employee)
+          : byType,
+    [tab, byType, employee],
   );
   const pages = useFindingPages(filtered, view.page, (page) =>
     onViewChange({ ...view, page }),

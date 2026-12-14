@@ -18,7 +18,7 @@ function clock(minutes: number) {
     String(Math.floor(time / 60)).padStart(2, "0") +
     ":" +
     String(time % 60).padStart(2, "0") +
-    (minutes >= 1440 ? "⁺¹" : "")
+    (minutes >= 2880 ? "⁺²" : minutes >= 1440 ? "⁺¹" : "")
   );
 }
 function periods(start: number, end: number) {
@@ -41,6 +41,7 @@ function periods(start: number, end: number) {
 }
 
 type HandoffProps = {
+  positionRank: (id: string) => number;
   startDate: string;
   endDate: string;
   schedules: readonly Schedule[];
@@ -85,6 +86,7 @@ export function DayHandoffView(props: HandoffProps) {
   );
 }
 function OperationalDay({
+  positionRank,
   days,
   date,
   assignments,
@@ -106,8 +108,8 @@ function OperationalDay({
     return groups;
   }, [assignments]);
   const model = useMemo(
-    () => handoffTimeline(date, byDate.get(date) ?? [], issues),
-    [date, byDate, issues],
+    () => handoffTimeline(date, byDate.get(date) ?? [], positionRank, issues),
+    [date, byDate, positionRank, issues],
   );
   if (!model)
     return (
@@ -118,8 +120,11 @@ function OperationalDay({
   const { start, end, percent, midnightPct, segments, lanes } = model;
   const max = Math.max(1, ...segments.map((s) => s.required));
   const y = (count: number) => 96 - (count * 78) / max;
-  const dayRows = byDate.get(date) ?? [];
-  const flagged = dayRows.filter((a) => isOpen(a) || issues?.has(a.id));
+  const flagged: Assignment[] = [];
+  for (const lane of lanes)
+    for (const { assignment } of lane.bars)
+      if (isOpen(assignment) || issues?.has(assignment.id))
+        flagged.push(assignment);
   const ticks = Array.from(
     { length: Math.ceil((end - start) / 120) },
     (_, i) => start + 120 * i,

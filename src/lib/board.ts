@@ -1,5 +1,6 @@
 import type { Employee } from "./employees";
 import type { Assignment } from "./schedules";
+import { staffIdSearchIndex, staffLabels, staffNameKey } from "./staffLabels";
 
 export const positionLabel = (a: Assignment) =>
   a.position_display_snapshot ?? a.position_name_snapshot;
@@ -42,12 +43,39 @@ export function assignmentsInRange(
   return items.slice(boundary(first, false), boundary(last, true));
 }
 
-/** Index the labeled rows once per schedule revision, preserving slot order. */
+export interface AssignmentIndex {
+  readonly rows: readonly Assignment[];
+  readonly openRows: readonly Assignment[];
+  readonly byPerson: ReadonlyMap<string, readonly Assignment[]>;
+  readonly employeesById: ReadonlyMap<string, Employee>;
+  /** Active staff (including those with no shifts), then former staff with shifts. */
+  readonly employeeNames: ReadonlyMap<string, string>;
+  /** Printed names for staff whose documents differ from the board label. */
+  readonly copyNames: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly label: (id: string, display: string) => string;
+  readonly findStaffIds: (search: string) => ReadonlySet<string> | null;
+  readonly findRosterIds: (search: string) => ReadonlySet<string> | null;
+  readonly indexOf: (id: string) => number;
+  readonly get: (id: string) => Assignment | undefined;
+}
+
+/** Resolve names across the whole plan before grouping or filtering shifts.
+ * Keep the original slot order in each group for assignmentsInRange. */
 export function indexAssignments(
-  rows: readonly Assignment[],
-  employees: readonly Employee[],
-) {
-  const employeeNames = new Map(employees.map((e) => [e.id, e.display_name]));
+  assignments: readonly Assignment[],
+  activeEmployees: readonly Employee[],
+): AssignmentIndex {
+  const labels = staffLabels(activeEmployees, assignments);
+  const rows = labels.assignments(assignments, true);
+  const employees = labels.employees();
+  const employeesById = new Map<string, Employee>();
+  const employeeNames = new Map<string, string>();
+  for (const employee of employees) {
+    employeesById.set(employee.id, employee);
+    employeeNames.set(employee.id, employee.display_name);
+  }
+  const copyNames = new Map<string, Set<string>>();
+  const capturedNames = new Map<string, Set<string>>();
   const index = new Map<string, number>();
   const byPerson = new Map<string, Assignment[]>();
   const openRows: Assignment[] = [];
@@ -61,22 +89,73 @@ export function indexAssignments(
     // Retain captured names for staff no longer on the active list.
     if (!employeeNames.has(id))
       employeeNames.set(id, employeeLabel(assignment));
+    // A staff copy uses the captured name, even after a profile was renamed.
+    const printed =
+      assignment.staff_copy_label ?? assignment.employee_display_name_snapshot;
+    // The active directory can lack former staff or a name used on an
+    // earlier shift. Keep these aliases out of the candidate picker.
+    const employee = employeesById.get(id);
+    if (
+      !employee ||
+      employee.first_name !== assignment.employee_first_name_snapshot ||
+      employee.last_name !== assignment.employee_last_name_snapshot
+    ) {
+      const fullName = [
+        assignment.employee_first_name_snapshot,
+        assignment.employee_last_name_snapshot,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const names = capturedNames.get(id) ?? new Set<string>();
+      if (fullName) names.add(fullName);
+      capturedNames.set(id, names);
+    }
+    if (printed) {
+      const names = copyNames.get(id);
+      if (names) names.add(printed);
+      else copyNames.set(id, new Set([printed]));
+    }
     const shifts = byPerson.get(id);
     if (shifts) shifts.push(assignment);
     else byPerson.set(id, [assignment]);
   });
+  for (const [id, names] of copyNames) {
+    const label = employeeNames.get(id);
+    if (label && names.size === 1 && names.has(label)) copyNames.delete(id);
+  }
   const indexOf = (id: string) => index.get(id) ?? -1;
+  const findStaffIds = staffIdSearchIndex(employees);
+  for (const [id, names] of copyNames) {
+    const captured = capturedNames.get(id) ?? new Set<string>();
+    for (const name of names) captured.add(name);
+    capturedNames.set(id, captured);
+  }
+  const aliases = Array.from(capturedNames, ([id, names]) => ({
+    id,
+    names: Array.from(names, staffNameKey),
+  }));
   return {
     rows,
     openRows,
     byPerson,
+    employeesById,
     employeeNames,
+    copyNames,
+    label: labels.label,
+    findStaffIds,
+    findRosterIds(search) {
+      const matches = findStaffIds(search);
+      if (matches && aliases.length) {
+        const query = staffNameKey(search);
+        for (const { id, names } of aliases)
+          if (names.some((name) => name.includes(query))) matches.add(id);
+      }
+      return matches;
+    },
     indexOf,
     get: (id: string) => rows[indexOf(id)],
   };
 }
-
-export type AssignmentIndex = ReturnType<typeof indexAssignments>;
 
 export function initials(label: string) {
   const words = label.replace(/ #\d+$/u, "").match(/[\p{L}\d]+/gu) ?? [];

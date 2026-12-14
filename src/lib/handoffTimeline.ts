@@ -1,5 +1,5 @@
 import { localDateOrdinal, parseLocalDate } from "./localDate";
-import { wallClockMinutes } from "./schedulingPolicy";
+import { wallClockMinutes } from "./localDateTime";
 import type { Assignment } from "./schedules";
 
 type Issues = ReadonlyMap<string, { severity: "error" | "warning" }>;
@@ -105,6 +105,7 @@ export function computeCoverageSegments(
 export function handoffTimeline(
   date: string,
   assignments: readonly Assignment[],
+  positionRank: (id: string) => number,
   issues?: Issues,
 ) {
   const parsed = parseLocalDate(date);
@@ -155,7 +156,10 @@ export function handoffTimeline(
     percent,
     midnightPct: percent(1440),
     lanes: [...lanes.values()].sort(
-      (a, b) => a.order - b.order || a.name.localeCompare(b.name),
+      (a, b) =>
+        positionRank(a.id) - positionRank(b.id) ||
+        a.order - b.order ||
+        a.name.localeCompare(b.name),
     ),
     segments: computeCoverageSegments(intervals, issues),
   };

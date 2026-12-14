@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import {
   Confirmation,
@@ -6,24 +6,18 @@ import {
   LoadError,
   RecordFeedback,
 } from "./RecordControls";
-import { useCommandQuery } from "./hooks/useCommandQuery";
+import { useRecordMutation } from "./hooks/useRecordMutation";
+import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
 import { tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
 import { useLocalToday } from "./hooks/useLocalToday";
-import { moveDate } from "./lib/localDate";
+import { displayLocalDate, moveDate } from "./lib/localDate";
 import { getSettings, readCommandResult } from "./lib/ipc";
-import { displayLocalDate } from "./lib/localDate";
 import { textSearchKey } from "./lib/text";
-import {
-  errorText,
-  mutationFeedback,
-  type Feedback,
-} from "./lib/recordFeedback";
 import {
   archiveSchedule,
   getCurrentSchedule,
   listSchedules,
-  type CurrentSchedule,
   type Schedule,
   type ScheduleFilter,
 } from "./lib/schedules";
@@ -90,7 +84,10 @@ function PlanPicker({
   const plans = useCommandQuery(tool, () =>
     listSchedules(tool === "compare" ? "draft" : "all"),
   );
-  if (plans.error || !plans.data)
+  useOtherScreenChanges(() => {
+    if (tool === "compare") plans.reload();
+  });
+  if (plans.error || !plans.data || plans.stale)
     return (
       <div className="cluster">
         {plans.error ? (
@@ -127,64 +124,44 @@ function ScheduleIndex() {
     "compare" | "copy" | "history" | "coverage" | null
   >(null);
   const [search, setSearch] = useState("");
-  const [refresh, setRefresh] = useState(0);
-  const [loaded, setLoaded] = useState<{
-    filter: IndexFilter;
-    rows: readonly Schedule[];
-    current: CurrentSchedule;
-  } | null>(null);
-  const [error, setError] = useState("");
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const {
+    data: loaded,
+    error,
+    reload,
+    loading,
+    stale,
+  } = useAsyncQuery(filter, async () => {
+    const [rows, current] = await Promise.all([
+      listSchedules(
+        filter === "due" ? "draft" : filter === "awaiting" ? "final" : filter,
+      ).then(readCommandResult),
+      getCurrentSchedule().then(readCommandResult),
+    ]);
+    return {
+      filter,
+      rows:
+        filter === "awaiting"
+          ? rows.filter((plan) => !plan.published_on)
+          : rows,
+      current,
+    };
+  });
+  const { busy: archiving, run, feedback, setFeedback } = useRecordMutation();
   const [archiveTarget, setArchiveTarget] = useState<Schedule | null>(null);
   const [publishing, setPublishing] = useState<Schedule | null>(null);
-  const [archiving, setArchiving] = useState(false);
 
   const selection = useCurrentSelection(
     loaded?.current.setting_revision ?? null,
     (result, changed) => {
       setFeedback(result);
-      if (changed) setRefresh((v) => v + 1);
+      if (changed) reload();
     },
   );
 
   useOtherScreenChanges(() => {
-    setRefresh((value) => value + 1);
+    reload();
     settings.reload();
   });
-
-  useEffect(() => {
-    let canceled = false;
-    Promise.all([
-      listSchedules(
-        filter === "due" ? "draft" : filter === "awaiting" ? "final" : filter,
-      ),
-      getCurrentSchedule(),
-    ]).then(
-      ([rows, current]) => {
-        if (canceled) return;
-        try {
-          const plans = readCommandResult(rows);
-          setLoaded({
-            filter,
-            rows:
-              filter === "awaiting"
-                ? plans.filter((plan) => !plan.published_on)
-                : plans,
-            current: readCommandResult(current),
-          });
-          setError("");
-        } catch (e) {
-          setError(errorText(e));
-        }
-      },
-      (e: unknown) => {
-        if (!canceled) setError(errorText(e));
-      },
-    );
-    return () => {
-      canceled = true;
-    };
-  }, [filter, refresh]);
 
   function setFilter(next: IndexFilter) {
     const updated = new URLSearchParams(params);
@@ -198,33 +175,16 @@ function ScheduleIndex() {
     setFilter,
   );
 
-  async function confirmArchive() {
-    if (!archiveTarget || archiving) return;
-    setArchiving(true);
-    setFeedback(null);
-    try {
-      const result = await archiveSchedule(
-        archiveTarget.id,
-        archiveTarget.revision,
-      );
-      mutationFeedback(
-        result,
-        () => {
-          setArchiveTarget(null);
-          setRefresh((v) => v + 1);
-        },
-        setFeedback,
-        `Archived ${archiveTarget.name}.`,
-      );
-      if (result.status !== "success" && result.status !== "no_change") {
+  function confirmArchive() {
+    if (!archiveTarget) return;
+    void run(() => archiveSchedule(archiveTarget.id, archiveTarget.revision), {
+      success: `Archived ${archiveTarget.name}.`,
+      onSuccess: () => {
         setArchiveTarget(null);
-      }
-    } catch (e) {
-      setArchiveTarget(null);
-      setFeedback({ message: errorText(e), stale: false, failed: true });
-    } finally {
-      setArchiving(false);
-    }
+        reload();
+      },
+      onFailure: () => setArchiveTarget(null),
+    });
   }
 
   const current = loaded?.current;
@@ -254,7 +214,6 @@ function ScheduleIndex() {
     query && names
       ? tabRows?.filter((_, i) => names[i]!.includes(query))
       : tabRows;
-  const stale = loaded !== null && loaded.filter !== filter;
   const currentId = current?.kind === "current" ? current.schedule.id : null;
 
   return (
@@ -302,7 +261,7 @@ function ScheduleIndex() {
                 failed: false,
                 stale: false,
               });
-              setRefresh((v) => v + 1);
+              reload();
             }}
           />
         </Suspense>
@@ -313,7 +272,7 @@ function ScheduleIndex() {
             <FairnessHistory
               mode={tool}
               onClose={() => {
-                if (tool === "coverage") setRefresh((v) => v + 1);
+                if (tool === "coverage") reload();
                 setTool(null);
               }}
             />
@@ -336,7 +295,7 @@ function ScheduleIndex() {
         busy={selection.busy || archiving}
         onReload={() => {
           setFeedback(null);
-          setRefresh((v) => v + 1);
+          reload();
         }}
         reloadLabel="Reload schedules"
       />
@@ -369,7 +328,7 @@ function ScheduleIndex() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {query && tabRows && (
+          {query && tabRows && !stale && (
             <>
               <span className="fine-print display">
                 {rows?.length ?? 0} of {tabRows.length}
@@ -404,17 +363,16 @@ function ScheduleIndex() {
           <Link to="/settings?tab=rules">Publication settings</Link>
         </p>
       )}
-      {error && (
-        <LoadError message={error} onRetry={() => setRefresh((v) => v + 1)} />
-      )}
-      {!loaded && !error && (
+      {error && <LoadError message={error} onRetry={reload} />}
+      {loading && !rows?.length && (
         <p className="status-line" role="status">
           Loading schedules…
         </p>
       )}
       {rows &&
         rows.length === 0 &&
-        !stale &&
+        !loading &&
+        !error &&
         (filter !== "due" ||
           (lead !== null && !settings.loading && !settings.error)) && (
           <div className="empty">
@@ -446,11 +404,11 @@ function ScheduleIndex() {
             </div>
           </div>
         )}
-      {rows && rows.length > 0 && (
+      {rows && rows.length > 0 && !(stale && error) && (
         <div
           className={stale ? "table-wrap is-refreshing" : "table-wrap"}
-          inert={stale}
-          aria-busy={stale}
+          inert={loading || !!error}
+          aria-busy={loading}
         >
           <table className="data-table all-table">
             <caption className="visually-hidden">
@@ -587,7 +545,7 @@ function ScheduleIndex() {
           busyLabel="Archiving…"
           danger
           busy={archiving}
-          onConfirm={() => void confirmArchive()}
+          onConfirm={confirmArchive}
           onCancel={() => setArchiveTarget(null)}
         >
           <p>

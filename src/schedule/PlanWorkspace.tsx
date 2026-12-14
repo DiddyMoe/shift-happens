@@ -26,11 +26,10 @@ import {
   type OutputDialogKind,
 } from "../ScheduleOutput";
 import { indexAssignments } from "../lib/board";
-import { staffLabels } from "../lib/staffLabels";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import { listEmployees, type Employee } from "../lib/employees";
 import type { GenerationWarning } from "../lib/generation";
-import { readCommandResult, type CommandResult } from "../lib/ipc";
+import { getSettings, readCommandResult, type CommandResult } from "../lib/ipc";
 import { displayLocalDate } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import {
@@ -58,7 +57,10 @@ import {
   type Schedule,
   type ScheduleDeletion,
 } from "../lib/schedules";
-import { useSchedulingPolicy } from "../lib/schedulingPolicy";
+import {
+  policyFromSettings,
+  type SchedulingPolicy,
+} from "../lib/schedulingPolicy";
 import { AssignmentSheet, Findings, Minimum } from "./AssignmentSheet";
 import { IssuesPanel, type IssueView } from "./IssuesPanel";
 import { PlanDetailsDialog } from "./PlanDetailsDialog";
@@ -66,7 +68,11 @@ import { PlanMenu } from "./PlanMenu";
 import { PlanPicker } from "./PlanPicker";
 import { PlanTags } from "./PlanTags";
 import { useCurrentSelection } from "./useCurrentSelection";
-import { provisionalCoverage, indexAssignmentIssues } from "../lib/validation";
+import {
+  affectedAssignments,
+  provisionalCoverage,
+  indexAssignmentIssues,
+} from "../lib/validation";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import { useIssues } from "./useIssues";
 
@@ -155,6 +161,7 @@ export function PlanWorkspace({
     rows: readonly Assignment[];
     history: HistoryState;
     employees: readonly Employee[];
+    policy: SchedulingPolicy;
   } | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [hoverId, setHoverId] = useState("");
@@ -225,8 +232,6 @@ export function PlanWorkspace({
   const [output, setOutput] = useState<OutputDialogKind | null>(null);
   const [titleFocus, setTitleFocus] = useState(0);
 
-  const policy = useSchedulingPolicy();
-
   // `?open=issues` opens Issues each time it appears in the address.
   const issuesRequested = params.get("open") === "issues";
   const [seenIssuesRequest, setSeenIssuesRequest] = useState(false);
@@ -278,17 +283,19 @@ export function PlanWorkspace({
       // Keep the draft and its original revision for the normal stale check.
       setLifecycle((current) => (current?.kind === "details" ? current : null));
       try {
-        const [editor, employeesRes] = await Promise.all([
+        const [editor, employeesRes, settings] = await Promise.all([
           loadEditor(),
           listEmployees("active", null, ""),
+          getSettings(),
         ]);
         if (canceled || !editor) return;
         const employees = readCommandResult(employeesRes);
+        const policy = policyFromSettings(readCommandResult(settings));
         const { rows: assignments } = editor;
         const linkedId = linked.current;
         linked.current = null;
         reconcileNotes(assignments);
-        setLoaded({ refresh, ...editor, employees });
+        setLoaded({ refresh, ...editor, employees, policy });
         setSelectedId((id) =>
           linkedId && assignments.some((r) => r.id === linkedId)
             ? linkedId
@@ -312,21 +319,21 @@ export function PlanWorkspace({
     };
   }, [scheduleId, refresh, cancelPending]);
 
-  const detail = useMemo(() => {
-    if (!loaded || loaded.schedule.id !== scheduleId) return null;
-    const labels = staffLabels(loaded.employees, loaded.rows);
-    const rows = labels.assignments(loaded.rows, true);
-    const employees = labels.employees();
-    return {
-      ...loaded,
-      rows,
-      employees,
-      roster: indexAssignments(rows, employees),
-      label: labels.label,
-    };
-  }, [loaded, scheduleId]);
+  const rows = loaded?.rows;
+  const employees = loaded?.employees;
+  const roster = useMemo(
+    () => (rows && employees ? indexAssignments(rows, employees) : null),
+    [rows, employees],
+  );
+  const detail = useMemo(
+    () =>
+      loaded?.schedule.id === scheduleId && roster
+        ? { ...loaded, roster }
+        : null,
+    [loaded, roster, scheduleId],
+  );
   const rowIndex = detail?.roster.indexOf(selectedId) ?? -1;
-  const row = detail?.rows[rowIndex];
+  const row = detail?.roster.rows[rowIndex];
 
   useWindowDraft(
     hasDraftNotes,
@@ -350,7 +357,7 @@ export function PlanWorkspace({
       ...candidates,
       candidates: candidates.candidates.map((c) => ({
         ...c,
-        display_name: detail.label(c.employee_id, c.display_name),
+        display_name: detail.roster.label(c.employee_id, c.display_name),
       })),
     };
   }, [candidates, detail]);
@@ -363,11 +370,8 @@ export function PlanWorkspace({
   const issues = useIssues(
     scheduleId,
     detail?.refresh === refresh,
-    detail?.rows.length ?? 0,
+    detail?.roster.rows.length ?? 0,
   );
-
-  const employeeNames =
-    detail?.roster.employeeNames ?? new Map<string, string>();
 
   const issueDetails = useMemo(
     () => indexAssignmentIssues(issues.result),
@@ -428,12 +432,12 @@ export function PlanWorkspace({
     if (!detail) return [];
     if (effectiveStepNoun === "open") return detail.roster.openRows;
     if (effectiveStepNoun === "issue")
-      return detail.rows.filter((r) => issueDetails.has(r.id));
-    return detail.rows;
+      return detail.roster.rows.filter((r) => issueDetails.has(r.id));
+    return detail.roster.rows;
   }, [detail, effectiveStepNoun, issueDetails]);
   const stepIdx = useMemo(
     () =>
-      stepPool === detail?.rows
+      stepPool === detail?.roster.rows
         ? rowIndex
         : stepPool.findIndex((r) => r.id === selectedId),
     [stepPool, detail, rowIndex, selectedId],
@@ -497,14 +501,11 @@ export function PlanWorkspace({
       const updated = await issues.run();
       if (updated && detail && rowIndex >= 0 && isCurrent()) {
         const remaining = new Set(
-          updated.findings.flatMap((f) => [
-            f.assignment_id,
-            f.counterpart_assignment_id,
-          ]),
+          updated.findings.flatMap(affectedAssignments),
         );
         // Newly flagged shifts aren't in the old filtered pool. Edits
         // preserve the order and IDs of the full schedule.
-        const rows = detail.rows;
+        const rows = detail.roster.rows;
         for (let offset = 1; offset < rows.length; offset++) {
           const next = rows[(rowIndex + offset) % rows.length];
           if (next && remaining.has(next.id)) {
@@ -683,7 +684,9 @@ export function PlanWorkspace({
       targetStatus: proposed.status,
     };
   }, [shiftOpen, row, proposed]);
-  const issuesOpen = inspectorMode === "issues";
+  // A link can request Issues before the roster has loaded. Wait for its
+  // actual size before showing the manual-check prompt or opening a modal.
+  const issuesOpen = inspectorMode === "issues" && detail !== null;
 
   const { isDocked, dockedOpen, sheet, inspector, issuesDialog, issuesButton } =
     useInspectorLayout({
@@ -754,7 +757,7 @@ export function PlanWorkspace({
     setInspectorMode((prev) =>
       prev === "issues" && isDocked ? null : "issues",
     );
-    if (issues.status === "idle") issues.run();
+    if (issues.status === "idle" && !(isDocked && issuesOpen)) issues.run();
   }
 
   function openShift(
@@ -807,8 +810,9 @@ export function PlanWorkspace({
           : issueDetails.get(item.id)?.severity === kind;
     // Continue past the selected shift even after its finding was resolved.
     const start = rowIndex + 1;
-    for (let i = 0; i < detail.rows.length; i++) {
-      const target = detail.rows[(start + i) % detail.rows.length];
+    const { rows } = detail.roster;
+    for (let i = 0; i < rows.length; i++) {
+      const target = rows[(start + i) % rows.length];
       if (!target || !matches(target)) continue;
       openShift(target);
       if (kind !== "any") setStepContext(kind === "open" ? "open" : "issue");
@@ -1003,6 +1007,7 @@ export function PlanWorkspace({
             ref={issuesButton}
             type="button"
             className="btn btn-sm ws-issues"
+            disabled={!detail || loading}
             aria-pressed={isDocked ? issuesOpen : undefined}
             aria-haspopup={isDocked ? undefined : "dialog"}
             aria-label={issuesLabel}
@@ -1024,16 +1029,23 @@ export function PlanWorkspace({
               )}
             </span>
           </button>
-          <ScheduleOutputActions
-            unsavedNotes={noteDrafts.size}
-            schedule={plan}
-            weekStart={policy.workweekStart}
-            disabled={disabled}
-            open={output}
-            onOpenChange={setOutput}
-            compact={!final}
-            primary={final ? "print" : undefined}
-          />
+          {detail && (
+            <ScheduleOutputActions
+              unsavedNotes={noteDrafts.size}
+              schedule={plan}
+              onReload={() => {
+                setOutput(null);
+                reload();
+                onPlansChanged();
+              }}
+              weekStart={detail.policy.workweekStart}
+              disabled={disabled}
+              open={output}
+              onOpenChange={setOutput}
+              compact={!final}
+              primary={final ? "print" : undefined}
+            />
+          )}
           <span className="ws-cmd-sep" aria-hidden="true" />
           {final && (
             <button
@@ -1085,7 +1097,6 @@ export function PlanWorkspace({
       status={issues.status}
       error={issues.error}
       checkedAt={issues.checkedAt}
-      employeeNames={employeeNames}
       onRun={issues.run}
       onOpenAssignment={openFromIssues}
       onClose={() => {
@@ -1118,8 +1129,8 @@ export function PlanWorkspace({
       }}
       onPreview={setHoverId}
       candidate={candidate}
-      employees={detail.employees}
-      policy={policy}
+      roster={detail.roster}
+      policy={detail.policy}
       onAssignNext={canStep ? assignNext : undefined}
       notes={notes}
       onNotesChange={(text) =>
@@ -1131,8 +1142,6 @@ export function PlanWorkspace({
       closeLabel={returnTo ? "Back to issues" : "Close"}
       onClose={isDocked ? closeInspector : () => sheet.current?.close()}
       generationWarnings={generationWarnings}
-      swapTargets={detail.rows}
-      byPerson={detail.roster.byPerson}
       onSwap={(other) => performSwap(row, other)}
       onPrevShift={canStep ? () => stepShift(-1) : undefined}
       onNextShift={canStep ? () => stepShift(1) : undefined}
@@ -1161,12 +1170,9 @@ export function PlanWorkspace({
           <CallOff
             candidateRefresh={candidateRefresh}
             initialShift={callOff}
-            employees={detail.employees}
-            label={detail.label}
+            roster={detail.roster}
             schedule={detail.schedule}
-            initial={detail.roster.get(callOff)}
-            byPerson={detail.roster.byPerson}
-            policy={policy}
+            policy={detail.policy}
             busy={disabled}
             feedback={feedback}
             onEdit={editFor}
@@ -1193,7 +1199,7 @@ export function PlanWorkspace({
       {detail ? (
         <Finalization
           unsavedNotes={noteDrafts}
-          policy={policy}
+          policy={detail.policy}
           schedules={schedules}
           schedule={detail.schedule}
           disabled={disabled}
@@ -1275,15 +1281,13 @@ export function PlanWorkspace({
                 changes are safe.
               </p>
             )}
-            {detail.rows.length > 0 ? (
+            {detail.roster.rows.length > 0 ? (
               <Board
                 schedules={schedules}
                 schedule={detail.schedule}
                 candidateRefresh={candidateRefresh}
-                assignments={detail.rows}
-                hasOpenShifts={detail.roster.openRows.length > 0}
-                activeEmployees={detail.employees}
-                policy={policy}
+                roster={detail.roster}
+                policy={detail.policy}
                 selectedId={shiftOpen ? selectedId : ""}
                 focusShift={shiftOpen ? row : undefined}
                 reassignmentPreview={reassignmentPreview}
@@ -1384,7 +1388,7 @@ export function PlanWorkspace({
                   pending.kind === "replay"
                     ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
                     : pending.request.action.kind === "assign"
-                      ? `Assign ${employeeNames.get(pending.request.action.employee_id) ?? "employee"}`
+                      ? `Assign ${detail?.roster.employeeNames.get(pending.request.action.employee_id) ?? "employee"}`
                       : pending.request.action.kind === "open"
                         ? "Mark shift open"
                         : `Apply ${pending.request.action.kind}`
