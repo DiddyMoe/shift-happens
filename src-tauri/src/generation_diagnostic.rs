@@ -30,10 +30,7 @@ async fn run(
             "Supply one complete GenerateScheduleRequest JSON argument.",
         )
     })?;
-    let paths = DatabasePaths::diagnostic_path(
-        database,
-        "Specify an absolute path to an existing development database.",
-    )?;
+    let paths = DatabasePaths::cli_path(database, ErrorCode::InvalidText)?;
     let pool = if initialize_development {
         if paths.directory.file_name().and_then(|n| n.to_str()) != Some("development") {
             return Err(AppError::new(

@@ -34,23 +34,18 @@ pub struct DatabasePaths {
 
 impl DatabasePaths {
     /// Explicit CLI paths never fall back to the running app's database.
-    pub(crate) fn diagnostic_path(
-        database: String,
-        absolute_message: &'static str,
-    ) -> AppResult<Self> {
+    pub(crate) fn cli_path(database: String, code: ErrorCode) -> AppResult<Self> {
         let main = PathBuf::from(database);
-        if !main.is_absolute() {
-            return Err(AppError::new(ErrorCode::InvalidText, absolute_message));
+        let invalid = || {
+            AppError::new(
+                code,
+                "Supply an absolute database file path with a parent directory.",
+            )
+        };
+        if !main.is_absolute() || main.file_name().is_none() {
+            return Err(invalid());
         }
-        let directory = main
-            .parent()
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::InvalidText,
-                    "The database needs a parent directory.",
-                )
-            })?
-            .to_path_buf();
+        let directory = main.parent().ok_or_else(invalid)?.to_path_buf();
         Ok(Self { directory, main })
     }
 

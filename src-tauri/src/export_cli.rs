@@ -8,28 +8,15 @@ use crate::{
     metadata::SystemMetadataClock,
     safe_destination::SafeDestinationService,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 async fn run(
     database: String,
     schedule_id: String,
     format: String,
     destination: String,
-) -> AppResult<()> {
-    let main = PathBuf::from(database);
-    if !main.is_absolute() {
-        return Err(AppError::new(
-            ErrorCode::InvalidDestination,
-            "Supply an absolute existing application database path.",
-        ));
-    }
-    let paths = DatabasePaths {
-        directory: main
-            .parent()
-            .ok_or_else(crate::export_snapshot::structural)?
-            .to_owned(),
-        main,
-    };
+) -> AppResult<CommandResult<exports::ExportFile>> {
+    let paths = DatabasePaths::cli_path(database, ErrorCode::InvalidDestination)?;
     if !inspect_migration_state(&paths).await?.current {
         return Err(AppError::new(
             ErrorCode::MigrationInvalid,
@@ -49,37 +36,24 @@ async fn run(
     };
     let destinations = Arc::new(SafeDestinationService::default());
     let clock = Arc::new(SystemMetadataClock);
-    let result = crate::cli::with_overwrite(
-        destination,
-        async |path, overwrite_token| {
-            exports::export(
-                &paths,
-                clock.clone(),
-                destinations.clone(),
-                ExportRequest {
-                    staff_copy: false,
-                    compact_manager,
-                    expected_revision: None,
-                    schedule_id: schedule_id.clone(),
-                    destination_path: Some(path),
-                    overwrite_token,
-                },
-                format,
-            )
-            .await
-        },
-        crate::export_xlsx::generation_error,
-    )
-    .await?;
-    let failed = matches!(result, CommandResult::Failure { .. });
-    println!(
-        "{}",
-        serde_json::to_string(&result).map_err(|_| crate::export_xlsx::generation_error())?
-    );
-    if failed {
-        std::process::exit(1);
-    }
-    Ok(())
+    crate::cli::with_overwrite(destination, async |path, overwrite_token| {
+        exports::export(
+            &paths,
+            clock.clone(),
+            destinations.clone(),
+            ExportRequest {
+                staff_copy: false,
+                compact_manager,
+                expected_revision: None,
+                schedule_id: schedule_id.clone(),
+                destination_path: Some(path),
+                overwrite_token,
+            },
+            format,
+        )
+        .await
+    })
+    .await
 }
 pub fn execute(mut args: impl Iterator<Item = String>) {
     let arguments = args

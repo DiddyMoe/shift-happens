@@ -52,7 +52,6 @@ fn print_engine_info() {
 pub(crate) async fn with_overwrite<T: Serialize>(
     destination: String,
     write: impl AsyncFn(String, Option<String>) -> CommandResult<T>,
-    format_error: fn() -> AppError,
 ) -> AppResult<CommandResult<T>> {
     let first = write(destination, None).await;
     let CommandResult::RequiresOverwrite {
@@ -62,16 +61,10 @@ pub(crate) async fn with_overwrite<T: Serialize>(
     else {
         return Ok(first);
     };
-    println!(
-        "{}",
-        serde_json::to_string(&first).map_err(|_| format_error())?
-    );
-    io::stdout().flush().map_err(|_| {
-        AppError::new(
-            ErrorCode::FileWriteFailed,
-            "The confirmation could not be displayed.",
-        )
-    })?;
+    write_file_result(
+        &first,
+        "The confirmation could not be displayed. No file was replaced.",
+    )?;
     eprintln!("Type REPLACE to replace exactly this observed file; any other response cancels.");
     let answer = tauri::async_runtime::spawn_blocking(|| {
         let mut answer = String::new();
@@ -87,13 +80,38 @@ pub(crate) async fn with_overwrite<T: Serialize>(
     }
 }
 
-pub(crate) fn finish_file_command(result: AppResult<()>) {
-    if let Err(error) = result {
-        if let Ok(output) = serde_json::to_string(&CommandResult::<()>::Failure { error }) {
-            eprintln!("{output}");
+fn write_file_result<T: Serialize>(
+    result: &CommandResult<T>,
+    message: &'static str,
+) -> AppResult<()> {
+    let failed = || AppError::new(ErrorCode::FileWriteFailed, message);
+    let output = serde_json::to_string(result).map_err(|_| failed())?;
+    let mut out = io::stdout().lock();
+    writeln!(out, "{output}")
+        .and_then(|()| out.flush())
+        .map_err(|_| failed())
+}
+
+/// Report only after the database handles have closed. A lost receipt does
+/// not imply that publishing the file failed.
+pub(crate) fn finish_file_command<T: Serialize>(result: AppResult<CommandResult<T>>) {
+    let outcome = result.and_then(|result| {
+        write_file_result(
+            &result,
+            "The file result could not be displayed. Inspect the destination before retrying.",
+        )?;
+        Ok(matches!(result, CommandResult::Success { .. }))
+    });
+    match outcome {
+        Ok(true) => return,
+        Ok(false) => (),
+        Err(error) => {
+            if let Ok(output) = serde_json::to_string(&CommandResult::<()>::Failure { error }) {
+                let _ = writeln!(io::stderr(), "{output}");
+            }
         }
-        std::process::exit(1);
     }
+    std::process::exit(1);
 }
 
 pub(crate) fn print_summary<T: Serialize>(result: AppResult<T>, format_error: &str) {

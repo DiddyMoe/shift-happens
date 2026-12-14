@@ -9,28 +9,13 @@ use crate::{
     metadata::SystemMetadataClock,
 };
 use sqlx::Connection;
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
-async fn run(source: String, destination: String) -> AppResult<()> {
-    let main = PathBuf::from(source);
-    if !main.is_absolute() {
-        return Err(AppError::new(
-            ErrorCode::BackupSourceInvalid,
-            "Supply the absolute path to an existing application database.",
-        ));
-    }
-    let paths = DatabasePaths {
-        directory: main
-            .parent()
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::BackupSourceInvalid,
-                    "The source needs an existing parent folder.",
-                )
-            })?
-            .to_owned(),
-        main,
-    };
+async fn run(
+    source: String,
+    destination: String,
+) -> AppResult<CommandResult<crate::backup::BackupFile>> {
+    let paths = DatabasePaths::cli_path(source, ErrorCode::BackupSourceInvalid)?;
     let file_set = inspect_database_file_set(&paths)?;
     let clock = Arc::new(SystemMetadataClock);
     let classified =
@@ -52,50 +37,24 @@ async fn run(source: String, destination: String) -> AppResult<()> {
         None
     };
     let runtime = BackupRuntime::default();
-    let result = crate::cli::with_overwrite(
-        destination,
-        async |path, overwrite_token| {
-            manual_backup(
-                classified.path.clone(),
-                pool.as_ref(),
-                clock.clone(),
-                &runtime,
-                ManualBackupRequest {
-                    destination_path: Some(path),
-                    overwrite_token,
-                },
-            )
-            .await
-        },
-        || {
-            AppError::new(
-                ErrorCode::InvalidDestination,
-                "The confirmation could not be formatted.",
-            )
-        },
-    )
+    let result = crate::cli::with_overwrite(destination, async |path, overwrite_token| {
+        manual_backup(
+            classified.path.clone(),
+            pool.as_ref(),
+            clock.clone(),
+            &runtime,
+            ManualBackupRequest {
+                destination_path: Some(path),
+                overwrite_token,
+            },
+        )
+        .await
+    })
     .await;
     if let Some(pool) = pool {
         pool.close().await;
     }
-    let result = result?;
-    let failed = matches!(
-        result,
-        CommandResult::Failure { .. }
-            | CommandResult::Blocked { .. }
-            | CommandResult::ValidationError { .. }
-    );
-    println!(
-        "{}",
-        serde_json::to_string(&result).map_err(|_| AppError::new(
-            ErrorCode::FileWriteFailed,
-            "The backup result could not be formatted. Inspect the destination before retrying."
-        ))?
-    );
-    if failed {
-        std::process::exit(1);
-    }
-    Ok(())
+    result
 }
 pub fn execute(mut args: impl Iterator<Item = String>) {
     let result = match args.next().zip(args.next()) {

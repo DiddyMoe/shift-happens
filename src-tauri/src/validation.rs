@@ -1739,10 +1739,7 @@ pub fn execute_cli(mut args: impl Iterator<Item = String>) {
     }
     let result = match args.next().zip(args.next()) {
         Some((database, id)) if args.next().is_none() => tauri::async_runtime::block_on(async {
-            let paths = DatabasePaths::diagnostic_path(
-                database,
-                "Specify an absolute path to an existing database.",
-            )?;
+            let paths = DatabasePaths::cli_path(database, ErrorCode::InvalidText)?;
             let value = validate_schedule(&paths, &id).await?;
             let mut code_counts = BTreeMap::new();
             for finding in &value.findings {

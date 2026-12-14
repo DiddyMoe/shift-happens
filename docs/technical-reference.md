@@ -946,6 +946,10 @@ ShiftHappens.exe --export-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID xl
 ShiftHappens.exe --generation-diagnostic 'C:\path\development\shift-happens.sqlite' '{"name":"Diag","start_date":"2026-10-01","end_date":"2026-10-31","make_current":false,"expected_current_setting_revision":null}'
 ```
 
+Backup and export exit with code 0 only after saving the file. Declining
+an overwrite or reaching the end of input prints a `canceled` result and
+returns exit code 1. The command retries an approved overwrite only once.
+
 In debug builds only, `--initialize-development` initializes a new disposable
 `development` database through the normal guarded startup path.
 
