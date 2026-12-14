@@ -154,6 +154,87 @@ fn header(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
+// Keep SQLite handles local to the copy phase. Cleanup and publication only
+// run after every reader and writer has closed, including on early returns.
+fn write_verified_copy(
+    source_database_path: &Path,
+    temporary: &safe_destination::OwnedTemporary,
+    validation_policy: ValidationPolicy,
+    check_deadline: Option<Instant>,
+) -> AppResult<(u64, ForeignKeyResult, SqliteEngine)> {
+    temporary.verify()?;
+    safe_destination::require_no_sidecars(&temporary.path)?;
+    let source = Connection::open(source_database_path, true)?;
+    let engine = backup_sqlite::loaded_engine()?;
+    // Require the identification read through this real source connection too.
+    if source.single_text(c"SELECT sqlite_version()")? != engine.version
+        || source.single_text(c"SELECT sqlite_source_id()")? != engine.source_id
+    {
+        return Err(validation_error());
+    }
+    temporary.verify()?;
+    safe_destination::require_no_sidecars(&temporary.path)?;
+    let mut writer = Connection::open(&temporary.path, false)?;
+    temporary.verify()?;
+    // This writer alone uses our private, unpublished file. Exclusive
+    // locking keeps a copied WAL header from allocating a disk SHM index.
+    // Only an empty file uses MEMORY: bulk copy has no original pages to
+    // journal, and a full disk cannot strand a disk rollback journal.
+    if writer.single_text(c"PRAGMA main.locking_mode=EXCLUSIVE")? != "exclusive"
+        || writer.single_text(c"PRAGMA main.page_count")? != "0"
+        || writer.single_text(c"PRAGMA main.journal_mode=MEMORY")? != "memory"
+    {
+        return Err(validation_error());
+    }
+    let copied = backup_sqlite::online_copy(&source, &mut writer);
+    // No explicit source read transaction is opened; finish releases backup's
+    // source read locks, then close every source handle before destination work.
+    let source_closed = source.close();
+    copied?;
+    source_closed?;
+    // A copied WAL header can reopen the destination in WAL mode. Normalize
+    // it under MEMORY first: switching directly to DELETE would journal the
+    // header rewrite on disk and reintroduce retention on a full volume.
+    if writer.single_text(c"PRAGMA main.journal_mode=MEMORY")? != "memory"
+        || writer.single_text(c"PRAGMA main.journal_mode=DELETE")? != "delete"
+    {
+        return Err(validation_error());
+    }
+    writer.close()?;
+    temporary.verify()?;
+    let size = temporary.synchronize()?; // exact narrow handle closes here
+    if size == 0 {
+        return Err(validation_error());
+    }
+    safe_destination::require_no_sidecars(&temporary.path)?;
+    header(&temporary.path)?;
+    // One independent real read-only connection remains open for all checks.
+    let mut reader = Connection::open(&temporary.path, true)?;
+    if let Some(deadline) = check_deadline {
+        reader.interrupt_at(deadline);
+    }
+    let validation = validate(&reader).map_err(|error| match error.code {
+        ErrorCode::BackupCopyLimitExceeded => error,
+        _ => validation_error(),
+    });
+    let reader_closed = reader.close();
+    let foreign_keys = validation?;
+    reader_closed?;
+    safe_destination::require_no_sidecars(&temporary.path)?;
+    temporary.verify()?;
+    if foreign_keys.violation_count > 0
+        && matches!(validation_policy, ValidationPolicy::PreMigrationStrict)
+    {
+        let mut error = AppError::new(
+            ErrorCode::BackupForeignKeyViolation,
+            "Foreign-key violations block a pre-migration backup. No backup was published.",
+        );
+        error.context.diagnostics = serde_json::to_value(&foreign_keys).ok();
+        return Err(error);
+    }
+    Ok((size, foreign_keys, engine))
+}
+
 /// Pure file operation, independent of Tauri, SQLx pools, migrations and history.
 /// Exactly one implementation serves manual preservation and strict migration backup.
 /// `check_deadline` interrupts the independent checks; restore passes one because
@@ -225,94 +306,29 @@ pub fn create_consistent_sqlite_backup(
             };
         }
     };
-    let mut attempt = BackupAttempt {
-        destination_path: safe_destination::display_path(destination.final_path()),
-        started_at: started_at.clone(),
-        completed_at: started_at.clone(),
+    let destination_path = safe_destination::display_path(destination.final_path());
+    // A failure before claiming a destination has no attempt to record.
+    // Once the clock has started, all failures use the same timestamp fallback.
+    let failed = |error| BackupFileResult::Failure {
+        error,
+        attempt: Some(BackupAttempt {
+            destination_path: destination_path.clone(),
+            started_at: started_at.clone(),
+            completed_at: clock_timestamp(metadata_clock).unwrap_or_else(|_| started_at.clone()),
+        }),
     };
     let mut temporary = match destinations.claim_temporary(&destination, true) {
         Ok(temporary) => temporary,
         Err(error) => {
-            attempt.completed_at = clock_timestamp(metadata_clock).unwrap_or(started_at);
-            return BackupFileResult::Failure {
-                error,
-                attempt: Some(attempt),
-            };
+            return failed(error);
         }
     };
-    let written = (|| {
-        temporary.verify()?;
-        safe_destination::require_no_sidecars(&temporary.path)?;
-        let source = Connection::open(source_database_path, true)?;
-        let engine = backup_sqlite::loaded_engine()?;
-        // Require the identification read through this real source connection too.
-        if source.single_text(c"SELECT sqlite_version()")? != engine.version
-            || source.single_text(c"SELECT sqlite_source_id()")? != engine.source_id
-        {
-            return Err(validation_error());
-        }
-        temporary.verify()?;
-        safe_destination::require_no_sidecars(&temporary.path)?;
-        let mut writer = Connection::open(&temporary.path, false)?;
-        temporary.verify()?;
-        // This writer alone uses our private, unpublished file. Exclusive
-        // locking keeps a copied WAL header from allocating a disk SHM index.
-        // Only an empty file uses MEMORY: bulk copy has no original pages to
-        // journal, and a full disk cannot strand a disk rollback journal.
-        if writer.single_text(c"PRAGMA main.locking_mode=EXCLUSIVE")? != "exclusive"
-            || writer.single_text(c"PRAGMA main.page_count")? != "0"
-            || writer.single_text(c"PRAGMA main.journal_mode=MEMORY")? != "memory"
-        {
-            return Err(validation_error());
-        }
-        let copied = backup_sqlite::online_copy(&source, &mut writer);
-        // No explicit source read transaction is opened; finish releases backup's
-        // source read locks, then close every source handle before destination work.
-        let source_closed = source.close();
-        copied?;
-        source_closed?;
-        // A copied WAL header can reopen the destination in WAL mode. Normalize
-        // it under MEMORY first: switching directly to DELETE would journal the
-        // header rewrite on disk and reintroduce retention on a full volume.
-        if writer.single_text(c"PRAGMA main.journal_mode=MEMORY")? != "memory"
-            || writer.single_text(c"PRAGMA main.journal_mode=DELETE")? != "delete"
-        {
-            return Err(validation_error());
-        }
-        writer.close()?;
-        temporary.verify()?;
-        let size = temporary.synchronize()?; // exact narrow handle closes here
-        if size == 0 {
-            return Err(validation_error());
-        }
-        safe_destination::require_no_sidecars(&temporary.path)?;
-        header(&temporary.path)?;
-        // One independent real read-only connection remains open for all checks.
-        let mut reader = Connection::open(&temporary.path, true)?;
-        if let Some(deadline) = check_deadline {
-            reader.interrupt_at(deadline);
-        }
-        let validation = validate(&reader).map_err(|error| match error.code {
-            ErrorCode::BackupCopyLimitExceeded => error,
-            _ => validation_error(),
-        });
-        let reader_closed = reader.close();
-        let foreign_keys = validation?;
-        reader_closed?;
-        safe_destination::require_no_sidecars(&temporary.path)?;
-        temporary.verify()?;
-        if foreign_keys.violation_count > 0
-            && matches!(validation_policy, ValidationPolicy::PreMigrationStrict)
-        {
-            let mut error = AppError::new(
-                ErrorCode::BackupForeignKeyViolation,
-                "Foreign-key violations block a pre-migration backup. No backup was published.",
-            );
-            error.context.diagnostics = serde_json::to_value(&foreign_keys).ok();
-            return Err(error);
-        }
-        Ok((size, foreign_keys, engine))
-    })();
+    let written = write_verified_copy(
+        source_database_path,
+        &temporary,
+        validation_policy,
+        check_deadline,
+    );
     let (size, foreign_keys, engine) = match written {
         Ok(result) => result,
         Err(mut error) => {
@@ -320,11 +336,7 @@ pub fn create_consistent_sqlite_backup(
             if let Err(sidecar) = safe_destination::require_no_sidecars(&temporary.path) {
                 error.context.cleanup_warnings.push(sidecar);
             }
-            attempt.completed_at = clock_timestamp(metadata_clock).unwrap_or(started_at);
-            return BackupFileResult::Failure {
-                error,
-                attempt: Some(attempt),
-            };
+            return failed(error);
         }
     };
     // No writer/reader/sync handles survive this call; service rechecks immediately.
@@ -332,11 +344,7 @@ pub fn create_consistent_sqlite_backup(
         Ok(warnings) => warnings,
         Err(mut error) => {
             error.context.cleanup_warnings.extend(temporary.cleanup());
-            attempt.completed_at = clock_timestamp(metadata_clock).unwrap_or(started_at);
-            return BackupFileResult::Failure {
-                error,
-                attempt: Some(attempt),
-            };
+            return failed(error);
         }
     };
     // Publication is the commit boundary. Clock/history/cleanup failure cannot
@@ -355,7 +363,7 @@ pub fn create_consistent_sqlite_backup(
     }
     BackupFileResult::Success {
         file: BackupFile {
-            destination_path: attempt.destination_path,
+            destination_path,
             file_size_bytes: size,
             started_at,
             completed_at,

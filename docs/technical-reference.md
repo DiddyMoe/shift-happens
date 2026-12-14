@@ -954,6 +954,8 @@ share the file limits. Print preview defaults to the staff wall grid.
   MIT/Apache-2.0, no external office or system-font dependency.
 
 ### Command-line utilities
+- `write_verified_copy` owns the SQLite handles. The outer backup operation
+  handles cleanup, publication and the final receipt after those handles close.
 
 The Windows executable exposes five local CLI operations (plus a debug-only
 development database initializer; close other running instances first):
