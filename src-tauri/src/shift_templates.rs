@@ -135,14 +135,7 @@ pub async fn list_templates(
     pool: &SqlitePool,
     request: ListShiftTemplatesRequest,
 ) -> AppResult<Vec<ShiftTemplate>> {
-    let search = request
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(normalize_required_text)
-        .transpose()?
-        .map(|v| stable_text_order_key(&v));
+    let search = crate::text::search_key(request.search.as_deref())?;
     let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM shift_templates WHERE 1");
     push_record_filter(&mut query, request.filter);
     let mut rows = query

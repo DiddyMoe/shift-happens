@@ -84,6 +84,16 @@ pub fn stable_text_order_key(value: &str) -> String {
         .collect()
 }
 
+/// A blank query leaves the list unfiltered. Nonblank queries share the
+/// validation and Unicode ordering used for stored record names.
+pub(crate) fn search_key(search: Option<&str>) -> AppResult<Option<String>> {
+    search
+        .filter(|value| !value.trim().is_empty())
+        .map(trimmed_required_text)
+        .transpose()
+        .map(|value| value.map(stable_text_order_key))
+}
+
 pub fn compare_text_with_ids(
     left: &str,
     left_id: &str,
