@@ -867,16 +867,6 @@
     border-color: var(--highlight);
     background: var(--highlight-soft);
   }
-  .theme-card-preview {
-    display: flex;
-    height: 18px;
-    border-radius: 5px;
-    overflow: hidden;
-    border: 1px solid rgb(128 128 128 / 0.25);
-  }
-  .theme-card-preview > span {
-    flex: 1;
-  }
   .theme-card-mini-ui {
     display: flex;
     height: 54px;

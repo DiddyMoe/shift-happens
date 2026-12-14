@@ -1,17 +1,16 @@
 import { useEffect, useState, type RefObject } from "react";
-import { SaveStatusPill } from "../RecordControls";
+import { RecordNameField, SaveStatusPill } from "../RecordControls";
 import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import type { Feedback } from "../lib/recordFeedback";
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import {
+  TimeInput,
+  NotesInput,
+  ActiveStatusField,
+  DisplayLabelField,
+} from "../components/RecordFields";
 import { formatHours, hoursText } from "../lib/duration";
 import type { TimeOfDay } from "../lib/employees";
-import {
-  formatLocalTime,
-  fromNativeTimeInput,
-  parseLocalTime,
-  toNativeTimeInput,
-} from "../lib/localTime";
 import type { ShiftTemplate, ShiftTemplateData } from "../lib/shiftTemplates";
 import {
   LUNCH_THRESHOLD_MINUTES,
@@ -28,11 +27,6 @@ const categories: readonly { value: TimeOfDay; label: string }[] = [
 ];
 const lunchPolicy = `Shifts of ${hoursText(LUNCH_THRESHOLD_MINUTES)} hours or more include a ${formatHours(UNPAID_LUNCH_MINUTES)} unpaid lunch; shorter shifts have none.`;
 
-function nativeTime(value: string) {
-  const parsed = parseLocalTime(value);
-  return parsed.ok ? toNativeTimeInput(parsed.value) : "";
-}
-
 export function ShiftTemplateForm({
   initial,
   row,
@@ -43,7 +37,7 @@ export function ShiftTemplateForm({
   onClose,
   onArchive,
   onDirtyChange,
-  saveActionRef,
+  formRef,
 }: {
   initial: ShiftTemplateData;
   row: ShiftTemplate | null;
@@ -55,7 +49,7 @@ export function ShiftTemplateForm({
   onClose: () => void;
   onArchive: () => void;
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
-  saveActionRef?: { current: (() => boolean) | null } | undefined;
+  formRef: RefObject<HTMLFormElement | null>;
 }) {
   const [data, setData] = useState(initial);
   // Only new templates follow the category until the manager sets the flag.
@@ -71,31 +65,13 @@ export function ShiftTemplateForm({
     onDirtyChange?.(dirty);
     // Hiding a tab suspends effects but preserves the edit.
   }, [dirty, onDirtyChange]);
-  useEffect(() => {
-    if (!saveActionRef) return;
-    saveActionRef.current = () => {
-      if (!timesValid || !data.name.trim()) return false;
-      onSave(data);
-      return true;
-    };
-    return () => {
-      saveActionRef.current = null;
-    };
-  });
   const change = <K extends keyof ShiftTemplateData>(
     key: K,
     value: ShiftTemplateData[K],
   ) => setData((d) => ({ ...d, [key]: value }));
-  function changeTime(key: "start_time" | "end_time", value: string) {
-    if (!value) {
-      change(key, "");
-      return;
-    }
-    const parsed = fromNativeTimeInput(value);
-    if (parsed.ok) change(key, formatLocalTime(parsed.value));
-  }
   return (
     <form
+      ref={formRef}
       onSubmit={(e) => {
         e.preventDefault();
         if (timesValid) onSave(data);
@@ -133,43 +109,23 @@ export function ShiftTemplateForm({
           setData(initial);
           setNightOverride(false);
         }}
-        onSave={timesValid ? () => onSave(data) : undefined}
+        saveDisabled={!timesValid}
       />
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Name and status</legend>
         <div className="fields">
-          <label>
-            Name
-            <input
-              required
-              maxLength={240}
-              value={data.name}
-              onChange={(e) => change("name", e.target.value)}
-            />
-          </label>
-          <label>
-            Display label (optional)
-            <input
-              maxLength={240}
-              value={data.display_label ?? ""}
-              onChange={(e) => change("display_label", e.target.value || null)}
-            />
-          </label>
-          <label>
-            Status
-            <select
-              value={data.active_status}
-              onChange={(e) =>
-                change(
-                  "active_status",
-                  e.target.value === "inactive" ? "inactive" : "active",
-                )
-              }
-            >
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </label>
+          <RecordNameField
+            value={data.name}
+            onChange={(name) => change("name", name)}
+          />
+          <DisplayLabelField
+            value={data.display_label}
+            onChange={(label) => change("display_label", label)}
+          />
+          <ActiveStatusField
+            value={data.active_status}
+            onChange={(status) => change("active_status", status)}
+          />
         </div>
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
@@ -179,22 +135,17 @@ export function ShiftTemplateForm({
             <div className="fields-2">
               <label>
                 Start time
-                <input
-                  type="time"
-                  step={60}
-                  required
-                  value={nativeTime(data.start_time)}
-                  onChange={(e) => changeTime("start_time", e.target.value)}
+                <TimeInput
+                  value={data.start_time}
+                  onChange={(time) => change("start_time", time ?? "")}
                 />
               </label>
               <label>
                 End time
-                <input
-                  type="time"
-                  step={60}
-                  required
-                  value={nativeTime(data.end_time)}
-                  onChange={(e) => changeTime("end_time", e.target.value)}
+                <TimeInput
+                  value={data.end_time}
+                  start={data.start_time}
+                  onChange={(time) => change("end_time", time ?? "")}
                 />
               </label>
             </div>
@@ -290,16 +241,10 @@ export function ShiftTemplateForm({
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Notes</legend>
-        <label>
-          <span className="visually-hidden">Notes</span>
-          <textarea
-            rows={3}
-            maxLength={8000}
-            placeholder={NOTES_PLACEHOLDER}
-            value={data.notes ?? ""}
-            onChange={(e) => change("notes", e.target.value || null)}
-          />
-        </label>
+        <NotesInput
+          value={data.notes}
+          onChange={(text) => change("notes", text || null)}
+        />
       </fieldset>
       {!archived && (
         <div className="form-actions">

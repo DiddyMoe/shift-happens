@@ -1,3 +1,5 @@
+import { LoadError } from "./RecordControls";
+import { ThemeCard } from "./components/ThemeCard";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { routeByKey, shortcuts, welcomeTourAreas } from "./lib/appManifest";
@@ -35,17 +37,11 @@ export function WelcomeModal({
   const navigate = useNavigate();
   const [step, setStep] = useState<number>(1);
 
-  useEffect(() => {
-    if (!open) return;
-    if (bodyRef.current) bodyRef.current.scrollTop = 0;
-    const titleEl =
-      dialogRef.current?.querySelector<HTMLElement>("#welcome-title");
-    titleEl?.focus();
-  }, [step, open]);
-  const { data: setupItems, error: setupError } = useAsyncQuery(
-    open ? "setup" : null,
-    loadSetupStatus,
-  );
+  const {
+    currentData: setupItems,
+    error: setupError,
+    reload,
+  } = useAsyncQuery(open ? "setup" : null, loadSetupStatus);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -57,22 +53,30 @@ export function WelcomeModal({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    const titleEl =
+      dialogRef.current?.querySelector<HTMLElement>("#welcome-title");
+    titleEl?.focus();
+  }, [step, open]);
   function finishAndClose() {
     setStep(1);
     onClose(true);
   }
 
   function jumpTo(path: string) {
-    setStep(1);
-    onClose(true);
+    finishAndClose();
     void navigate(path);
   }
 
   const readyCount = setupItems
     ? setupItems.filter((item) => item.state === "ok").length
     : 0;
-  const totalCount = setupItems ? setupItems.length : 5;
-  const progressPct = Math.round((readyCount / totalCount) * 100);
+  const totalCount = setupItems?.length ?? 0;
+  const progressPct = totalCount
+    ? Math.round((readyCount / totalCount) * 100)
+    : 0;
 
   return (
     <dialog
@@ -153,72 +157,14 @@ export function WelcomeModal({
                     </p>
                   </div>
                   <div className="welcome-theme-grid">
-                    {WELCOME_CURATED_THEME_IDS.map((id) => {
-                      const def = getThemeDefinition(id);
-                      const selected = theme === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          className={`theme-card${selected ? " is-active" : ""}`}
-                          aria-pressed={selected}
-                          onClick={() => onSelectTheme(id)}
-                        >
-                          <div
-                            className="theme-card-mini-ui"
-                            style={{ background: def.swatches[0] }}
-                            aria-hidden="true"
-                          >
-                            <div
-                              className="theme-mini-rail"
-                              style={{ background: def.swatches[0] }}
-                            >
-                              <span
-                                className="theme-mini-bar"
-                                style={{ background: def.swatches[3] }}
-                              />
-                              <span
-                                className="theme-mini-bar is-dim"
-                                style={{ background: def.swatches[2] }}
-                              />
-                              <span
-                                className="theme-mini-bar is-dim"
-                                style={{ background: def.swatches[2] }}
-                              />
-                            </div>
-                            <div
-                              className="theme-mini-board"
-                              style={{ background: def.swatches[1] }}
-                            >
-                              <div className="theme-mini-head">
-                                <span
-                                  className="theme-mini-title"
-                                  style={{ background: def.swatches[2] }}
-                                />
-                                <span
-                                  className="theme-mini-cta"
-                                  style={{ background: def.swatches[3] }}
-                                />
-                              </div>
-                              <div className="theme-mini-magnets">
-                                <span style={{ background: "#dbeafe" }} />
-                                <span style={{ background: "#ccfbf1" }} />
-                                <span style={{ background: "#fde68a" }} />
-                              </div>
-                            </div>
-                          </div>
-                          <div className="theme-card-meta">
-                            <strong>{def.name}</strong>
-                            {def.badge && (
-                              <span className="tag">{def.badge}</span>
-                            )}
-                          </div>
-                          <span className="theme-card-desc">
-                            {def.description}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    {WELCOME_CURATED_THEME_IDS.map((id) => (
+                      <ThemeCard
+                        key={id}
+                        theme={getThemeDefinition(id)}
+                        selected={theme === id}
+                        onSelect={onSelectTheme}
+                      />
+                    ))}
                   </div>
                 </section>
               </div>
@@ -267,9 +213,7 @@ export function WelcomeModal({
                 </div>
 
                 {setupError ? (
-                  <p className="notice notice-info">
-                    Setup status will appear once your data finishes loading.
-                  </p>
+                  <LoadError message={setupError} onRetry={reload} />
                 ) : setupItems === null ? (
                   <p className="status-line" role="status">
                     Checking setup progress…

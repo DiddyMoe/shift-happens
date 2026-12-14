@@ -1,3 +1,4 @@
+import { formatLocalTimestamp } from "../lib/fileDetails";
 import { useMemo, useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useDraftSwitch, type DraftSwitch } from "../hooks/useDraftSwitch";
@@ -325,7 +326,7 @@ function History({
                 changeWindow(() => setChosen(ids));
               }}
             />
-            {planLabel(p)} · {new Date(p.updated_at).toLocaleString()}
+            {planLabel(p)} · {formatLocalTimestamp(p.updated_at)}
           </label>
         ))}
         {!available.length && (

@@ -231,6 +231,7 @@ export function StartupGate() {
       {report && report.database_path !== null && (
         <RestoreSection
           blocked
+          outcome={report.restore}
           preservationFirst={report.preservation_available}
         />
       )}

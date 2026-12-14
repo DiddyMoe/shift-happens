@@ -18,3 +18,14 @@ export function revisionRequest({
 }: Pick<RecordMetadata, "id" | "revision">) {
   return { id, expected_revision: revision };
 }
+
+/** Run the normal form submission from the unsaved-changes dialog.
+ * Invalid controls can take focus only after the modal has closed. */
+export function submitBeforeSwitch(form: HTMLFormElement | null) {
+  if (!form) return;
+  if (form.checkValidity()) form.requestSubmit();
+  else
+    requestAnimationFrame(() => {
+      if (form.isConnected) form.reportValidity();
+    });
+}

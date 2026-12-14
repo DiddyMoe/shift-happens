@@ -1,4 +1,9 @@
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { SortOrderField } from "./SortOrderField";
+import {
+  NotesInput,
+  ActiveStatusField,
+  DisplayLabelField,
+} from "../components/RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useId, useRef } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
@@ -217,7 +222,9 @@ export function CoverageItemForm({
               min="1"
               max="100"
               step="1"
-              value={data.required_count}
+              value={
+                Number.isFinite(data.required_count) ? data.required_count : ""
+              }
               onChange={(e) =>
                 setData((d) => ({
                   ...d,
@@ -226,58 +233,28 @@ export function CoverageItemForm({
               }
             />
           </label>
-          <label>
-            Sort order
-            <input
-              type="number"
-              required
-              min={-Number.MAX_SAFE_INTEGER}
-              max={Number.MAX_SAFE_INTEGER}
-              step="1"
-              value={data.sort_order}
-              onChange={(e) =>
-                setData((d) => ({ ...d, sort_order: e.target.valueAsNumber }))
-              }
-            />
-          </label>
-          <label>
-            Display label
-            <input
-              maxLength={240}
-              value={data.display_label ?? ""}
-              onChange={(e) =>
-                setData((d) => ({
-                  ...d,
-                  display_label: e.target.value || null,
-                }))
-              }
-            />
-          </label>
-          <label>
-            Status
-            <select
-              value={data.active_status}
-              onChange={(e) =>
-                setData((d) => ({
-                  ...d,
-                  active_status:
-                    e.target.value === "inactive" ? "inactive" : "active",
-                }))
-              }
-            >
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </label>
+          <SortOrderField
+            value={data.sort_order}
+            onChange={(sort_order) => setData((d) => ({ ...d, sort_order }))}
+          />
+          <DisplayLabelField
+            value={data.display_label}
+            onChange={(label) =>
+              setData((d) => ({ ...d, display_label: label }))
+            }
+          />
+          <ActiveStatusField
+            value={data.active_status}
+            onChange={(status) =>
+              setData((d) => ({ ...d, active_status: status }))
+            }
+          />
           <label className="span-all">
             Notes
-            <textarea
-              rows={3}
-              maxLength={8000}
-              placeholder={NOTES_PLACEHOLDER}
-              value={data.notes ?? ""}
-              onChange={(e) =>
-                setData((d) => ({ ...d, notes: e.target.value || null }))
+            <NotesInput
+              value={data.notes}
+              onChange={(text) =>
+                setData((d) => ({ ...d, notes: text || null }))
               }
             />
           </label>

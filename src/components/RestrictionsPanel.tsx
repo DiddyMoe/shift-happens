@@ -1,5 +1,5 @@
 import { capitalize } from "../lib/text";
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { NotesInput, ActiveStatusField } from "./RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useMemo, useRef, useState } from "react";
 import { staffLabels } from "../lib/staffLabels";
@@ -405,6 +405,7 @@ function RestrictionManager<
       ) : (
         <div
           className={`table-wrap${rows.loading ? " is-refreshing" : ""}`}
+          inert={rows.loading}
           aria-busy={rows.loading}
           tabIndex={0}
           role="region"
@@ -602,31 +603,18 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
               ))}
             </select>
           </label>
-          <label>
-            Status
-            <select
-              value={values.active_status}
-              onChange={(e) =>
-                setValues((v) => ({
-                  ...v,
-                  active_status:
-                    e.target.value === "inactive" ? "inactive" : "active",
-                }))
-              }
-            >
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </label>
+          <ActiveStatusField
+            value={values.active_status}
+            onChange={(status) =>
+              setValues((v) => ({ ...v, active_status: status }))
+            }
+          />
           <label className="span-all">
             Notes
-            <textarea
-              rows={3}
-              maxLength={8000}
-              placeholder={NOTES_PLACEHOLDER}
-              value={values.notes ?? ""}
-              onChange={(e) =>
-                setValues((v) => ({ ...v, notes: e.target.value || null }))
+            <NotesInput
+              value={values.notes}
+              onChange={(text) =>
+                setValues((v) => ({ ...v, notes: text || null }))
               }
             />
           </label>

@@ -1,28 +1,19 @@
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
-import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
-import { useId, useRef, useState } from "react";
 import {
-  activeStatusLabels,
+  TimeInput,
+  NotesInput,
+  ActiveStatusField,
+} from "../components/RecordFields";
+import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
+import { useId, useRef } from "react";
+import {
   restrictionKindLabels,
   timeOfDayLabels,
   type RestrictionData,
   type RestrictionKind,
 } from "../lib/employees";
-import {
-  formatLocalTime,
-  fromNativeTimeInput,
-  parseLocalTime,
-  toNativeTimeInput,
-} from "../lib/localTime";
 import { useRevealOnMount } from "../lib/reveal";
 import { weekdayLabels } from "../lib/calendar";
 import { LabelSelect } from "./LabelSelect";
-
-function nativeTime(value: string | null) {
-  if (!value) return "";
-  const parsed = parseLocalTime(value);
-  return parsed.ok ? toNativeTimeInput(parsed.value) : "";
-}
 
 export function RestrictionForm({
   edits,
@@ -38,7 +29,6 @@ export function RestrictionForm({
   onCancel: () => void;
 }) {
   const [data, setData] = useGuardedDraft(initial, edits);
-  const [timeError, setTimeError] = useState("");
   const endHelpId = useId();
   const root = useRef<HTMLFormElement>(null);
   useRevealOnMount(root);
@@ -52,19 +42,6 @@ export function RestrictionForm({
       start_time: byTime ? "0900" : null,
       end_time: byTime ? "1700" : null,
     }));
-  }
-  function changeTime(key: "start_time" | "end_time", value: string) {
-    if (!value) {
-      setData((d) => ({ ...d, [key]: null }));
-      return;
-    }
-    const parsed = fromNativeTimeInput(value);
-    if (!parsed.ok) {
-      setTimeError(parsed.error.message);
-      return;
-    }
-    setTimeError("");
-    setData((d) => ({ ...d, [key]: formatLocalTime(parsed.value) }));
   }
   return (
     <form
@@ -101,24 +78,23 @@ export function RestrictionForm({
               />
               <label>
                 Start time
-                <input
-                  type="time"
-                  step={60}
-                  required
-                  value={nativeTime(data.start_time)}
-                  onChange={(e) => changeTime("start_time", e.target.value)}
+                <TimeInput
+                  value={data.start_time}
+                  onChange={(time) =>
+                    setData((d) => ({ ...d, start_time: time }))
+                  }
                 />
               </label>
               <div className="emp-field">
                 <label>
                   End time
-                  <input
-                    type="time"
-                    step={60}
-                    required
-                    aria-describedby={endHelpId}
-                    value={nativeTime(data.end_time)}
-                    onChange={(e) => changeTime("end_time", e.target.value)}
+                  <TimeInput
+                    value={data.end_time}
+                    start={data.start_time}
+                    describedBy={endHelpId}
+                    onChange={(time) =>
+                      setData((d) => ({ ...d, end_time: time }))
+                    }
                   />
                 </label>
                 <p id={endHelpId} className="field-help">
@@ -127,9 +103,7 @@ export function RestrictionForm({
               </div>
             </>
           )}
-          <LabelSelect
-            label="Status"
-            labels={activeStatusLabels}
+          <ActiveStatusField
             value={data.active_status}
             onChange={(status) =>
               setData((d) => ({ ...d, active_status: status }))
@@ -137,23 +111,16 @@ export function RestrictionForm({
           />
           <label className="span-all">
             Notes
-            <textarea
-              rows={2}
-              maxLength={8000}
-              placeholder={NOTES_PLACEHOLDER}
-              value={data.notes ?? ""}
-              onChange={(e) =>
-                setData((d) => ({ ...d, notes: e.target.value || null }))
+            <NotesInput
+              value={data.notes}
+              onChange={(text) =>
+                setData((d) => ({ ...d, notes: text || null }))
               }
+              rows={2}
             />
           </label>
         </div>
       </fieldset>
-      {timeError && (
-        <div role="alert" className="notice notice-error">
-          <p>{timeError}</p>
-        </div>
-      )}
       <div className="form-actions">
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? "Saving…" : "Save restriction"}

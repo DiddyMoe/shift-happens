@@ -1,4 +1,5 @@
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { notesError } from "../lib/text";
+import { NotesInput, ActiveStatusField } from "../components/RecordFields";
 import {
   useEffect,
   useId,
@@ -11,7 +12,6 @@ import {
 import { DirtyBar } from "../components/DirtyBar";
 import { minutesToHoursInput, parseHoursInput } from "../lib/duration";
 import {
-  activeStatusLabels,
   employmentLabels,
   getEmploymentDefaults,
   holidayGroupLabels,
@@ -205,6 +205,13 @@ export function EmployeeForm({
     }));
   }
   function validateAndSave(): boolean {
+    if (locked) return false;
+    const error = notesError(data.notes);
+    if (error) {
+      setValidationError(error);
+      onSwitchSection?.("profile");
+      return false;
+    }
     if (!data.first_name.trim()) {
       setValidationError("Enter a first name on Profile & Hours.");
       onSwitchSection?.("profile");
@@ -282,7 +289,6 @@ export function EmployeeForm({
         busy={busy || typeBusy}
         saveLabel="Save employee"
         onDiscard={resetForm}
-        onSave={validateAndSave}
       />
       {archived && (
         <div className="notice notice-info">
@@ -326,13 +332,9 @@ export function EmployeeForm({
         />
         <fieldset className="form-section" disabled={locked}>
           <legend>Notes</legend>
-          <textarea
-            aria-label="Notes"
-            rows={3}
-            maxLength={8000}
-            placeholder={NOTES_PLACEHOLDER}
-            value={data.notes ?? ""}
-            onChange={(e) => change("notes", e.target.value || null)}
+          <NotesInput
+            value={data.notes}
+            onChange={(text) => change("notes", text || null)}
           />
         </fieldset>
       </div>
@@ -488,9 +490,7 @@ function DetailsSection({
           onChange={onType}
           describedBy={typeChanged || prn ? helpId : undefined}
         />
-        <LabelSelect
-          label="Status"
-          labels={activeStatusLabels}
+        <ActiveStatusField
           value={data.active_status}
           onChange={(status) => change("active_status", status)}
         />

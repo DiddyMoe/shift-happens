@@ -1,7 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
-import { readCommandResult } from "../lib/ipc";
-import { errorText } from "../lib/recordFeedback";
 import { previewShiftTimeAuthoritative } from "../lib/shiftTemplates";
 import { previewShiftTime, type ShiftTimeCalculation } from "../lib/shiftTime";
 
@@ -26,38 +24,11 @@ export function PaidTimePreview({
   savedPaidMinutes: number | null;
 }) {
   const local = previewShiftTime(start, end);
-  const [checked, setChecked] = useState<{
-    start: string;
-    end: string;
-    calculation: ShiftTimeCalculation | null;
-    error: string;
-  } | null>(null);
-  useEffect(() => {
-    if (!previewShiftTime(start, end).ok) return;
-    let canceled = false;
-    const timer = window.setTimeout(() => {
-      previewShiftTimeAuthoritative(start, end)
-        .then(readCommandResult)
-        .then(
-          (calculation) => {
-            if (!canceled) setChecked({ start, end, calculation, error: "" });
-          },
-          (error: unknown) => {
-            if (!canceled)
-              setChecked({
-                start,
-                end,
-                calculation: null,
-                error: errorText(error),
-              });
-          },
-        );
-    }, 200);
-    return () => {
-      canceled = true;
-      window.clearTimeout(timer);
-    };
-  }, [start, end]);
+  const { currentData, loading, error } = useCommandQuery(
+    local.ok ? JSON.stringify([start, end]) : null,
+    () => previewShiftTimeAuthoritative(start, end),
+    200,
+  );
   if (!local.ok)
     return (
       <div className="panel-quiet tpl-preview">
@@ -66,16 +37,12 @@ export function PaidTimePreview({
         </p>
       </div>
     );
-  const current =
-    checked?.start === start && checked.end === end ? checked : null;
-  const calculation = current?.calculation ?? local.value;
-  const progress = current?.calculation
-    ? sameCalculation(current.calculation, local.value)
-      ? null
-      : "Updated to the saved calculation."
-    : current?.error
-      ? null
-      : "Calculating…";
+  const calculation = currentData ?? local.value;
+  const progress = loading
+    ? "Calculating…"
+    : currentData && !sameCalculation(currentData, local.value)
+      ? "Updated to the saved calculation."
+      : null;
   return (
     <div className="panel-quiet tpl-preview" role="status">
       <div className="tpl-calc">
@@ -95,9 +62,9 @@ export function PaidTimePreview({
             </p>
           )}
       </div>
-      {current?.error && (
+      {error && (
         <p className="notice notice-error" role="alert">
-          {current.error}
+          {error}
         </p>
       )}
     </div>

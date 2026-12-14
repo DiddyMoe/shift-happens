@@ -1,9 +1,9 @@
 import type { RefObject } from "react";
 import { Link } from "react-router";
-import { LoadError, SaveStatusPill } from "../RecordControls";
+import { LoadError, RecordNameField, SaveStatusPill } from "../RecordControls";
 import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { NotesInput, ActiveStatusField } from "../components/RecordFields";
 import { holidayData, type Holiday, type HolidayData } from "../lib/holidays";
 import type { CoverageTemplate } from "../lib/positionsCoverage";
 import type { Feedback } from "../lib/recordFeedback";
@@ -20,6 +20,7 @@ export function HolidayForm({
   busy,
   feedback,
   headingRef,
+  formRef,
   onChange,
   onRetryTemplates,
   onSave,
@@ -37,6 +38,7 @@ export function HolidayForm({
   busy: boolean;
   feedback?: Feedback | null | undefined;
   /** The form's heading, which takes focus after a save. */
+  formRef: RefObject<HTMLFormElement | null>;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onChange: (data: HolidayData) => void;
   onRetryTemplates: () => void;
@@ -53,6 +55,7 @@ export function HolidayForm({
     !templates.some((t) => t.id === data.custom_coverage_template_id);
   return (
     <form
+      ref={formRef}
       className="hol-form"
       onSubmit={(e) => {
         e.preventDefault();
@@ -87,7 +90,6 @@ export function HolidayForm({
           if (row) onChange(holidayData(row));
           else onCancel();
         }}
-        onSave={() => onSave(data)}
       />
       {archived && (
         <div className="notice notice-info">
@@ -97,15 +99,10 @@ export function HolidayForm({
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Holiday</legend>
         <div className="fields">
-          <label>
-            Name
-            <input
-              required
-              maxLength={240}
-              value={data.name}
-              onChange={(e) => onChange({ ...data, name: e.target.value })}
-            />
-          </label>
+          <RecordNameField
+            value={data.name}
+            onChange={(name) => onChange({ ...data, name })}
+          />
           <label>
             Holiday set
             <select
@@ -122,22 +119,10 @@ export function HolidayForm({
               ))}
             </select>
           </label>
-          <label>
-            Status
-            <select
-              value={data.active_status}
-              onChange={(e) =>
-                onChange({
-                  ...data,
-                  active_status:
-                    e.target.value === "inactive" ? "inactive" : "active",
-                })
-              }
-            >
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </label>
+          <ActiveStatusField
+            value={data.active_status}
+            onChange={(status) => onChange({ ...data, active_status: status })}
+          />
         </div>
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
@@ -218,18 +203,10 @@ export function HolidayForm({
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Notes</legend>
-        <label>
-          <span className="visually-hidden">Notes</span>
-          <textarea
-            rows={3}
-            maxLength={8000}
-            placeholder={NOTES_PLACEHOLDER}
-            value={data.notes ?? ""}
-            onChange={(e) =>
-              onChange({ ...data, notes: e.target.value || null })
-            }
-          />
-        </label>
+        <NotesInput
+          value={data.notes}
+          onChange={(text) => onChange({ ...data, notes: text || null })}
+        />
       </fieldset>
       <div className="form-actions">
         {!archived && (

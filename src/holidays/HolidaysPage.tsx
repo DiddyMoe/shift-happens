@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
+import { useRecordSwitch } from "../hooks/useRecordSwitch";
+import { useMemo, useState } from "react";
+import { textSearchKey } from "../lib/text";
 import {
   Confirmation,
   DirtySwitchDialog,
@@ -10,7 +11,6 @@ import {
 } from "../RecordControls";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { useRecordMutation } from "../hooks/useRecordMutation";
 import type { RecordFilter } from "../lib/employees";
 import {
   archiveHoliday,
@@ -68,18 +68,23 @@ export function Holidays() {
   const [search, setSearch] = useState("");
   // Reads cover the whole year and reload only when the year changes or a
   // holiday is saved; the filters and search above apply on screen.
-  const yearInfo = useAsyncQuery(validYear ? String(year) : null, async () => {
-    const [holidays, collisions, rotation] = await Promise.all([
-      listHolidays(year),
-      readHolidayCollisions({ kind: "year", year }),
-      previewHolidayRotation(year),
-    ]);
-    return {
-      holidays: readCommandResult(holidays),
-      collisions: readCommandResult(collisions),
-      rotation: readCommandResult(rotation),
-    };
-  });
+  // Typing a four-digit year shouldn't load three intermediate calendars.
+  const yearInfo = useAsyncQuery(
+    validYear ? String(year) : null,
+    async () => {
+      const [holidays, collisions, rotation] = await Promise.all([
+        listHolidays(year),
+        readHolidayCollisions({ kind: "year", year }),
+        previewHolidayRotation(year),
+      ]);
+      return {
+        holidays: readCommandResult(holidays),
+        collisions: readCommandResult(collisions),
+        rotation: readCommandResult(rotation),
+      };
+    },
+    yearText.length < 4 ? 200 : 0,
+  );
   // Keep a same-year reload in place, but never label last year's results
   // with the newly selected year while any of its reads are pending.
   const current = yearInfo.stale ? null : yearInfo.data;
@@ -93,113 +98,73 @@ export function Holidays() {
     row: Holiday | null;
     data: HolidayData;
   } | null>(null);
-  const [pendingSwitch, setPendingSwitch] = useState<
-    { kind: "row"; row: Holiday | null } | { kind: "close" } | null
-  >(null);
-  const afterSaveRef = useRef<
-    { kind: "row"; row: Holiday | null } | { kind: "close" } | null
-  >(null);
   // A fresh form for every opened record.
   const [epoch, setEpoch] = useState(0);
-  const { busy, feedback, setFeedback, run } = useRecordMutation();
   const [archive, setArchive] = useState<Holiday | null>(null);
   const isDirty =
     draft !== null &&
     draft.row?.archived_at == null &&
     JSON.stringify(draft.data) !==
       JSON.stringify(draft.row ? holidayData(draft.row) : newHoliday);
-  // Saving disables, and archiving or closing removes, the focused control;
-  // focus then moves to a heading instead of falling to the page.
-  const listHeading = useRef<HTMLParagraphElement>(null);
-  const detailHeading = useRef<HTMLHeadingElement>(null);
-  const focusAfterRender = useFocusAfterRender();
-  const focusOn = (to: "list" | "detail") =>
-    focusAfterRender(
-      () => (to === "list" ? listHeading : detailHeading).current,
-    );
+  const {
+    busy,
+    feedback,
+    run,
+    listHeading,
+    detailHeading,
+    formRef,
+    switchDialog,
+    requestSwitch,
+    saveOptions,
+    archiveOptions,
+  } = useRecordSwitch<Holiday>({
+    current: draft?.row,
+    dirty: isDirty,
+    open: (row) => {
+      setDraft({ row, data: row ? holidayData(row) : newHoliday });
+      setEpoch((v) => v + 1);
+    },
+    close: () => setDraft(null),
+    refresh: yearInfo.reload,
+  });
 
-  function chooseImmediate(row: Holiday | null) {
-    setDraft({ row, data: row ? holidayData(row) : newHoliday });
-    setEpoch((v) => v + 1);
-    setFeedback(null);
-  }
-  function closeImmediate() {
-    setDraft(null);
-    setFeedback(null);
-    focusOn("list");
-  }
-  function choose(row: Holiday | null) {
-    if (row && draft?.row?.id === row.id && row.revision <= draft.row.revision)
-      return;
-    if (isDirty) {
-      setPendingSwitch({ kind: "row", row });
-      return;
-    }
-    chooseImmediate(row);
-  }
-  function requestClose() {
-    if (isDirty) {
-      setPendingSwitch({ kind: "close" });
-      return;
-    }
-    closeImmediate();
-  }
-  function saved(row: Holiday) {
-    const next = afterSaveRef.current;
-    afterSaveRef.current = null;
-    yearInfo.reload();
-    if (next) {
-      if (next.kind === "close") closeImmediate();
-      else chooseImmediate(next.row);
-      return;
-    }
-    setDraft({ row, data: holidayData(row) });
-  }
-  function archived() {
-    setDraft(null);
-    yearInfo.reload();
-  }
-  async function save(data: HolidayData) {
+  function save(data: HolidayData) {
     const row = draft?.row ?? null;
-    await run(() => (row ? updateHoliday(row, data) : createHoliday(data)), {
-      success: "Holiday saved.",
-      onSuccess: saved,
-      onFailure: () => {
-        afterSaveRef.current = null;
-      },
-    });
-    focusOn("detail");
+    void run(
+      () => (row ? updateHoliday(row, data) : createHoliday(data)),
+      saveOptions("Holiday saved."),
+    );
   }
   async function confirmArchive() {
     if (!archive) return;
-    const row = archive;
-    const result = await run(() => archiveHoliday(row), {
-      success: "Holiday archived.",
-      onSuccess: archived,
-    });
+    await run(
+      () => archiveHoliday(archive),
+      archiveOptions("Holiday archived."),
+    );
     setArchive(null);
-    const succeeded =
-      result?.status === "success" || result?.status === "no_change";
-    focusOn(succeeded ? "list" : "detail");
   }
-  async function reload() {
+  function reload() {
     const row = draft?.row;
-    if (!row) return;
-    await run(() => getHoliday(row.id), {
-      success: "Loaded the latest saved version.",
-      onSuccess: saved,
-    });
-    focusOn("detail");
+    if (row)
+      void run(
+        () => getHoliday(row.id),
+        saveOptions("Loaded the latest saved version."),
+      );
   }
 
   const { error: loadError, loading: refreshing } = yearInfo;
-  const term = search.trim().toLowerCase();
-  const visible = (current?.holidays ?? []).filter(
-    (row) =>
-      matchesFilter(row, filter) &&
-      (setChoice === "all" || row.holiday_set === setChoice) &&
-      (coverageChoice === "all" || row.coverage_behavior === coverageChoice) &&
-      row.name.toLowerCase().includes(term),
+  const term = textSearchKey(search.trim());
+  const visible = useMemo(
+    () =>
+      (current?.holidays ?? []).filter(
+        (row) =>
+          matchesFilter(row, filter) &&
+          (setChoice === "all" || row.holiday_set === setChoice) &&
+          (coverageChoice === "all" ||
+            row.coverage_behavior === coverageChoice) &&
+          (!term || textSearchKey(row.name).includes(term)),
+      ),
+    [current, filter, setChoice, coverageChoice, term],
   );
   return (
     <section className="page" aria-labelledby="page-title">
@@ -217,7 +182,7 @@ export function Holidays() {
             className="btn btn-primary"
             type="button"
             disabled={busy || !validYear || !current || !!loadError}
-            onClick={() => choose(null)}
+            onClick={() => requestSwitch({ kind: "new" })}
           >
             Add holiday
           </button>
@@ -337,9 +302,7 @@ export function Holidays() {
         feedback={feedback}
         busy={busy}
         errorsOnly={draft !== null}
-        onReload={() => {
-          void reload();
-        }}
+        onReload={reload}
       />
       {!validYear ? (
         <div className="notice notice-error" role="alert">
@@ -367,11 +330,12 @@ export function Holidays() {
               dirty={isDirty}
               busy={busy || refreshing}
               headingRef={listHeading}
-              onChoose={choose}
+              onChoose={(row) => requestSwitch({ kind: "row", row })}
             />
             <div className="split-detail">
               {draft ? (
                 <HolidayForm
+                  formRef={formRef}
                   key={epoch}
                   headingRef={detailHeading}
                   row={draft.row}
@@ -384,10 +348,8 @@ export function Holidays() {
                   feedback={feedback}
                   onChange={(data) => setDraft((d) => (d ? { ...d, data } : d))}
                   onRetryTemplates={coverage.reload}
-                  onSave={(data) => {
-                    void save(data);
-                  }}
-                  onCancel={requestClose}
+                  onSave={save}
+                  onCancel={() => requestSwitch({ kind: "close" })}
                   onArchive={() => {
                     if (draft.row) setArchive(draft.row);
                   }}
@@ -416,33 +378,19 @@ export function Holidays() {
           }}
           onCancel={() => setArchive(null)}
         >
+          {isDirty && (
+            <p>Archiving will discard unsaved changes to this holiday.</p>
+          )}
           <p>
             Archiving can&rsquo;t be undone. Past schedules keep their copy.
           </p>
         </Confirmation>
       )}
-      {pendingSwitch && (
+      {switchDialog && (
         <DirtySwitchDialog
           subject={draft?.row?.name ?? "this new holiday"}
           busy={busy}
-          onSaveAndContinue={
-            draft && draft.data.name.trim()
-              ? () => {
-                  const next = pendingSwitch;
-                  const dataToSave = draft.data;
-                  setPendingSwitch(null);
-                  afterSaveRef.current = next;
-                  void save(dataToSave);
-                }
-              : undefined
-          }
-          onDiscard={() => {
-            const next = pendingSwitch;
-            setPendingSwitch(null);
-            if (next.kind === "close") closeImmediate();
-            else chooseImmediate(next.row);
-          }}
-          onCancel={() => setPendingSwitch(null)}
+          {...switchDialog}
         />
       )}
     </section>

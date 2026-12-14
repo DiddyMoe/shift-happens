@@ -8,9 +8,9 @@ import {
   localWeekday,
   parseLocalDate,
 } from "../lib/localDate";
+import { formatLocalTimestamp } from "../lib/fileDetails";
 import { formatHours } from "../lib/duration";
 import {
-  formatLocalTimestamp,
   cellText,
   compactHeaders,
   exportHeaders,

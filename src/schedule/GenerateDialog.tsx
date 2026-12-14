@@ -1,9 +1,18 @@
+import { displayLocalDateTime } from "../lib/localDateTime";
+import { useModalDialog } from "../hooks/useModalDialog";
+import { useAsyncQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { MONTH_NAMES } from "../lib/calendar";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatHours } from "../lib/duration";
 import { Link } from "react-router";
-import { DirtySwitchDialog, HowItWorks, LoadError } from "../RecordControls";
+import {
+  DirtySwitchDialog,
+  HowItWorks,
+  LoadError,
+  RecordNameField,
+} from "../RecordControls";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import {
   commandOutcome,
@@ -93,8 +102,8 @@ function CapacityReview({ ready }: { ready: GenerationReadiness }) {
   const first = gaps[0];
   const detail = (gap: (typeof gaps)[number]) => (
     <div className="gen-gap" key={gap.at}>
-      <strong>{gap.at.slice(0, 16).replace("T", " ")}</strong> · {gap.required}{" "}
-      needed at once, at least {gap.required - staff} short.
+      <strong>{displayLocalDateTime(gap.at)}</strong> · {gap.required} needed at
+      once, at least {gap.required - staff} short.
       <div className="cluster">
         {gap.coverage_dates.map((date) => (
           <Link
@@ -243,8 +252,8 @@ function WarningDetail({ warning }: { warning: GenerationWarning }) {
           <span className="display">{slot.schedule_date}</span>, slot{" "}
           <span className="display">{slot.slot_index}</span>,{" "}
           <span className="display">
-            {slot.actual_start.replace("T", " ")} –{" "}
-            {slot.actual_end.replace("T", " ")}
+            {displayLocalDateTime(slot.actual_start)} –{" "}
+            {displayLocalDateTime(slot.actual_end)}
           </span>
         </p>
       )}
@@ -289,7 +298,7 @@ export function GenerateDialog({
    * nothing (canceled). */
   onClose: (next: "draft" | "issues" | null) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useModalDialog();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [month, setMonth] = useState(currentLocalCalendarMonth);
   const [mode, setMode] = useState<"month" | "custom">("month");
@@ -297,13 +306,6 @@ export function GenerateDialog({
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [makeCurrent, setMakeCurrent] = useState(true);
-  const [refresh, setRefresh] = useState(0);
-  const [readiness, setReadiness] = useState<{
-    key: string;
-    data: GenerationReadiness | null;
-    error: AppError | null;
-    message: string;
-  } | null>(null);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const mounted = useRef(true);
@@ -354,21 +356,18 @@ export function GenerateDialog({
         1
       : 0;
   const validRange = dayCount >= 1 && dayCount <= 370;
-  const key = `${start}/${end}/${refresh}`;
-  // Generation needs readiness for exactly this range and reload.
-  const activeReadiness = readiness?.key === key ? readiness : null;
-  const ready = activeReadiness?.data;
-  // The last result stays on screen while a recheck runs, dimmed if it is
-  // slow and inert so its fix links match what is shown.
-  const shownReadiness = validRange ? readiness : null;
-  const readinessStale =
-    shownReadiness !== null && shownReadiness !== activeReadiness;
+  // Re-entering a range after editing a date must wait for a fresh read,
+  // even if it matches the last completed request.
+  const readiness = useAsyncQuery(
+    validRange && !result ? start + "/" + end : null,
+    async () => commandOutcome(await getGenerationReadiness(start, end)),
+    250,
+  );
+  useOtherScreenChanges(readiness.reload);
+  const shownReadiness = validRange && !readiness.error ? readiness.data : null;
+  const readinessStale = shownReadiness !== null && readiness.loading;
   const shownReady = shownReadiness?.data;
-  useEffect(() => {
-    const modal = dialog.current;
-    modal?.showModal();
-    return () => modal?.close();
-  }, []);
+  const ready = readiness.currentData?.data;
   // Bring a failure into view; it renders below the form.
   useEffect(() => {
     if (!fatal && !message) return;
@@ -386,33 +385,6 @@ export function GenerateDialog({
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    let canceled = false;
-    if (!validRange) return;
-    // Readiness is a read-only preview. Generation repeats it in its committing view.
-    const timer = window.setTimeout(() => {
-      void getGenerationReadiness(start, end)
-        .then((response) => {
-          if (!canceled) {
-            const outcome = commandOutcome(response);
-            setReadiness({ key, ...outcome, message: "" });
-          }
-        })
-        .catch((error: unknown) => {
-          if (!canceled)
-            setReadiness({
-              key,
-              data: null,
-              error: null,
-              message: errorText(error),
-            });
-        });
-    }, 250);
-    return () => {
-      canceled = true;
-      window.clearTimeout(timer);
-    };
-  }, [start, end, key, validRange]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current || !ready || !name.trim() || !validRange) return;
@@ -437,7 +409,7 @@ export function GenerateDialog({
       if (!mounted.current) return;
       if (outcome.error) {
         setFatal(outcome.error);
-        setRefresh((v) => v + 1);
+        readiness.reload();
       } else {
         setResult(outcome.data);
         onCreated(outcome.data);
@@ -446,7 +418,7 @@ export function GenerateDialog({
     } catch (error) {
       if (mounted.current) {
         setMessage(errorText(error));
-        setRefresh((v) => v + 1);
+        readiness.reload();
       }
     } finally {
       submitting.current = false;
@@ -614,16 +586,13 @@ export function GenerateDialog({
             <fieldset disabled={busy}>
               <legend className="visually-hidden">Draft details</legend>
               <div className="stack gen-fields">
-                <label>
-                  Schedule name
-                  <input
-                    required
-                    autoFocus
-                    value={name}
-                    onChange={(event) => setCustomName(event.target.value)}
-                    placeholder="e.g., May 2026"
-                  />
-                </label>
+                <RecordNameField
+                  label="Schedule name"
+                  autoFocus
+                  value={name}
+                  onChange={setCustomName}
+                  placeholder="e.g., May 2026"
+                />
                 <div className="gen-mode">
                   <span className="gen-mode-label" id="gen-mode-label">
                     Dates
@@ -775,7 +744,7 @@ export function GenerateDialog({
                 <span className="fine-print">Rechecking…</span>
               )}
             </div>
-            {validRange && !shownReadiness && (
+            {readiness.loading && !shownReadiness && (
               <p className="status-line" role="status">
                 Checking settings, coverage, holidays and employee rules…
               </p>
@@ -791,10 +760,10 @@ export function GenerateDialog({
               {shownReadiness?.error && (
                 <FatalDetails error={shownReadiness.error} />
               )}
-              {shownReadiness?.message && (
+              {readiness.error && (
                 <LoadError
-                  message={shownReadiness.message}
-                  onRetry={() => setRefresh((v) => v + 1)}
+                  message={readiness.error}
+                  onRetry={readiness.reload}
                 />
               )}
               {shownReady && (

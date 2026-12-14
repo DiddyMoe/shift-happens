@@ -231,6 +231,43 @@ function FeedbackNotice({
   );
 }
 
+export function RecordNameField({
+  value,
+  onChange,
+  label = "Name",
+  ...inputProps
+}: {
+  label?: string;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  placeholder?: string;
+  value: string;
+  onChange: (name: string) => void;
+}) {
+  const name = value.trim();
+  return (
+    <label>
+      {label}
+      <input
+        {...inputProps}
+        required
+        maxLength={240}
+        value={value}
+        ref={(input) => {
+          input?.setCustomValidity(
+            !name
+              ? "Enter a name."
+              : Array.from(name).length > 120
+                ? "Use at most 120 characters for the name."
+                : "",
+          );
+        }}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
 export function RecordFilterSelect({
   value,
   onChange,

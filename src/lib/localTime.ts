@@ -73,3 +73,15 @@ export function toNativeTimeInput(time: LocalTime): string {
   const canonical = formatLocalTime(time);
   return canonical.slice(0, 2) + ":" + canonical.slice(2, 4);
 }
+
+/** Controlled time inputs use an empty string for a missing clock value. */
+export function nativeTime(value: string | null) {
+  if (!value) return "";
+  const parsed = parseLocalTime(value);
+  return parsed.ok ? toNativeTimeInput(parsed.value) : "";
+}
+
+export function canonicalTime(value: string) {
+  const parsed = fromNativeTimeInput(value);
+  return parsed.ok ? formatLocalTime(parsed.value) : null;
+}

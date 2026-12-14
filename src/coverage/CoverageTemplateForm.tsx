@@ -1,4 +1,5 @@
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { RecordNameField } from "../RecordControls";
+import { NotesInput, ActiveStatusField } from "../components/RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { type RefObject } from "react";
 import {
@@ -51,15 +52,10 @@ export function CoverageTemplateForm({
       <fieldset className="form-section" disabled={busy}>
         <legend>Template details</legend>
         <div className="fields">
-          <label>
-            Name
-            <input
-              required
-              maxLength={240}
-              value={data.name}
-              onChange={(e) => setData((d) => ({ ...d, name: e.target.value }))}
-            />
-          </label>
+          <RecordNameField
+            value={data.name}
+            onChange={(name) => setData((d) => ({ ...d, name }))}
+          />
           <label>
             Operational day
             <select
@@ -77,31 +73,19 @@ export function CoverageTemplateForm({
               ))}
             </select>
           </label>
-          <label>
-            Status
-            <select
-              value={data.active_status}
-              onChange={(e) =>
-                setData((d) => ({
-                  ...d,
-                  active_status:
-                    e.target.value === "inactive" ? "inactive" : "active",
-                }))
-              }
-            >
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </label>
+          <ActiveStatusField
+            disabled={!!row?.is_default}
+            value={data.active_status}
+            onChange={(status) =>
+              setData((d) => ({ ...d, active_status: status }))
+            }
+          />
           <label className="span-all">
             Notes
-            <textarea
-              rows={3}
-              maxLength={8000}
-              placeholder={NOTES_PLACEHOLDER}
-              value={data.notes ?? ""}
-              onChange={(e) =>
-                setData((d) => ({ ...d, notes: e.target.value || null }))
+            <NotesInput
+              value={data.notes}
+              onChange={(text) =>
+                setData((d) => ({ ...d, notes: text || null }))
               }
             />
           </label>

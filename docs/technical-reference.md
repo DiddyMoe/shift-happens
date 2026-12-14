@@ -33,8 +33,9 @@ the [README](../README.md).
 | Surface                   | Code and behavior to keep together                                                                                                                                                                                                                                                                                             |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Navigation and onboarding | Define routes and groups in `src/lib/appManifest.ts`. `App.tsx` loads the screen modules. `Sidebar.tsx` owns the live schedule badge. The Welcome Guide and setup checklist read the same readiness summary from `lib/setup.ts`.                                                                                               |
-| Reads and refreshes       | Use `hooks/useCommandQuery.ts` for a desktop command or its `useAsyncQuery` helper for a composite read. Include all input filters in the key. A null key suspends the read. Consumers can distinguish prior data from a settled response using `stale`, `loading`, and `error`.                                               |
+| Reads and refreshes       | Use `hooks/useCommandQuery.ts` for a desktop command or its `useAsyncQuery` helper for a composite read. Include all input filters in the key. A null key suspends the read. Use `data` to preserve a view during refresh and `currentData` for actions and previews that require a fresh result.                              |
 | Writes and preferences    | `lib/records.ts` builds revision requests. `lib/operations.ts` decides which successful writes invalidate findings and refresh other screens. `lib/appEvents.ts` defines the event payloads. `lib/preferences.ts` handles optional browser storage.                                                                            |
+| Record editors            | `hooks/useRecordMutation.ts` handles feedback and concurrent submissions. Positions, shift templates and holidays use `hooks/useRecordSwitch.ts` for unsaved changes and focus. The availability list and timeline share `availability/useEntryEditor.ts` and `availability/EntryEditor.tsx`.                                  |
 | Employees and setup       | `components/restrictionTargets.ts` connects employee, template, and position views to the same restriction controls. In Rust, `target_restrictions.rs` handles revisions, duplicates, and archival. Each target module checks its own foreign key and source status. Time and shift-category restrictions have separate rules. |
 | Calendar and schedule     | `lib/localDate.ts` handles civil dates. `lib/calendar.ts` supplies labels and workweek offsets for the schedule, policy calculations, and print view. `lib/validation.ts` associates findings with both affected shifts.                                                                                                       |
 | Board and output          | `ScheduleBoard.tsx` coordinates the grid. `schedule/Magnet.tsx` renders each shift and `schedule/useAvailabilityOverlay.ts` ranks overlapping availability and leave entries. `schedule/PrintPreview.tsx` renders captured export data. File generation remains in Rust.                                                       |
@@ -104,6 +105,13 @@ change.
 
 ### UI conventions
 
+- Use `components/RecordFields.tsx` for status, display labels, notes and
+  clock inputs. `RecordNameField` in `RecordControls.tsx` handles required
+  names. Forms that skip native validation must check their own errors before
+  saving. Text limits count Unicode scalar values after trimming.
+- Settings and Welcome render theme choices with `components/ThemeCard.tsx`.
+  `components/CopyPath.tsx` provides copy feedback and selectable text if
+  clipboard access fails.
 - **Time units:** Durations are stored and calculated in whole minutes, and
   entered or displayed in decimal hours (for example, `7.5 h`). Exports retain
   minute columns alongside formatted `H:MM` text.

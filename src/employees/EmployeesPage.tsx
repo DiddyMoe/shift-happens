@@ -324,7 +324,7 @@ function EmployeeDirectory({
       const result = await previewEmploymentDefaults(employee);
       if (result.status === "success" || result.status === "no_change")
         setConfirmation({ kind: "reset", preview: result.data });
-      else mutationFeedback(result, () => {}, setFeedback, "");
+      else mutationFeedback(result, undefined, setFeedback, "");
     });
   }
   function save(data: EmployeeData) {
@@ -332,7 +332,7 @@ function EmployeeDirectory({
     void run(
       () => (employee ? updateEmployee(employee, data) : createEmployee(data)),
       {
-        success: "Employee saved.",
+        success: afterSaveRef.current ? null : "Employee saved.",
         onSuccess: (saved) => {
           const next = afterSaveRef.current;
           afterSaveRef.current = null;
@@ -373,7 +373,7 @@ function EmployeeDirectory({
       const result = await deleteEmployee(employee, false);
       if (result.status === "requires_confirmation")
         setConfirmation({ kind: "delete", employee, preview: result.data });
-      else mutationFeedback(result, () => {}, setFeedback, "");
+      else mutationFeedback(result, undefined, setFeedback, "");
     });
   }
   function remove(employee: Employee) {
@@ -745,6 +745,9 @@ function EmployeeDirectory({
           onConfirm={() => archive(confirmation.employee)}
           onCancel={() => setConfirmation(null)}
         >
+          {formDirty && (
+            <p>Archiving will discard unsaved changes to this employee.</p>
+          )}
           <p>
             {confirmation.employee.display_name} won&rsquo;t be available for
             new schedules. Archiving can&rsquo;t be undone. Past schedules keep

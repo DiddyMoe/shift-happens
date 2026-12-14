@@ -1,16 +1,23 @@
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
+import { SortOrderField } from "./SortOrderField";
+import { textSearchKey } from "../lib/text";
+import { useRecordSwitch } from "../hooks/useRecordSwitch";
+import {
+  NotesInput,
+  ActiveStatusField,
+  DisplayLabelField,
+} from "../components/RecordFields";
+import { useEffect, useId, useMemo, useState, type RefObject } from "react";
 import {
   Confirmation,
   DirtySwitchDialog,
   RecordFeedback,
   RecordFilterSelect,
+  RecordNameField,
   SaveStatusPill,
 } from "../RecordControls";
 import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
-import { useRecordMutation } from "../hooks/useRecordMutation";
+import type { MutationOptions } from "../hooks/useRecordMutation";
 import type { RecordFilter } from "../lib/employees";
 import type { Feedback } from "../lib/recordFeedback";
 import {
@@ -49,130 +56,128 @@ export function PositionsSection({
     row: Position | null;
     data: PositionData;
   } | null>(null);
-  const [pendingSwitch, setPendingSwitch] = useState<
-    { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" } | null
-  >(null);
-  const saveActionRef = useRef<(() => boolean) | null>(null);
-  const afterSaveRef = useRef<
-    { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" } | null
-  >(null);
   // A fresh form for every opened or saved record.
   const [epoch, setEpoch] = useState(0);
-  const { busy, feedback, setFeedback, run } = useRecordMutation();
   const [confirmation, setConfirmation] = useState<
     | { kind: "archive"; row: Position }
-    | { kind: "inactive"; row: Position; data: PositionData }
+    | {
+        kind: "inactive";
+        row: Position;
+        data: PositionData;
+        options: MutationOptions<Position>;
+      }
     | null
   >(null);
-  // Saving disables, and archiving or closing removes, the focused control;
-  // focus then moves to a heading instead of falling to the page.
-  const listHeading = useRef<HTMLParagraphElement>(null);
-  const detailHeading = useRef<HTMLHeadingElement>(null);
-  const focusAfterRender = useFocusAfterRender();
-  const focusOn = (to: "list" | "detail") =>
-    focusAfterRender(
-      () => (to === "list" ? listHeading : detailHeading).current,
-    );
-
-  function open(row: Position | null, data: PositionData) {
-    setDraft({ row, data });
-    setFormDirty(false);
-    setEpoch((v) => v + 1);
-  }
-  function closeImmediate() {
-    setDraft(null);
-    setFormDirty(false);
-    setFeedback(null);
-    focusOn("list");
-  }
-  function requestSwitch(
-    target:
-      { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" },
+  const {
+    busy,
+    feedback,
+    setFeedback,
+    run,
+    listHeading,
+    detailHeading,
+    formRef,
+    switchDialog,
+    requestSwitch,
+    saveOptions,
+    archiveOptions,
+  } = useRecordSwitch<Position>({
+    current: draft?.row,
+    dirty: formDirty,
+    open: (row) => {
+      setDraft({ row, data: row ? positionData(row) : newPosition });
+      setFormDirty(false);
+      setEpoch((v) => v + 1);
+    },
+    close: () => {
+      setDraft(null);
+      setFormDirty(false);
+    },
+    refresh: refreshSources,
+  });
+  // The weekly matrix can move a position while this editor is hidden.
+  // Only advance a dirty draft's revision if no other field changed.
+  const current = draft?.row;
+  const latest = current && positions.find((p) => p.id === current.id);
+  if (
+    current &&
+    latest &&
+    latest.revision > current.revision &&
+    !busy &&
+    !confirmation
   ) {
-    if (
-      target.kind === "row" &&
-      draft?.row?.id === target.row.id &&
-      target.row.revision <= draft.row.revision
-    )
-      return;
-    if (formDirty) {
-      setPendingSwitch(target);
-      return;
+    const orderOnly =
+      current.name === latest.name &&
+      current.display_label === latest.display_label &&
+      current.active_status === latest.active_status &&
+      current.archived_at === latest.archived_at &&
+      current.notes === latest.notes;
+    if (orderOnly || !formDirty) {
+      setDraft({ row: latest, data: positionData(latest) });
+      if (!orderOnly) setEpoch((v) => v + 1);
+      setFeedback(null);
     }
-    setFeedback(null);
-    if (target.kind === "close") closeImmediate();
-    else if (target.kind === "new") open(null, newPosition);
-    else open(target.row, positionData(target.row));
   }
-  function saved(row: Position) {
-    const next = afterSaveRef.current;
-    afterSaveRef.current = null;
-    refreshSources();
-    if (next) {
-      if (next.kind === "close") closeImmediate();
-      else if (next.kind === "new") open(null, newPosition);
-      else open(next.row, positionData(next.row));
-      return;
-    }
-    open(row, positionData(row));
-  }
-  function archived() {
-    setDraft(null);
-    setFormDirty(false);
-    refreshSources();
-  }
-  async function save(data: PositionData) {
+
+  function save(data: PositionData) {
     const row = draft?.row ?? null;
     if (row?.active_status === "active" && data.active_status === "inactive") {
-      setConfirmation({ kind: "inactive", row, data });
+      setConfirmation({
+        kind: "inactive",
+        row,
+        data,
+        options: saveOptions("Position made inactive."),
+      });
       return;
     }
-    await run(() => (row ? updatePosition(row, data) : createPosition(data)), {
-      success: "Position saved.",
-      onSuccess: saved,
-      onFailure: () => {
-        afterSaveRef.current = null;
-      },
-    });
-    focusOn("detail");
+    void run(
+      () => (row ? updatePosition(row, data) : createPosition(data)),
+      saveOptions("Position saved."),
+    );
   }
   async function confirm() {
     if (!confirmation) return;
-    const action = confirmation;
-    const result =
-      action.kind === "archive"
-        ? await run(() => archivePosition(action.row), {
-            success: "Position archived.",
-            onSuccess: archived,
-          })
-        : await run(() => updatePosition(action.row, action.data), {
-            success: "Position made inactive.",
-            onSuccess: saved,
-            onFailure: () => {
-              afterSaveRef.current = null;
-            },
-          });
+    const { row } = confirmation;
+    if (confirmation.kind === "archive")
+      await run(
+        () => archivePosition(row),
+        archiveOptions("Position archived."),
+      );
+    else
+      await run(
+        () => updatePosition(row, confirmation.data),
+        confirmation.options,
+      );
     setConfirmation(null);
-    const succeeded =
-      result?.status === "success" || result?.status === "no_change";
-    focusOn(action.kind === "archive" && succeeded ? "list" : "detail");
   }
-  async function reload() {
+  function reload() {
     const row = draft?.row;
-    if (!row) return;
-    await run(() => getPosition(row.id), {
-      success: "Loaded the latest saved version.",
-      onSuccess: saved,
-    });
-    focusOn("detail");
+    if (row)
+      void run(
+        () => getPosition(row.id),
+        saveOptions("Loaded the latest saved version."),
+      );
   }
-  const q = search.trim().toLowerCase();
-  const visible = positions.filter(
-    (row) =>
-      matchesFilter(row, filter) &&
-      (!q ||
-        row.name.toLowerCase().includes(q) ||
-        (row.display_label?.toLowerCase().includes(q) ?? false)),
+
+  const index = useMemo(
+    () =>
+      positions.map((row) => ({
+        row,
+        name: textSearchKey(row.name),
+        label: textSearchKey(row.display_label ?? ""),
+      })),
+    [positions],
+  );
+  const q = textSearchKey(search.trim());
+  const visible = useMemo(
+    () =>
+      index
+        .filter(
+          ({ row, name, label }) =>
+            matchesFilter(row, filter) &&
+            (!q || name.includes(q) || label.includes(q)),
+        )
+        .map(({ row }) => row),
+    [index, filter, q],
   );
   return (
     <section className="section" aria-labelledby="positions-title">
@@ -225,9 +230,7 @@ export function PositionsSection({
         feedback={feedback}
         busy={busy}
         errorsOnly={draft !== null}
-        onReload={() => {
-          void reload();
-        }}
+        onReload={reload}
       />
       <div className="split">
         <div className="split-list">
@@ -286,10 +289,8 @@ export function PositionsSection({
               busy={busy}
               feedback={feedback}
               onDirtyChange={setFormDirty}
-              saveActionRef={saveActionRef}
-              onSave={(data) => {
-                void save(data);
-              }}
+              formRef={formRef}
+              onSave={save}
               onCancel={() => requestSwitch({ kind: "close" })}
               onArchive={() => {
                 if (draft.row)
@@ -323,10 +324,12 @@ export function PositionsSection({
             void confirm();
           }}
           onCancel={() => {
-            afterSaveRef.current = null;
             setConfirmation(null);
           }}
         >
+          {confirmation.kind === "archive" && formDirty && (
+            <p>Archiving will discard unsaved changes to this position.</p>
+          )}
           <p>
             {confirmation.kind === "archive"
               ? "Archive or move this position’s active coverage first. Archiving can’t be undone."
@@ -334,26 +337,11 @@ export function PositionsSection({
           </p>
         </Confirmation>
       )}
-      {pendingSwitch && (
+      {switchDialog && (
         <DirtySwitchDialog
           subject={draft?.row?.name ?? "this new position"}
           busy={busy}
-          onSaveAndContinue={() => {
-            const next = pendingSwitch;
-            setPendingSwitch(null);
-            afterSaveRef.current = next;
-            const started = saveActionRef.current?.() ?? false;
-            if (!started) afterSaveRef.current = null;
-          }}
-          onDiscard={() => {
-            const next = pendingSwitch;
-            setPendingSwitch(null);
-            setFeedback(null);
-            if (next.kind === "close") closeImmediate();
-            else if (next.kind === "new") open(null, newPosition);
-            else open(next.row, positionData(next.row));
-          }}
-          onCancel={() => setPendingSwitch(null)}
+          {...switchDialog}
         />
       )}
     </section>
@@ -370,7 +358,7 @@ function PositionForm({
   onCancel,
   onArchive,
   onDirtyChange,
-  saveActionRef,
+  formRef,
 }: {
   row: Position | null;
   initial: PositionData;
@@ -382,9 +370,17 @@ function PositionForm({
   onCancel: () => void;
   onArchive: () => void;
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
-  saveActionRef?: { current: (() => boolean) | null } | undefined;
+  formRef: RefObject<HTMLFormElement | null>;
 }) {
   const [data, setData] = useState(initial);
+  const [savedOrder, setSavedOrder] = useState(initial.sort_order);
+  const [orderConflict, setOrderConflict] = useState(false);
+  if (savedOrder !== initial.sort_order) {
+    setSavedOrder(initial.sort_order);
+    const edited = data.sort_order !== savedOrder;
+    if (!edited) setData({ ...data, sort_order: initial.sort_order });
+    setOrderConflict(edited && data.sort_order !== initial.sort_order);
+  }
   const statusHelp = useId();
   const archived = row !== null && row.archived_at !== null;
   const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
@@ -392,19 +388,9 @@ function PositionForm({
     onDirtyChange?.(dirty);
     // Hiding a tab suspends effects but preserves the edit.
   }, [dirty, onDirtyChange]);
-  useEffect(() => {
-    if (!saveActionRef) return;
-    saveActionRef.current = () => {
-      if (!data.name.trim() || !Number.isFinite(data.sort_order)) return false;
-      onSave(data);
-      return true;
-    };
-    return () => {
-      saveActionRef.current = null;
-    };
-  });
   return (
     <form
+      ref={formRef}
       onSubmit={(e) => {
         e.preventDefault();
         onSave(data);
@@ -433,70 +419,55 @@ function PositionForm({
         dirty={dirty}
         busy={busy}
         saveLabel="Save position"
-        onDiscard={() => setData(initial)}
-        onSave={
-          data.name.trim() && Number.isFinite(data.sort_order)
-            ? () => onSave(data)
-            : undefined
-        }
+        onDiscard={() => {
+          setData(initial);
+          setOrderConflict(false);
+        }}
       />
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Position details</legend>
         <div className="fields">
-          <label>
-            Name
-            <input
-              required
-              maxLength={240}
-              value={data.name}
-              onChange={(e) => setData((d) => ({ ...d, name: e.target.value }))}
-            />
-          </label>
-          <label>
-            Display label
-            <input
-              maxLength={240}
-              value={data.display_label ?? ""}
-              onChange={(e) =>
-                setData((d) => ({
-                  ...d,
-                  display_label: e.target.value || null,
-                }))
-              }
-            />
-          </label>
-          <label>
-            Sort order
-            <input
-              type="number"
-              required
-              step="1"
-              min={-Number.MAX_SAFE_INTEGER}
-              max={Number.MAX_SAFE_INTEGER}
-              value={data.sort_order}
-              onChange={(e) =>
-                setData((d) => ({ ...d, sort_order: e.target.valueAsNumber }))
-              }
-            />
-          </label>
-          <div>
-            <label>
-              Status
-              <select
-                value={data.active_status}
-                aria-describedby={statusHelp}
-                onChange={(e) =>
-                  setData((d) => ({
-                    ...d,
-                    active_status:
-                      e.target.value === "inactive" ? "inactive" : "active",
-                  }))
-                }
+          <RecordNameField
+            value={data.name}
+            onChange={(name) => setData((d) => ({ ...d, name }))}
+          />
+          <DisplayLabelField
+            value={data.display_label}
+            onChange={(label) =>
+              setData((d) => ({ ...d, display_label: label }))
+            }
+          />
+          <SortOrderField
+            value={data.sort_order}
+            onChange={(sort_order) => {
+              setData((d) => ({ ...d, sort_order }));
+              setOrderConflict(false);
+            }}
+          />
+          {orderConflict && (
+            <p className="field-help" role="alert">
+              The weekly matrix changed the saved order to {initial.sort_order}.
+              Saving will use the number you entered.{" "}
+              <button
+                type="button"
+                className="btn-link"
+                onClick={() => {
+                  setData({ ...data, sort_order: initial.sort_order });
+                  setOrderConflict(false);
+                }}
               >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            </label>
+                Use saved order
+              </button>
+            </p>
+          )}
+          <div>
+            <ActiveStatusField
+              describedBy={statusHelp}
+              value={data.active_status}
+              onChange={(status) =>
+                setData((d) => ({ ...d, active_status: status }))
+              }
+            />
             <p className="field-help" id={statusHelp}>
               A position with active coverage can&rsquo;t be made inactive or
               archived.
@@ -504,13 +475,10 @@ function PositionForm({
           </div>
           <label className="span-all">
             Notes
-            <textarea
-              rows={3}
-              maxLength={8000}
-              placeholder={NOTES_PLACEHOLDER}
-              value={data.notes ?? ""}
-              onChange={(e) =>
-                setData((d) => ({ ...d, notes: e.target.value || null }))
+            <NotesInput
+              value={data.notes}
+              onChange={(text) =>
+                setData((d) => ({ ...d, notes: text || null }))
               }
             />
           </label>

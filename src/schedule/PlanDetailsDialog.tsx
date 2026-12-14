@@ -1,17 +1,13 @@
-import { DirtySwitchDialog } from "../RecordControls";
-import { useWindowDraft } from "../hooks/useWindowDraft";
+import { formatLocalTimestamp } from "../lib/fileDetails";
+import { DirtySwitchDialog, RecordNameField } from "../RecordControls";
+import { useDialogDraft } from "../hooks/useWindowDraft";
 import { useState, type FormEvent } from "react";
 import { useModalDialog } from "../hooks/useModalDialog";
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { NotesInput } from "../components/RecordFields";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import { displayLocalDate } from "../lib/localDate";
 import type { Schedule } from "../lib/schedules";
 import { PlanTags } from "./PlanTags";
-
-function friendlyTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
-}
 
 /** A schedule's name, notes, and record history. Draft names and notes are
  * editable here; final and archived schedules are shown read-only. */
@@ -42,14 +38,11 @@ export function PlanDetailsDialog({
     onSave(name, notes.trim() ? notes : null);
   }
   const unchanged = name === schedule.name && notes === (schedule.notes ?? "");
-  const [confirmClose, setConfirmClose] = useState(false);
-  const dirty = editable && !unchanged;
-  useWindowDraft(dirty, "details for " + schedule.name);
-  function requestClose() {
-    if (busy) return;
-    if (dirty) setConfirmClose(true);
-    else onClose();
-  }
+  const { requestClose, confirmation } = useDialogDraft(
+    editable && !unchanged,
+    "details for " + schedule.name,
+    onClose,
+  );
   return (
     <>
       <dialog
@@ -60,7 +53,7 @@ export function PlanDetailsDialog({
         onKeyDown={trapDialogFocus}
         onCancel={(e) => {
           e.preventDefault();
-          requestClose();
+          if (!busy) requestClose();
         }}
       >
         <h2 id="plan-details-title">
@@ -69,24 +62,19 @@ export function PlanDetailsDialog({
         <form id="plan-details-form" onSubmit={submit}>
           {editable ? (
             <div className="stack">
-              <label>
-                Schedule name
-                <input
-                  required
-                  maxLength={120}
-                  value={name}
-                  disabled={busy}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
+              <RecordNameField
+                label="Schedule name"
+                value={name}
+                disabled={busy}
+                onChange={setName}
+              />
               <label>
                 Notes
-                <textarea
-                  maxLength={4000}
-                  placeholder={NOTES_PLACEHOLDER}
+                <NotesInput
                   value={notes}
+                  rows={2}
                   disabled={busy}
-                  onChange={(e) => setNotes(e.target.value)}
+                  onChange={setNotes}
                 />
               </label>
               <p className="field-help">
@@ -114,13 +102,13 @@ export function PlanDetailsDialog({
             {displayLocalDate(schedule.end_date)}
           </dd>
           <dt>Created</dt>
-          <dd>{friendlyTimestamp(schedule.created_at)}</dd>
+          <dd>{formatLocalTimestamp(schedule.created_at)}</dd>
           <dt>Last updated</dt>
-          <dd>{friendlyTimestamp(schedule.updated_at)}</dd>
+          <dd>{formatLocalTimestamp(schedule.updated_at)}</dd>
           {schedule.archived_at && (
             <>
               <dt>Archived</dt>
-              <dd>{friendlyTimestamp(schedule.archived_at)}</dd>
+              <dd>{formatLocalTimestamp(schedule.archived_at)}</dd>
             </>
           )}
         </dl>
@@ -152,13 +140,7 @@ export function PlanDetailsDialog({
           )}
         </div>
       </dialog>
-      {confirmClose && (
-        <DirtySwitchDialog
-          subject={"details for " + schedule.name}
-          onCancel={() => setConfirmClose(false)}
-          onDiscard={onClose}
-        />
-      )}
+      {confirmation && <DirtySwitchDialog {...confirmation} />}
     </>
   );
 }

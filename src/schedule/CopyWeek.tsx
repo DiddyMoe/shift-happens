@@ -1,3 +1,4 @@
+import { formatLocalTimestamp } from "../lib/fileDetails";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog } from "../RecordControls";
 import { useState } from "react";
@@ -131,7 +132,7 @@ export function CopyWeek({
                 {sources.map((p) => (
                   <option value={p.id} key={p.id}>
                     {planLabel(p)} · {p.status === "final" ? "Final" : "Draft"}{" "}
-                    · {new Date(p.created_at).toLocaleString()}
+                    · {formatLocalTimestamp(p.created_at)}
                   </option>
                 ))}
               </select>

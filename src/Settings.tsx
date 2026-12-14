@@ -1,3 +1,4 @@
+import { ThemeCard } from "./components/ThemeCard";
 import { capitalize } from "./lib/text";
 import { sundayFirst as weekdays } from "./lib/calendar";
 import { Activity, useRef, useState, type SubmitEvent } from "react";
@@ -556,77 +557,15 @@ export function Settings({
               <section key={category} className="set-theme-group">
                 <h2>{category}</h2>
                 <div className="theme-gallery">
-                  {group.map((item) => {
-                    const active = theme === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`theme-card${active ? " is-active" : ""}`}
-                        aria-pressed={active}
-                        onClick={() => onSelectTheme(item.id)}
-                      >
-                        <div
-                          className="theme-card-mini-ui"
-                          style={{ background: item.swatches[0] }}
-                          aria-hidden="true"
-                        >
-                          <div
-                            className="theme-mini-rail"
-                            style={{ background: item.swatches[0] }}
-                          >
-                            <span
-                              className="theme-mini-bar"
-                              style={{ background: item.swatches[3] }}
-                            />
-                            <span
-                              className="theme-mini-bar is-dim"
-                              style={{ background: item.swatches[2] }}
-                            />
-                            <span
-                              className="theme-mini-bar is-dim"
-                              style={{ background: item.swatches[2] }}
-                            />
-                          </div>
-                          <div
-                            className="theme-mini-board"
-                            style={{ background: item.swatches[1] }}
-                          >
-                            <div className="theme-mini-head">
-                              <span
-                                className="theme-mini-title"
-                                style={{ background: item.swatches[2] }}
-                              />
-                              <span
-                                className="theme-mini-cta"
-                                style={{ background: item.swatches[3] }}
-                              />
-                            </div>
-                            <div className="theme-mini-magnets">
-                              <span style={{ background: "#dbeafe" }} />
-                              <span style={{ background: "#ccfbf1" }} />
-                              <span style={{ background: "#fde68a" }} />
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="theme-card-meta">
-                          <strong>{item.name}</strong>
-                          <span className="cluster">
-                            {item.badge && (
-                              <span className="tag">{item.badge}</span>
-                            )}
-                            {active && (
-                              <span className="tag tag-current">Active</span>
-                            )}
-                          </span>
-                        </div>
-                        <span className="theme-card-desc">
-                          {item.description}
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {group.map((item) => (
+                    <ThemeCard
+                      key={item.id}
+                      theme={item}
+                      selected={theme === item.id}
+                      onSelect={onSelectTheme}
+                      showActive
+                    />
+                  ))}
                 </div>
               </section>
             );

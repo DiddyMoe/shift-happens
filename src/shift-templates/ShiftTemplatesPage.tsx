@@ -1,9 +1,9 @@
+import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import { templateRestrictions } from "../components/restrictionTargets";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
-import { Activity, useMemo, useRef, useState } from "react";
+import { Activity, useMemo, useState } from "react";
 import { textSearchKey } from "../lib/text";
 import { useSearchParams } from "react-router";
-import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import {
   Confirmation,
@@ -17,7 +17,7 @@ import { RecordStatusTag } from "../components/RecordStatusTag";
 import { RestrictionsPanel } from "../components/RestrictionsPanel";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { useRecordMutation } from "../hooks/useRecordMutation";
+import type { MutationOptions } from "../hooks/useRecordMutation";
 import { formatHours } from "../lib/duration";
 import type { RecordFilter } from "../lib/employees";
 import { colorStyle } from "../lib/magnetColor";
@@ -110,131 +110,82 @@ export function ShiftTemplates() {
     data: ShiftTemplateData;
   } | null>(null);
   const [formDirty, setFormDirty] = useState(false);
-  const [pendingSwitch, setPendingSwitch] = useState<
-    | { kind: "row"; row: ShiftTemplate }
-    | { kind: "new" }
-    | { kind: "close" }
-    | null
-  >(null);
-  const saveActionRef = useRef<(() => boolean) | null>(null);
-  const afterSaveRef = useRef<
-    | { kind: "row"; row: ShiftTemplate }
-    | { kind: "new" }
-    | { kind: "close" }
-    | null
-  >(null);
   // A fresh form for every opened or saved record.
   const [editorEpoch, setEditorEpoch] = useState(0);
-  const { busy, feedback, setFeedback, run } = useRecordMutation();
   const [confirmation, setConfirmation] = useState<
     | { kind: "archive"; row: ShiftTemplate }
-    | { kind: "inactive"; row: ShiftTemplate; data: ShiftTemplateData }
+    | {
+        kind: "inactive";
+        row: ShiftTemplate;
+        data: ShiftTemplateData;
+        options: MutationOptions<ShiftTemplate>;
+      }
     | null
   >(null);
-  // Saving disables, and archiving or closing removes, the focused control;
-  // focus then moves to a heading instead of falling to the page.
-  const listHeading = useRef<HTMLParagraphElement>(null);
-  const detailHeading = useRef<HTMLHeadingElement>(null);
-  const focusAfterRender = useFocusAfterRender();
-  const focusOn = (to: "list" | "detail") =>
-    focusAfterRender(
-      () => (to === "list" ? listHeading : detailHeading).current,
-    );
+  const {
+    busy,
+    feedback,
+    run,
+    listHeading,
+    detailHeading,
+    formRef,
+    switchDialog,
+    requestSwitch,
+    saveOptions,
+    archiveOptions,
+  } = useRecordSwitch<ShiftTemplate>({
+    current: selection?.row,
+    dirty: formDirty,
+    open: (row) => {
+      setSelection({ row, data: row ? templateData(row) : newTemplate });
+      setFormDirty(false);
+      setEditorEpoch((v) => v + 1);
+    },
+    close: () => {
+      setSelection(null);
+      setFormDirty(false);
+    },
+    refresh: () => setVersion((v) => v + 1),
+  });
 
-  function open(row: ShiftTemplate | null, data: ShiftTemplateData) {
-    setSelection({ row, data });
-    setFormDirty(false);
-    setEditorEpoch((v) => v + 1);
-  }
-  function closeImmediate() {
-    setSelection(null);
-    setFormDirty(false);
-    setFeedback(null);
-    focusOn("list");
-  }
-  function requestSwitch(
-    target:
-      { kind: "row"; row: ShiftTemplate } | { kind: "new" } | { kind: "close" },
-  ) {
-    if (
-      target.kind === "row" &&
-      selection?.row?.id === target.row.id &&
-      target.row.revision <= selection.row.revision
-    )
-      return;
-    if (formDirty) {
-      setPendingSwitch(target);
-      return;
-    }
-    setFeedback(null);
-    if (target.kind === "close") closeImmediate();
-    else if (target.kind === "new") open(null, newTemplate);
-    else open(target.row, templateData(target.row));
-  }
-  function saved(row: ShiftTemplate) {
-    const next = afterSaveRef.current;
-    afterSaveRef.current = null;
-    setVersion((v) => v + 1);
-    if (next) {
-      if (next.kind === "close") closeImmediate();
-      else if (next.kind === "new") open(null, newTemplate);
-      else open(next.row, templateData(next.row));
-      return;
-    }
-    open(row, templateData(row));
-  }
-  function archived() {
-    setSelection(null);
-    setFormDirty(false);
-    setVersion((v) => v + 1);
-  }
-  async function save(data: ShiftTemplateData) {
+  function save(data: ShiftTemplateData) {
     const row = selection?.row ?? null;
     if (row?.active_status === "active" && data.active_status === "inactive") {
-      setConfirmation({ kind: "inactive", row, data });
+      setConfirmation({
+        kind: "inactive",
+        row,
+        data,
+        options: saveOptions("Template made inactive."),
+      });
       return;
     }
-    await run(
+    void run(
       () => (row ? updateShiftTemplate(row, data) : createShiftTemplate(data)),
-      {
-        success: "Template saved.",
-        onSuccess: saved,
-        onFailure: () => {
-          afterSaveRef.current = null;
-        },
-      },
+      saveOptions("Template saved."),
     );
-    focusOn("detail");
   }
   async function confirm() {
     if (!confirmation) return;
-    const action = confirmation;
-    const result =
-      action.kind === "archive"
-        ? await run(() => archiveShiftTemplate(action.row), {
-            success: "Template archived.",
-            onSuccess: archived,
-          })
-        : await run(() => updateShiftTemplate(action.row, action.data), {
-            success: "Template made inactive.",
-            onSuccess: saved,
-            onFailure: () => {
-              afterSaveRef.current = null;
-            },
-          });
+    const { row } = confirmation;
+    if (confirmation.kind === "archive")
+      await run(
+        () => archiveShiftTemplate(row),
+        archiveOptions("Template archived."),
+      );
+    else
+      await run(
+        () => updateShiftTemplate(row, confirmation.data),
+        confirmation.options,
+      );
     setConfirmation(null);
-    const succeeded =
-      result?.status === "success" || result?.status === "no_change";
-    focusOn(action.kind === "archive" && succeeded ? "list" : "detail");
   }
-  async function reloadSelected() {
+  function reloadSelected() {
     const row = selection?.row;
-    if (!row) return;
-    await run(() => getShiftTemplate(row.id), {
-      success: "Loaded the latest saved version.",
-      onSuccess: saved,
-    });
-    focusOn("detail");
+    if (row)
+      void run(
+        () => getShiftTemplate(row.id),
+        saveOptions("Loaded the latest saved version."),
+      );
   }
 
   return (
@@ -438,9 +389,7 @@ export function ShiftTemplates() {
               feedback={feedback}
               busy={busy}
               errorsOnly={selection !== null}
-              onReload={() => {
-                void reloadSelected();
-              }}
+              onReload={reloadSelected}
             />
             {selection ? (
               <ShiftTemplateForm
@@ -451,10 +400,8 @@ export function ShiftTemplates() {
                 busy={busy}
                 feedback={feedback}
                 onDirtyChange={setFormDirty}
-                saveActionRef={saveActionRef}
-                onSave={(data) => {
-                  void save(data);
-                }}
+                formRef={formRef}
+                onSave={save}
                 onClose={() => requestSwitch({ kind: "close" })}
                 onArchive={() => {
                   if (selection.row)
@@ -498,10 +445,12 @@ export function ShiftTemplates() {
             void confirm();
           }}
           onCancel={() => {
-            afterSaveRef.current = null;
             setConfirmation(null);
           }}
         >
+          {confirmation.kind === "archive" && formDirty && (
+            <p>Archiving will discard unsaved changes to this template.</p>
+          )}
           <p>
             {confirmation.row.name} won&rsquo;t be offered for new coverage or
             restrictions. Move or archive its active coverage items first.
@@ -513,26 +462,11 @@ export function ShiftTemplates() {
           </p>
         </Confirmation>
       )}
-      {pendingSwitch && (
+      {switchDialog && (
         <DirtySwitchDialog
           subject={selection?.row?.name ?? "this new shift template"}
           busy={busy}
-          onSaveAndContinue={() => {
-            const next = pendingSwitch;
-            setPendingSwitch(null);
-            afterSaveRef.current = next;
-            const started = saveActionRef.current?.() ?? false;
-            if (!started) afterSaveRef.current = null;
-          }}
-          onDiscard={() => {
-            const next = pendingSwitch;
-            setPendingSwitch(null);
-            setFeedback(null);
-            if (next.kind === "close") closeImmediate();
-            else if (next.kind === "new") open(null, newTemplate);
-            else open(next.row, templateData(next.row));
-          }}
-          onCancel={() => setPendingSwitch(null)}
+          {...switchDialog}
         />
       )}
     </section>

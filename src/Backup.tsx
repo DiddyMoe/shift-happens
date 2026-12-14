@@ -1,5 +1,9 @@
-import { Confirmation } from "./RecordControls";
-import { useEffect, useRef, useState } from "react";
+import { CopyPath } from "./components/CopyPath";
+import { useAsyncQuery } from "./hooks/useCommandQuery";
+import { useModalDialog } from "./hooks/useModalDialog";
+import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
+import { Confirmation, LoadError } from "./RecordControls";
+import { useRef, useState } from "react";
 import {
   applyDatabaseRestore,
   backupError,
@@ -11,7 +15,6 @@ import {
   type BackupFile,
   type BackupOutcome,
   type BackupRun,
-  type BackupScreen,
   type OverwriteConfirmation,
   type RestorePreview,
 } from "./lib/backup";
@@ -19,52 +22,25 @@ import { readCommandResult, unreachableResult, type AppError } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
 import { errorText } from "./lib/recordFeedback";
 import {
-  getStartupStatus,
   savePreservationBackup,
   type RestoreOutcome,
   type StartupReport,
 } from "./lib/startup";
 
-function completion(value: string) {
-  // Backup metadata is a UTC instant, separate from civil scheduling values.
-  return new Date(value).toLocaleString();
-}
-function size(bytes: number) {
-  return bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
 function FileResult({ file }: { file: BackupFile }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
   return (
     <div className="panel bk-result" aria-label="Completed backup">
       <div className="cluster">
         <h2>Backup saved and verified</h2>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => {
-            void navigator.clipboard
-              ?.writeText(file.destination_path)
-              .then(() => setCopied(true))
-              .catch(() => setCopied(false));
-          }}
-        >
-          {copied ? "Path copied" : "Copy path"}
-        </button>
+        <CopyPath path={file.destination_path} />
       </div>
       <dl className="facts">
         <dt>File</dt>
         <dd className="literal">{file.destination_path}</dd>
         <dt>Size</dt>
-        <dd className="display">{size(file.file_size_bytes)}</dd>
+        <dd className="display">{formatFileSize(file.file_size_bytes)}</dd>
         <dt>Completed</dt>
-        <dd className="display">{completion(file.completed_at)}</dd>
+        <dd className="display">{formatLocalTimestamp(file.completed_at)}</dd>
         <dt>Verification</dt>
         <dd>
           <span className="tag tag-ok">Passed</span> The backup was read back
@@ -93,13 +69,13 @@ function History({ run }: { run: BackupRun }) {
           </span>
         </dd>
         <dt>Completed</dt>
-        <dd className="display">{completion(run.completed_at)}</dd>
+        <dd className="display">{formatLocalTimestamp(run.completed_at)}</dd>
         <dt>File</dt>
         <dd className="literal">{run.destination_path}</dd>
         {run.file_size_bytes !== null && (
           <>
             <dt>Size</dt>
-            <dd className="display">{size(run.file_size_bytes)}</dd>
+            <dd className="display">{formatFileSize(run.file_size_bytes)}</dd>
           </>
         )}
       </dl>
@@ -119,51 +95,31 @@ export function Backup({
   const createBackup = preservationFilename
     ? savePreservationBackup
     : createManualBackup;
-  const [screen, setScreen] = useState<BackupScreen | null>(null);
-  const [loading, setLoading] = useState(true);
+  const history = useAsyncQuery("backup", async () => {
+    const result = await getBackupScreen();
+    return {
+      screen: readCommandResult(result),
+      warnings: result.status === "success" ? (result.warnings ?? []) : [],
+    };
+  });
+  const { loading } = history;
+  const screen = history.data?.screen;
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<AppError | null>(null);
-  const [warnings, setWarnings] = useState<readonly AppError[]>([]);
+  const [operationWarnings, setWarnings] = useState<readonly AppError[]>([]);
+  // A history read and a save can both report unavailable backup metadata.
+  const warnings = [
+    ...(history.data?.warnings ?? []).filter(
+      (warning) =>
+        !operationWarnings.some((item) => item.code === warning.code),
+    ),
+    ...operationWarnings,
+  ];
   const [file, setFile] = useState<BackupFile | null>(null);
   const [confirmation, setConfirmation] =
     useState<OverwriteConfirmation | null>(null);
-  useEffect(() => {
-    let alive = true;
-    getBackupScreen()
-      .then((result) => {
-        const data = readCommandResult(result);
-        if (alive) {
-          setScreen(data);
-          if (result.status === "success") setWarnings(result.warnings ?? []);
-        }
-      })
-      .catch((error: unknown) => {
-        if (alive) setNotice(errorText(error));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-  async function refreshHistory() {
-    try {
-      setScreen(readCommandResult(await getBackupScreen()));
-    } catch {
-      setWarnings((current) => [
-        ...current,
-        {
-          code: "backup_metadata_unavailable",
-          message:
-            "The backup result is unchanged, but history could not be refreshed.",
-          context: {},
-        },
-      ]);
-    }
-  }
   function showResult(result: BackupOutcome) {
     setConfirmation(null);
     switch (result.status) {
@@ -219,7 +175,7 @@ export function Backup({
         result.status !== "requires_overwrite" &&
         result.status !== "canceled"
       )
-        await refreshHistory();
+        history.reload();
     } catch {
       setConfirmation(null);
       setNotice(
@@ -316,6 +272,16 @@ export function Backup({
           location such as an access-controlled department drive or encrypted
           storage.
         </p>
+        {history.error && (
+          <LoadError
+            message={
+              screen
+                ? "Couldn’t refresh backup history. The backup result is unchanged."
+                : history.error
+            }
+            onRetry={history.reload}
+          />
+        )}
         {loading && (
           <p className="status-line" role="status">
             Loading backup details…
@@ -359,31 +325,26 @@ export function Backup({
               <span className="literal">{failure.context.recovery_path}</span>
             </p>
           )}
-          {(failure.context.cleanup_warnings ?? []).map((warning, index) => (
-            <p key={index}>
-              {backupError(warning)}{" "}
-              <span className="literal">
-                {warning.context.destination_path}
-              </span>
-            </p>
-          ))}
+          <BackupWarnings warnings={failure.context.cleanup_warnings ?? []} />
         </div>
       )}
       {warnings.length > 0 && (
         <div className="notice notice-warn" role="status">
-          {warnings.map((warning, index) => (
-            <p key={index}>
-              {backupError(warning)}{" "}
-              <span className="literal">
-                {warning.context.destination_path}
-              </span>
-            </p>
-          ))}
+          <BackupWarnings warnings={warnings} />
         </div>
       )}
-      {!preservationFilename && <RestoreSection hideOutcome={!!startup} />}
+      {!preservationFilename && <RestoreSection />}
     </section>
   );
+}
+
+function BackupWarnings({ warnings }: { warnings: readonly AppError[] }) {
+  return warnings.map((warning, index) => (
+    <p key={index}>
+      {backupError(warning)}{" "}
+      <span className="literal">{warning.context.destination_path}</span>
+    </p>
+  ));
 }
 
 function counted(count: number, noun: string) {
@@ -408,12 +369,7 @@ function contents(preview: RestorePreview) {
 
 /** Shown after a confirmed restore until the window closes for the restart. */
 function RestoringDialog() {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const modal = dialog.current;
-    modal?.showModal();
-    return () => modal?.close();
-  }, []);
+  const dialog = useModalDialog();
   return (
     <dialog
       ref={dialog}
@@ -440,8 +396,10 @@ function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
     <div className="notice notice-success" role="status">
       <p>
         Restored from {file}
-        {outcome.completed_at ? ` on ${completion(outcome.completed_at)}` : ""}.
-        {outcome.migrated ? " It was upgraded for this version." : ""}
+        {outcome.completed_at
+          ? ` on ${formatLocalTimestamp(outcome.completed_at)}`
+          : ""}
+        .{outcome.migrated ? " It was upgraded for this version." : ""}
       </p>
       {saved && (
         <p>
@@ -458,14 +416,14 @@ function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
 export function RestoreSection({
   blocked = false,
   preservationFirst = false,
-  hideOutcome = false,
+  outcome,
 }: {
   /** Startup is blocked: the current files are moved aside, not copied. */
   blocked?: boolean;
   /** Suggest saving a preservation backup before restoring. */
   preservationFirst?: boolean;
-  /** True when the parent page already rendered the post-restart restore notice. */
-  hideOutcome?: boolean;
+  /** On blocked startup the restore notice belongs beside the recovery actions. */
+  outcome?: RestoreOutcome | null;
 }) {
   const [phase, setPhase] = useState<
     "idle" | "checking" | "confirm" | "restoring"
@@ -473,21 +431,7 @@ export function RestoreSection({
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [failure, setFailure] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<RestoreOutcome | null>(null);
   const active = useRef(false);
-  useEffect(() => {
-    if (hideOutcome) return;
-    let alive = true;
-    getStartupStatus()
-      .then((result) => {
-        if (alive && result.status === "success")
-          setOutcome(result.data.restore);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [hideOutcome]);
   async function choose() {
     if (active.current) return;
     active.current = true;
@@ -593,7 +537,9 @@ export function RestoreSection({
             <dt>File</dt>
             <dd className="literal">{preview.file_name}</dd>
             <dt>Size</dt>
-            <dd className="display">{size(preview.file_size_bytes)}</dd>
+            <dd className="display">
+              {formatFileSize(preview.file_size_bytes)}
+            </dd>
             {summary && (
               <>
                 <dt>Contains</dt>

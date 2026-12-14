@@ -2,7 +2,7 @@ import { describeError, describeWarnings } from "./errors";
 import { unreachableResult, type CommandResult } from "./ipc";
 
 export const errorText = (error: unknown) =>
-  error instanceof Error
+  error instanceof Error && error.message
     ? error.message
     : "Shift Happens couldn't finish that.";
 
@@ -13,15 +13,19 @@ export interface Feedback {
 }
 export function mutationFeedback<T>(
   result: CommandResult<T>,
-  success: (data: T) => void,
+  success: ((data: T) => void) | undefined,
   setFeedback: (value: Feedback) => void,
-  message: string,
+  message: string | null | ((data: T) => string),
 ) {
   switch (result.status) {
     case "success":
-      success(result.data);
+      success?.(result.data);
+      if (message === null) return;
       setFeedback({
-        message: [message, describeWarnings(result.warnings)]
+        message: [
+          typeof message === "function" ? message(result.data) : message,
+          describeWarnings(result.warnings),
+        ]
           .filter(Boolean)
           .join(" "),
         stale: false,
@@ -29,7 +33,8 @@ export function mutationFeedback<T>(
       });
       break;
     case "no_change":
-      success(result.data);
+      success?.(result.data);
+      if (message === null) return;
       setFeedback({
         message: "No changes to save.",
         stale: false,
