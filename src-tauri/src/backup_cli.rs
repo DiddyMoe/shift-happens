@@ -2,13 +2,12 @@
 use crate::{
     backup::{BackupRuntime, ClassifiedStartupBackupSource, ManualBackupRequest, manual_backup},
     database::{
-        DatabasePaths, inspect_database_file_set, inspect_migration_state, open_main,
+        DatabasePaths, close_after, inspect_database_file_set, inspect_migration_state, open_main,
         open_normal_pool,
     },
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::SystemMetadataClock,
 };
-use sqlx::Connection;
 use std::sync::Arc;
 
 async fn run(
@@ -27,8 +26,7 @@ async fn run(
         let journal_mode = sqlx::query_scalar::<_, String>("PRAGMA journal_mode")
             .fetch_one(&mut reader)
             .await;
-        reader.close().await?;
-        if journal_mode? == "wal" {
+        if close_after(reader, journal_mode.map_err(Into::into)).await? == "wal" {
             Some(open_normal_pool(&paths).await?)
         } else {
             None

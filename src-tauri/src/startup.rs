@@ -347,8 +347,9 @@ pub(crate) async fn inspect_existing(
     }
     .await;
     let closed = connection.close().await.map_err(|_| access_error());
+    let value = result?;
     closed?;
-    result
+    Ok(value)
 }
 
 async fn post_migration_health(paths: &DatabasePaths) -> AppResult<bool> {
@@ -369,8 +370,10 @@ async fn post_migration_health(paths: &DatabasePaths) -> AppResult<bool> {
         Ok(wal)
     }
     .await;
-    connection.close().await.map_err(|_| access_error())?;
-    result
+    let closed = connection.close().await.map_err(|_| access_error());
+    let wal = result?;
+    closed?;
+    Ok(wal)
 }
 
 #[derive(Default)]

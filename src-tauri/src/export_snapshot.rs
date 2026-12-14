@@ -657,6 +657,5 @@ pub async fn read_snapshot(
         result
     }
     .await;
-    connection.close().await?;
-    loaded
+    database::close_after(connection, loaded).await
 }

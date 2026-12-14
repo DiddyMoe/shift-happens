@@ -710,8 +710,7 @@ pub async fn validate_schedule(
         result
     }
     .await;
-    connection.close().await?;
-    let snapshot = loaded?;
+    let snapshot = database::close_after(connection, loaded).await?;
     tauri::async_runtime::spawn_blocking(move || validate_snapshot(snapshot))
         .await
         .map_err(|_| {

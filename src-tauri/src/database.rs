@@ -454,6 +454,17 @@ pub fn require_safe_engine(engine: &SqliteEngine) -> AppResult<()> {
     Ok(())
 }
 
+/// Closes `connection` without letting a close failure hide the work's own error.
+pub(crate) async fn close_after<T>(
+    connection: SqliteConnection,
+    result: AppResult<T>,
+) -> AppResult<T> {
+    let closed = connection.close().await;
+    let value = result?;
+    closed?;
+    Ok(value)
+}
+
 pub(crate) async fn inspect_engine(connection: &mut SqliteConnection) -> AppResult<SqliteEngine> {
     let (version, source_id): (String, String) =
         sqlx::query_as("SELECT sqlite_version(), sqlite_source_id()")
@@ -474,8 +485,7 @@ pub async fn loaded_sqlite_engine() -> AppResult<SqliteEngine> {
     )
     .await?;
     let result = inspect_engine(&mut connection).await;
-    connection.close().await?;
-    let engine = result?;
+    let engine = close_after(connection, result).await?;
     let backup_engine = tauri::async_runtime::spawn_blocking(|| {
         let engine = crate::backup_sqlite::loaded_engine()?;
         let connection = crate::backup_sqlite::Connection::open(Path::new(":memory:"), true)?;
@@ -602,8 +612,7 @@ pub async fn inspect_migration_state(paths: &DatabasePaths) -> AppResult<Migrati
     let mut tx = connection.begin().await?;
     let result = migration_state(&mut tx).await;
     tx.rollback().await?;
-    connection.close().await?;
-    result
+    close_after(connection, result).await
 }
 
 /// Caller owns the backup/upgrade authorization. This stage never creates the file or sets WAL.
@@ -617,8 +626,7 @@ pub async fn apply_embedded_migrations(paths: &DatabasePaths) -> AppResult<()> {
             "The embedded database migration could not complete.",
         )
     });
-    connection.close().await?;
-    result
+    close_after(connection, result).await
 }
 
 pub async fn initialize_startup_wal(paths: &DatabasePaths) -> AppResult<()> {
@@ -644,8 +652,7 @@ pub async fn initialize_startup_wal(paths: &DatabasePaths) -> AppResult<()> {
         Ok(())
     }
     .await;
-    connection.close().await?;
-    result
+    close_after(connection, result).await
 }
 
 async fn verify_connection(connection: &mut SqliteConnection) -> Result<(), sqlx::Error> {
@@ -877,6 +884,5 @@ pub async fn get_database_health(paths: &DatabasePaths) -> AppResult<DatabaseHea
         })
     }
     .await;
-    connection.close().await?;
-    result
+    close_after(connection, result).await
 }
