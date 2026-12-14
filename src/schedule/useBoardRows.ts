@@ -6,6 +6,7 @@ import {
   positionLabel,
 } from "../lib/board";
 import type { Assignment } from "../lib/schedules";
+import { textSearchKey } from "../lib/text";
 import type { BoardView } from "./useBoardPreferences";
 
 const sortKey = (text: string) => text.normalize("NFC").toLowerCase();
@@ -13,6 +14,7 @@ const sortKey = (text: string) => text.normalize("NFC").toLowerCase();
 interface Row {
   key: string;
   label: string;
+  positionSearch?: string;
   copyNames?: ReadonlySet<string> | undefined;
   open: boolean;
   items: readonly Assignment[];
@@ -59,6 +61,10 @@ function positionRows(
       positions.set(key, {
         key,
         label: positionLabel(a),
+        // A short display label can hide the full name used in setup.
+        positionSearch: textSearchKey(
+          a.position_name_snapshot + "\n" + (a.position_display_snapshot ?? ""),
+        ),
         open: false,
         order: a.coverage_sort_order_snapshot,
         items: [a],
@@ -182,7 +188,7 @@ export function useBoardRows({
     [view, exactStaffId, filterText, roster],
   );
   const filteredRows = useMemo(() => {
-    const query = filterText.trim().toLowerCase();
+    const query = textSearchKey(filterText.trim());
     return quickRows.filter((row) => {
       // A full schedule still needs a target for reopening its first shift.
       if (row.open && !row.items.length) return showDropTargets && canOpen;
