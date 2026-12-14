@@ -56,13 +56,13 @@ pub async fn print_snapshot(
         request.preview_format.unwrap_or(ExportFormat::Print),
         clock,
         request.staff_copy,
+        request.compact_manager,
         request.preview_format.is_some() && !pdf,
     )
     .await
     {
         // Paginate the same complete document as export, but send only a sample over IPC.
         Ok(mut data) if pdf => tauri::async_runtime::spawn_blocking(move || {
-            data.compact_manager = request.compact_manager && !data.staff_copy;
             let layout =
                 export_pdf::preflight(&data).and_then(|font| export_pdf::layout(&data, &font));
             match layout {
@@ -98,12 +98,13 @@ pub async fn export(
     let Some(destination) = request.destination_path else {
         return CommandResult::Canceled;
     };
-    let mut snapshot = match export_snapshot::read_snapshot(
+    let snapshot = match export_snapshot::read_snapshot(
         paths,
         &request.schedule_id,
         format,
         clock.as_ref(),
         request.staff_copy,
+        request.compact_manager,
         false,
     )
     .await
@@ -111,8 +112,6 @@ pub async fn export(
         Ok(snapshot) => snapshot,
         Err(error) => return CommandResult::Failure { error },
     };
-    snapshot.compact_manager =
-        request.compact_manager && !request.staff_copy && matches!(format, ExportFormat::Pdf);
     if request
         .expected_revision
         .is_some_and(|r| r != snapshot.revision)

@@ -227,19 +227,21 @@ impl TextBudget {
         self.reserve(value.len())?;
         Ok(value)
     }
-    fn join(&mut self, values: &[&str], separator: &str) -> AppResult<String> {
-        let bytes = values
+    // Count the same text for every format without allocating the print
+    // table for workbooks. Each additional line contributes one newline.
+    fn compact_cell(&mut self, render: bool, lines: &[&str]) -> AppResult<String> {
+        let bytes = lines
             .iter()
-            .try_fold(0usize, |sum, v| sum.checked_add(v.len()))
-            .and_then(|sum| {
-                separator
-                    .len()
-                    .checked_mul(values.len().saturating_sub(1))
-                    .and_then(|n| sum.checked_add(n))
+            .try_fold(lines.len().saturating_sub(1), |sum, line| {
+                sum.checked_add(line.len())
             })
             .ok_or_else(|| text_limit(usize::MAX))?;
         self.reserve(bytes)?;
-        Ok(values.join(separator))
+        Ok(if render {
+            lines.join("\n")
+        } else {
+            String::new()
+        })
     }
 }
 struct Diagnostics {
@@ -333,7 +335,6 @@ const SCHEDULE_TEXT: &[&str] = &[
     "end_date",
     "status",
     "archived_at",
-    "notes",
 ];
 const ROW_TEXT: &[&str] = &[
     "id",
@@ -362,7 +363,6 @@ const ROW_TEXT: &[&str] = &[
     "employee_first_name_snapshot",
     "employee_last_name_snapshot",
     "assignment_source",
-    "notes",
 ];
 fn raw(row: &SqliteRow, field: &str) -> AppResult<String> {
     row.try_get::<Option<String>, _>(field)
@@ -389,6 +389,7 @@ async fn load(
     format: ExportFormat,
     clock: &dyn MetadataClock,
     staff_copy: bool,
+    compact_manager: bool,
     sample: bool,
 ) -> AppResult<ExportSnapshot> {
     let mut budget = TextBudget {
@@ -416,10 +417,21 @@ async fn load(
     if count > XLSX_ROW_LIMIT {
         return Err(row_limit(format, count, false));
     }
+    // Keep the preflight and fetch projections identical. In particular,
+    // manager notes must not consume the text budget of a staff copy.
+    let mut schedule_text = SCHEDULE_TEXT.to_vec();
+    let mut row_text = ROW_TEXT.to_vec();
+    let include_schedule_notes = !staff_copy && !matches!(format, ExportFormat::Xlsx);
+    if include_schedule_notes {
+        schedule_text.push("notes");
+    }
+    if !staff_copy {
+        row_text.push("notes");
+    }
     preflight_lengths(
         tx,
         "schedules",
-        SCHEDULE_TEXT,
+        &schedule_text,
         "id=?1 AND ?2=0",
         0,
         schedule_id,
@@ -428,7 +440,7 @@ async fn load(
     .await?;
     let sql = format!(
         "SELECT {},revision,typeof(revision)='integer' AS numeric_valid FROM schedules WHERE id=?",
-        SCHEDULE_TEXT.join(",")
+        schedule_text.join(",")
     );
     let s = sqlx::QueryBuilder::<Sqlite>::new("")
         .push(&sql)
@@ -443,8 +455,14 @@ async fn load(
     let end_date = text("end_date")?;
     let status = text("status")?;
     let archive = text("archived_at")?;
-    let notes = text("notes")?;
-    if LocalDate::parse(&start_date)? > LocalDate::parse(&end_date)?
+    let notes = if include_schedule_notes {
+        text("notes")?
+    } else {
+        String::new()
+    };
+    let first = LocalDate::parse(&start_date)?;
+    let last = LocalDate::parse(&end_date)?;
+    if first > last
         || !matches!(status.as_str(), "draft" | "final")
         || integer(&s, "numeric_valid")? != 1
         || integer(&s, "revision")? < 1
@@ -453,7 +471,7 @@ async fn load(
     }
     let timestamp = budget.derived(clock_timestamp(clock)?)?;
     let mut snapshot = ExportSnapshot {
-        compact_manager: false,
+        compact_manager: compact_manager && !staff_copy && matches!(format, ExportFormat::Pdf),
         pdf_pages: None,
         staff_copy,
         assignment_count: count,
@@ -469,7 +487,7 @@ async fn load(
         },
         revision: integer(&s, "revision")?,
         exported_at_utc: timestamp,
-        schedule_notes: if staff_copy { String::new() } else { notes },
+        schedule_notes: notes,
         rows: Vec::new(),
         diagnostics: Vec::new(),
         omitted_diagnostic_count: 0,
@@ -502,10 +520,10 @@ async fn load(
         "SELECT {},{},({numeric_check}) AS numeric_valid FROM schedule_assignments NOT INDEXED
          WHERE schedule_id=?1 AND rowid IN (SELECT value FROM json_each(?2))
          ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id",
-        ROW_TEXT.join(","),
+        row_text.join(","),
         numeric.join(",")
     );
-    let lengths = ROW_TEXT
+    let lengths = row_text
         .iter()
         .map(|c| format!("coalesce(length(CAST({c} AS BLOB)),0)"))
         .collect::<Vec<_>>()
@@ -526,10 +544,20 @@ async fn load(
     // Read bounded batches of rowids from the same snapshot. Keep the exact
     // preflight order for the sample, diagnostics and page breaks. Large rows
     // can still use the remaining budget individually.
-    let labels = Labels::read(tx, schedule_id, Source::Assignments).await?;
+    let context = RowContext {
+        first,
+        last,
+        labels: Labels::read(tx, schedule_id, Source::Assignments).await?,
+        staff_copy,
+        compact: !matches!(format, ExportFormat::Xlsx),
+        appendix: !staff_copy && !snapshot.compact_manager && !matches!(format, ExportFormat::Xlsx),
+    };
+    if count <= format.row_limit() {
+        snapshot.rows.reserve_exact(sizes.len());
+    }
     let mut index = 0;
     while index < sizes.len() {
-        let mut ids = Vec::new();
+        let mut ids = Vec::with_capacity(128);
         let mut raw_bytes = 0usize;
         for &(id, size) in sizes[index..].iter().take(128) {
             let bytes = raw_bytes.saturating_add(usize::try_from(size).map_err(|_| structural())?);
@@ -559,28 +587,7 @@ async fn load(
                 return Err(text_limit(bytes));
             }
             index += 1;
-            let mut row = build_row(
-                tx,
-                &r,
-                index,
-                &snapshot,
-                &mut budget,
-                &mut diagnostics,
-                &labels,
-            )
-            .await?;
-            // The workbook only consumes cells. Release the print appendix
-            // and compact table as we go, after normalizing and budgeting.
-            if matches!(format, ExportFormat::Xlsx) && !sample {
-                row.details = Vec::new();
-                row.detail_key = String::new();
-                row.compact = Default::default();
-            } else if staff_copy {
-                // Remove internal fields before rendering, font inspection or serialization.
-                row.details.clear();
-                row.detail_key.clear();
-                row.compact[9].clear();
-            }
+            let mut row = build_row(tx, &r, index, &context, &mut budget, &mut diagnostics).await?;
             if staff_copy {
                 for (column, cell) in row.cells.iter_mut().enumerate() {
                     if !snapshot.workbook_columns().contains(&column) {
@@ -609,14 +616,22 @@ async fn load(
     snapshot.xlsx_available = budget.xlsx_available;
     Ok(snapshot)
 }
+struct RowContext {
+    first: LocalDate,
+    last: LocalDate,
+    labels: Labels,
+    staff_copy: bool,
+    compact: bool,
+    appendix: bool,
+}
+
 async fn build_row(
     tx: &mut Transaction<'_, Sqlite>,
     r: &SqliteRow,
     index: usize,
-    schedule: &ExportSnapshot,
+    context: &RowContext,
     budget: &mut TextBudget,
     diagnostics: &mut Diagnostics,
-    labels: &Labels,
 ) -> AppResult<ExportRow> {
     if integer(r, "numeric_valid")? != 1 {
         return Err(structural());
@@ -640,9 +655,7 @@ async fn build_row(
     }
     let date_raw = raw(r, "schedule_date")?;
     let date = LocalDate::parse(&date_raw).map_err(|_| structural())?;
-    if date < LocalDate::parse(&schedule.start_date)?
-        || date > LocalDate::parse(&schedule.end_date)?
-    {
+    if date < context.first || date > context.last {
         return Err(structural());
     }
     let start = raw(r, "shift_start_snapshot")?;
@@ -670,7 +683,7 @@ async fn build_row(
     }
     let source = raw(r, "assignment_source")?;
     let category = raw(r, "shift_category_snapshot")?;
-    crate::employees::validate_sort_order(integer(r, "coverage_sort_order_snapshot")?)
+    crate::metadata::validate_sort_order(integer(r, "coverage_sort_order_snapshot")?)
         .map_err(|_| structural())?;
     if !matches!(source.as_str(), "generated" | "manual")
         || !matches!(category.as_str(), "day" | "evening" | "night")
@@ -758,10 +771,10 @@ async fn build_row(
         }
     };
     if let Some(id) = assigned.as_deref() {
-        labels.apply(id, &mut employee);
+        context.labels.apply(id, &mut employee);
     }
     let locked = boolean(r, "locked")?;
-    let manual = boolean(r, "manually_edited")?;
+    let edited = boolean(r, "manually_edited")?;
     let recovery = boolean(r, "shift_recovery_snapshot")?;
     let night = boolean(r, "shift_night_snapshot")?;
     let mut norm =
@@ -787,7 +800,11 @@ async fn build_row(
     let item_key = norm("coverage_item_seed_key_snapshot")?;
     let item_id = norm("coverage_item_id")?;
     let day_type = norm("coverage_day_type_snapshot")?;
-    let notes = norm("notes")?;
+    let notes = if context.staff_copy {
+        String::new()
+    } else {
+        norm("notes")?
+    };
     // Match the canonical slot interpretation using captured facts alone.
     // Current source edits must never change the historical coverage meaning.
     let custom_holiday = holiday_behavior == "custom";
@@ -827,90 +844,99 @@ async fn build_row(
     let state = budget.copy(if open { "Open" } else { "Assigned" })?;
     let paid_text = budget.derived(paid_h_mm(paid)?)?;
     let locked_text = budget.copy(if locked { "Yes" } else { "No" })?;
-    let manual_text = budget.copy(if manual { "Yes" } else { "No" })?;
+    let manual_text = budget.copy(if edited { "Yes" } else { "No" })?;
     let source = budget.copy(&source)?;
-    let flags = budget.derived(
-        [
-            if locked { "locked" } else { "" },
-            if manual { "manual" } else { "" },
-            if source == "generated" {
-                "generated"
-            } else {
-                ""
-            },
-            if open { "open" } else { "" },
-        ]
-        .into_iter()
-        .filter(|v| !v.is_empty())
-        .collect::<Vec<_>>()
-        .join(", "),
-    )?;
+    let flags = if context.staff_copy || !context.compact {
+        String::new()
+    } else {
+        budget.derived(
+            [
+                if locked { "locked" } else { "" },
+                source.as_str(),
+                if edited && source == "generated" {
+                    "edited"
+                } else {
+                    ""
+                },
+                if open { "open" } else { "" },
+            ]
+            .into_iter()
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        )?
+    };
+    let mut cell = |lines: &[&str]| budget.compact_cell(context.compact, lines);
     let compact = [
-        budget.copy(&date)?,
-        budget.copy(&day)?,
-        budget.copy(&holiday)?,
-        budget.copy(&slot_text)?,
-        budget.copy(&position)?,
-        budget.join(&[&shift, &time], "\n")?,
-        budget.derived(format!(
-            "{}\n{}",
-            actual_start[..16].replace('T', " "),
-            actual_end[..16].replace('T', " ")
-        ))?,
-        budget.join(&[&employee, &state], "\n")?,
-        budget.copy(&paid_text)?,
+        cell(&[&date])?,
+        cell(&[&day])?,
+        cell(&[&holiday])?,
+        cell(&[&slot_text])?,
+        cell(&[&position])?,
+        cell(&[&shift, &time])?,
+        cell(&[&actual_start[..16], &actual_end[..16]])?.replace('T', " "),
+        cell(&[&employee, &state])?,
+        cell(&[&paid_text])?,
         flags,
     ];
-    let detail_key = budget.derived(
-        serde_json::to_string(&(
-            &date,
-            if usable(&item_key) {
-                &item_key
-            } else {
-                &item_id
-            },
-            slot,
-        ))
-        .map_err(|_| structural())?,
-    )?;
-    let mut details = Vec::new();
-    for (label, value) in [
-        ("Assignment ID", assignment_id),
-        ("Coverage item ID", item_id),
-        ("Coverage item seed", item_key),
-        ("Holiday ID", holiday_id),
-        ("Assigned employee ID", employee_id),
-        ("Employee first-name snapshot", first_snapshot),
-        ("Employee last-name snapshot", last_snapshot),
-        ("Employee display-name snapshot", display_snapshot),
-        ("Coverage item", item),
-        ("Coverage day type", day_type),
+    let (detail_key, details) = if context.appendix {
+        let detail_key = budget.derived(
+            serde_json::to_string(&(
+                &date,
+                if usable(&item_key) {
+                    &item_key
+                } else {
+                    &item_id
+                },
+                slot,
+            ))
+            .map_err(|_| structural())?,
+        )?;
+        let fields = [
+            ("Assignment ID", assignment_id),
+            ("Coverage item ID", item_id),
+            ("Coverage item seed", item_key),
+            ("Holiday ID", holiday_id),
+            ("Assigned employee ID", employee_id),
+            ("Employee first-name snapshot", first_snapshot),
+            ("Employee last-name snapshot", last_snapshot),
+            ("Employee display-name snapshot", display_snapshot),
+            ("Coverage item", item),
+            ("Coverage day type", day_type),
+            (
+                "Coverage start-day offset",
+                budget.derived(start_offset.to_string())?,
+            ),
+            (
+                "Coverage end-day offset",
+                budget.derived(end_offset.to_string())?,
+            ),
+            ("Holiday coverage behavior", holiday_behavior),
+            ("Position name", position_name),
+            ("Position label", position_label),
+            ("Shift name", shift_name),
+            ("Shift label", shift_label),
+            ("Shift category", category),
+            ("Shift color", color),
+            (
+                "Recovery required",
+                budget.copy(if recovery { "Yes" } else { "No" })?,
+            ),
+            (
+                "Night shift",
+                budget.copy(if night { "Yes" } else { "No" })?,
+            ),
+        ];
         (
-            "Coverage start-day offset",
-            budget.derived(start_offset.to_string())?,
-        ),
-        (
-            "Coverage end-day offset",
-            budget.derived(end_offset.to_string())?,
-        ),
-        ("Holiday coverage behavior", holiday_behavior),
-        ("Position name", position_name),
-        ("Position label", position_label),
-        ("Shift name", shift_name),
-        ("Shift label", shift_label),
-        ("Shift category", category),
-        ("Shift color", color),
-        (
-            "Recovery required",
-            budget.copy(if recovery { "Yes" } else { "No" })?,
-        ),
-        (
-            "Night shift",
-            budget.copy(if night { "Yes" } else { "No" })?,
-        ),
-    ] {
-        details.push(DetailField { label, value });
-    }
+            detail_key,
+            fields
+                .into_iter()
+                .map(|(label, value)| DetailField { label, value })
+                .collect(),
+        )
+    } else {
+        (String::new(), Vec::new())
+    };
     let cells = [
         ExportCell::Text(date),
         ExportCell::Text(day),
@@ -946,13 +972,23 @@ pub async fn read_snapshot(
     format: ExportFormat,
     clock: &dyn MetadataClock,
     staff_copy: bool,
+    compact_manager: bool,
     sample: bool,
 ) -> AppResult<ExportSnapshot> {
     crate::text::normalize_required_text(schedule_id)?;
     let mut connection = database::open_validation_reader(paths).await?;
     let loaded = async {
         let mut tx = connection.begin().await?;
-        let result = load(&mut tx, schedule_id, format, clock, staff_copy, sample).await;
+        let result = load(
+            &mut tx,
+            schedule_id,
+            format,
+            clock,
+            staff_copy,
+            compact_manager,
+            sample,
+        )
+        .await;
         tx.rollback().await?;
         result
     }

@@ -191,8 +191,13 @@ pub fn preflight(snapshot: &ExportSnapshot) -> AppResult<PdfFont> {
         for value in &row.compact {
             inspect(value);
         }
+        if snapshot.staff_copy {
+            continue;
+        }
         if snapshot.compact_manager {
-            inspect(&row.cells[19].text());
+            if let ExportCell::Text(note) = &row.cells[19] {
+                inspect(note);
+            }
             continue;
         }
         for cell in &row.cells {
