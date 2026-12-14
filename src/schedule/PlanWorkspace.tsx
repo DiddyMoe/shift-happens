@@ -1152,6 +1152,7 @@ export function PlanWorkspace({
     />
   );
   const jumpFromBoard = useBoardAction(jumpToIssue);
+  const reviewedCandidates = useBoardAction(() => candidates);
   const selectFromBoard = useBoardAction((item: Assignment) => openShift(item));
   const quickAssign = useBoardAction((item: Assignment, employeeId: string) =>
     editFor(item, { kind: "assign", employee_id: employeeId }),

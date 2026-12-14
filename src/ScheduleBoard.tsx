@@ -166,6 +166,7 @@ export function ScheduleBoard({
     view,
     schedule,
     candidateRefresh,
+    reviewedCandidates,
     readOnly,
     disabled,
     onSelect,

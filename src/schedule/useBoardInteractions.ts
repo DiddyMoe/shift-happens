@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { Assignment, Schedule } from "../lib/schedules";
 import type { AssignmentIndex } from "../lib/board";
-import type { Candidate } from "../lib/scheduleEditor";
+import type { Candidate, Candidates } from "../lib/scheduleEditor";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import type { BoardView } from "./useBoardPreferences";
 
@@ -22,6 +22,7 @@ export function useBoardInteractions({
   view,
   schedule,
   candidateRefresh,
+  reviewedCandidates,
   readOnly,
   disabled,
   onSelect,
@@ -34,6 +35,7 @@ export function useBoardInteractions({
   view: BoardView;
   schedule: Schedule;
   candidateRefresh: number | null;
+  reviewedCandidates: () => Candidates | null;
   readOnly: boolean;
   disabled: boolean;
   onSelect: ShiftAction | undefined;
@@ -101,6 +103,7 @@ export function useBoardInteractions({
     schedule,
     !readOnly && view === "employees" ? draggingShift : null,
     candidateRefresh,
+    reviewedCandidates,
   );
   const dragCandidates = useMemo(() => {
     if (!data) return null;
