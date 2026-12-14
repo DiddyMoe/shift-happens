@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 /**
  * A button that shows a small panel of choices in the top layer. It uses the
@@ -34,37 +34,69 @@ export function Popover({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
-  function place() {
+  function place(measure = true) {
     const anchor = button.current?.getBoundingClientRect();
     const element = panel.current;
     if (!anchor || !element) return;
-    element.style.top = `${Math.round(anchor.bottom + 4)}px`;
-    element.style.left = "auto";
-    element.style.right = `${Math.max(8, Math.round(window.innerWidth - anchor.right))}px`;
-  }
-  // Keeps the open panel inside the window: above the button when there is
-  // no room below it, and clear of the left edge.
-  function fit() {
-    const anchor = button.current?.getBoundingClientRect();
-    const element = panel.current;
-    if (!anchor || !element) return;
-    const box = element.getBoundingClientRect();
-    if (box.bottom > window.innerHeight - 8) {
+    // Read size before writing position so scrolling needs only one layout.
+    const box = measure ? element.getBoundingClientRect() : null;
+    let top = Math.round(anchor.bottom + 4);
+    const right = Math.max(8, Math.round(window.innerWidth - anchor.right));
+    if (box && top + box.height > window.innerHeight - 8) {
       const above = anchor.top - box.height - 4;
       // A long menu can be taller than the space on either side.
-      const top =
+      top =
         above >= 8 ? above : Math.max(8, window.innerHeight - box.height - 8);
-      element.style.top = `${Math.floor(top)}px`;
     }
-    if (box.left < 8) {
-      element.style.left = "8px";
-      element.style.right = "auto";
-    }
+    const alignLeft = box && window.innerWidth - right - box.width < 8;
+    element.style.top = `${Math.floor(top)}px`;
+    element.style.left = alignLeft ? "8px" : "auto";
+    element.style.right = alignLeft ? "auto" : `${right}px`;
   }
   function close() {
     button.current?.focus();
     if (panel.current?.matches(":popover-open")) panel.current.hidePopover();
   }
+  useEffect(() => {
+    if (!expanded) return;
+    const anchor = button.current;
+    const menu = panel.current;
+    if (!anchor || !menu) return;
+    let frame = 0;
+    function reposition() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!panel.current?.matches(":popover-open")) return;
+        place();
+      });
+    }
+    // Responsive toolbars can wrap or change their controls after the
+    // window resize event. A menu can also grow when details expand.
+    const resize = new ResizeObserver(reposition);
+    resize.observe(menu);
+    // The sidebar can move a whole toolbar without resizing its buttons.
+    for (let node: HTMLElement | null = anchor; node; node = node.parentElement)
+      resize.observe(node);
+    // A fixed top-layer panel doesn't move with a scrolling toolbar.
+    // Ignore scrolls inside the menu itself and in unrelated panes.
+    function onScroll(event: Event) {
+      if (event.target instanceof Node && event.target.contains(anchor))
+        reposition();
+    }
+    window.addEventListener("scroll", onScroll, true);
+    const visibility = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting && menu.matches(":popover-open"))
+        menu.hidePopover();
+    });
+    visibility.observe(anchor);
+    return () => {
+      window.removeEventListener("scroll", onScroll, true);
+      visibility.disconnect();
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+    };
+  }, [expanded]);
   return (
     <>
       <button
@@ -95,22 +127,24 @@ export function Popover({
           if (item && panel.current?.contains(item)) close();
         }}
         onBeforeToggle={(event) => {
-          if (event.newState === "open") place();
+          if (event.newState === "open") place(false);
         }}
         onToggle={(event) => {
           const open = event.newState === "open";
           setExpanded(open);
           if (open) {
-            fit();
+            place();
             panel.current
-              ?.querySelector<HTMLElement>("a[href], button:not(:disabled)")
+              ?.querySelector<HTMLElement>(
+                "a[href], button:enabled, input:enabled:not([type=hidden]), select:enabled, textarea:enabled, summary",
+              )
               ?.focus();
           } else if (
             !document.activeElement ||
             document.activeElement === document.body ||
             panel.current?.contains(document.activeElement)
           )
-            button.current?.focus();
+            button.current?.focus({ preventScroll: true });
         }}
       >
         {children}

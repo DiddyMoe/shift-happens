@@ -74,38 +74,56 @@ function ShiftDetails({
     const card = ref.current;
     const wrap = card?.parentElement;
     if (!card || !wrap) return;
+    let frame = 0;
     function position() {
+      frame = 0;
       if (!card || !wrap) return;
       const rect = wrap.getBoundingClientRect();
+      // Sticky headers, staff names and coverage can cover a shift even
+      // while its rectangle is still inside the board's scroll area.
+      const center = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      if (!wrap.contains(center)) {
+        dismiss();
+        return;
+      }
+      const height = card.offsetHeight;
       const left = Math.min(
         window.innerWidth - card.offsetWidth - 8,
         rect.left,
       );
-      const above = rect.top - card.offsetHeight - 6;
+      const above = rect.top - height - 6;
       const below = rect.bottom + 6;
       card.style.left = Math.max(8, left) + "px";
       card.style.top =
         Math.max(
           8,
-          above >= 8
-            ? above
-            : Math.min(below, window.innerHeight - card.offsetHeight - 8),
+          above >= 8 ? above : Math.min(below, window.innerHeight - height - 8),
         ) + "px";
     }
     position();
+    function reposition() {
+      if (!frame) frame = requestAnimationFrame(position);
+    }
     function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
+      if (
+        event.key === "Escape" &&
+        !document.querySelector("dialog[open], :popover-open")
+      ) {
         event.preventDefault();
         dismiss();
       }
     }
     window.addEventListener("keydown", escape, true);
-    window.addEventListener("scroll", position, true);
-    window.addEventListener("resize", position);
+    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", reposition);
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener("keydown", escape, true);
-      window.removeEventListener("scroll", position, true);
-      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("resize", reposition);
     };
   }, [dismiss]);
   return (
