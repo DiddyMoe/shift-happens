@@ -1,4 +1,9 @@
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { notesError } from "../lib/text";
+import {
+  TimeInput,
+  NotesInput,
+  ActiveStatusField,
+} from "../components/RecordFields";
 import { useWindowDraft } from "../hooks/useWindowDraft";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useLocalToday } from "../hooks/useLocalToday";
@@ -7,6 +12,8 @@ import { useImpact, useRecurrence } from "./useEntryReview";
 import { useBlocker, useNavigate } from "react-router";
 import { DirtySwitchDialog } from "../RecordControls";
 import {
+  useCallback,
+  useMemo,
   useId,
   useRef,
   useState,
@@ -24,26 +31,11 @@ import {
   type EntryDraft,
   type Occurrence,
 } from "../lib/availabilityPto";
-import { activeStatusLabels, type Employee } from "../lib/employees";
-import {
-  formatLocalTime,
-  fromNativeTimeInput,
-  parseLocalTime,
-  toNativeTimeInput,
-} from "../lib/localTime";
+import { type Employee } from "../lib/employees";
 import { useRevealOnMount } from "../lib/reveal";
 import { intervalPreview } from "./intervalPreview";
 
 const lengthLabels = { full: "All day", partial: "Specific hours" };
-
-function nativeTime(value: string | null) {
-  const parsed = parseLocalTime(value ?? "");
-  return parsed.ok ? toNativeTimeInput(parsed.value) : "";
-}
-function canonicalTime(value: string) {
-  const parsed = fromNativeTimeInput(value);
-  return parsed.ok ? formatLocalTime(parsed.value) : null;
-}
 
 export function EntryForm({
   noun,
@@ -51,8 +43,6 @@ export function EntryForm({
   initial,
   employees,
   busy,
-  headingRef,
-  inDrawer = false,
   coworkerCount,
   onSave,
   onCancel,
@@ -64,8 +54,6 @@ export function EntryForm({
   initial: EntryDraft;
   employees: readonly Employee[];
   busy: boolean;
-  headingRef: RefObject<HTMLHeadingElement | null>;
-  inDrawer?: boolean | undefined;
   coworkerCount?: number | undefined;
   onSave: (
     data: EntryDraft,
@@ -117,10 +105,7 @@ export function EntryForm({
     following && canExtend ? recurring.id + ":" + recurring.revision : null,
     () => previewSeries(recurring!),
   );
-  const occurrences =
-    following && canExtend && !review.loading && !review.error && !review.stale
-      ? review.data
-      : null;
+  const occurrences = review.currentData;
   const navigate = useNavigate();
   const [closing, setClosing] = useState(false);
   // Review & approve opens a requested entry with approval preselected.
@@ -133,10 +118,15 @@ export function EntryForm({
       (currentLocation.pathname !== nextLocation.pathname ||
         currentLocation.search !== nextLocation.search),
   );
-  function leave(to = "") {
+  const openShift = useCallback(
+    (to: string) => {
+      if (!busy) void navigate(to);
+    },
+    [busy, navigate],
+  );
+  function leave() {
     if (busy) return;
-    if (to) void navigate(to);
-    else if (dirty) setClosing(true);
+    if (dirty) setClosing(true);
     else onCancel();
   }
   useImperativeHandle(closeRequest, () => () => leave());
@@ -146,8 +136,25 @@ export function EntryForm({
     impact.waiting ||
     (following && (!occurrences?.length || !dirty)) ||
     series.selected?.length === 0 ||
-    Array.from(data.notes?.trim() ?? "").length > 4000;
-  const employee = employees.find((e) => e.id === data.employee_id);
+    !!notesError(data.notes);
+  const employeeOptions = useMemo(
+    () =>
+      employees.map((e) => (
+        <option key={e.id} value={e.id}>
+          {e.display_name}
+          {e.archived_at
+            ? ", archived"
+            : e.active_status === "inactive"
+              ? ", inactive"
+              : ""}
+        </option>
+      )),
+    [employees],
+  );
+  const employee = useMemo(
+    () => employees.find((e) => e.id === data.employee_id),
+    [employees, data.employee_id],
+  );
   const unavailable =
     employee &&
     (employee.archived_at !== null || employee.active_status !== "active")
@@ -183,24 +190,14 @@ export function EntryForm({
       )}
       <form
         ref={root}
-        className={inDrawer ? "avail-form is-drawer" : "panel avail-form"}
+        className="avail-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (!disabled)
             onSave(data, series.selected, occurrences ?? undefined);
         }}
       >
-        {!inDrawer && (
-          <div className="detail-header">
-            <div>
-              <h3 ref={headingRef} tabIndex={-1}>
-                {row ? `Edit ${noun} entry` : `New ${noun} entry`}
-              </h3>
-            </div>
-            {row && <RecordStatusTag record={row} />}
-          </div>
-        )}
-        {inDrawer && row && (
+        {row && (
           <div style={{ marginBottom: 12 }}>
             <RecordStatusTag record={row} />
           </div>
@@ -296,16 +293,7 @@ export function EntryForm({
                 }
               >
                 <option value="">Choose an employee</option>
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.display_name}
-                    {e.archived_at
-                      ? ", archived"
-                      : e.active_status === "inactive"
-                        ? ", inactive"
-                        : ""}
-                  </option>
-                ))}
+                {employeeOptions}
               </select>
             </label>
             {"entry_type" in data ? (
@@ -329,9 +317,8 @@ export function EntryForm({
                 }
               />
             )}
-            <LabelSelect
+            <ActiveStatusField
               label="Entry status"
-              labels={activeStatusLabels}
               value={data.active_status}
               onChange={(status) =>
                 setData((d) => ({ ...d, active_status: status }))
@@ -400,31 +387,20 @@ export function EntryForm({
               <>
                 <label>
                   Start time
-                  <input
-                    required
-                    type="time"
-                    step={60}
-                    value={nativeTime(data.start_time)}
-                    onChange={(e) =>
-                      setData((d) => ({
-                        ...d,
-                        start_time: canonicalTime(e.target.value),
-                      }))
+                  <TimeInput
+                    value={data.start_time}
+                    onChange={(time) =>
+                      setData((d) => ({ ...d, start_time: time }))
                     }
                   />
                 </label>
                 <label>
                   End time
-                  <input
-                    required
-                    type="time"
-                    step={60}
-                    value={nativeTime(data.end_time)}
-                    onChange={(e) =>
-                      setData((d) => ({
-                        ...d,
-                        end_time: canonicalTime(e.target.value),
-                      }))
+                  <TimeInput
+                    value={data.end_time}
+                    start={data.start_time}
+                    onChange={(time) =>
+                      setData((d) => ({ ...d, end_time: time }))
                     }
                   />
                 </label>
@@ -466,24 +442,15 @@ export function EntryForm({
             data={data}
             editedId={row?.id}
             employees={employees}
-            onLeave={leave}
+            onLeave={openShift}
           />
         </fieldset>
         <fieldset className="form-section" disabled={busy || archived}>
           <legend>Notes</legend>
-          <textarea
-            aria-label="Notes"
-            rows={3}
-            maxLength={8000}
-            placeholder={NOTES_PLACEHOLDER}
-            value={data.notes ?? ""}
-            onChange={(e) =>
-              setData((d) => ({ ...d, notes: e.target.value || null }))
-            }
+          <NotesInput
+            value={data.notes}
+            onChange={(text) => setData((d) => ({ ...d, notes: text || null }))}
           />
-          {Array.from(data.notes?.trim() ?? "").length > 4000 && (
-            <p role="alert">Shorten notes to 4,000 characters.</p>
-          )}
         </fieldset>
         <div className="form-actions">
           {!archived && (

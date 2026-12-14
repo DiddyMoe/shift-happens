@@ -1,39 +1,23 @@
-import { memo, useMemo, useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { LabelSelect } from "../employees/LabelSelect";
-import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { useRecordMutation } from "../hooks/useRecordMutation";
-import { trapDialogFocus } from "../lib/dialogFocus";
 import {
-  archiveEntry,
   availabilityLabels,
   entryData,
-  getEntry,
   listAvailability,
   listPto,
   ptoLabels,
-  saveEntry,
   type AvailabilityType,
   type Entry,
-  type EntryData,
-  type EntryDraft,
-  type Occurrence,
   type EntryFilters,
   type PtoStatus,
 } from "../lib/availabilityPto";
 import type { Employee } from "../lib/employees";
-import { readCommandResult } from "../lib/ipc";
-import { errorText } from "../lib/recordFeedback";
-import {
-  Confirmation,
-  HowItWorks,
-  LoadError,
-  RecordFeedback,
-} from "../RecordControls";
-import { entryHours } from "./intervalPreview";
-import { EntryForm } from "./EntryForm";
+import { HowItWorks, LoadError, RecordFeedback } from "../RecordControls";
+import { EntryEditor } from "./EntryEditor";
+import { newEntry, useEntryEditor } from "./useEntryEditor";
 
 const typeFilterLabels = { "": "All types", ...availabilityLabels };
 const statusFilterLabels = { "": "All statuses", ...ptoLabels };
@@ -86,41 +70,28 @@ export const EntryPanel = memo(function EntryPanel({
         : listPto(filters, status || null, pageRequest),
   );
   // Archiving or editing the last matching row can empty the current page.
-  if (
-    offset &&
-    !entries.stale &&
-    !entries.loading &&
-    !entries.error &&
-    entries.data?.length === 0
-  )
+  if (offset && entries.currentData?.length === 0)
     setPage({ filterKey, offset: Math.max(0, offset - pageSize) });
   useOtherScreenChanges(entries.reload);
-  const [draft, setDraft] = useState<{
-    row: Entry | null;
-    data: EntryDraft;
-  } | null>(null);
-  // Changes only when a different entry is opened, not when one is saved.
-  const [formKey, setFormKey] = useState(0);
-  const [reading, setReading] = useState(false);
-  const mutation = useRecordMutation();
-  const { feedback, setFeedback, run } = mutation;
-  const busy = mutation.busy || reading;
-  const [confirmation, setConfirmation] = useState<Entry | null>(null);
+  const editor = useEntryEditor(entries.reload);
+  const { draft, busy, feedback, setFeedback, setConfirmation } = editor;
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const formHeading = useRef<HTMLHeadingElement>(null);
-  const closeRequest = useRef<(() => void) | null>(null);
-  const drawerRef = useRef<HTMLDialogElement>(null);
-  const focusAfterRender = useFocusAfterRender();
+  const dialogOpen = !!draft || !!editor.confirmation;
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    // An archived or filtered-out row can no longer receive dialog focus.
+    if (
+      wasOpen.current &&
+      !dialogOpen &&
+      document.activeElement === document.body
+    )
+      heading.current?.focus();
+    wasOpen.current = dialogOpen;
+  }, [dialogOpen]);
   const title = kind === "availability" ? "Availability" : "Time off (PTO)";
   const noun = kind === "availability" ? "availability" : "PTO";
 
-  useEffect(() => {
-    const modal = drawerRef.current;
-    if (!modal) return;
-    if (draft && !modal.open) modal.showModal();
-    else if (!draft && modal.open) modal.close();
-  }, [draft]);
   const names = useMemo(
     () => new Map(employees.map((e) => [e.id, e.display_name])),
     [employees],
@@ -128,88 +99,18 @@ export const EntryPanel = memo(function EntryPanel({
   const employeeName = (id: string) => names.get(id) ?? "Employee unavailable";
 
   function choose(row: Entry | null) {
-    const data: EntryData = {
-      employee_id: defaultEmployeeId,
-      start_date: filters.start_date ?? "",
-      end_date: filters.end_date ?? filters.start_date ?? "",
-      is_full_day: true,
-      start_time: null,
-      end_time: null,
-      active_status: "active",
-      notes: null,
-    };
-    setDraft({
+    editor.open(
       row,
-      data: row
+      row
         ? entryData(row)
-        : kind === "availability"
-          ? { ...data, entry_type: newType }
-          : { ...data, status: "requested" },
-    });
-    setFormKey((k) => k + 1);
-    setFeedback(null);
-  }
-  function show(row: Entry) {
-    setDraft({ row, data: entryData(row) });
-    entries.reload();
-  }
-  function close() {
-    setDraft(null);
-    setFeedback(null);
-    focusAfterRender(() => heading.current);
-  }
-  function save(
-    data: EntryDraft,
-    dates?: readonly string[],
-    following?: readonly Occurrence[],
-  ) {
-    const row = draft?.row ?? null;
-    void run(() => saveEntry(row, data, dates, following), {
-      success: following
-        ? `Updated availability for ${following.length} ${following.length === 1 ? "date" : "dates"}.`
-        : dates
-          ? `Saved availability for ${dates.length} ${dates.length === 1 ? "date" : "dates"}.`
-          : `${title} entry saved.`,
-      onSuccess: (saved) => {
-        if (dates || following) {
-          close();
-          entries.reload();
-          return;
-        }
-        show(saved);
-        focusAfterRender(() => formHeading.current, true);
-      },
-    });
-  }
-  function archive(row: Entry) {
-    void run(() => archiveEntry(row), {
-      success: `${title} entry archived.`,
-      onSuccess: () => {
-        setConfirmation(null);
-        setDraft(null);
-        entries.reload();
-        focusAfterRender(() => heading.current);
-      },
-      onFailure: () => setConfirmation(null),
-    });
-  }
-  async function reload() {
-    const row = draft?.row;
-    if (!row) return;
-    setReading(true);
-    try {
-      show(readCommandResult(await getEntry(row)));
-      focusAfterRender(() => formHeading.current, true);
-      setFeedback({
-        message: "Loaded the latest saved version.",
-        stale: false,
-        failed: false,
-      });
-    } catch (e) {
-      setFeedback({ message: errorText(e), stale: false, failed: true });
-    } finally {
-      setReading(false);
-    }
+        : newEntry(
+            kind,
+            newType,
+            defaultEmployeeId,
+            filters.start_date ?? "",
+            filters.end_date ?? filters.start_date ?? "",
+          ),
+    );
   }
 
   const showEmployee = filters.employee_id === null;
@@ -217,7 +118,7 @@ export const EntryPanel = memo(function EntryPanel({
   const hasNext = (entries.data?.length ?? 0) > pageSize;
   return (
     <section className="avail-panel" aria-labelledby={titleId}>
-      <h2 id={titleId} ref={heading} tabIndex={-1} className="visually-hidden">
+      <h2 ref={heading} tabIndex={-1} id={titleId} className="visually-hidden">
         {title}
       </h2>
       <HowItWorks
@@ -348,6 +249,7 @@ export const EntryPanel = memo(function EntryPanel({
         <div
           key={offset}
           className={`table-wrap${entries.loading ? " is-refreshing" : ""}`}
+          inert={entries.loading}
           aria-busy={entries.loading}
         >
           <table className="data-table avail-table">
@@ -451,85 +353,7 @@ export const EntryPanel = memo(function EntryPanel({
           </table>
         </div>
       )}
-      <dialog
-        closedby="any"
-        ref={drawerRef}
-        className="sheet"
-        aria-label={draft?.row ? `Edit ${noun} entry` : `New ${noun} entry`}
-        onKeyDown={trapDialogFocus}
-        onCancel={(event) => {
-          event.preventDefault();
-          if (!busy) closeRequest.current?.();
-        }}
-      >
-        {draft && (
-          <>
-            <div className="sheet-header">
-              <div>
-                <h2 ref={formHeading} tabIndex={-1}>
-                  {draft.row ? `Edit ${noun} entry` : `New ${noun} entry`}
-                </h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                disabled={busy}
-                onClick={() => closeRequest.current?.()}
-              >
-                Close
-              </button>
-            </div>
-            {feedback && (
-              <div className="sheet-feedback-pin">
-                <RecordFeedback
-                  feedback={feedback}
-                  busy={busy}
-                  onReload={() => {
-                    void reload();
-                  }}
-                />
-              </div>
-            )}
-            <div className="sheet-body">
-              <EntryForm
-                key={formKey}
-                noun={noun}
-                row={draft.row}
-                initial={draft.data}
-                employees={employees}
-                busy={busy}
-                headingRef={formHeading}
-                closeRequest={closeRequest}
-                inDrawer
-                onSave={save}
-                onCancel={close}
-                onArchive={() => {
-                  if (draft.row) setConfirmation(draft.row);
-                }}
-              />
-            </div>
-          </>
-        )}
-      </dialog>
-      {confirmation && (
-        <Confirmation
-          title={`Archive ${noun} entry?`}
-          confirmLabel="Archive"
-          busyLabel="Archiving…"
-          danger
-          busy={busy}
-          onConfirm={() => archive(confirmation)}
-          onCancel={() => setConfirmation(null)}
-        >
-          <p>
-            The entry for {employeeName(confirmation.employee_id)},{" "}
-            {confirmation.start_date} through {confirmation.end_date} (
-            {entryHours(confirmation)}), will stop affecting schedules.
-            Archiving can&rsquo;t be undone. Past schedules keep their copy.
-            {draft && " Any unsaved edits will be discarded."}
-          </p>
-        </Confirmation>
-      )}
+      <EntryEditor editor={editor} employees={employees} />
     </section>
   );
 });

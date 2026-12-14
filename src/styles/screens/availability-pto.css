@@ -45,19 +45,7 @@
 
   /* The open entry editor. */
   .avail-form {
-    margin-top: 16px;
-  }
-  .avail-form.is-drawer {
     margin-top: 0;
-  }
-  .avail-form > .detail-header {
-    margin-bottom: 16px;
-  }
-  .avail-form > .detail-header h3 {
-    font-family: var(--font-display);
-    font-size: 18px;
-    font-weight: 600;
-    line-height: 1.25;
   }
   .avail-form > .notice {
     margin: 0 0 18px;

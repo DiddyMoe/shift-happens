@@ -1,0 +1,100 @@
+import { useRef } from "react";
+import { useModalDialog } from "../hooks/useModalDialog";
+import { trapDialogFocus } from "../lib/dialogFocus";
+import type { Employee } from "../lib/employees";
+import { Confirmation, RecordFeedback } from "../RecordControls";
+import { EntryForm } from "./EntryForm";
+import { entryHours } from "./intervalPreview";
+import type { useEntryEditor } from "./useEntryEditor";
+
+type EditorProps = {
+  editor: ReturnType<typeof useEntryEditor>;
+  employees: readonly Employee[];
+  coworkerCount?: number | undefined;
+};
+
+export function EntryEditor(props: EditorProps) {
+  const { draft, confirmation, setConfirmation, busy, archive } = props.editor;
+  return (
+    <>
+      {draft && <EntryDrawer {...props} />}
+      {confirmation && (
+        <Confirmation
+          title={`Archive ${"entry_type" in confirmation ? "availability" : "PTO"} entry?`}
+          confirmLabel="Archive"
+          busyLabel="Archiving…"
+          danger
+          busy={busy}
+          onConfirm={archive}
+          onCancel={() => setConfirmation(null)}
+        >
+          <p>
+            The entry for{" "}
+            {props.employees.find((e) => e.id === confirmation.employee_id)
+              ?.display_name ?? "this employee"}
+            , {confirmation.start_date} through {confirmation.end_date} (
+            {entryHours(confirmation)}), will stop affecting schedules.
+            Archiving can&rsquo;t be undone. Past schedules keep their copy.
+            {draft && " Any unsaved edits will be discarded."}
+          </p>
+        </Confirmation>
+      )}
+    </>
+  );
+}
+
+function EntryDrawer({ editor, employees, coworkerCount }: EditorProps) {
+  const dialog = useModalDialog();
+  const closeRequest = useRef<(() => void) | null>(null);
+  const { draft, busy, feedback, reload, save, close, setConfirmation } =
+    editor;
+  if (!draft) return null;
+  const noun = "entry_type" in draft.data ? "availability" : "PTO";
+  const title = `${draft.row ? "Edit" : "New"} ${noun} entry`;
+  return (
+    <dialog
+      closedby="any"
+      ref={dialog}
+      className="sheet"
+      aria-label={title}
+      onKeyDown={trapDialogFocus}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) closeRequest.current?.();
+      }}
+    >
+      <div className="sheet-header">
+        <div>
+          <h2>{title}</h2>
+        </div>
+        <button
+          type="button"
+          className="btn btn-quiet btn-sm"
+          disabled={busy}
+          onClick={() => closeRequest.current?.()}
+        >
+          Close
+        </button>
+      </div>
+      {feedback && (
+        <div className="sheet-feedback-pin">
+          <RecordFeedback feedback={feedback} busy={busy} onReload={reload} />
+        </div>
+      )}
+      <div className="sheet-body">
+        <EntryForm
+          coworkerCount={coworkerCount}
+          noun={noun}
+          row={draft.row}
+          initial={draft.data}
+          employees={employees}
+          busy={busy}
+          closeRequest={closeRequest}
+          onSave={save}
+          onCancel={close}
+          onArchive={() => setConfirmation(draft.row)}
+        />
+      </div>
+    </dialog>
+  );
+}
