@@ -216,7 +216,7 @@ pub(crate) async fn read_history_schedules(
     for selection in selections {
         normalize_required_text(&selection.id)?;
     }
-    let ids = crate::generation_inputs::json_ids(selections.iter().map(|s| s.id.as_str()))?;
+    let ids = crate::schedule_sources::json_ids(selections.iter().map(|s| s.id.as_str()))?;
     let rows = sqlx::query_as::<_, Schedule>(select_schedules!(
         "WHERE id IN (SELECT value FROM json_each(?))"
     ))

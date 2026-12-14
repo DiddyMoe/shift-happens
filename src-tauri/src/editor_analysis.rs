@@ -4,9 +4,7 @@ use crate::{
     entry_intervals::touched_days,
     error::{AppError, AppResult, DIAGNOSTIC_LIMIT, ErrorCode},
     generation::{self, ExclusionReason, Workload},
-    generation_inputs::{
-        self, PlannedSlot, Policy, RuleInputs, RuleSourceIds, add, arithmetic_error, json_ids,
-    },
+    generation_inputs::{PlannedSlot, Policy, RuleInputs, add, arithmetic_error},
     generation_snapshot::ASSIGNMENT_LIMIT,
     holidays::{self, HolidaySet},
     local_values::{
@@ -14,6 +12,7 @@ use crate::{
         input_limit_error,
     },
     schedule_assignments::{Assignment, ReviewAssignment, ValidatedCoverageSlot},
+    schedule_sources::{self, RuleSourceIds, json_ids},
     schedules::Schedule,
     scheduling_rules::RuleSources,
     settings::{self, SettingView},
@@ -248,7 +247,7 @@ async fn load(
             "An assignment's retained source is missing.",
         ));
     }
-    let employee_rows = generation_inputs::analysis_employee_rows(tx, Some(&schedule.id)).await?;
+    let employee_rows = schedule_sources::analysis_employee_rows(tx, Some(&schedule.id)).await?;
     let employees = employee_rows
         .iter()
         .map(Employee::from_row)
@@ -257,7 +256,7 @@ async fn load(
     // can be safely removed and do not contribute source-minimum warnings.
     for (e, row) in employees.iter().zip(&employee_rows) {
         if active(e) {
-            generation_inputs::verify_employee_row(e, row)?;
+            schedule_sources::verify_employee_row(e, row)?;
         }
     }
     let settings = settings::read_in_transaction(tx).await?;
@@ -300,7 +299,7 @@ async fn load(
     )?;
     let mut budget = SourceRowBudget::default();
     let mut reads = 0;
-    sources.rule_sources = generation_inputs::load_rule_sources(
+    sources.rule_sources = schedule_sources::load_rule_sources(
         tx,
         &mut budget,
         &mut reads,

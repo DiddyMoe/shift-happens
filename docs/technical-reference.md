@@ -826,10 +826,16 @@ lines into individual openings.
 pay-period anchor, `select_coverage` resolves each date's holiday, template
 and headcount overrides. `coverage_bounds` uses those same overrides to
 determine which actual working dates need rule data. Generation runs these
-checks inside one `BEGIN IMMEDIATE` transaction. Generation and editor analysis share
-`load_rule_sources` for restrictions, availability, PTO, template blocks, and
-position blocks. Each caller supplies its date window, relevant IDs, and read
-budget. `generation.rs` runs deterministic greedy assignment in memory before
+checks inside one `BEGIN IMMEDIATE` transaction.
+
+`schedule_sources.rs` supplies the shared employee queries and rule data.
+Generation and editor analysis call `load_rule_sources` for restrictions,
+availability, PTO, template blocks and position blocks. Each caller supplies
+its date window, relevant IDs and read budget. Validation selects the same
+employee rule fields with fixed placeholders for names and classifies
+malformed source rows separately.
+
+`generation.rs` runs deterministic greedy assignment in memory before
 inserting all slots at revision 1. Any error rolls back completely.
 
 `generation/workload.rs` tracks assigned intervals, runs of workdays and paid

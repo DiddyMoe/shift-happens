@@ -6,11 +6,11 @@ use crate::{
     employees::Employee,
     entry_intervals::touched_days,
     error::{AppError, AppResult, ErrorCode},
-    generation_inputs,
     generation_snapshot::SNAPSHOT_SETTINGS,
     local_values::{LocalDate, LocalDateTime, LocalInterval, SourceRowBudget},
     metadata::validate_revision,
     position_restrictions::PositionRestriction,
+    schedule_sources,
     settings::{REGISTRY, SettingView},
     template_restrictions::TemplateRestriction,
     validation::{ValidationLimits, ValidationResult, validate_snapshot},
@@ -239,21 +239,21 @@ pub async fn load_validation_snapshot(
         schedule_id,
     )
     .await?;
-    let columns = generation_inputs::EMPLOYEE_COLUMNS.replace(
-        "first_name,last_name,display_name",
-        "'Employee' AS first_name,'Record' AS last_name,'Employee Record' AS display_name",
-    );
-    let rows =
-        match generation_inputs::employee_rows(tx, Some(schedule_id), &columns, limits.employees)
-            .await?
-        {
-            generation_inputs::EmployeeRows::Loaded(rows) => rows,
-            generation_inputs::EmployeeRows::OverLimit(count) => {
-                snapshot.stopped = Some(("employee_rows", limits.employees, count));
-                snapshot.rows.clear();
-                return Ok(snapshot);
-            }
-        };
+    let rows = match schedule_sources::employee_rows(
+        tx,
+        Some(schedule_id),
+        schedule_sources::VALIDATION_EMPLOYEE_COLUMNS,
+        limits.employees,
+    )
+    .await?
+    {
+        schedule_sources::EmployeeRows::Loaded(rows) => rows,
+        schedule_sources::EmployeeRows::OverLimit(count) => {
+            snapshot.stopped = Some(("employee_rows", limits.employees, count));
+            snapshot.rows.clear();
+            return Ok(snapshot);
+        }
+    };
     for row in rows {
         let id: String = row.try_get("id")?;
         let active = row.try_get::<String, _>("active_status").ok().as_deref() == Some("active")
@@ -274,7 +274,7 @@ pub async fn load_validation_snapshot(
             }
         }
     }
-    let keys = generation_inputs::json_ids(SNAPSHOT_SETTINGS)?;
+    let keys = schedule_sources::json_ids(SNAPSHOT_SETTINGS)?;
     let setting_rows = sqlx::query(
         "SELECT key,value,value_type,revision,typeof(revision)='integer' AS integer_revision
          FROM app_settings WHERE key IN (SELECT value FROM json_each(?))",
@@ -321,7 +321,7 @@ pub async fn load_validation_snapshot(
         .rows
         .iter()
         .filter_map(|r| r.s("assigned_employee_id"));
-    let ids = generation_inputs::json_ids(assigned_ids)?;
+    let ids = schedule_sources::json_ids(assigned_ids)?;
     // Use the same roster snapshot for both restriction lookups. Include
     // targets from open slots too, as the schedule-wide SQL lookups did.
     let targets = if ids == "[]" {
@@ -330,7 +330,7 @@ pub async fn load_validation_snapshot(
         &snapshot.rows[..]
     };
     let target_ids =
-        |column: &str| generation_inputs::json_ids(targets.iter().filter_map(|r| r.s(column)));
+        |column: &str| schedule_sources::json_ids(targets.iter().filter_map(|r| r.s(column)));
     let template_ids = target_ids("shift_template_id")?;
     let position_ids = target_ids("shift_position_id")?;
     // Restrict actual source windows to parseable, bounded intervals (at most 24h).
@@ -351,7 +351,7 @@ pub async fn load_validation_snapshot(
         .reduce(|(first, last), (a, b)| (first.min(a), last.max(b)))
         .unwrap_or((start, end));
     let first = first.subtract_days(1).unwrap_or(first);
-    let restriction_days = generation_inputs::restriction_weekdays(first, last)?;
+    let restriction_days = schedule_sources::restriction_weekdays(first, last)?;
     let first = first.format();
     let last = last.format();
     let mut budget = SourceRowBudget {
@@ -411,7 +411,7 @@ pub async fn load_validation_snapshot(
     }
     sources!(
         "employee_restrictions",
-        generation_inputs::RESTRICTION_COLUMNS,
+        schedule_sources::RESTRICTION_COLUMNS,
         "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND (restriction_kind='time_of_day_block' OR weekday IN (SELECT value FROM json_each(?4)) OR restriction_kind IS NULL OR restriction_kind NOT IN ('time_of_day_block','recurring_day_time_block') OR weekday IS NULL OR weekday NOT IN ('sunday','monday','tuesday','wednesday','thursday','friday','saturday'))",
         &restriction_days,
         EmployeeRestriction,
@@ -421,8 +421,8 @@ pub async fn load_validation_snapshot(
     );
     sources!(
         "availability_entries",
-        generation_inputs::AVAILABILITY_COLUMNS,
-        generation_inputs::AVAILABILITY_FILTER,
+        schedule_sources::AVAILABILITY_COLUMNS,
+        schedule_sources::AVAILABILITY_FILTER,
         "[]",
         AvailabilityEntry,
         availability,
@@ -441,8 +441,8 @@ pub async fn load_validation_snapshot(
     );
     sources!(
         "pto_entries",
-        generation_inputs::PTO_COLUMNS,
-        generation_inputs::PTO_FILTER,
+        schedule_sources::PTO_COLUMNS,
+        schedule_sources::PTO_FILTER,
         "[]",
         PtoEntry,
         pto,
@@ -451,7 +451,7 @@ pub async fn load_validation_snapshot(
     );
     sources!(
         "employee_shift_template_restrictions",
-        generation_inputs::TEMPLATE_BLOCK_COLUMNS,
+        schedule_sources::TEMPLATE_BLOCK_COLUMNS,
         "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_template_id IN (SELECT value FROM json_each(?4)) AND shift_template_id IN (SELECT id FROM shift_templates WHERE active_status='active' AND archived_at IS NULL)",
         &template_ids,
         TemplateRestriction,
@@ -461,7 +461,7 @@ pub async fn load_validation_snapshot(
     );
     sources!(
         "employee_position_restrictions",
-        generation_inputs::POSITION_BLOCK_COLUMNS,
+        schedule_sources::POSITION_BLOCK_COLUMNS,
         "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_position_id IN (SELECT value FROM json_each(?4)) AND shift_position_id IN (SELECT id FROM shift_positions WHERE active_status='active' AND archived_at IS NULL)",
         &position_ids,
         PositionRestriction,
@@ -579,7 +579,7 @@ async fn load_rows(
     if ids == "[]" {
         return Ok(());
     }
-    let numeric = generation_inputs::numeric_valid(table);
+    let numeric = schedule_sources::numeric_valid(table);
     // Decode directly into the snapshot. Only an overflow needs a second
     // pass to report the exact count for the entire source.
     let scope =

@@ -228,7 +228,7 @@ pub(crate) async fn verify_live(
                AND (a.holiday_id IS NULL OR EXISTS (SELECT 1 FROM holidays WHERE id = a.holiday_id))
                AND (a.assigned_employee_id IS NULL OR EXISTS (SELECT 1 FROM employees WHERE id = a.assigned_employee_id))",
         )
-        .bind(crate::generation_inputs::json_ids(rows.keys().map(String::as_str))?)
+        .bind(crate::schedule_sources::json_ids(rows.keys().map(String::as_str))?)
         .bind(&schedule.id)
         .fetch_all(&mut **tx)
         .await?;

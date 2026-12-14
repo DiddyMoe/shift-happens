@@ -392,7 +392,7 @@ pub async fn list_employees(
     let mut query = QueryBuilder::<Sqlite>::new("SELECT ");
     query
         .push(if request.omit_notes {
-            crate::generation_inputs::EMPLOYEE_COLUMNS
+            crate::schedule_sources::EMPLOYEE_COLUMNS
         } else {
             "*"
         })

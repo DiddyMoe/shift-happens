@@ -527,7 +527,7 @@ pub async fn boundary(pool: &SqlitePool, request: BoundaryRequest) -> AppResult<
     // Only staff working all seven dates can have a run extending beyond
     // the detail already loaded. Most reviews need no older history at all.
     if last.days_since(first) >= 7 && runs.values().any(|run| run.work == 7) {
-        let ids = crate::generation_inputs::json_ids(
+        let ids = crate::schedule_sources::json_ids(
             runs.iter()
                 .filter(|(_, run)| run.work == 7)
                 .map(|(id, _)| id.as_str()),
