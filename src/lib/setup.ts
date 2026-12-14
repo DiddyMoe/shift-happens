@@ -40,20 +40,16 @@ export async function loadSetupStatus(
   const month = calendarMonthRange(today.slice(0, 7));
   if (!month.ok || !yearAhead?.ok)
     throw new Error("Today's date could not be read.");
-  const [employees, templates, coverage, readiness, collisions, settings] =
-    await Promise.all([
-      listEmployees("active", null, ""),
-      listShiftTemplates("active"),
-      listCoverageTemplates("active"),
-      getGenerationReadiness(month.value.start_date, month.value.end_date),
-      readHolidayCollisions({
-        kind: "range",
-        start_date: month.value.start_date,
-        end_date: formatLocalDate(yearAhead.value),
-      }),
-      getSettings(),
-    ]);
-  const employeeCount = readCommandResult(employees).length;
+  const [templates, coverage, readiness, collisions] = await Promise.all([
+    listShiftTemplates("active"),
+    listCoverageTemplates("active"),
+    getGenerationReadiness(month.value.start_date, month.value.end_date),
+    readHolidayCollisions({
+      kind: "range",
+      start_date: month.value.start_date,
+      end_date: formatLocalDate(yearAhead.value),
+    }),
+  ]);
   const templateCount = readCommandResult(templates).length;
   const defaults = new Set(
     readCommandResult(coverage)
@@ -62,9 +58,6 @@ export async function loadSetupStatus(
   );
   const defaultCount = weekdays.filter((day) => defaults.has(day)).length;
   const collisionCount = readCommandResult(collisions).collision_count;
-  const anchor = readCommandResult(settings).find(
-    (setting) => setting.key === "two_week_period_anchor_date",
-  )?.value;
   const ready = commandOutcome(readiness);
   const blocker: ErrorCode | null = ready.error?.code ?? null;
   const anchorRequired =
@@ -83,6 +76,10 @@ export async function loadSetupStatus(
   ) {
     throw new Error(describeError(ready.error));
   }
+  // Readiness already counted active staff and read the pay period setting.
+  // Only blocked previews lack those details.
+  const { active_employee_count: employeeCount, two_week_anchor_date: anchor } =
+    ready.data ?? (await blockedSetupDetails());
   const windowLabel = `from ${month.value.start_date} through ${formatLocalDate(yearAhead.value)}`;
   return [
     {
@@ -158,4 +155,18 @@ export async function loadSetupStatus(
             : `${collisionCount} ${collisionCount === 1 ? "overlap" : "overlaps"}`,
     },
   ];
+}
+
+async function blockedSetupDetails() {
+  const [employees, settings] = await Promise.all([
+    listEmployees("active", null, ""),
+    getSettings(),
+  ]);
+  const anchor = readCommandResult(settings).find(
+    (setting) => setting.key === "two_week_period_anchor_date",
+  )?.value;
+  return {
+    active_employee_count: readCommandResult(employees).length,
+    two_week_anchor_date: anchor?.kind === "date" ? anchor.value : null,
+  };
 }
