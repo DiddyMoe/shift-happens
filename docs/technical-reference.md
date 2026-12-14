@@ -127,7 +127,10 @@ change.
   display, and the outcome is always stated in text.
 - **Third-party notices:** `npm run notices` regenerates
   `src/generated/third-party-notices.txt` from the Windows Rust dependency graph
-  and production npm packages (**About** loads it on demand). For published
+  and production npm packages. **About** loads it on demand. The package
+  selector reads the generator's 78-character separators and shows the license
+  shared by each group of packages. The full document remains available even
+  if the package list cannot be extracted. For published
   crates that omit their license file, reviewed upstream copies live in
   `scripts/notice-supplements/`. Any package left without license text is flagged
   by the script.

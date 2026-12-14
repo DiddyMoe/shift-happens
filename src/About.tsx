@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { useCommandQuery } from "./hooks/useCommandQuery";
+import { CopyButton, CopyPath } from "./components/CopyPath";
+import { useState } from "react";
+import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
 import { getDatabaseHealth, type DatabaseHealth } from "./lib/ipc";
 import { limitations } from "./lib/help";
 import { classificationLabels, type StartupReport } from "./lib/startup";
@@ -16,63 +17,34 @@ function HealthPanel({
   startup: StartupReport;
   onRetry: () => void;
 }) {
-  const [copiedPath, setCopiedPath] = useState(false);
-  const [copiedInfo, setCopiedInfo] = useState(false);
-
-  useEffect(() => {
-    if (!copiedPath) return;
-    const timer = window.setTimeout(() => setCopiedPath(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copiedPath]);
-
-  useEffect(() => {
-    if (!copiedInfo) return;
-    const timer = window.setTimeout(() => setCopiedInfo(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copiedInfo]);
-
-  function copyPath() {
-    if (!health) return;
-    void navigator.clipboard
-      ?.writeText(health.path)
-      .then(() => setCopiedPath(true))
-      .catch(() => setCopiedPath(false));
-  }
-
-  function copyDiagnostics() {
-    const summary = health
-      ? [
-          `Shift Happens v${__APP_VERSION__}`,
-          `Health: ${health.health}`,
-          `Schema current: ${health.migrations.current ? "yes" : "no"}`,
-          `Database path: ${health.path}`,
-          `SQLite: ${health.engine.version} (${health.journal_mode}, ${health.synchronous})`,
-        ].join("\n")
-      : [
-          `Shift Happens v${__APP_VERSION__}`,
-          `Startup classification: ${startup.classification}`,
-          `Database path: ${startup.database_path ?? "unavailable"}`,
-          `Health check error: ${error || "not loaded"}`,
-        ].join("\n");
-    void navigator.clipboard
-      ?.writeText(summary)
-      .then(() => setCopiedInfo(true))
-      .catch(() => setCopiedInfo(false));
-  }
+  const summary = health
+    ? [
+        `Shift Happens v${__APP_VERSION__}`,
+        `Health: ${health.health}`,
+        `Schema current: ${health.migrations.current ? "yes" : "no"}`,
+        `Database path: ${health.path}`,
+        `SQLite: ${health.engine.version} (${health.journal_mode}, ${health.synchronous})`,
+      ].join("\n")
+    : [
+        `Shift Happens v${__APP_VERSION__}`,
+        `Startup classification: ${startup.classification}`,
+        `Database path: ${startup.database_path ?? "unavailable"}`,
+        `Health check error: ${error || "not loaded"}`,
+      ].join("\n");
+  const diagnostics = (
+    <CopyButton
+      key={summary}
+      text={summary}
+      label="Copy support info"
+      copied="Support info copied"
+    />
+  );
 
   if (error) {
     return (
       <>
         <LoadError message={error} onRetry={onRetry} />
-        <div className="cluster set-note">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={copyDiagnostics}
-          >
-            {copiedInfo ? "Support info copied" : "Copy support info"}
-          </button>
-        </div>
+        <div className="cluster set-note">{diagnostics}</div>
       </>
     );
   }
@@ -106,12 +78,8 @@ function HealthPanel({
         <dd className="literal">{health.path}</dd>
       </dl>
       <div className="cluster set-note">
-        <button type="button" className="btn btn-sm" onClick={copyPath}>
-          {copiedPath ? "Path copied" : "Copy file path"}
-        </button>
-        <button type="button" className="btn btn-sm" onClick={copyDiagnostics}>
-          {copiedInfo ? "Support info copied" : "Copy support info"}
-        </button>
+        <CopyPath path={health.path} label="Copy file path" />
+        {diagnostics}
       </div>
       <details className="set-technical">
         <summary>Technical details</summary>
@@ -225,46 +193,84 @@ export function About({ startup }: { startup: StartupReport }) {
   );
 }
 
-/** The bundled license notices, loaded only when someone opens them. */
-function ThirdPartyNotices() {
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  function load() {
-    if (text !== null) return;
-    setError("");
-    import("./generated/third-party-notices.txt?raw").then(
-      (notices: { default: string }) => setText(notices.default),
-      () => setError("The notices could not be loaded. Try again."),
-    );
+// The generator lists packages sharing a license between two 78-character
+// rules. Keep the original document available even if its layout changes.
+async function loadNotices() {
+  const { default: text } =
+    await import("./generated/third-party-notices.txt?raw");
+  const parts = text.split(/^={78}\r?\n/m);
+  const entries: { label: string; license: string }[] = [];
+  if (parts.length % 2 === 1) {
+    for (let i = 1; i < parts.length; i += 2) {
+      const license = parts[i + 1]?.trim();
+      const members = parts[i]?.trim();
+      if (!license || !members) continue;
+      for (const label of members.split(/\r?\n/)) {
+        entries.push({ label, license });
+      }
+    }
   }
+  return {
+    text,
+    entries: entries.sort((a, b) => a.label.localeCompare(b.label)),
+  };
+}
+
+function ThirdPartyNotices() {
+  const [requested, setRequested] = useState(false);
+  const [selection, setSelection] = useState(0);
+  const { currentData, error, reload } = useAsyncQuery(
+    requested ? "notices" : null,
+    loadNotices,
+  );
+  const selected = currentData?.entries[selection];
   return (
     <details
       className="about-notices"
       onToggle={(event) => {
-        if (event.currentTarget.open) load();
+        if (event.currentTarget.open) setRequested(true);
       }}
     >
       <summary>Third-party notices</summary>
       {error ? (
-        <div className="notice notice-error" role="alert">
-          <p>{error}</p>
-          <button type="button" className="btn btn-sm" onClick={load}>
-            Try again
-          </button>
-        </div>
-      ) : text === null ? (
+        <LoadError
+          message="The notices could not be loaded. Try again."
+          onRetry={reload}
+        />
+      ) : !currentData ? (
         <p className="status-line" role="status">
           Loading notices…
         </p>
       ) : (
-        <pre
-          className="about-notices-text"
-          tabIndex={0}
-          role="region"
-          aria-label="Third-party notices"
-        >
-          {text}
-        </pre>
+        <>
+          {currentData.entries.length > 0 && (
+            <label>
+              Package ({currentData.entries.length})
+              <select
+                value={selection}
+                onChange={(event) => setSelection(Number(event.target.value))}
+              >
+                {currentData.entries.map(({ label }, i) => (
+                  <option key={i} value={i}>
+                    {label}
+                  </option>
+                ))}
+                <option value={-1}>All packages (full text)</option>
+              </select>
+            </label>
+          )}
+          <pre
+            key={selection}
+            className="about-notices-text"
+            tabIndex={0}
+            role="region"
+            aria-label={selected?.label ?? "Third-party notices"}
+          >
+            {selected
+              ? selected.label + "\n\n" + selected.license
+              : currentData.text}
+          </pre>
+        </>
       )}
     </details>
   );
