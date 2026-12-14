@@ -29,10 +29,7 @@ export function useAvailabilityOverlay(
     }),
   );
   useOtherScreenChanges(overlay.reload);
-  const overlayData =
-    key && !overlay.loading && !overlay.stale && !overlay.error
-      ? overlay.data
-      : null;
+  const overlayData = overlay.currentData;
   // Build lookup map of ghost availability/PTO badges by `${employeeId}|${date}`
   const ghostMap = useMemo(() => {
     const map = new Map<string, CellGhost>();

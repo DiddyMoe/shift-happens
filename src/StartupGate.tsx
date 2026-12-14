@@ -1,3 +1,4 @@
+import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useEffect, useState } from "react";
 import { App } from "./App";
 import { Backup, RestoreSection } from "./Backup";
@@ -96,9 +97,12 @@ function CreateDatabase({
 }
 
 export function StartupGate() {
-  const [report, setReport] = useState<StartupReport | null>(null);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
+  const [created, setCreated] = useState<StartupReport | null>(null);
+  const { currentData, error, reload } = useCommandQuery(
+    created ? null : "startup",
+    getStartupStatus,
+  );
+  const report = created ?? currentData;
   const [showLoading, setShowLoading] = useState(false);
 
   useEffect(() => {
@@ -107,25 +111,9 @@ export function StartupGate() {
     return () => window.clearTimeout(timer);
   }, [report, error]);
 
-  useEffect(() => {
-    let active = true;
-    void getStartupStatus()
-      .then(readCommandResult)
-      .then(
-        (value) => {
-          if (active) setReport(value);
-        },
-        (err: unknown) => {
-          if (active) setError(errorText(err));
-        },
-      );
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
   if (report?.ready) return <App startup={report} />;
   if (report?.needs_creation)
-    return <CreateDatabase report={report} onCreated={setReport} />;
+    return <CreateDatabase report={report} onCreated={setCreated} />;
   if (!report && !error && !showLoading) return null;
 
   // Deduplicate reasons that repeat the top-level classification label.
@@ -161,14 +149,7 @@ export function StartupGate() {
         {error && (
           <div className="notice notice-error" role="alert">
             <p>{error}</p>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setError("");
-                setAttempt((n) => n + 1);
-              }}
-            >
+            <button type="button" className="btn btn-sm" onClick={reload}>
               Try again
             </button>
           </div>

@@ -115,10 +115,7 @@ export function Shortfalls({
   const query = useCommandQuery(request ? JSON.stringify(request) : null, () =>
     desktopInvoke<Page>("get_shortfall_matches", { request }),
   );
-  const page =
-    request && !query.stale && !query.error && !query.loading
-      ? query.data
-      : null;
+  const page = query.currentData;
   const partial = page && (offset > 0 || page.checked < page.total);
   const matches = new Map<string, Opening[]>();
   for (const match of page?.matches ?? []) {

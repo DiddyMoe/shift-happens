@@ -40,39 +40,43 @@ export function useAsyncQuery<T>(
   // Re-enabling a suspended read must wait for its own response, even when
   // a previous request used the same key (for example, PTO impact review).
   const token = useMemo(
-    () => (key === null ? null : { key, version }),
-    [key, version],
+    () => (key === null ? null : { key, version, delayMs }),
+    [key, version, delayMs],
   );
   const read = useEffectEvent(load);
   useEffect(() => {
     if (token === null) return;
     let canceled = false;
-    const start = () =>
-      read().then(
-        (data) => {
-          if (!canceled) setResult({ token, dataKey: key, data, error: "" });
-        },
-        (error: unknown) => {
-          if (!canceled)
-            setResult((previous) => ({
-              token,
-              dataKey: previous?.dataKey ?? null,
-              data: previous?.data ?? null,
-              error: errorText(error),
-            }));
-        },
-      );
-    const timer = delayMs > 0 ? window.setTimeout(start, delayMs) : undefined;
+    const start = async () => {
+      try {
+        const data = await read();
+        if (!canceled)
+          setResult({ token, dataKey: token.key, data, error: "" });
+      } catch (error) {
+        if (!canceled)
+          setResult((previous) => ({
+            token,
+            dataKey: previous?.dataKey ?? null,
+            data: previous?.data ?? null,
+            error: errorText(error),
+          }));
+      }
+    };
+    const timer =
+      token.delayMs > 0 ? window.setTimeout(start, token.delayMs) : undefined;
     if (timer === undefined) void start();
     return () => {
       window.clearTimeout(timer);
       canceled = true;
     };
-  }, [key, token, delayMs]);
+  }, [token]);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   const settled = result !== null && result.token === token;
   return {
+    /** Last successful read, including while refreshing or after failure. */
     data: result?.data ?? null,
+    /** Only the successful response for this request. Use for decisions and previews. */
+    currentData: settled && !result.error ? result.data : null,
     error: settled ? result.error : "",
     loading: token !== null && !settled,
     /** True while `data` belongs to an earlier key, such as another filter. */

@@ -28,8 +28,7 @@ export function useAssignmentCandidates(
   );
   // useCommandQuery retains previous results while reloading and on errors.
   // A previous eligibility decision must never be offered for a new shift.
-  const data =
-    key && !query.loading && !query.error && !query.stale ? query.data : null;
+  const data = query.currentData;
   if (
     data &&
     (data.schedule_id !== schedule?.id ||

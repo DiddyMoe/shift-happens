@@ -100,13 +100,8 @@ export function useImpact(
     visible: !!request,
     waiting:
       pto?.status === "approved" &&
-      (!request ||
-        query.loading ||
-        !!query.error ||
-        query.stale ||
-        approved.loading ||
-        !!approved.error ||
-        (coworkerCount === undefined && approved.stale)),
+      (query.currentData === null ||
+        (coworkerCount === undefined && approved.currentData === null)),
   };
 }
 

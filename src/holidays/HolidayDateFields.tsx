@@ -2,15 +2,14 @@ import {
   mondayFirst as weekdays,
   MONTH_NAMES as months,
 } from "../lib/calendar";
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
+import { useCommandQuery } from "../hooks/useCommandQuery";
 import {
   previewHolidayDate,
   type DateKind,
   type HolidayData,
 } from "../lib/holidays";
-import { readCommandResult } from "../lib/ipc";
 import { dayLabels } from "../lib/positionsCoverage";
-import { errorText } from "../lib/recordFeedback";
 
 const dateRules: readonly { value: DateKind; label: string }[] = [
   { value: "fixed", label: "Same date every year" },
@@ -31,74 +30,26 @@ export function HolidayDateFields({
   onChange: (data: HolidayData) => void;
 }) {
   const helpId = useId();
-  const ruleKey = JSON.stringify([
-    data.date_kind,
-    data.month,
-    data.day_of_month,
-    data.weekday,
-    data.nth,
-    data.exact_date,
-    year,
-  ]);
-  const [preview, setPreview] = useState<{
-    ruleKey: string;
-    date: string | null;
-    error: string;
-  } | null>(null);
-  // Preview only when the date rule itself or selected year changes — typing
-  // Name, Notes, or Holiday Set never re-fires preview IPC.
-  useEffect(() => {
-    let canceled = false;
-    const timer = window.setTimeout(() => {
-      const payload: HolidayData = {
-        name: "Holiday preview",
-        holiday_set: "none",
-        date_kind: data.date_kind,
-        month: data.month,
-        day_of_month: data.day_of_month,
-        weekday: data.weekday,
-        nth: data.nth,
-        exact_date: data.exact_date,
-        coverage_behavior: "normal",
-        custom_coverage_template_id: null,
-        active_status: "active",
-        notes: null,
-      };
-      previewHolidayDate(payload, year)
-        .then(readCommandResult)
-        .then(
-          (value) => {
-            if (!canceled)
-              setPreview({
-                ruleKey,
-                date: value.resolved_date,
-                error: "",
-              });
-          },
-          (error: unknown) => {
-            if (!canceled)
-              setPreview({
-                ruleKey,
-                date: null,
-                error: errorText(error),
-              });
-          },
-        );
-    }, 250);
-    return () => {
-      canceled = true;
-      window.clearTimeout(timer);
-    };
-  }, [
-    ruleKey,
-    data.date_kind,
-    data.month,
-    data.day_of_month,
-    data.weekday,
-    data.nth,
-    data.exact_date,
-    year,
-  ]);
+  // Keep unrelated fields out of both the request and its refresh key.
+  const rule: HolidayData = {
+    name: "Holiday preview",
+    holiday_set: "none",
+    date_kind: data.date_kind,
+    month: data.month,
+    day_of_month: data.day_of_month,
+    weekday: data.weekday,
+    nth: data.nth,
+    exact_date: data.exact_date,
+    coverage_behavior: "normal",
+    custom_coverage_template_id: null,
+    active_status: "active",
+    notes: null,
+  };
+  const { currentData, error } = useCommandQuery(
+    JSON.stringify([rule, year]),
+    () => previewHolidayDate(rule, year),
+    250,
+  );
   function changeKind(kind: DateKind) {
     onChange({
       ...data,
@@ -112,7 +63,6 @@ export function HolidayDateFields({
         kind === "exact_date" ? `${String(year).padStart(4, "0")}-01-01` : null,
     });
   }
-  const current = preview?.ruleKey === ruleKey ? preview : null;
   return (
     <>
       <div className="fields">
@@ -226,18 +176,19 @@ export function HolidayDateFields({
         For February 29, use a one-time date. Observed or substitute days
         aren&rsquo;t added.
       </p>
-      {current?.error ? (
+      {error ? (
         <div className="notice notice-error" role="alert">
-          <p>{current.error}</p>
+          <p>{error}</p>
         </div>
       ) : (
         <div className="notice notice-info" role="status">
           <p>
-            {!current ? (
+            {!currentData ? (
               <>Calculating the date in {year}…</>
-            ) : current.date ? (
+            ) : currentData.resolved_date ? (
               <>
-                In {year}: <strong className="display">{current.date}</strong>
+                In {year}:{" "}
+                <strong className="display">{currentData.resolved_date}</strong>
               </>
             ) : (
               <>No date in {year}.</>
