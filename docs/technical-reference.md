@@ -111,7 +111,7 @@ change.
   and inline **Open**, **Set current**, and **Archive** actions. Legacy routes
   (`/schedule-editor`, `/validation`, `/generate-schedule`) redirect into `/`.
 - **People:** **Employees** (`/employees`, with **Profile &
-  Hours**, **Eligibility & Rotation**, **Restrictions** and **Schedule**) and **Availability
+  hours**, **Eligibility & rotation**, **Restrictions** and **Schedule & time off**) and **Availability
   & PTO** (`/availability-pto`, with a keyboard-accessible timeline, searchable staff filter, separate
   **Availability** and **Time off (PTO)** tabs, inline archive, and a slide-over
   entry drawer).

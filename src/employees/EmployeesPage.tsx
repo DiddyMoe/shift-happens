@@ -643,7 +643,7 @@ function EmployeeDirectory({
                   {...tabProps(detailTab === "profile")}
                   onClick={() => switchTab("profile")}
                 >
-                  Profile &amp; Hours
+                  Profile &amp; hours
                 </button>
                 <button
                   type="button"
@@ -651,7 +651,7 @@ function EmployeeDirectory({
                   {...tabProps(detailTab === "eligibility")}
                   onClick={() => switchTab("eligibility")}
                 >
-                  Eligibility &amp; Rotation
+                  Eligibility &amp; rotation
                 </button>
                 {selection.employee && (
                   <button
@@ -670,7 +670,7 @@ function EmployeeDirectory({
                     {...tabProps(detailTab === "schedule")}
                     onClick={() => switchTab("schedule")}
                   >
-                    Schedule &amp; Time Off
+                    Schedule &amp; time off
                   </button>
                 )}
               </div>

@@ -221,7 +221,7 @@ export function EmployeeForm({
       minimumRule === "hours" &&
       (data.minimum_paid_minutes === null || data.minimum_paid_minutes <= 0)
     ) {
-      setValidationError("Enter valid minimum paid hours on Profile & Hours.");
+      setValidationError("Enter valid minimum paid hours on Profile & hours.");
       onSwitchSection?.("profile");
       return false;
     }
@@ -233,7 +233,7 @@ export function EmployeeForm({
         data.minimum_assignment_count > 1_000_000)
     ) {
       setValidationError(
-        "Enter a whole number from 1 to 1,000,000 for minimum assignments on Profile & Hours.",
+        "Enter a whole number from 1 to 1,000,000 for minimum assignments on Profile & hours.",
       );
       onSwitchSection?.("profile");
       return false;
@@ -242,7 +242,7 @@ export function EmployeeForm({
       data.maximum_period !== "none" &&
       (data.maximum_paid_minutes === null || data.maximum_paid_minutes <= 0)
     ) {
-      setValidationError("Enter valid maximum paid hours on Profile & Hours.");
+      setValidationError("Enter valid maximum paid hours on Profile & hours.");
       onSwitchSection?.("profile");
       return false;
     }
