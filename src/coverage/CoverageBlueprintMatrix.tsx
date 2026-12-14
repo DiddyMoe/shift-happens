@@ -1,7 +1,7 @@
 import { mondayFirst as WEEKDAYS } from "../lib/calendar";
 import type { Weekday } from "../lib/ipc";
 import { useDialogDraft } from "../hooks/useWindowDraft";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Confirmation,
   DirtySwitchDialog,
@@ -30,6 +30,9 @@ import {
   type Position,
 } from "../lib/positionsCoverage";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
+
+const defaultTiming = (shift: ShiftTemplate) =>
+  isOvernightShift(shift) ? "0,1" : "0,0";
 
 function useMatrixDay(template: CoverageTemplate | undefined, version: number) {
   const query = useCommandQuery(
@@ -62,12 +65,16 @@ export function CoverageBlueprintMatrix({
   shifts,
   sourceRefresh,
   refreshSources,
+  reloadPositions,
+  positionsPending,
 }: {
   positions: readonly Position[];
   templates: readonly CoverageTemplate[];
   shifts: readonly ShiftTemplate[];
   sourceRefresh: number;
   refreshSources: () => void;
+  reloadPositions: () => void;
+  positionsPending: boolean;
 }) {
   const [copyConfirm, setCopyConfirm] = useState(false);
   const [removal, setRemoval] = useState<{
@@ -78,6 +85,7 @@ export function CoverageBlueprintMatrix({
     day: Exclude<DayType, "holiday_custom">;
     templateId: string;
     positionId: string;
+    initialShift: ShiftTemplate;
   } | null>(null);
   const [newShiftId, setNewShiftId] = useState("");
   const [newCount, setNewCount] = useState("1");
@@ -85,6 +93,10 @@ export function CoverageBlueprintMatrix({
     "0,0",
   );
   const addDialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = addDialogRef.current;
+    if (addModal && dialog && !dialog.open) dialog.showModal();
+  }, [addModal]);
 
   const mutation = useRecordMutation();
   const { feedback, setFeedback, run } = mutation;
@@ -191,7 +203,8 @@ export function CoverageBlueprintMatrix({
       () => (direction < 0 ? swapPositionOrder(b, a) : swapPositionOrder(a, b)),
       {
         success: `Moved ${a.display_label ?? a.name} ${direction < 0 ? "up" : "down"}.`,
-        onSuccess: () => refreshSources(),
+        // Reordering changes position revisions, never the seven day templates.
+        onSuccess: reloadPositions,
       },
     );
   }
@@ -202,19 +215,21 @@ export function CoverageBlueprintMatrix({
   ) {
     const tpl = defaultByDay.get(day);
     if (!tpl) return;
-    const firstShift = activeShifts[0];
-    setNewShiftId(firstShift?.id ?? "");
-    setNewCount("1");
-    setNewOffsetMode(
-      firstShift && isOvernightShift(firstShift) ? "0,1" : "0,0",
+    // Prefer an unused shift. Never silently move a duplicate to tomorrow.
+    const existing = queries[day].byPosition.get(positionId) ?? [];
+    const scheduled = new Set(
+      existing
+        .filter((item) => item.actual_start_day_offset === 0)
+        .map((item) => item.shift_template_id),
     );
-    setAddModal({ day, templateId: tpl.id, positionId });
+    const initialShift =
+      activeShifts.find((shift) => !scheduled.has(shift.id)) ?? activeShifts[0];
+    if (!initialShift) return;
+    setNewShiftId(initialShift.id);
+    setNewCount("1");
+    setNewOffsetMode(defaultTiming(initialShift));
+    setAddModal({ day, templateId: tpl.id, positionId, initialShift });
     setFeedback(null);
-    queueMicrotask(() => {
-      if (addDialogRef.current && !addDialogRef.current.open) {
-        addDialogRef.current.showModal();
-      }
-    });
   }
 
   function closeAddModal() {
@@ -228,6 +243,7 @@ export function CoverageBlueprintMatrix({
       !addModal ||
       !selectedAddShift ||
       !addPosition ||
+      duplicate ||
       templateChanged
     )
       return;
@@ -292,13 +308,21 @@ export function CoverageBlueprintMatrix({
   const selectedAddShift = activeShifts.find((s) => s.id === newShiftId);
   const addPosition =
     addModal && activePositions.find((p) => p.id === addModal.positionId);
-  const firstShift = activeShifts[0];
+  const duplicate =
+    addModal &&
+    queries[addModal.day].byPosition
+      .get(addModal.positionId)
+      ?.some(
+        (item) =>
+          item.shift_template_id === newShiftId &&
+          `${item.actual_start_day_offset},${item.actual_end_day_offset}` ===
+            newOffsetMode,
+      );
   const { requestClose, confirmation } = useDialogDraft(
     !!addModal &&
-      (newShiftId !== (firstShift?.id ?? "") ||
+      (newShiftId !== addModal.initialShift.id ||
         newCount !== "1" ||
-        newOffsetMode !==
-          (firstShift && isOvernightShift(firstShift) ? "0,1" : "0,0")),
+        newOffsetMode !== defaultTiming(addModal.initialShift)),
     "the new coverage shift",
     closeAddModal,
   );
@@ -404,7 +428,7 @@ export function CoverageBlueprintMatrix({
                       <button
                         type="button"
                         className="btn btn-sm btn-quiet"
-                        disabled={busy || idx === 0}
+                        disabled={busy || positionsPending || idx === 0}
                         aria-label={`Move ${pos.name} up`}
                         title="Move up"
                         onClick={() => void reorderPosition(idx, -1)}
@@ -414,7 +438,11 @@ export function CoverageBlueprintMatrix({
                       <button
                         type="button"
                         className="btn btn-sm btn-quiet"
-                        disabled={busy || idx === activePositions.length - 1}
+                        disabled={
+                          busy ||
+                          positionsPending ||
+                          idx === activePositions.length - 1
+                        }
                         aria-label={`Move ${pos.name} down`}
                         title="Move down"
                         onClick={() => void reorderPosition(idx, 1)}
@@ -526,7 +554,11 @@ export function CoverageBlueprintMatrix({
                           <button
                             type="button"
                             className="cov-add-btn"
-                            disabled={busy || activeShifts.length === 0}
+                            disabled={
+                              busy ||
+                              positionsPending ||
+                              activeShifts.length === 0
+                            }
                             aria-label={`Add shift for ${pos.name} on ${dayLabels[day]}`}
                             onClick={() => openAddModal(day, pos.id)}
                           >
@@ -632,9 +664,7 @@ export function CoverageBlueprintMatrix({
                       const id = e.target.value;
                       setNewShiftId(id);
                       const sh = activeShifts.find((s) => s.id === id);
-                      if (sh) {
-                        setNewOffsetMode(isOvernightShift(sh) ? "0,1" : "0,0");
-                      }
+                      if (sh) setNewOffsetMode(defaultTiming(sh));
                     }}
                   >
                     {activeShifts.map((s) => (
@@ -683,6 +713,12 @@ export function CoverageBlueprintMatrix({
                   </select>
                 </label>
               </div>
+              {duplicate && (
+                <p role="status" className="notice notice-warn">
+                  This shift is already scheduled at that time. Increase its
+                  headcount in the matrix or choose another shift or day timing.
+                </p>
+              )}
             </div>
             <div className="dialog-actions">
               <button
@@ -697,7 +733,11 @@ export function CoverageBlueprintMatrix({
                 type="submit"
                 className="btn btn-primary"
                 disabled={
-                  busy || !selectedAddShift || !addPosition || !!templateChanged
+                  busy ||
+                  !selectedAddShift ||
+                  !addPosition ||
+                  !!templateChanged ||
+                  !!duplicate
                 }
               >
                 {mutation.busy ? "Adding…" : "Add to coverage"}
@@ -726,8 +766,14 @@ export function CoverageBlueprintMatrix({
             for{" "}
             {positions.find((p) => p.id === removal.item.shift_position_id)
               ?.name ?? "this position"}{" "}
-            on every {dayLabels[removal.day]}. Existing schedules stay
-            unchanged. Date exceptions that use this shift will need review.
+            on every {dayLabels[removal.day]}
+            {removal.item.actual_start_day_offset === 1
+              ? " (starts the next calendar day)"
+              : removal.item.actual_end_day_offset === 1
+                ? " (overnight)"
+                : " (same day)"}
+            . Existing schedules stay unchanged. Date exceptions that use this
+            shift will need review.
           </p>
         </Confirmation>
       )}

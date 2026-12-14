@@ -41,6 +41,8 @@ type Sources = {
   shifts: readonly ShiftTemplate[];
   sourceRefresh: number;
   refreshSources: () => void;
+  reloadPositions: () => void;
+  positionsPending: boolean;
 };
 export function CoverageTemplates(props: Sources) {
   const [params] = useSearchParams();

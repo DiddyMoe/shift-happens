@@ -28,7 +28,7 @@ export function PositionsCoverage() {
     // Clearing the employee picker leaves the restrictions tab open.
     if (employeeParam || dateParam !== seen.dateParam) setActiveTab(target);
   }
-  // Bumped after each change here, so every tab works from fresh records.
+  // Changes to linked records invalidate the coverage views together.
   const [version, setVersion] = useState(0);
   const key = String(version);
   const positions = useCommandQuery(key, () => listPositions());
@@ -152,6 +152,8 @@ export function PositionsCoverage() {
             positions={positions.data}
             templates={templates.data}
             shifts={shifts.data}
+            reloadPositions={positions.reload}
+            positionsPending={positions.loading || !!positions.error}
             sourceRefresh={version}
             refreshSources={refreshSources}
           />
