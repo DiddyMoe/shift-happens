@@ -330,14 +330,16 @@ pub struct ScheduleSummary {
 }
 #[derive(Serialize)]
 pub struct ScheduleDashboard {
+    /// Only needed by the workspace when the active picker is empty.
+    pub archived_count: Option<i64>,
     pub current: CurrentSchedule,
     pub shown: Option<ScheduleSummary>,
     pub recent: Vec<ScheduleSummary>,
     pub older: Vec<Schedule>,
     pub employee_minutes: Option<std::collections::BTreeMap<String, i64>>,
 }
-/// Open-shift counts for these schedules in one grouped read. A schedule with no
-/// open shift has no group and counts zero, as its own `count(*)` would.
+/// Count all slots minus filled slots. The slot index and the partial
+/// schedule_assigned_staff index cover both counts without reading snapshots.
 async fn open_shift_counts(
     tx: &mut Transaction<'_, Sqlite>,
     schedules: &[&Schedule],
@@ -346,13 +348,16 @@ async fn open_shift_counts(
         return Ok(Vec::new());
     }
     let mut query = QueryBuilder::<Sqlite>::new(
-        "SELECT schedule_id, count(*) FROM schedule_assignments WHERE open_shift=1 AND schedule_id IN (",
+        "SELECT slots.schedule_id, count(*) - (
+            SELECT count(*) FROM schedule_assignments AS filled
+            WHERE filled.schedule_id=slots.schedule_id AND filled.open_shift=0
+         ) FROM schedule_assignments AS slots WHERE slots.schedule_id IN (",
     );
     let mut ids = query.separated(", ");
     for schedule in schedules {
         ids.push_bind(schedule.id.as_str());
     }
-    ids.push_unseparated(") GROUP BY schedule_id");
+    ids.push_unseparated(") GROUP BY slots.schedule_id");
     Ok(query.build_query_as().fetch_all(&mut **tx).await?)
 }
 fn summary(counts: &[(String, i64)], schedule: Schedule) -> ScheduleSummary {
@@ -374,6 +379,15 @@ pub async fn dashboard(
     let mut tx = pool.begin().await?;
     let (selected, setting_revision) = current_setting(&mut tx).await?;
     let mut rows = list_in_transaction(&mut tx, ScheduleFilter::NonArchived).await?;
+    let archived_count = if include_older && rows.is_empty() {
+        Some(
+            sqlx::query_scalar("SELECT count(*) FROM schedules WHERE archived_at IS NOT NULL")
+                .fetch_one(&mut *tx)
+                .await?,
+        )
+    } else {
+        None
+    };
     // The picker has already loaded and verified every active schedule in
     // this transaction. Resolve the pointer before trimming the recent list.
     let current = match selected {
@@ -426,6 +440,7 @@ pub async fn dashboard(
     };
     tx.rollback().await?;
     Ok(ScheduleDashboard {
+        archived_count,
         current,
         shown,
         recent,
@@ -473,12 +488,10 @@ pub async fn finalize_schedule(
             request.acknowledged_warning_ids,
             crate::validation::VALIDATION_OUTPUT_LIMIT,
         )?;
-        let open_shift_count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM schedule_assignments WHERE schedule_id=? AND open_shift=1",
-        )
-        .bind(&schedule.id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let open_shift_count = open_shift_counts(&mut tx, &[&schedule])
+            .await?
+            .first()
+            .map_or(0, |(_, count)| *count);
         if schedule.status == ScheduleStatus::Final {
             tx.rollback().await?;
             return Ok(CommandResult::NoChange {
