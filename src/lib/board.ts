@@ -181,23 +181,27 @@ export function indexAssignments(
 }
 
 export function initials(label: string) {
-  const words = label.replace(/ #\d+$/u, "").match(/[\p{L}\d]+/gu) ?? [];
-  return (
-    (words[0]?.[0] ?? "") +
-    (words.length > 1 ? (words.at(-1)?.[0] ?? "") : (words[0]?.[1] ?? ""))
-  ).toUpperCase();
+  const words =
+    label
+      .normalize("NFC")
+      .replace(/ #\d+$/u, "")
+      .match(/[\p{L}\d]+/gu) ?? [];
+  const [first = "", second = ""] = words[0] ?? "";
+  const [last = ""] = words.at(-1) ?? "";
+  return (first + (words.length > 1 ? last : second)).toUpperCase();
 }
 
 export function shortPositionCode(a: Assignment) {
-  const label = positionLabel(a).trim();
+  const label = positionLabel(a).trim().normalize("NFC");
   const parts = label.match(/[\p{L}\d]+/gu) ?? [];
   if (/^(midnight|night)\b/i.test(label)) return "N";
   if (/^ortho.*\bor\b/i.test(label)) return "OR";
+  const [first = "", second = ""] = label;
   if (parts.length <= 1)
-    return label.slice(0, /^\w\d\d$/.test(label) ? 3 : 2).toUpperCase();
+    return (/^\w\d\d$/.test(label) ? label : first + second).toUpperCase();
   const number = parts.at(-1);
   return number && /^\d+$/.test(number)
-    ? (label[0] + number).toUpperCase()
+    ? (first + number).toUpperCase()
     : initials(parts.join(" "));
 }
 
