@@ -25,7 +25,7 @@ fn print_engine_info() {
     let engine = match tauri::async_runtime::block_on(database::loaded_sqlite_engine()) {
         Ok(engine) => engine,
         Err(error) => {
-            eprintln!("{error}");
+            let _ = writeln!(io::stderr(), "{error}");
             std::process::exit(1);
         }
     };
@@ -44,7 +44,22 @@ fn print_engine_info() {
         "sqlx_and_backup_match": true,
         "migrations": migrations,
     });
-    println!("{info}");
+    print_report(info);
+}
+
+// A consumer may close its pipe early. A failed println! would panic
+// during Tauri setup and show the desktop startup failure dialog.
+fn write_line(output: impl std::fmt::Display) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{output}")?;
+    out.flush()
+}
+
+fn print_report(output: impl std::fmt::Display) {
+    if let Err(error) = write_line(output) {
+        let _ = writeln!(io::stderr(), "Could not write the command result. {error}");
+        std::process::exit(1);
+    }
 }
 
 /// Only retry the original operation once, with the observed path and token
@@ -65,7 +80,16 @@ pub(crate) async fn with_overwrite<T: Serialize>(
         &first,
         "The confirmation could not be displayed. No file was replaced.",
     )?;
-    eprintln!("Type REPLACE to replace exactly this observed file; any other response cancels.");
+    writeln!(
+        io::stderr(),
+        "Type REPLACE to replace exactly this observed file. Any other response cancels."
+    )
+    .map_err(|_| {
+        AppError::new(
+            ErrorCode::FileWriteFailed,
+            "The prompt could not be displayed. No file was replaced.",
+        )
+    })?;
     let answer = tauri::async_runtime::spawn_blocking(|| {
         let mut answer = String::new();
         io::stdin()
@@ -86,10 +110,7 @@ fn write_file_result<T: Serialize>(
 ) -> AppResult<()> {
     let failed = || AppError::new(ErrorCode::FileWriteFailed, message);
     let output = serde_json::to_string(result).map_err(|_| failed())?;
-    let mut out = io::stdout().lock();
-    writeln!(out, "{output}")
-        .and_then(|()| out.flush())
-        .map_err(|_| failed())
+    write_line(output).map_err(|_| failed())
 }
 
 /// Report only after the database handles have closed. A lost receipt does
@@ -117,9 +138,9 @@ pub(crate) fn finish_file_command<T: Serialize>(result: AppResult<CommandResult<
 pub(crate) fn print_summary<T: Serialize>(result: AppResult<T>, format_error: &str) {
     let failed = result.is_err();
     match serde_json::to_string(&CommandResult::from(result)) {
-        Ok(output) => println!("{output}"),
+        Ok(output) => print_report(output),
         Err(_) => {
-            eprintln!("{format_error}");
+            let _ = writeln!(io::stderr(), "{format_error}");
             std::process::exit(1);
         }
     }

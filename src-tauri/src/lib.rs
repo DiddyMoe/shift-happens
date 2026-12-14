@@ -75,7 +75,9 @@ fn cli_busy() -> ! {
 }
 
 fn cli_blocked(error: &error::AppError) -> ! {
-    eprintln!(
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
         "{}",
         serde_json::json!({ "status": "blocked", "error": error })
     );
