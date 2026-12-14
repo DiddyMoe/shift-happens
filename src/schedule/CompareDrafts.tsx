@@ -1,4 +1,3 @@
-import { wallClockMinutes } from "../lib/localDateTime";
 import { formatLocalTimestamp } from "../lib/fileDetails";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -11,16 +10,22 @@ import { staffLabels } from "../lib/staffLabels";
 import {
   employeeLabel,
   positionLabel,
+  positionWithSlot,
   boardShiftClock,
   isOpen,
 } from "../lib/board";
-import { computeCoverageSegments } from "../lib/handoffTimeline";
+import { uncoveredMinutes } from "../lib/handoffTimeline";
 import {
   draftWorkload,
   policyFromSettings,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
-import { planLabel, type Assignment, type Schedule } from "../lib/schedules";
+import {
+  planChoiceDetails,
+  planLabel,
+  type Assignment,
+  type Schedule,
+} from "../lib/schedules";
 import {
   blockingAssignments,
   provisionalCoverage,
@@ -55,22 +60,11 @@ function summarize(
   },
   policy: SchedulingPolicy,
 ) {
-  const blocked = blockingAssignments(validation);
-  const valid = [];
-  for (const assignment of rows) {
-    const start = wallClockMinutes(assignment.actual_start_datetime);
-    const end = wallClockMinutes(assignment.actual_end_datetime);
-    if (start !== null && end !== null && end > start)
-      valid.push({ start, end, assignment });
-  }
-  const minutes = computeCoverageSegments(valid, blocked).reduce(
-    (n, s) => n + (s.end - s.start) * (s.required - s.validCovered),
-    0,
-  );
+  const minutes = uncoveredMinutes(rows, blockingAssignments(validation));
   const complete = validation.complete && !validation.truncated;
   const summary = draftWorkload(rows, policy);
   return [
-    valid.length === rows.length
+    minutes !== null
       ? formatHours(minutes) +
         (provisionalCoverage(validation) ? " provisional" : "")
       : "Unavailable",
@@ -135,6 +129,9 @@ function changedRows(
       printedEmployee(a) !== printedEmployee(b) ||
       a.shift_position_id !== b.shift_position_id ||
       positionLabel(a) !== positionLabel(b) ||
+      a.coverage_required_count_snapshot !==
+        b.coverage_required_count_snapshot ||
+      a.coverage_template_name_snapshot !== b.coverage_template_name_snapshot ||
       holidayChanged(a, b) ||
       a.shift_template_id !== b.shift_template_id ||
       a.shift_name_snapshot !== b.shift_name_snapshot ||
@@ -147,6 +144,7 @@ function changedRows(
       a.actual_start_datetime !== b.actual_start_datetime ||
       a.actual_end_datetime !== b.actual_end_datetime ||
       a.shift_paid_minutes_snapshot !== b.shift_paid_minutes_snapshot ||
+      a.notes !== b.notes ||
       a.locked !== b.locked
     )
       result.push({ date: a.schedule_date, left: a, right: b });
@@ -170,12 +168,21 @@ function shift(a: Assignment | undefined, other: Assignment | undefined) {
         name !== employeeLabel(a))
     )
       details.push(`Staff copy shows “${name}”`);
-    if (printedShift(a) !== printedShift(other)) details.push(printedShift(a));
-    else if (
-      a.shift_template_id !== other.shift_template_id ||
-      a.shift_name_snapshot !== other.shift_name_snapshot
+    if (
+      a.coverage_template_name_snapshot !==
+      other.coverage_template_name_snapshot
     )
+      details.push(`Coverage template “${a.coverage_template_name_snapshot}”`);
+    if (printedShift(a) !== printedShift(other)) details.push(printedShift(a));
+    else if (a.shift_name_snapshot !== other.shift_name_snapshot)
       details.push(a.shift_name_snapshot);
+    else if (a.shift_template_id !== other.shift_template_id)
+      details.push(`Different shift template · ${a.shift_name_snapshot}`);
+    if (
+      a.shift_position_id !== other.shift_position_id &&
+      positionLabel(a) === positionLabel(other)
+    )
+      details.push(`Different position · ${a.position_name_snapshot}`);
     if (
       a.coverage_item_display_snapshot !== other.coverage_item_display_snapshot
     )
@@ -194,6 +201,10 @@ function shift(a: Assignment | undefined, other: Assignment | undefined) {
       );
     if (a.assignment_source !== other.assignment_source)
       details.push(a.assignment_source === "manual" ? "Manual" : "Generated");
+    if (a.notes !== other.notes)
+      details.push(
+        !a.notes ? "No note" : other.notes ? "Different note" : "Has note",
+      );
   }
   if (other ? holidayChanged(a, other) : a.holiday_name_snapshot)
     details.push(holidayLabel(a));
@@ -204,7 +215,7 @@ function shift(a: Assignment | undefined, other: Assignment | undefined) {
         new URLSearchParams({ id: a.schedule_id, assignment: a.id }).toString()
       }
     >
-      {isOpen(a) ? "Open shift" : employeeLabel(a)} · {positionLabel(a)} ·{" "}
+      {isOpen(a) ? "Open shift" : employeeLabel(a)} · {positionWithSlot(a)} ·{" "}
       {boardShiftClock(a)} · {formatHours(a.shift_paid_minutes_snapshot)}
       {a.locked ? " · Locked" : ""}
       {details.length > 0 && " · " + details.join(" · ")}
@@ -228,6 +239,7 @@ export function CompareDrafts({
       settings.currentData ? policyFromSettings(settings.currentData) : null,
     [settings.currentData],
   );
+  const details = useMemo(() => planChoiceDetails(plans), [plans]);
   const drafts = plans.filter((p) => p.status === "draft" && !p.archived_at);
   const counts = new Map<string, number>();
   for (const p of drafts) counts.set(range(p), (counts.get(range(p)) ?? 0) + 1);
@@ -269,8 +281,9 @@ export function CompareDrafts({
       <select value={value.id} onChange={(e) => choose(e.target.value)}>
         {list.map((p) => (
           <option key={p.id} value={p.id}>
-            {planLabel(p)} · rev {p.revision} ·{" "}
-            {formatLocalTimestamp(p.created_at)}
+            {planLabel(p)} ·{" "}
+            {details.get(p.id) ??
+              `rev ${p.revision} · ${formatLocalTimestamp(p.created_at)}`}
           </option>
         ))}
       </select>
