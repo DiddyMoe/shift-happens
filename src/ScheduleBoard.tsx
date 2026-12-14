@@ -618,10 +618,20 @@ export function ScheduleBoard({
               onClick={() =>
                 setQuickFilter((prev) => (prev === "issues" ? "all" : "issues"))
               }
-              title="Filter to distinct shifts with findings in these dates. Review issues includes employee and schedule findings too."
-              aria-label={`Flagged shifts in view (${issuesInWindow})`}
+              title={
+                issueDetails
+                  ? "Filter to distinct shifts with findings in these dates. Review issues includes employee and schedule findings too."
+                  : "Showing all shifts until the rules are checked. Click to clear this filter."
+              }
+              aria-label={
+                issueDetails
+                  ? `Flagged shifts in view (${issuesInWindow})`
+                  : "Flagged shifts filter paused until rules are checked"
+              }
             >
-              Flagged in view ({issuesInWindow})
+              {issueDetails
+                ? `Flagged in view (${issuesInWindow})`
+                : "Flagged (paused)"}
             </button>
           )}
           {view !== "fairness" && onJumpToNextIssue && (
