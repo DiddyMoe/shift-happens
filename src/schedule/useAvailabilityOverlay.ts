@@ -36,17 +36,18 @@ export function useAvailabilityOverlay(
     const map = new Map<string, CellGhost>();
     if (!overlayData) return map;
     const priority = {
-      "pto-approved": 4,
-      unavailable: 3,
-      "pto-requested": 2,
-      available: 1,
+      PTO: 5,
+      Unavail: 4,
+      "PTO?": 3,
+      Pref: 2,
+      Avail: 1,
     } as const;
     const put = (empId: string, date: string, next: CellGhost) => {
       const key = `${empId}|${date}`;
       const prev = map.get(key);
       if (!prev) map.set(key, next);
       else {
-        const badge = priority[next.kind] > priority[prev.kind] ? next : prev;
+        const badge = priority[next.label] > priority[prev.label] ? next : prev;
         map.set(key, { ...badge, title: prev.title + "\n" + next.title });
       }
     };
