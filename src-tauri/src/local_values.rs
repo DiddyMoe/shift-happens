@@ -328,6 +328,13 @@ pub struct LocalDateRange {
     pub end_exclusive: LocalDate,
 }
 
+impl LocalDateRange {
+    /// Schedules include their last date, while pay periods exclude their end.
+    pub(crate) fn complete_in(self, first: LocalDate, last: LocalDate) -> bool {
+        self.start >= first && self.end_exclusive.days_since(last) <= 1
+    }
+}
+
 pub fn workweek_range(date: LocalDate, start_weekday: Weekday) -> AppResult<LocalDateRange> {
     let start =
         date.subtract_days((date.weekday().index() - start_weekday.index()).rem_euclid(7))?;

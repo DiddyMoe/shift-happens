@@ -4,11 +4,11 @@
 //! Dates fill in order; within a date, slots fewest employees qualify for fill first,
 //! so a scarce skill isn't used up on a shift anyone could take.
 use crate::{
-    availability_rules::{AvailabilityAssessment, RuleCode},
+    availability_rules::RuleCode,
     employees::{HolidayGroup, RulePeriod, TimeOfDay, WeekendPattern},
     error::{AppError, AppResult, ErrorCode},
     generation_inputs::{self, PlannedSlot, RuleInputs, add, arithmetic_error},
-    local_values::{LocalDate, LocalDateTime, LocalInterval, Weekday},
+    local_values::{LocalDate, Weekday},
     metadata::MetadataClock,
     rule_facts::MaterialFacts,
     schedule_assignments::{
@@ -23,6 +23,12 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::collections::BTreeMap;
 use std::time::Instant;
+
+mod candidate;
+mod workload;
+pub(crate) use candidate::{Candidate, EvaluationMode, Preference, evaluate};
+use candidate::{Eligibility, evaluate_workload, slot_rules};
+pub(crate) use workload::Workload;
 
 pub const GENERATION_WARNING_LIMIT: usize = 10_000;
 #[derive(Deserialize)]
@@ -197,403 +203,6 @@ pub struct GenerationResult {
     pub details_truncated: bool,
     pub partial_minimum_periods: Vec<generation_inputs::PartialMinimumPeriod>,
     pub diagnostics: GenerationDiagnostics,
-}
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Totals {
-    pub paid: i64,
-    pub assignments: i64,
-}
-impl Totals {
-    pub(crate) fn projected(self, paid: i64) -> AppResult<Self> {
-        Ok(Self {
-            paid: add(self.paid, paid)?,
-            assignments: add(self.assignments, 1)?,
-        })
-    }
-}
-struct SelectedInterval {
-    end: LocalDateTime,
-    recovery: bool,
-    slot: usize,
-}
-#[derive(Default)]
-pub(crate) struct Workload {
-    weeks: BTreeMap<LocalDate, Totals>,
-    two_weeks: BTreeMap<LocalDate, Totals>,
-    pub whole: Totals,
-    intervals: BTreeMap<(LocalDateTime, usize), SelectedInterval>,
-    has_overlapping_intervals: bool,
-    // Disjoint maximal inclusive runs, so bridge lookup is logarithmic.
-    runs: BTreeMap<LocalDate, LocalDate>,
-    // Selected slots by operational date.
-    days: BTreeMap<LocalDate, Vec<usize>>,
-}
-impl Workload {
-    pub(crate) fn same_day(&self, date: LocalDate) -> &[usize] {
-        self.days.get(&date).map_or(&[], Vec::as_slice)
-    }
-    pub(crate) fn total(&self, slot: &PlannedSlot, period: RulePeriod) -> AppResult<Totals> {
-        match period {
-            RulePeriod::Week => Ok(self
-                .weeks
-                .get(&slot.week.start)
-                .copied()
-                .unwrap_or_default()),
-            RulePeriod::TwoWeek => Ok(self
-                .two_weeks
-                .get(&slot.two_week.as_ref().ok_or_else(arithmetic_error)?.start)
-                .copied()
-                .unwrap_or_default()),
-            RulePeriod::None => Ok(Totals::default()),
-        }
-    }
-    /// The workload already excludes the edited slot (or both swap legs).
-    /// Keep source order because warning IDs include the ordered context.
-    pub(crate) fn overlapping_slots(&self, interval: LocalInterval) -> Vec<usize> {
-        // Validated shifts last less than a day, including overnight shifts.
-        let mut hits: Vec<_> = self
-            .intervals
-            .range(..(interval.end(), 0))
-            .rev()
-            .take_while(|((start, _), _)| interval.start().date().days_since(start.date()) <= 1)
-            .filter_map(|(_, other)| (other.end > interval.start()).then_some(other.slot))
-            .collect();
-        hits.sort_unstable();
-        hits
-    }
-
-    pub(crate) fn neighbors(
-        &self,
-        interval: LocalInterval,
-    ) -> (Option<usize>, Option<usize>, bool) {
-        let mut earlier = self.intervals.range(..(interval.start(), 0)).rev();
-        let mut prior = earlier.next().map(|(_, p)| p);
-        let next = self.intervals.range((interval.start(), 0)..).next();
-        // A shorter manual shift can sit inside a longer one. Rest starts
-        // at the latest end, including recovery on a tie. No shift starting
-        // two calendar dates before that end can reach it.
-        if self.has_overlapping_intervals
-            && let Some(last) = prior
-        {
-            let mut latest = last;
-            for (key, other) in earlier {
-                if latest.end.date().days_since(key.0.date()) > 1 {
-                    break;
-                }
-                if (other.end, other.recovery) > (latest.end, latest.recovery) {
-                    latest = other;
-                }
-            }
-            prior = Some(latest);
-        }
-        let prior_overlap = prior.is_some_and(|p| p.end > interval.start());
-        let overlap = prior_overlap || next.is_some_and(|(start, _)| start.0 < interval.end());
-        (prior.map(|p| p.slot), next.map(|(_, p)| p.slot), overlap)
-    }
-    fn projected_run(&self, date: LocalDate) -> (LocalDate, LocalDate) {
-        let prior = self.runs.range(..=date).next_back();
-        if let Some((&first, &last)) = prior
-            && date <= last
-        {
-            return (first, last);
-        }
-        let first = prior
-            .filter(|(_, last)| date.days_since(**last) == 1)
-            .map_or(date, |(first, _)| *first);
-        let last = self
-            .runs
-            .range(date..)
-            .next()
-            .filter(|(first, _)| first.days_since(date) == 1)
-            .map_or(date, |(_, last)| *last);
-        (first, last)
-    }
-    pub(crate) fn select(&mut self, slot: &PlannedSlot, index: usize) -> AppResult<()> {
-        let paid = slot.slot.structure().shift_paid_minutes_snapshot;
-        let week = self.weeks.entry(slot.week.start).or_default();
-        *week = week.projected(paid)?;
-        if let Some(period) = &slot.two_week {
-            let total = self.two_weeks.entry(period.start).or_default();
-            *total = total.projected(paid)?;
-        }
-        self.whole = self.whole.projected(paid)?;
-        let (first, last) = self.projected_run(slot.date);
-        if let Some((&key, &end)) = self.runs.range(..=slot.date).next_back()
-            && slot.date.days_since(end) <= 1
-        {
-            self.runs.remove(&key);
-        }
-        if let Some((&key, _)) = self.runs.range(slot.date..).next()
-            && key.days_since(slot.date) == 1
-        {
-            self.runs.remove(&key);
-        }
-        self.runs.insert(first, last);
-        self.days.entry(slot.date).or_default().push(index);
-        if !self.has_overlapping_intervals {
-            self.has_overlapping_intervals = self.neighbors(slot.interval).2;
-        }
-        self.intervals.insert(
-            (slot.interval.start(), index),
-            SelectedInterval {
-                end: slot.interval.end(),
-                recovery: slot.slot.structure().shift_recovery_snapshot,
-                slot: index,
-            },
-        );
-        Ok(())
-    }
-}
-// A rest or recovery shortfall between two of an employee's slots.
-struct GapFact {
-    deficit: i64,
-    recovery: bool,
-}
-// Candidate rank positions read outside the ranking itself.
-pub(crate) const RANK_CONSECUTIVE: usize = 4;
-pub(crate) const RANK_REQUESTED_PTO: usize = 5;
-pub(crate) const RANK_OVERTIME: usize = 6;
-pub(crate) const RANK_AVAILABILITY_PREFERENCE: usize = 8;
-pub(crate) const RANK_TIME_PREFERENCE: usize = 9;
-pub(crate) const RANK_WEEK_PAID: usize = 11;
-pub(crate) const RANK_MINIMUM_INCOMPLETE: usize = 14;
-pub(crate) struct Candidate {
-    // Fifteen numeric tuple components in deterministic ranking order; lower wins:
-    // recovery deficit and pairs, rest deficit and pairs, consecutive excess,
-    // requested PTO, overtime excess, minimum class (under = 0, no rule = 1, met = 2),
-    // availability preference, time-of-day preference, minimum completion, week paid,
-    // whole paid, whole assignments, minimum incomplete. Preferences (match = 0,
-    // none = 1, mismatch = 2) outrank hour balancing and give way only to overtime,
-    // requested PTO and someone still short of their minimum. Missing/non-authoritative
-    // minimum completion = 10,000. Components 0–4 (recovery, rest, consecutive excess)
-    // are always zero for a generation candidate, since a shortfall excludes it.
-    // Manual edits warn only on consecutive excess: rest doesn't apply to a shift the
-    // manager adds.
-    pub rank: [i64; 15],
-    pub employee: usize,
-    pub run: (LocalDate, LocalDate),
-    // The employee's other slots on this operational date.
-    pub same_day: Vec<usize>,
-    pub overrides: Vec<ExclusionReason>,
-    pub exclusions: Vec<ExclusionReason>,
-}
-fn gap_fact(
-    prior: usize,
-    next: usize,
-    slots: &[PlannedSlot],
-    inputs: &RuleInputs,
-) -> AppResult<Option<GapFact>> {
-    let a = &slots[prior];
-    let b = &slots[next];
-    let recovery = a.slot.structure().shift_recovery_snapshot;
-    let (_, deficit, violates, _) =
-        crate::scheduling_rules::rest_fact(a.interval, b.interval, recovery, &inputs.policy)?;
-    Ok(violates.then_some(GapFact { deficit, recovery }))
-}
-fn slot_rules(slot: &PlannedSlot) -> crate::scheduling_rules::SlotRules<'_> {
-    let s = slot.slot.structure();
-    crate::scheduling_rules::SlotRules {
-        date: slot.date,
-        interval: slot.interval,
-        category: s.shift_category_snapshot,
-        shift_id: &s.shift_template_id,
-        position_id: &s.shift_position_id,
-        night: s.shift_night_snapshot,
-        ortho: s.position_seed_key_snapshot.as_deref() == Some("position_ortho_or"),
-        is_holiday: s.holiday_id.is_some(),
-        holiday_group: slot.holiday_group,
-    }
-}
-pub(crate) fn evaluate(
-    inputs: &RuleInputs,
-    state: &Workload,
-    slot_index: usize,
-    employee_index: usize,
-    start: LocalDate,
-    end: LocalDate,
-    manual: bool,
-) -> AppResult<Result<Candidate, Vec<ExclusionReason>>> {
-    let eligibility = crate::scheduling_rules::evaluate_slot(
-        slot_rules(&inputs.slots[slot_index]),
-        &inputs.employees[employee_index],
-        &inputs.indexes,
-    )?;
-    evaluate_workload(
-        inputs,
-        state,
-        slot_index,
-        employee_index,
-        (start, end),
-        manual,
-        eligibility,
-    )
-}
-
-type Eligibility = (Vec<ExclusionReason>, AvailabilityAssessment);
-
-fn evaluate_workload(
-    inputs: &RuleInputs,
-    state: &Workload,
-    slot_index: usize,
-    employee_index: usize,
-    (start, end): (LocalDate, LocalDate),
-    manual: bool,
-    (mut exclusions, availability): Eligibility,
-) -> AppResult<Result<Candidate, Vec<ExclusionReason>>> {
-    let slot = &inputs.slots[slot_index];
-    let s = slot.slot.structure();
-    let e = &inputs.employees[employee_index].data;
-    let maximum_incomplete = manual
-        && e.maximum_paid_minutes.is_some()
-        && e.maximum_period == RulePeriod::TwoWeek
-        && inputs.policy.anchor.is_none();
-    if maximum_incomplete {
-        exclusions.push(ExclusionReason::CandidateEligibilityDataIncomplete);
-    }
-    if !maximum_incomplete
-        && let Some(maximum) = e.maximum_paid_minutes
-        && state
-            .total(slot, e.maximum_period)?
-            .projected(s.shift_paid_minutes_snapshot)?
-            .paid
-            > maximum
-    {
-        exclusions.push(ExclusionReason::MaximumPaidMinutesExceeded);
-    }
-    let (prior, next, overlap) = state.neighbors(slot.interval);
-    if overlap {
-        exclusions.push(ExclusionReason::EmployeeAssignmentOverlap);
-    }
-    let mut recovery_deficit = 0;
-    let mut recovery_pairs = 0;
-    let mut rest_deficit = 0;
-    let mut rest_pairs = 0;
-    for (a, b) in [
-        prior.map(|p| (p, slot_index)),
-        next.map(|n| (slot_index, n)),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let Some(gap) = gap_fact(a, b, &inputs.slots, inputs)? else {
-            continue;
-        };
-        if gap.recovery {
-            recovery_deficit = add(recovery_deficit, gap.deficit)?;
-            recovery_pairs = add(recovery_pairs, 1)?;
-        } else {
-            rest_deficit = add(rest_deficit, gap.deficit)?;
-            rest_pairs = add(rest_pairs, 1)?;
-        }
-    }
-    let run = state.projected_run(slot.date);
-    let consecutive_excess = add(run.1.days_since(run.0), 1)?
-        .checked_sub(inputs.policy.consecutive)
-        .ok_or_else(arithmetic_error)?
-        .max(0);
-    let same_day = state.same_day(slot.date);
-    let mut overrides = Vec::new();
-    if manual {
-        exclusions.retain(|reason| {
-            if matches!(
-                reason,
-                ExclusionReason::WeekendOffRotation
-                    | ExclusionReason::HolidayGroupMismatch
-                    | ExclusionReason::WeekdayAvailabilityMissing
-                    | ExclusionReason::MaximumPaidMinutesExceeded
-                    | ExclusionReason::EmployeeAssignmentOverlap
-            ) {
-                overrides.push(*reason);
-                false
-            } else {
-                true
-            }
-        });
-    } else {
-        for (breaks, reason) in [
-            (!same_day.is_empty(), ExclusionReason::SameDayAssignment),
-            (recovery_pairs > 0, ExclusionReason::RecoveryNotMet),
-            (rest_pairs > 0, ExclusionReason::MinimumRestNotMet),
-            (
-                consecutive_excess > 0,
-                ExclusionReason::ConsecutiveWorkdayLimit,
-            ),
-        ] {
-            if breaks {
-                exclusions.push(reason);
-            }
-        }
-        if !exclusions.is_empty() {
-            return Ok(Err(exclusions));
-        }
-    }
-    let week = state
-        .total(slot, RulePeriod::Week)?
-        .projected(s.shift_paid_minutes_snapshot)?;
-    let whole = state.whole.projected(s.shift_paid_minutes_snapshot)?;
-    let (mut minimum_class, mut completion) = (1, 10_000);
-    let minimum_incomplete =
-        manual && e.minimum_period == RulePeriod::TwoWeek && inputs.policy.anchor.is_none();
-    if e.minimum_period != RulePeriod::None && !minimum_incomplete {
-        let period = slot.period(e.minimum_period)?;
-        if period.start >= start && period.end_exclusive.days_since(end) <= 1 {
-            let current = state.total(slot, e.minimum_period)?;
-            let projected = current.projected(s.shift_paid_minutes_snapshot)?;
-            let (current, projected, required) = if let Some(required) = e.minimum_paid_minutes {
-                (current.paid, projected.paid, required)
-            } else {
-                (
-                    current.assignments,
-                    projected.assignments,
-                    e.minimum_assignment_count.ok_or_else(arithmetic_error)?,
-                )
-            };
-            minimum_class = if current < required { 0 } else { 2 };
-            completion = projected
-                .checked_mul(10_000)
-                .ok_or_else(arithmetic_error)?
-                .checked_div(required)
-                .ok_or_else(arithmetic_error)?
-                .min(10_000);
-        }
-    }
-    let preference = if availability.facts.has_preferred_overlap {
-        0
-    } else if !availability.facts.has_relevant_preferred_entries {
-        1
-    } else {
-        2
-    };
-    let time_preference = e
-        .preferred_time_of_day
-        .map_or(1, |p| if p == s.shift_category_snapshot { 0 } else { 2 });
-    Ok(Ok(Candidate {
-        rank: [
-            recovery_deficit,
-            recovery_pairs,
-            rest_deficit,
-            rest_pairs,
-            consecutive_excess,
-            i64::from(availability.requested_pto),
-            week.paid
-                .checked_sub(inputs.policy.overtime)
-                .ok_or_else(arithmetic_error)?
-                .max(0),
-            minimum_class,
-            preference,
-            time_preference,
-            completion,
-            week.paid,
-            whole.paid,
-            whole.assignments,
-            i64::from(minimum_incomplete),
-        ],
-        employee: employee_index,
-        run,
-        same_day: same_day.to_vec(),
-        overrides,
-        exclusions,
-    }))
 }
 // Field order is part of the v1 warning digest. Match the sorted keys of
 // serde_json::Value without building an owned JSON tree for every employee.
@@ -816,11 +425,11 @@ fn selected_warnings(
             GenerationCode::CandidateEligibilityDataIncomplete => {
                 exclusions.contains_key(&ExclusionReason::CandidateEligibilityDataIncomplete)
             }
-            GenerationCode::OvertimeAvoidanceFailed => r[RANK_OVERTIME] > 0,
-            GenerationCode::PreferredAvailabilityNotMet => r[RANK_AVAILABILITY_PREFERENCE] == 2,
-            GenerationCode::PreferredTimeMismatch => r[RANK_TIME_PREFERENCE] == 2,
-            GenerationCode::RequestedPtoAvoidanceFailed => r[RANK_REQUESTED_PTO] > 0,
-            GenerationCode::SoftRuleDataIncomplete => r[RANK_MINIMUM_INCOMPLETE] > 0,
+            GenerationCode::OvertimeAvoidanceFailed => r.overtime > 0,
+            GenerationCode::PreferredAvailabilityNotMet => r.availability == Preference::Mismatch,
+            GenerationCode::PreferredTimeMismatch => r.time == Preference::Mismatch,
+            GenerationCode::RequestedPtoAvoidanceFailed => r.requested_pto,
+            GenerationCode::SoftRuleDataIncomplete => r.minimum_incomplete,
             _ => false,
         };
         if !applies {
@@ -829,7 +438,7 @@ fn selected_warnings(
         warnings.emit(index, code, || {
             let slot = &inputs.slots[index];
             let material = match code {
-                GenerationCode::OvertimeAvoidanceFailed => json!({"period_start": slot.week.start.format(), "period_end_exclusive": slot.week.end_exclusive.format(), "projected_paid_minutes": r[RANK_WEEK_PAID], "threshold_minutes": inputs.policy.overtime, "excess_minutes": r[RANK_OVERTIME]}),
+                GenerationCode::OvertimeAvoidanceFailed => json!({"period_start": slot.week.start.format(), "period_end_exclusive": slot.week.end_exclusive.format(), "projected_paid_minutes": r.week_paid, "threshold_minutes": inputs.policy.overtime, "excess_minutes": r.overtime}),
                 GenerationCode::PreferredTimeMismatch => json!({"preferred_category": inputs.employees[candidate.employee].data.preferred_time_of_day, "assignment_category": slot.slot.structure().shift_category_snapshot}),
                 GenerationCode::CandidateEligibilityDataIncomplete => json!({"excluded_candidate_count": exclusions.get(&ExclusionReason::CandidateEligibilityDataIncomplete)}),
                 GenerationCode::RequestedPtoAvoidanceFailed => json!({"requested_pto_overlap": true}),
@@ -943,10 +552,18 @@ fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Se
                         index,
                         employee,
                         (start, end),
-                        false,
+                        EvaluationMode::Generate,
                         eligibility,
                     )?,
-                    None => evaluate(inputs, workload, index, employee, start, end, false)?,
+                    None => evaluate(
+                        inputs,
+                        workload,
+                        index,
+                        employee,
+                        start,
+                        end,
+                        EvaluationMode::Generate,
+                    )?,
                 };
                 match result {
                     Ok(candidate) if needed == 1 && !candidates.is_empty() => {
@@ -981,8 +598,15 @@ fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Se
                     // Report every applicable reason (including a newly
                     // exceeded maximum) for each remaining open slot.
                     evaluations = add(evaluations, 1)?;
-                    let Err(reasons) =
-                        evaluate(inputs, workload, slots.start, employee, start, end, false)?
+                    let Err(reasons) = evaluate(
+                        inputs,
+                        workload,
+                        slots.start,
+                        employee,
+                        start,
+                        end,
+                        EvaluationMode::Generate,
+                    )?
                     else {
                         return Err(arithmetic_error());
                     };

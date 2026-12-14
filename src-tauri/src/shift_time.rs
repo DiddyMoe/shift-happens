@@ -26,6 +26,10 @@ fn invalid() -> AppError {
     )
 }
 
+pub(crate) fn required_lunch_minutes(elapsed: i64) -> i64 {
+    if elapsed >= 480 { 30 } else { 0 }
+}
+
 /// Template duration only. Operational coverage supplies its own explicit offsets.
 /// All paid-time consumers reuse this calculation; no DST/UTC conversion occurs.
 pub fn calculate_shift_time(start: &str, end: &str) -> AppResult<ShiftTimeCalculation> {
@@ -46,7 +50,7 @@ pub(crate) fn calculate_parsed(
         .and_then(|v| v.checked_add(if overnight { 1440 } else { 0 }))
         .filter(|v| (1..=1439).contains(v))
         .ok_or_else(invalid)?;
-    let unpaid_lunch_minutes = if elapsed_minutes >= 480 { 30 } else { 0 };
+    let unpaid_lunch_minutes = required_lunch_minutes(elapsed_minutes);
     let paid_minutes = elapsed_minutes
         .checked_sub(unpaid_lunch_minutes)
         .filter(|v| (1..=1439).contains(v))

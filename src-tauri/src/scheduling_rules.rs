@@ -4,6 +4,7 @@ use crate::{
     availability_rules::{AvailabilityAssessment, AvailabilityPtoIndex},
     employee_restrictions::{EmployeeRestriction, RestrictionIndex},
     employees::{self, Employee, TimeOfDay, WeekendPattern, weekend_is_on_rotation},
+    entry_intervals::EvaluationWindows,
     error::AppResult,
     generation::ExclusionReason,
     generation_inputs::{Policy, arithmetic_error},
@@ -65,9 +66,15 @@ impl RuleSources {
         windows: &[LocalInterval],
         expanded: &mut ExpandedIntervalBudget,
     ) -> AppResult<RuleIndexes> {
-        let restrictions = RestrictionIndex::build(&self.restrictions, windows, expanded)?;
-        let availability =
-            AvailabilityPtoIndex::build(&self.availability, &self.pto, windows, expanded)?;
+        let windows = EvaluationWindows::new(windows)?;
+        let restrictions =
+            RestrictionIndex::build_for_days(&self.restrictions, windows.source_days(), expanded)?;
+        let availability = AvailabilityPtoIndex::build_for_windows(
+            &self.availability,
+            &self.pto,
+            windows,
+            expanded,
+        )?;
         let template_blocks = index_blocks(self.template_blocks)?;
         let position_blocks = index_blocks(self.position_blocks)?;
         Ok(RuleIndexes {
@@ -170,22 +177,26 @@ pub(crate) fn is_ordinary_weekday(slot: &SlotRules<'_>) -> bool {
     !slot.is_holiday && !matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday)
 }
 
-pub(crate) fn rest_fact(
+pub(crate) struct RestViolation {
+    pub gap: i64,
+    pub deficit: i64,
+    pub also_minimum_rest: bool,
+}
+
+pub(crate) fn rest_violation(
     prior: LocalInterval,
     next: LocalInterval,
     recovery: bool,
     policy: &Policy,
-) -> AppResult<(i64, i64, bool, bool)> {
+) -> AppResult<Option<RestViolation>> {
     let gap = wall_clock_minutes(prior.end(), next.start())?;
-    let violates = gap >= 0 && gap < policy.rest && (recovery || policy.quick);
-    Ok((
+    // Overlaps have their own rule. Recovery applies even when quick turnaround is off.
+    if gap < 0 || gap >= policy.rest || !(recovery || policy.quick) {
+        return Ok(None);
+    }
+    Ok(Some(RestViolation {
         gap,
-        policy
-            .rest
-            .checked_sub(gap)
-            .ok_or_else(arithmetic_error)?
-            .max(0),
-        violates,
-        recovery && policy.quick,
-    ))
+        deficit: policy.rest - gap,
+        also_minimum_rest: recovery && policy.quick,
+    }))
 }

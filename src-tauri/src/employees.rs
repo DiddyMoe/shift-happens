@@ -248,6 +248,10 @@ pub fn weekend_is_on_rotation(
 }
 
 impl EmployeeData {
+    pub(crate) fn uses_two_week_period(&self) -> bool {
+        self.minimum_period == RulePeriod::TwoWeek || self.maximum_period == RulePeriod::TwoWeek
+    }
+
     pub fn normalized(mut self) -> AppResult<Self> {
         self.first_name = normalize_required_text(&self.first_name)?;
         self.last_name = normalize_required_text(&self.last_name)?;

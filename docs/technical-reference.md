@@ -778,8 +778,11 @@ can leave additional shifts open. The preview counts each dated coverage line
 using its adjusted headcount. Only generation and week copying expand those
 lines into individual openings.
 
-`generation_inputs.rs` loads bounded, note-free inputs and runs preflight checks
-inside one `BEGIN IMMEDIATE` transaction. Generation and editor analysis share
+`generation_inputs.rs` loads bounded, note-free inputs. After checking the
+pay-period anchor, `select_coverage` resolves each date's holiday, template
+and headcount overrides. `coverage_bounds` uses those same overrides to
+determine which actual working dates need rule data. Generation runs these
+checks inside one `BEGIN IMMEDIATE` transaction. Generation and editor analysis share
 `load_rule_sources` for restrictions, availability, PTO, template blocks, and
 position blocks. Each caller supplies its date window, relevant IDs, and read
 budget. `generation.rs` runs deterministic greedy assignment in memory before
@@ -821,6 +824,13 @@ order:
 5. Lowest projected workweek paid minutes, schedule paid minutes, and shift
    count
 6. Soft-rule completeness, display name (alphabetical), and employee ID
+
+`generation/workload.rs` tracks assigned intervals, runs of workdays and paid
+totals. `generation/candidate.rs` combines these with eligibility checks.
+The declaration order of `Rank` and its enums sets the comparison order.
+Generation, week copying and manual edits read named fields for their warnings.
+`LocalDateRange::complete_in` compares a pay period's exclusive end with the
+schedule's inclusive last day across preflight, ranking, editing and validation.
 
 Preferences therefore outrank hour balancing and yield only to requested PTO,
 overtime, and staff who still need shifts to reach their minimum target.

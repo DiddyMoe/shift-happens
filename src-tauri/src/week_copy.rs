@@ -2,10 +2,7 @@
 //! Preview is read-only. Saving recomputes the plan under the schedule write gate.
 use crate::{
     error::{AppError, AppResult, ErrorCode},
-    generation::{
-        self, RANK_AVAILABILITY_PREFERENCE, RANK_OVERTIME, RANK_REQUESTED_PTO,
-        RANK_TIME_PREFERENCE, Workload,
-    },
+    generation::{self, Preference, Workload},
     generation_inputs::{self, arithmetic_error},
     generation_snapshot::ASSIGNMENT_LIMIT,
     local_values::LocalDate,
@@ -184,22 +181,22 @@ async fn prepare(
                             i,
                             start,
                             end,
-                            false,
+                            generation::EvaluationMode::Generate,
                         )? {
                             Err(blockers) => {
                                 reasons.extend(blockers.into_iter().map(Reason::Block));
                             }
-                            Ok(c) if c.rank[RANK_REQUESTED_PTO] > 0 => {
+                            Ok(c) if c.rank.requested_pto => {
                                 reasons.push("requested_pto_overlap".into())
                             }
                             Ok(c) => {
-                                if c.rank[RANK_OVERTIME] > 0 {
+                                if c.rank.overtime > 0 {
                                     reasons.push("projected_overtime".into());
                                 }
-                                if c.rank[RANK_AVAILABILITY_PREFERENCE] == 2 {
+                                if c.rank.availability == Preference::Mismatch {
                                     reasons.push("preferred_availability_not_met".into());
                                 }
-                                if c.rank[RANK_TIME_PREFERENCE] == 2 {
+                                if c.rank.time == Preference::Mismatch {
                                     reasons.push("preferred_time_mismatch".into());
                                 }
                                 workload[i].select(slot, index)?;

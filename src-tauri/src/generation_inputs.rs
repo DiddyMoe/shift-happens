@@ -4,6 +4,7 @@ use crate::{
     coverage::{self, CoverageItem, CoverageTemplate},
     employee_restrictions::EmployeeRestriction,
     employees::{self, Employee, RulePeriod},
+    entry_intervals::touched_days,
     error::{AppError, AppResult, ErrorCode},
     generation_snapshot::{
         ASSIGNMENT_LIMIT, CapturedSetting, GENERATOR_VERSION, GenerationSettingsSnapshot,
@@ -138,7 +139,7 @@ pub(crate) const PTO_COLUMNS: &str = "id,employee_id,start_date,end_date,is_full
 // Include inactive staff still on the roster. Open shifts have no employee
 // by schema constraint. The explicit predicate lets SQLite read the IDs
 // directly from the schedule_assigned_staff partial index.
-pub(crate) const SCHEDULE_EMPLOYEE_FILTER: &str = "(active_status='active' AND archived_at IS NULL)
+const SCHEDULE_EMPLOYEE_FILTER: &str = "(active_status='active' AND archived_at IS NULL)
     OR id IN (SELECT assigned_employee_id FROM schedule_assignments WHERE schedule_id=?1 AND open_shift=0)";
 // Malformed active hard-rule rows must reach the authoritative shape validators;
 // a lexical range/kind filter cannot silently make them appear irrelevant.
@@ -165,6 +166,63 @@ pub(crate) fn numeric_valid(table: &str) -> &'static str {
         _ => "1",
     }
 }
+pub(crate) enum EmployeeRows {
+    Loaded(Vec<SqliteRow>),
+    OverLimit(usize),
+}
+
+/// A schedule includes former staff who still have shifts. Avoid scanning the
+/// roster twice on each candidate read. Only an overflow needs an exact count.
+pub(crate) async fn employee_rows(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule_id: Option<&str>,
+    columns: &str,
+    limit: usize,
+) -> AppResult<EmployeeRows> {
+    let filter = match schedule_id {
+        Some(_) => SCHEDULE_EMPLOYEE_FILTER,
+        None => "active_status='active' AND archived_at IS NULL",
+    };
+    let mut sql = QueryBuilder::<Sqlite>::new("SELECT ");
+    sql.push(columns)
+        .push(",")
+        .push(numeric_valid("employees"))
+        .push(" AS numeric_valid FROM employees WHERE ")
+        .push(filter)
+        .push(" ORDER BY id LIMIT ")
+        .push(limit.saturating_add(1).min(i64::MAX as usize));
+    let mut query = sql.build();
+    if let Some(id) = schedule_id {
+        query = query.bind(id);
+    }
+    let rows = query.fetch_all(&mut **tx).await?;
+    if rows.len() <= limit {
+        return Ok(EmployeeRows::Loaded(rows));
+    }
+    let mut sql = QueryBuilder::<Sqlite>::new("SELECT count(*) FROM employees WHERE ");
+    sql.push(filter);
+    let mut query = sql.build_query_scalar::<i64>();
+    if let Some(id) = schedule_id {
+        query = query.bind(id);
+    }
+    let count = query.fetch_one(&mut **tx).await?;
+    Ok(EmployeeRows::OverLimit(count as usize))
+}
+
+pub(crate) async fn analysis_employee_rows(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule_id: Option<&str>,
+) -> AppResult<Vec<SqliteRow>> {
+    match employee_rows(tx, schedule_id, EMPLOYEE_COLUMNS, ANALYSIS_EMPLOYEE_LIMIT).await? {
+        EmployeeRows::Loaded(rows) => Ok(rows),
+        EmployeeRows::OverLimit(count) => Err(input_limit_error(
+            "employee_rows",
+            ANALYSIS_EMPLOYEE_LIMIT,
+            count,
+        )),
+    }
+}
+
 /// `verify_employee` for a row that also selected `numeric_valid("employees")`
 /// AS numeric_valid.
 pub(crate) fn verify_employee_row(employee: &Employee, row: &SqliteRow) -> AppResult<()> {
@@ -551,71 +609,38 @@ impl Preflight {
     }
 }
 
-pub(crate) async fn preflight(
+// Keep overrides with the selected template. Bounds and expansion must skip
+// exactly the same zero-count lines, including on overnight boundary dates.
+struct CoverageDay {
+    date: LocalDate,
+    template_id: String,
+    holiday_id: Option<String>,
+    overrides: BTreeMap<String, i64>,
+}
+
+struct CoveragePlan {
+    holidays: Vec<Holiday>,
+    templates: BTreeMap<String, CoverageTemplate>,
+    template_ids: String,
+    days: Vec<CoverageDay>,
+    selected: BTreeMap<String, SelectedCoverage>,
+    adjusted_dates: Vec<String>,
+    planned_count: i64,
+}
+
+async fn select_coverage(
     tx: &mut Transaction<'_, Sqlite>,
     start: LocalDate,
     end: LocalDate,
-    expected_current: Option<i64>,
-) -> AppResult<Preflight> {
-    let settings = settings::read_in_transaction(tx).await?;
-    // `read_in_transaction` reads every registry key with one SELECT.
-    let mut sql_reads: i64 = 1;
-    let policy = Policy::from_settings(&settings)?;
-    let current_revision = settings
-        .iter()
-        .find(|s| s.key == "current_schedule_id")
-        .ok_or_else(arithmetic_error)?
-        .revision;
-    if let Some(expected) = expected_current {
-        crate::metadata::check_revision("current_schedule_id", current_revision, expected)?;
-    }
-    sql_reads = add(sql_reads, 2)?;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM employees WHERE active_status='active' AND archived_at IS NULL",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
-    if count > ANALYSIS_EMPLOYEE_LIMIT as i64 {
-        return Err(input_limit_error(
-            "employee_rows",
-            ANALYSIS_EMPLOYEE_LIMIT,
-            count as usize,
-        ));
-    }
-    let mut employee_query = QueryBuilder::<Sqlite>::new("SELECT ");
-    employee_query
-        .push(EMPLOYEE_COLUMNS)
-        .push(",")
-        .push(numeric_valid("employees"))
-        .push(" AS numeric_valid FROM employees WHERE active_status='active' AND archived_at IS NULL ORDER BY id");
-    let rows = employee_query.build().fetch_all(&mut **tx).await?;
-    let employees = rows
-        .iter()
-        .map(Employee::from_row)
-        .collect::<Result<Vec<_>, _>>()?;
-    for (employee, row) in employees.iter().zip(&rows) {
-        verify_employee_row(employee, row)?;
-    }
-    let anchor_required = employees.iter().any(|e| {
-        e.data.minimum_period == RulePeriod::TwoWeek || e.data.maximum_period == RulePeriod::TwoWeek
-    });
-    if anchor_required && policy.anchor.is_none() {
-        return Err(AppError::new(
-            ErrorCode::TwoWeekAnchorRequired,
-            "Some active employees have two-week rules. Set the two-week pay period start in Settings, then try again.",
-        ));
-    }
-    // No date or source expansion occurs before the mandatory anchor check.
+    budget: &mut SourceRowBudget,
+    sql_reads: &mut i64,
+) -> AppResult<CoveragePlan> {
     let mut dates = Vec::new();
     let mut months = BTreeSet::new();
     let mut date = start;
     loop {
         dates.push(date);
-        months.insert(
-            date.format()[5..7]
-                .parse::<i64>()
-                .map_err(|_| arithmetic_error())?,
-        );
+        months.insert(date.month());
         if date == end {
             break;
         }
@@ -623,9 +648,21 @@ pub(crate) async fn preflight(
     }
     let first = start.format();
     let last = end.format();
-    let mut budget = SourceRowBudget::default();
     let months = serde_json::to_string(&months).map_err(|_| arithmetic_error())?;
-    let holidays: Vec<Holiday> = load_counted(tx, &mut budget, &mut sql_reads, ("holidays", HOLIDAY_COLUMNS, "active_status='active' AND archived_at IS NULL AND ((date_kind='exact_date' AND exact_date BETWEEN ?1 AND ?2) OR (date_kind<>'exact_date' AND month IN (SELECT value FROM json_each(?3))))"), (&first, &last, &months)).await?;
+    let holidays: Vec<Holiday> = load_counted(
+        tx,
+        budget,
+        sql_reads,
+        (
+            "holidays",
+            HOLIDAY_COLUMNS,
+            "active_status='active' AND archived_at IS NULL AND
+         ((date_kind='exact_date' AND exact_date BETWEEN ?1 AND ?2) OR
+          (date_kind<>'exact_date' AND month IN (SELECT value FROM json_each(?3))))",
+        ),
+        (&first, &last, &months),
+    )
+    .await?;
     let resolved = holidays::resolve_active_holidays(&holidays, start, end)?;
     holidays::require_no_collisions(&holidays::collision_preview(&resolved, start, end)?)?;
     let holidays_by_date: BTreeMap<_, _> = resolved
@@ -646,7 +683,7 @@ pub(crate) async fn preflight(
         })
         .map(|d| d.weekday().as_str())
         .collect();
-    sql_reads = add(sql_reads, 1)?;
+    *sql_reads = add(*sql_reads, 1)?;
     let choices = sqlx::query_as::<_, (String, String, i64)>(
         "SELECT day_type, min(id), count(*) FROM coverage_templates
          WHERE is_default=1 AND active_status='active' AND archived_at IS NULL
@@ -687,8 +724,8 @@ pub(crate) async fn preflight(
     let ids = json_ids(coverage_ids.iter().map(String::as_str))?;
     let templates: Vec<CoverageTemplate> = load_counted(
         tx,
-        &mut budget,
-        &mut sql_reads,
+        budget,
+        sql_reads,
         (
             "coverage_templates",
             COVERAGE_COLUMNS,
@@ -703,7 +740,7 @@ pub(crate) async fn preflight(
     let mut planned_count = 0i64;
     // One bounded aggregate for all selected templates. Invalid counts never
     // enter the sum, and an absent group represents empty coverage.
-    sql_reads = add(sql_reads, 1)?;
+    *sql_reads = add(*sql_reads, 1)?;
     let template_counts: BTreeMap<_, _> = sqlx::query_as::<_, (String, Option<i64>)>(
         "WITH items AS (
             SELECT coverage_template_id, CASE WHEN typeof(required_count)='integer'
@@ -745,10 +782,9 @@ pub(crate) async fn preflight(
             ));
         }
     }
-    let mut adjustments = crate::date_coverage::range(tx, &first, &last, &mut budget).await?;
-    sql_reads = add(sql_reads, 1)?;
+    let mut adjustments = crate::date_coverage::range(tx, &first, &last, budget).await?;
+    *sql_reads = add(*sql_reads, 1)?;
     let adjusted_dates = adjustments.keys().cloned().collect();
-    let mut overrides = BTreeMap::<LocalDate, BTreeMap<String, i64>>::new();
     for date in dates {
         let date_text = date.format();
         let holiday = holidays_by_date
@@ -766,8 +802,8 @@ pub(crate) async fn preflight(
                 .ok_or_else(arithmetic_error)?,
         };
         let mut count = template_counts.get(id).copied().flatten().unwrap_or(0);
+        let mut overrides = BTreeMap::new();
         if let Some(changes) = adjustments.remove(&date_text) {
-            let counts = overrides.entry(date).or_default();
             for change in changes {
                 if !change.applies(id, holiday.map(|h| h.id.as_str())) {
                     return Err(fatal(
@@ -778,13 +814,13 @@ pub(crate) async fn preflight(
                     ));
                 }
                 count = add(count, change.required_count - change.base_count)?;
-                counts.insert(change.item_id, change.required_count);
+                overrides.insert(change.item_id, change.required_count);
             }
         }
         if count == 0 {
             return Err(fatal(
                 ErrorCode::CoverageEmpty,
-                if overrides.contains_key(&date) {
+                if !overrides.is_empty() {
                     "This date's exception leaves no staffed shifts. Increase a count or restore the default coverage for this date."
                 } else {
                     "Add active items to the selected coverage template before generation."
@@ -815,8 +851,173 @@ pub(crate) async fn preflight(
                 revision: template.revision,
             },
         );
-        selections.push((date, id.clone(), holiday.map(|h| h.id.clone())));
+        selections.push(CoverageDay {
+            date,
+            template_id: id.clone(),
+            holiday_id: holiday.map(|h| h.id.clone()),
+            overrides,
+        });
     }
+    Ok(CoveragePlan {
+        holidays,
+        templates,
+        template_ids: ids,
+        days: selections,
+        selected,
+        adjusted_dates,
+        planned_count,
+    })
+}
+
+fn coverage_bounds(
+    start: LocalDate,
+    end: LocalDate,
+    selections: &[CoverageDay],
+    items_by_template: &BTreeMap<String, Vec<CoverageItem>>,
+    shifts: &[ShiftTemplate],
+) -> AppResult<(usize, LocalDate, LocalDate)> {
+    let shift_rows: BTreeMap<_, _> = shifts.iter().map(|s| (s.id.as_str(), s)).collect();
+    let mut line_count = 0;
+    let mut actual_first = None;
+    let mut actual_last = None;
+    for CoverageDay {
+        date,
+        template_id: id,
+        overrides,
+        ..
+    } in selections
+    {
+        let lines = items_by_template
+            .get(id.as_str())
+            .ok_or_else(arithmetic_error)?;
+        // Each day has coverage and shifts touch only that day or the next.
+        // Only the boundary dates can extend the range of days to load. The
+        // worker below still validates every dated interval, including offsets.
+        if *date != start && *date != end {
+            let skipped = overrides.values().filter(|&&n| n == 0).count();
+            line_count += lines
+                .len()
+                .checked_sub(skipped)
+                .ok_or_else(arithmetic_error)?;
+            continue;
+        }
+        for item in lines {
+            if overrides.get(&item.id) == Some(&0) {
+                continue;
+            }
+            line_count += 1;
+            let shift = shift_rows
+                .get(item.data.shift_template_id.as_str())
+                .ok_or_else(|| {
+                    fatal(
+                        ErrorCode::CoverageSourceInvalid,
+                        "A coverage shift source is missing.",
+                        Some(*date),
+                        Some(&item.id),
+                    )
+                })?;
+            let (interval, _) = coverage::shift_interval(
+                *date,
+                &shift.data.start_time,
+                &shift.data.end_time,
+                item.data.actual_start_day_offset,
+                item.data.actual_end_day_offset,
+            )?;
+            let start = interval.start();
+            let end = interval.end();
+            actual_first = Some(actual_first.map_or(start, |old: LocalDateTime| old.min(start)));
+            actual_last = Some(actual_last.map_or(end, |old: LocalDateTime| old.max(end)));
+        }
+    }
+    let (actual_first, actual_last) = touched_days(LocalInterval::new(
+        actual_first.ok_or_else(arithmetic_error)?,
+        actual_last.ok_or_else(arithmetic_error)?,
+    )?)?;
+    Ok((line_count, actual_first, actual_last))
+}
+
+fn partial_minimum_periods(
+    start: LocalDate,
+    end: LocalDate,
+    employees: &[Employee],
+    slots: &[PlannedSlot],
+) -> AppResult<Vec<PartialMinimumPeriod>> {
+    // Period boundaries are shared across staff. Only the first and last
+    // operational dates can belong to an incomplete period.
+    let mut partial_minimum_periods = Vec::new();
+    for rule in [RulePeriod::TwoWeek, RulePeriod::Week] {
+        let employee_count = employees
+            .iter()
+            .filter(|e| e.data.minimum_period == rule)
+            .count() as i64;
+        if employee_count == 0 {
+            continue;
+        }
+        let mut previous = None;
+        for slot in [slots.first(), slots.last()].into_iter().flatten() {
+            let period = slot.period(rule)?;
+            if previous != Some(period.start) && !period.complete_in(start, end) {
+                partial_minimum_periods.push(PartialMinimumPeriod {
+                    period: rule,
+                    start_date: period.start.format(),
+                    end_exclusive: period.end_exclusive.format(),
+                    employee_count,
+                });
+                previous = Some(period.start);
+            }
+        }
+    }
+    Ok(partial_minimum_periods)
+}
+
+pub(crate) async fn preflight(
+    tx: &mut Transaction<'_, Sqlite>,
+    start: LocalDate,
+    end: LocalDate,
+    expected_current: Option<i64>,
+) -> AppResult<Preflight> {
+    let settings = settings::read_in_transaction(tx).await?;
+    // `read_in_transaction` reads every registry key with one SELECT.
+    let mut sql_reads: i64 = 1;
+    let policy = Policy::from_settings(&settings)?;
+    let current_revision = settings
+        .iter()
+        .find(|s| s.key == "current_schedule_id")
+        .ok_or_else(arithmetic_error)?
+        .revision;
+    if let Some(expected) = expected_current {
+        crate::metadata::check_revision("current_schedule_id", current_revision, expected)?;
+    }
+    sql_reads = add(sql_reads, 1)?;
+    let rows = analysis_employee_rows(tx, None).await?;
+    let count = rows.len() as i64;
+    let employees = rows
+        .iter()
+        .map(Employee::from_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    for (employee, row) in employees.iter().zip(&rows) {
+        verify_employee_row(employee, row)?;
+    }
+    let anchor_required = employees.iter().any(|e| e.data.uses_two_week_period());
+    if anchor_required && policy.anchor.is_none() {
+        return Err(AppError::new(
+            ErrorCode::TwoWeekAnchorRequired,
+            "Some active employees have two-week rules. Set the two-week pay period start in Settings, then try again.",
+        ));
+    }
+    // No date or source expansion occurs before the mandatory anchor check.
+    let mut budget = SourceRowBudget::default();
+    let CoveragePlan {
+        holidays,
+        templates,
+        template_ids: ids,
+        days: selections,
+        selected,
+        adjusted_dates,
+        planned_count,
+    } = select_coverage(tx, start, end, &mut budget, &mut sql_reads).await?;
+    let first = start.format();
+    let last = end.format();
     // Check the full product before allocating the per-slot plan or evaluating any candidate.
     let evaluations = planned_count.checked_mul(count).ok_or_else(|| {
         input_limit_error(
@@ -860,7 +1061,6 @@ pub(crate) async fn preflight(
     )
     .await?;
     let employee_ids = json_ids(employees.iter().map(|e| e.id.as_str()))?;
-    let shift_rows: BTreeMap<_, _> = shifts.iter().map(|s| (s.id.as_str(), s)).collect();
     let mut items_by_template: BTreeMap<String, Vec<CoverageItem>> = BTreeMap::new();
     for item in items {
         coverage::verify_item(&item)?;
@@ -869,51 +1069,13 @@ pub(crate) async fn preflight(
             .or_default()
             .push(item);
     }
-    let mut line_count = 0;
-    let mut actual_first = None;
-    let mut actual_last = None;
-    for (date, id, _) in &selections {
-        for item in items_by_template
-            .get(id.as_str())
-            .ok_or_else(arithmetic_error)?
-        {
-            if overrides.get(date).and_then(|counts| counts.get(&item.id)) == Some(&0) {
-                continue;
-            }
-            line_count += 1;
-            let shift = shift_rows
-                .get(item.data.shift_template_id.as_str())
-                .ok_or_else(|| {
-                    fatal(
-                        ErrorCode::CoverageSourceInvalid,
-                        "A coverage shift source is missing.",
-                        Some(*date),
-                        Some(&item.id),
-                    )
-                })?;
-            let (interval, _) = coverage::shift_interval(
-                *date,
-                &shift.data.start_time,
-                &shift.data.end_time,
-                item.data.actual_start_day_offset,
-                item.data.actual_end_day_offset,
-            )?;
-            let start = interval.start();
-            let end = interval.end();
-            actual_first = Some(actual_first.map_or(start, |old: LocalDateTime| old.min(start)));
-            actual_last = Some(actual_last.map_or(end, |old: LocalDateTime| old.max(end)));
-        }
-    }
-    let actual_first = actual_first
-        .ok_or_else(arithmetic_error)?
-        .date()
-        .subtract_days(1)?;
-    let actual_last = actual_last.ok_or_else(arithmetic_error)?.date();
+    let (line_count, actual_first, actual_last) =
+        coverage_bounds(start, end, &selections, &items_by_template, &shifts)?;
     let rule_sources = load_rule_sources(
         tx,
         &mut budget,
         &mut sql_reads,
-        actual_first,
+        actual_first.subtract_days(1)?,
         actual_last,
         RuleSourceIds {
             employees: &employee_ids,
@@ -953,7 +1115,13 @@ pub(crate) async fn preflight(
         let mut openings = 0;
         let mut windows = Vec::with_capacity(line_count);
         let mut identities = BTreeSet::new();
-        for (date, id, holiday_id) in selections {
+        for CoverageDay {
+            date,
+            template_id: id,
+            holiday_id,
+            overrides,
+        } in selections
+        {
             let template = templates.get(&id).ok_or_else(arithmetic_error)?;
             let holiday = holiday_id.as_ref().and_then(|id| holidays.get(id));
             let week = policy.period(date, RulePeriod::Week)?;
@@ -975,7 +1143,7 @@ pub(crate) async fn preflight(
             };
             for item in items_by_template.get(&id).ok_or_else(arithmetic_error)? {
                 let mut adjusted;
-                let item = match overrides.get(&date).and_then(|counts| counts.get(&item.id)) {
+                let item = match overrides.get(&item.id) {
                     Some(0) => continue,
                     Some(&count) => {
                         adjusted = item.clone();
@@ -1037,33 +1205,6 @@ pub(crate) async fn preflight(
         }
         let mut expanded = ExpandedIntervalBudget::default();
         let indexes = rule_sources.into_indexes(&windows, &mut expanded)?;
-        // Period boundaries are shared across staff. Only the first and last
-        // operational dates can belong to an incomplete period.
-        let mut partial_minimum_periods = Vec::new();
-        for rule in [RulePeriod::TwoWeek, RulePeriod::Week] {
-            let employee_count = employees
-                .iter()
-                .filter(|e| e.data.minimum_period == rule)
-                .count() as i64;
-            if employee_count == 0 {
-                continue;
-            }
-            let mut previous = None;
-            for slot in [slots.first(), slots.last()].into_iter().flatten() {
-                let period = slot.period(rule)?;
-                if previous != Some(period.start)
-                    && (period.start < start || period.end_exclusive.days_since(end) > 1)
-                {
-                    partial_minimum_periods.push(PartialMinimumPeriod {
-                        period: rule,
-                        start_date: period.start.format(),
-                        end_exclusive: period.end_exclusive.format(),
-                        employee_count,
-                    });
-                    previous = Some(period.start);
-                }
-            }
-        }
         let summary = PreflightSummary {
             adjusted_dates,
             active_employee_count: employees.len(),
@@ -1072,7 +1213,7 @@ pub(crate) async fn preflight(
             current_setting_revision: current_revision,
             two_week_anchor_required: anchor_required,
             two_week_anchor_date: policy.anchor.map(LocalDate::format),
-            partial_minimum_periods,
+            partial_minimum_periods: partial_minimum_periods(start, end, &employees, &slots)?,
         };
         snapshot.validate()?;
         Ok(Preflight(Inputs {
