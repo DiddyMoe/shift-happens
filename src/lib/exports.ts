@@ -122,24 +122,36 @@ export const exportSchedule = (
       },
     },
   );
-/** The schedule's name as a Windows file name: reserved and control
- * characters become spaces, and trailing dots or spaces are dropped. */
-function fileName(scheduleName: string) {
-  const name = [...scheduleName]
+/** Keep the audience and extension visible even for long Unicode names. */
+export function exportFileName(
+  format: ExportFormat,
+  scheduleName: string,
+  audience: "Staff" | "Manager" | "Manager summary",
+) {
+  const suffix = ` - ${audience}.${format}`;
+  const cleaned = [...scheduleName]
     .map((c) => (c < " " || '<>:"/\\|?*'.includes(c) ? " " : c))
     .join("")
     .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[. ]+$/, "");
-  return name || "schedule";
+    .trim();
+  // Windows checks device names before the first dot, even with an extension.
+  const reserved =
+    /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *\./i;
+  let name = reserved.test(cleaned) ? "_" : "";
+  for (const c of cleaned) {
+    if (name.length + c.length + suffix.length > 255) break;
+    name += c;
+  }
+  return (name.replace(/[. ]+$/, "") || "schedule") + suffix;
 }
 export const chooseExportDestination = (
   format: ExportFormat,
   scheduleName: string,
+  audience: "Staff" | "Manager" | "Manager summary",
 ) =>
   save({
     title: `Save schedule as ${format === "xlsx" ? "Excel workbook" : "PDF"}`,
-    defaultPath: `${fileName(scheduleName)}.${format}`,
+    defaultPath: exportFileName(format, scheduleName, audience),
     filters: [
       {
         name: format === "xlsx" ? "Excel workbook" : "PDF document",
@@ -147,8 +159,3 @@ export const chooseExportDestination = (
       },
     ],
   });
-
-export function formatLocalTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
-}

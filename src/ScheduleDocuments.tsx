@@ -1,5 +1,6 @@
 import { PrintPreview, type PrintLayoutMode } from "./schedule/PrintPreview";
 import { displayLocalDate } from "./lib/localDate";
+import { onAppEvent } from "./lib/appEvents";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { OutputDialog } from "./ScheduleOutput";
 import {
@@ -7,7 +8,7 @@ import {
   HowItWorks,
 } from "./RecordControls";
 import { ScheduleStatusTag } from "./schedule/PlanTags";
-import { useCommandQuery } from "./hooks/useCommandQuery";
+import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
 import {
   buildPrintDto,
   cellText,
@@ -19,7 +20,6 @@ import {
   type ExportDiagnostic,
   type ExportFile,
   type ExportFormat,
-  formatLocalTimestamp,
   type ExportSnapshot,
 } from "./lib/exports";
 import {
@@ -29,7 +29,8 @@ import {
   type Weekday,
 } from "./lib/ipc";
 import type { Schedule } from "./lib/schedules";
-import { errorText } from "./lib/recordFeedback";
+import { CopyPath } from "./components/CopyPath";
+import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
 
 interface Confirmation {
   scheduleId: string;
@@ -37,12 +38,6 @@ interface Confirmation {
   path: string;
   token: string;
 }
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function diagnosticSummary(d: ExportDiagnostic): string {
   const prefix = d.row ? `Shift ${d.row}: ` : "";
   if (d.code === "formula_prefix_escaped") {
@@ -249,15 +244,56 @@ function UnsavedNotesNotice({ count }: { count: number }) {
   );
 }
 
+// Each dialog is keyed by schedule and revision. Invalidate an already-open
+// document as soon as a save lands, even while the board is still reloading.
+function useScheduleChanged(
+  schedule: Schedule,
+  snapshot: ExportSnapshot | null,
+) {
+  const [saved, setSaved] = useState(false);
+  useEffect(
+    () =>
+      onAppEvent("operation", (event) => {
+        if (
+          event.status === "success" &&
+          event.changesRecords &&
+          event.id === schedule.id &&
+          event.command !== "set_current_schedule"
+        )
+          setSaved(true);
+      }),
+    [schedule.id],
+  );
+  return (
+    saved || (snapshot !== null && snapshot.revision !== schedule.revision)
+  );
+}
+
+function ScheduleChanged({ onReload }: { onReload: () => void }) {
+  return (
+    <div className="notice notice-error export-controls" role="alert">
+      <p>
+        The schedule changed. Reload it to review the latest shifts before
+        sharing.
+      </p>
+      <button type="button" className="btn btn-sm" onClick={onReload}>
+        Reload schedule
+      </button>
+    </div>
+  );
+}
+
 export function ExportDialog({
   unsavedNotes,
   managerPdf,
   schedule,
+  onReload,
   onClose,
 }: {
   unsavedNotes: number;
   managerPdf: boolean;
   schedule: Schedule;
+  onReload: () => void;
   onClose: () => void;
 }) {
   const [format, setFormat] = useState<ExportFormat>(
@@ -276,21 +312,24 @@ export function ExportDialog({
     ]),
     () => previewExport(schedule.id, format, staffCopy, compactManager),
   );
-  const preview =
-    sample.stale || sample.loading || sample.error ? null : sample.data;
+  const [failure, setFailure] = useState<AppError | null>(null);
+  const currentSample = sample.currentData;
+  const changed =
+    useScheduleChanged(schedule, currentSample) ||
+    failure?.code === "stale_revision";
+  const preview = changed ? null : currentSample;
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [failure, setFailure] = useState<AppError | null>(null);
   const [warnings, setWarnings] = useState<readonly AppError[]>([]);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [file, setFile] = useState<ExportFile | null>(null);
-  const [copiedPath, setCopiedPath] = useState(false);
-  useEffect(() => {
-    if (!copiedPath) return;
-    const timer = window.setTimeout(() => setCopiedPath(false), 2000);
-    return () => window.clearTimeout(timer);
-  }, [copiedPath]);
+  function clearResult() {
+    setFile(null);
+    setFailure(null);
+    setNotice(null);
+    setWarnings([]);
+  }
   // Results that arrive after the dialog closes are discarded.
   const sequence = useRef(0);
   useLayoutEffect(() => {
@@ -308,7 +347,6 @@ export function ExportDialog({
     switch (result.status) {
       case "success":
         setFile(result.data);
-        setCopiedPath(false);
         setWarnings(result.warnings ?? []);
         setNotice("Export saved and verified.");
         break;
@@ -344,22 +382,15 @@ export function ExportDialog({
     const serial = sequence.current;
     active.current = true;
     setBusy(true);
-    setFailure(null);
-    setNotice(null);
-    setWarnings([]);
-    setFile(null);
+    clearResult();
     const id = confirmed?.scheduleId ?? schedule.id;
     try {
       const path =
         confirmed?.path ??
         (await chooseExportDestination(
           format,
-          preview.schedule_name +
-            (staffCopy
-              ? " - Staff"
-              : compactManager
-                ? " - Manager summary"
-                : " - Manager"),
+          preview.schedule_name,
+          staffCopy ? "Staff" : compactManager ? "Manager summary" : "Manager",
         ));
       if (sequence.current !== serial) return;
       const result = await exportSchedule(
@@ -383,6 +414,7 @@ export function ExportDialog({
       setBusy(false);
     }
   }
+  const controlsDisabled = busy || !!confirmation || changed;
   const label = (f: ExportFormat) => (f === "xlsx" ? "Excel" : "PDF");
   return (
     <>
@@ -399,14 +431,11 @@ export function ExportDialog({
             <button
               key={String(staff)}
               type="button"
-              disabled={busy || !!confirmation}
+              disabled={controlsDisabled}
               aria-pressed={staffCopy === staff}
               onClick={() => {
                 setStaffCopy(staff);
-                setFile(null);
-                setFailure(null);
-                setNotice(null);
-                setWarnings([]);
+                clearResult();
               }}
             >
               {staff ? "Staff copy" : "Manager"}
@@ -423,7 +452,7 @@ export function ExportDialog({
                 : "Includes the schedule ID, shift notes, coverage and edit flags."}
         </p>
         {!staffCopy && <UnsavedNotesNotice count={unsavedNotes} />}
-        <fieldset className="out-formats" disabled={busy || !!confirmation}>
+        <fieldset className="out-formats" disabled={controlsDisabled}>
           <legend>Format</legend>
           {formats.map((f) => (
             <label key={f.value} className="out-format">
@@ -434,10 +463,7 @@ export function ExportDialog({
                 checked={format === f.value}
                 onChange={() => {
                   setFormat(f.value);
-                  setFile(null);
-                  setFailure(null);
-                  setNotice(null);
-                  setWarnings([]);
+                  clearResult();
                 }}
               />
               <span>
@@ -460,14 +486,11 @@ export function ExportDialog({
               <button
                 key={String(compact)}
                 type="button"
-                disabled={busy || !!confirmation}
+                disabled={controlsDisabled}
                 aria-pressed={summary === compact}
                 onClick={() => {
                   setSummary(compact);
-                  setFile(null);
-                  setFailure(null);
-                  setNotice(null);
-                  setWarnings([]);
+                  clearResult();
                 }}
               >
                 {compact ? "Compact summary" : "Full assignment details"}
@@ -480,6 +503,7 @@ export function ExportDialog({
             {format === "pdf" ? "Counting PDF pages…" : "Loading preview…"}
           </p>
         )}
+        {changed && !busy && <ScheduleChanged onReload={onReload} />}
         {preview?.pdf_pages && (
           <p className="notice notice-info" role="status">
             <strong>
@@ -524,7 +548,7 @@ export function ExportDialog({
             {notice}
           </p>
         )}
-        {failure && (
+        {failure && !changed && (
           <Failure
             error={failure}
             onRetry={() => {
@@ -547,18 +571,7 @@ export function ExportDialog({
           <div className="out-result">
             <div className="cluster">
               <h3>{label(file.format)} file saved</h3>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  void navigator.clipboard
-                    ?.writeText(file.destination_path)
-                    .then(() => setCopiedPath(true))
-                    .catch(() => setCopiedPath(false));
-                }}
-              >
-                {copiedPath ? "Path copied" : "Copy path"}
-              </button>
+              <CopyPath path={file.destination_path} />
             </div>
             <dl className="facts">
               <dt>File</dt>
@@ -590,14 +603,14 @@ export function ExportDialog({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || !!confirmation || !preview}
+            disabled={controlsDisabled || !preview}
             onClick={() => void start(format)}
           >
             {busy ? "Exporting…" : `Export as ${label(format)}…`}
           </button>
         </div>
       </OutputDialog>
-      {confirmation && (
+      {confirmation && !changed && (
         <RecordConfirmation
           title={`Replace this existing ${label(confirmation.format)} file?`}
           confirmLabel={`Replace ${label(confirmation.format)} file`}
@@ -625,6 +638,7 @@ export function ExportDialog({
 export function PrintDialog({
   unsavedNotes,
   schedule,
+  onReload,
   weekStart,
   onManagerPdf,
   onClose,
@@ -632,50 +646,33 @@ export function PrintDialog({
   schedule: Schedule;
   weekStart: Weekday;
   unsavedNotes: number;
+  onReload: () => void;
   onManagerPdf: () => void;
   onClose: () => void;
 }) {
-  const [preview, setPreview] = useState<ExportSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failure, setFailure] = useState<AppError | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const {
+    currentData,
+    loading,
+    error: notice,
+    reload: retry,
+  } = useAsyncQuery(
+    JSON.stringify([schedule.id, schedule.revision]),
+    async () => {
+      const result = await buildPrintDto(schedule.id);
+      if ("error" in result) return { failure: result.error, snapshot: null };
+      if (result.status !== "success")
+        throw new Error("Print preview could not be loaded.");
+      // Keep the DOM bounded even when the desktop response is unexpected.
+      if (result.data.rows.length > 10_000)
+        throw new Error("The print preview exceeds its row limit.");
+      return { failure: null, snapshot: result.data };
+    },
+  );
+  const failure = currentData?.failure;
+  const snapshot = currentData?.snapshot ?? null;
+  const changed = useScheduleChanged(schedule, snapshot);
+  const preview = changed ? null : snapshot;
   const [layoutMode, setLayoutMode] = useState<PrintLayoutMode>("wall_grid");
-  useEffect(() => {
-    let alive = true;
-    buildPrintDto(schedule.id)
-      .then((result) => {
-        if (!alive) return;
-        if (result.status === "success") {
-          // Backend enforces this before loading; guard the DOM boundary too.
-          if (result.data.rows.length > 10_000)
-            throw new Error("The print preview exceeds its row limit.");
-          setPreview(result.data);
-        } else if (
-          result.status === "failure" ||
-          result.status === "blocked" ||
-          result.status === "validation_error" ||
-          result.status === "stale_revision"
-        )
-          setFailure(result.error);
-        else setNotice("Print preview could not be loaded.");
-      })
-      .catch((e: unknown) => {
-        if (alive) setNotice(errorText(e));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [schedule.id, attempt]);
-  function retry() {
-    setLoading(true);
-    setFailure(null);
-    setNotice(null);
-    setAttempt((n) => n + 1);
-  }
   return (
     <OutputDialog
       className="print-dialog"
@@ -737,6 +734,7 @@ export function PrintDialog({
             Preparing print preview…
           </p>
         )}
+        {changed && <ScheduleChanged onReload={onReload} />}
         {failure && <Failure error={failure} onRetry={retry} />}
         {notice && (
           <div className="notice notice-error export-controls" role="alert">

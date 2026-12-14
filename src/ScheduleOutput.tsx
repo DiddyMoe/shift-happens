@@ -53,6 +53,7 @@ export type OutputDialogKind = "export" | "print" | "manager-pdf";
  * example a keyboard shortcut. */
 export function ScheduleOutputActions({
   schedule,
+  onReload,
   weekStart,
   disabled = false,
   open: controlledOpen,
@@ -62,6 +63,7 @@ export function ScheduleOutputActions({
   unsavedNotes,
 }: {
   schedule: Schedule;
+  onReload: () => void;
   weekStart: Weekday;
   disabled?: boolean;
   open?: OutputDialogKind | null | undefined;
@@ -137,18 +139,20 @@ export function ScheduleOutputActions({
       <Suspense fallback={<span role="status">Preparing document…</span>}>
         {(open === "export" || open === "manager-pdf") && (
           <ExportDialog
+            onReload={onReload}
             managerPdf={open === "manager-pdf"}
             unsavedNotes={unsavedNotes}
-            key={schedule.id}
+            key={JSON.stringify([schedule.id, schedule.revision])}
             schedule={schedule}
             onClose={() => setOpen(null)}
           />
         )}
         {open === "print" && (
           <PrintDialog
+            onReload={onReload}
             onManagerPdf={() => setOpen("manager-pdf")}
             unsavedNotes={unsavedNotes}
-            key={schedule.id}
+            key={JSON.stringify([schedule.id, schedule.revision])}
             weekStart={weekStart}
             schedule={schedule}
             onClose={() => setOpen(null)}
