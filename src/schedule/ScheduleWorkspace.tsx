@@ -11,11 +11,7 @@ import { pendingDrafts } from "../hooks/useWindowDraft";
 import type { GenerationResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
 import type { Feedback } from "../lib/recordFeedback";
-import {
-  getScheduleDashboard,
-  listSchedules,
-  type Schedule,
-} from "../lib/schedules";
+import { getScheduleDashboard, type Schedule } from "../lib/schedules";
 import { PlanWorkspace } from "./PlanWorkspace";
 import { SetupChecklist } from "./SetupChecklist";
 import { StaleCurrentNotice } from "./StaleCurrentNotice";
@@ -50,11 +46,11 @@ export function ScheduleWorkspace() {
         ...dashboard.recent.map((item) => item.schedule),
         ...dashboard.older,
       ];
-      const archivedCount =
-        !dashboard.shown && schedules.length === 0
-          ? readCommandResult(await listSchedules("archived")).length
-          : 0;
-      return { dashboard, schedules, archivedCount };
+      return {
+        dashboard,
+        schedules,
+        archivedCount: dashboard.archived_count ?? 0,
+      };
     },
   );
   const loaded = stale ? null : data;

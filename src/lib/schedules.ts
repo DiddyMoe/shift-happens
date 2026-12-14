@@ -234,6 +234,7 @@ export interface ScheduleSummary {
   readonly open_shift_count: number;
 }
 export interface DashboardData {
+  readonly archived_count: number | null;
   readonly employee_minutes: Readonly<Record<string, number>> | null;
   readonly current: CurrentSchedule;
   readonly shown: ScheduleSummary | null;
