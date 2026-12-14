@@ -281,9 +281,7 @@ export function desktopInvoke<T>(
 ): Promise<CommandResult<T>> {
   if (!isTauri())
     return Promise.reject(
-      new Error(
-        "Open the Windows desktop app to manage saved data. (desktop_required)",
-      ),
+      new Error("Open the Windows desktop app to manage saved data."),
     );
   const origin = window.location.hash;
   // Lets a screen tell its own changes from ones begun before it opened.

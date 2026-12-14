@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { LoadError } from "../RecordControls";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
-import { editorFindingLabels } from "../lib/editorText";
+import { editorFindingLabel } from "../lib/editorText";
 import { factEntries } from "../lib/findings";
 import { displayLocalDate, inclusiveEnd } from "../lib/localDate";
 import {
@@ -86,7 +86,7 @@ export function Findings({
     <ul className={`finding-list is-${tone}`}>
       {findings.map((f) => (
         <li key={f.warning_id}>
-          <strong>{editorFindingLabels[f.code] ?? f.code}</strong>
+          <strong>{editorFindingLabel(f.code)}</strong>
           <details>
             <summary>Rule details</summary>
             <dl className="facts">

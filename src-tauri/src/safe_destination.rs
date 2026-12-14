@@ -678,7 +678,7 @@ impl SafeDestinationService {
                 {
                     let mut warnings = vec![file_error(
                         ErrorCode::FilePublicationFailed,
-                        "The operating system reported a move error, but the new file was published. Do not retry this file operation.",
+                        "The system reported an error, but the new file was saved. There is no need to save it again.",
                         destination.final_path(),
                     )];
                     warnings.extend(temporary.cleanup());
@@ -716,7 +716,7 @@ impl SafeDestinationService {
                     }
                     let mut error = file_error(
                         ErrorCode::FilePublicationFailed,
-                        "The file could not be replaced. The prior destination is preserved.",
+                        "The file could not be replaced. Your existing file was not changed.",
                         destination.final_path(),
                     );
                     error.context.publication_state = Some("unpublished_original_preserved");
@@ -727,7 +727,7 @@ impl SafeDestinationService {
                     Ok(None) => {
                         let mut error = file_error(
                             ErrorCode::FilePublicationFailed,
-                            "The completed file could not be published. The destination remains absent.",
+                            "The file could not be saved. No file was created at this location.",
                             destination.final_path(),
                         );
                         error.context.publication_state = Some("unpublished_destination_absent");
@@ -737,7 +737,7 @@ impl SafeDestinationService {
                     Err(_) => {
                         let mut error = file_error(
                             ErrorCode::FilePublicationFailed,
-                            "The operating system reported a publication error and the destination cannot be inspected. Inspect it before retrying.",
+                            "The system reported an error while saving, and the file could not be checked. Open the folder and check the file before saving again.",
                             destination.final_path(),
                         );
                         error.context.publication_state =
@@ -777,7 +777,7 @@ fn retain_temporary_parent(destination: &PreparedDestination) -> AppResult<File>
 fn recovery_error(path: &Path, recovery: &Path) -> AppError {
     let mut error = file_error(
         ErrorCode::PublicationRecoveryRequired,
-        "Publication could not be confirmed. The prior file is retained at the recovery path. Resolve recovery before retrying this destination.",
+        "Saving could not be confirmed. Your previous file was kept at the path shown. Restore or remove it before saving here again.",
         path,
     );
     error.context.recovery_path = Some(display_path(recovery));
@@ -863,7 +863,7 @@ impl OwnedTemporary {
         file.sync_all().map_err(|_| {
             file_error(
                 ErrorCode::FileSynchronizationFailed,
-                "The completed file could not be synchronized. No output was published.",
+                "The file could not be written to disk. No file was saved.",
                 &self.path,
             )
         })?;

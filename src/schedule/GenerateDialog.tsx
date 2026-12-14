@@ -183,15 +183,40 @@ function CapacityReview({ ready }: { ready: GenerationReadiness }) {
     </li>
   );
 }
+/** Plain names for the analysis limits generation can reach. */
+const limitLabels: Readonly<Record<string, string>> = {
+  assignments: "Shifts",
+  candidate_evaluations: "Staff checks",
+  daily_totals: "Daily totals",
+  diagnostics: "Problems found",
+  employee_rows: "Staff records",
+  evaluation_windows: "Rule checks",
+  expanded_intervals: "Time blocks",
+  planned_slots: "Shifts to fill",
+  position_days: "Position days",
+  resolved_holidays: "Holidays",
+  schedule_days: "Schedule days",
+  source_rows: "Source records",
+};
+const words = (key: string) => {
+  const text = key.replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+/** The context key is a schedule date or, for a bad setting, its key. */
+function keyDetail(key: string): string {
+  return parseLocalDate(key).ok
+    ? `Date: ${displayLocalDate(key)}`
+    : `Setting: ${words(key)}`;
+}
 function FatalDetails({ error }: { error: AppError }) {
   const c = error.context;
   return (
     <div className="notice notice-error" role="alert">
       <p>{error.message}</p>
-      {c.key && <p>Setting or date: {c.key}</p>}
+      {c.key && <p>{keyDetail(c.key)}</p>}
       {c.limit_kind && (
         <p>
-          {c.limit_kind.replaceAll("_", " ")}:{" "}
+          {limitLabels[c.limit_kind] ?? words(c.limit_kind)}:{" "}
           <span className="display">{c.observed_count}</span> found; limit{" "}
           <span className="display">{c.limit}</span>.
         </p>

@@ -339,8 +339,8 @@ export function Finalization({
           setMessage(result.error.message);
           break;
         case "canceled":
+          // The manager chose to cancel; closing the review is the feedback.
           setReview(null);
-          setMessage("Finalization canceled.");
           break;
         case "requires_overwrite":
           setReview(null);
@@ -510,8 +510,8 @@ export function Finalization({
               </dl>
               {incomplete && (
                 <p className="notice notice-error">
-                  Rule checks could not finish. Run review again before
-                  finalizing.
+                  Rule checks couldn’t finish, so this schedule can’t be
+                  finalized yet.
                 </p>
               )}
               {errorCount > 0 ? (

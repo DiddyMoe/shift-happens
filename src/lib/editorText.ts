@@ -35,3 +35,11 @@ export const editorFindingLabels: Readonly<Record<string, string>> = {
     "Removing this shift leaves the previous employee further short of their minimum",
   incomplete_data: "Some rule data is missing",
 };
+
+/** A finding's label; an unmapped code still reads as words, not an identifier. */
+export function editorFindingLabel(code: string): string {
+  const label = editorFindingLabels[code];
+  if (label) return label;
+  const text = code.replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

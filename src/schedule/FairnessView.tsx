@@ -288,7 +288,7 @@ export function FairnessView({
                         +{formatHours(row.overtimeMinutes)}
                       </span>
                     ) : (
-                      <span className="muted display">0h</span>
+                      <span className="muted display">{formatHours(0)}</span>
                     )}
                   </td>
                   <td className="is-num">
@@ -355,7 +355,6 @@ export function FairnessView({
         </table>
       </div>
       <p className="fine-print">
-        Click any staff member to filter the Staffing Board to their shifts.
         Totals include active employees with zero shifts and count this schedule
         only. Minimums are checked separately for each complete period.
       </p>

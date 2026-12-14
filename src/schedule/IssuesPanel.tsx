@@ -554,7 +554,7 @@ export function IssuesPanel({
               </ul>
             ) : (
               <p className="muted">
-                Run a check to view every active rule code for this schedule.
+                Run a check to view every active rule for this schedule.
               </p>
             )}
             <HowItWorks label="How schedule checks work">

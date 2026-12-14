@@ -7,7 +7,7 @@ import {
   type AssignmentIndex,
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
-import { editorFindingLabels } from "../lib/editorText";
+import { editorFindingLabel } from "../lib/editorText";
 import {
   displayLocalDateTime,
   formatLocalDateTime,
@@ -160,9 +160,7 @@ export function CallOff({
         );
         const blocked = c.status === "blocked" || overlap;
         const findings = [...c.blockers, ...c.warnings];
-        const messages = findings.map(
-          (f) => editorFindingLabels[f.code] ?? f.code.replaceAll("_", " "),
-        );
+        const messages = findings.map((f) => editorFindingLabel(f.code));
         if (
           overlap &&
           !findings.some((f) => f.code === "employee_assignment_overlap")

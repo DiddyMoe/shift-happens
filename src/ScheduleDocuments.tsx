@@ -117,9 +117,6 @@ function Failure({
       {context.destination_path && (
         <p className="literal">{context.destination_path}</p>
       )}
-      {context.publication_state && (
-        <p>File status: {context.publication_state.replaceAll("_", " ")}</p>
-      )}
       {context.recovery_path && (
         <p>
           Previous file saved at:{" "}
