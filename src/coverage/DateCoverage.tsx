@@ -204,16 +204,20 @@ function DayEditor({
   const changes: Record<string, number> = {};
   let total = 0,
     minutes = 0;
-  const valid = values.every((v) => /^\d{1,3}$/.test(v) && Number(v) <= 100);
+  let valid = true;
   const items = [];
   for (const [i, line] of day.lines.entries()) {
-    const count = Number(values[i]);
+    const value = values[i] ?? "";
+    const count = Number(value);
+    const invalid = !/^\d{1,3}$/.test(value) || count > 100;
+    if (invalid) valid = false;
     total += count;
     minutes += count * line.paid_minutes;
-    const changed = count !== line.base_count || !values[i];
+    // Keep invalid input visible even when it converts to the default count.
+    const changed = invalid || count !== line.base_count;
     if (Object.hasOwn(day.stale_changes, line.id)) missing--;
     if (changed) changes[line.id] = count;
-    items.push({ line, i, changed });
+    items.push({ line, i, changed, invalid });
   }
   function edit(index: number, value: string) {
     clearFeedback();
@@ -277,7 +281,7 @@ function DayEditor({
               </tr>
             </thead>
             <tbody>
-              {items.map(({ line, i, changed }) =>
+              {items.map(({ line, i, changed, invalid }) =>
                 changesOnly && !changed && editing !== i ? null : (
                   <tr key={line.id}>
                     <th scope="row">{line.position}</th>
@@ -296,6 +300,7 @@ function DayEditor({
                     <td>
                       <input
                         className="date-headcount"
+                        aria-invalid={invalid}
                         type="number"
                         min={0}
                         max={100}
