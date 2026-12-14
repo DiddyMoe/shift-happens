@@ -67,7 +67,7 @@ pub async fn compare(
 ) -> AppResult<RosterChanges> {
     let mut tx = pool.begin().await?;
     let row = crate::schedules::read_schedule(&mut tx, &request.id).await?;
-    crate::employees::check_revision(&row.id, row.revision, request.expected_revision)?;
+    crate::metadata::check_revision(&row.id, row.revision, request.expected_revision)?;
     let (table, source, published_on, final_revision) = match baseline {
         Baseline::Published => {
             let saved = sqlx::query_as::<_, (String, i64)>(
@@ -408,7 +408,7 @@ pub struct Boundary {
 pub async fn boundary(pool: &SqlitePool, request: BoundaryRequest) -> AppResult<Boundary> {
     let mut tx = pool.begin().await?;
     let row = crate::schedules::read_schedule(&mut tx, &request.schedule.id).await?;
-    crate::employees::check_revision(&row.id, row.revision, request.schedule.expected_revision)?;
+    crate::metadata::check_revision(&row.id, row.revision, request.schedule.expected_revision)?;
     if row.archived_at.is_some() || row.status != ScheduleStatus::Final {
         return Err(crate::error::AppError::new(
             crate::error::ErrorCode::StaleRevision,
@@ -516,7 +516,7 @@ async fn history_ranges(
         let row = schedules.get(&selected.id).ok_or_else(|| {
             AppError::new(ErrorCode::NotFound, "The schedule could not be found.")
         })?;
-        crate::employees::check_revision(&row.id, row.revision, selected.expected_revision)?;
+        crate::metadata::check_revision(&row.id, row.revision, selected.expected_revision)?;
         let first = start.max(LocalDate::parse(&row.start_date)?);
         let last = end.min(LocalDate::parse(&row.end_date)?);
         if row.status != ScheduleStatus::Final || last < first {
@@ -651,7 +651,7 @@ pub async fn update_publication(
     use crate::error::{AppError, ErrorCode};
     let (_guard, mut tx) = crate::schedule_write::SCHEDULE_WRITES.begin(pool).await?;
     let row = crate::schedules::read_schedule(&mut tx, &request.schedule_id).await?;
-    crate::employees::check_revision(&row.id, row.revision, request.expected_revision)?;
+    crate::metadata::check_revision(&row.id, row.revision, request.expected_revision)?;
     crate::employees::require_not_archived(&row.archived_at)?;
     if row.status != ScheduleStatus::Final {
         return Err(AppError::new(

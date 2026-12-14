@@ -1,13 +1,17 @@
 use crate::{
     employees::{
-        ActiveStatus, IdRequest, MAX_REVISION, RecordFilter, RevisionRequest, TimeOfDay,
-        check_revision, mutation_result, normalize_optional_notes, push_record_filter,
-        require_not_archived, verify_metadata,
+        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, TimeOfDay, push_record_filter,
+        require_not_archived,
     },
-    error::{AppError, AppResult, CommandResult, ErrorCode},
-    metadata::{MetadataClock, clock_timestamp},
+    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
+    },
     shift_time::{ShiftTimeCalculation, calculate_shift_time, normalize_color},
-    text::{normalize_required_text, stable_text_order_key},
+    text::{
+        normalize_optional_label, normalize_optional_notes, normalize_required_text,
+        stable_text_order_key,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
@@ -30,11 +34,7 @@ pub struct ShiftTemplateData {
 impl ShiftTemplateData {
     pub fn normalized(mut self) -> AppResult<(Self, ShiftTimeCalculation)> {
         self.name = normalize_required_text(&self.name)?;
-        self.display_label = self
-            .display_label
-            .filter(|v| !v.trim().is_empty())
-            .map(|v| normalize_required_text(&v))
-            .transpose()?;
+        self.display_label = normalize_optional_label(self.display_label)?;
         self.notes = normalize_optional_notes(self.notes)?;
         self.color_hex = normalize_color(self.color_hex)?;
         let calculation = calculate_shift_time(&self.start_time, &self.end_time)?;
@@ -314,20 +314,6 @@ pub async fn require_can_deactivate_source(
 async fn require_can_deactivate(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<()> {
     require_can_deactivate_source(tx, DependencySource::ShiftTemplate, id).await
 }
-fn advance_revision(row: &mut ShiftTemplate, clock: &dyn MetadataClock) -> AppResult<()> {
-    row.revision = row
-        .revision
-        .checked_add(1)
-        .filter(|v| *v <= MAX_REVISION)
-        .ok_or_else(|| {
-            AppError::new(
-                ErrorCode::InvalidRevision,
-                "The revision limit has been reached.",
-            )
-        })?;
-    row.updated_at = clock_timestamp(clock)?;
-    Ok(())
-}
 pub async fn update_template(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
@@ -360,7 +346,7 @@ pub async fn update_template(
             row.data = data;
             row.unpaid_lunch_minutes = calculated.unpaid_lunch_minutes;
             row.paid_minutes = calculated.paid_minutes;
-            advance_revision(&mut row, clock)?;
+            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             write_template(&mut tx, &row, false).await?;
             if presentation_only {
                 sqlx::query(
@@ -394,7 +380,7 @@ pub async fn archive_template(
                 return Ok((row, false));
             }
             require_can_deactivate(&mut tx, &row.id).await?;
-            advance_revision(&mut row, clock)?;
+            advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             row.archived_at = Some(row.updated_at.clone());
             row.data.active_status = ActiveStatus::Inactive;
             write_template(&mut tx, &row, false).await?;

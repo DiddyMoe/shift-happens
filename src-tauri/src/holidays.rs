@@ -1,19 +1,21 @@
 use crate::{
     coverage::{DayType, read_coverage_template},
     employees::{
-        ActiveStatus, HolidayGroup, IdRequest, RecordFilter, RevisionRequest,
-        advance_source_metadata, check_revision, mutation_result, normalize_optional_notes,
-        record_filter_values, require_not_archived,
+        ActiveStatus, HolidayGroup, IdRequest, RecordFilter, RevisionRequest, record_filter_values,
+        require_not_archived,
     },
     error::{
         AppError, AppResult, CommandResult, DIAGNOSTIC_LIMIT, DIAGNOSTIC_SOURCE_ID_BYTES,
-        DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode,
+        DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode, mutation_result,
     },
     local_values::{ANALYSIS_SOURCE_LIMIT, LocalDate, Weekday, input_limit_error},
-    metadata::{MetadataClock, clock_timestamp},
+    metadata::{MetadataClock, advance_source_metadata, check_revision, clock_timestamp},
     positions::verify_source_shape,
     settings::{SettingValue, read_in_transaction},
-    text::{compare_text_with_ids, normalize_required_text, stable_text_order_key},
+    text::{
+        compare_text_with_ids, normalize_optional_notes, normalize_required_text,
+        stable_text_order_key,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};

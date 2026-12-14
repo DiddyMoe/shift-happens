@@ -4,13 +4,10 @@ use crate::{
         LOCAL_DATE_FORMAT, LOCAL_DATETIME_FORMAT, LOCAL_TIME_FORMAT, LOCAL_WORKPLACE_TIME_POLICY,
         LocalDate, Weekday,
     },
-    metadata::{MetadataClock, clock_timestamp, parse_metadata_instant},
+    metadata::{MAX_IPC_INTEGER, MetadataClock, clock_timestamp, parse_metadata_instant},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Row, Sqlite, SqlitePool, Transaction};
-
-// Keep integer values and concurrency revisions exactly representable across IPC.
-const MAX_IPC_INTEGER: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -509,12 +506,10 @@ pub async fn update_manager_setting(
             tx.rollback().await?;
             return Ok((current, false));
         }
-        if current.revision == MAX_IPC_INTEGER {
-            return Err(invalid(def));
-        }
+        let next = crate::metadata::next_revision(current.revision).map_err(|_| invalid(def))?;
         let timestamp = clock_timestamp(clock)?;
-        let updated = sqlx::query("UPDATE app_settings SET value = ?, updated_at = ?, revision = revision + 1 WHERE key = ? AND revision = ?")
-            .bind(request.value.as_ref().map(SettingValue::format)).bind(timestamp).bind(def.key).bind(request.expected_revision).execute(&mut *tx).await?;
+        let updated = sqlx::query("UPDATE app_settings SET value = ?, updated_at = ?, revision = ? WHERE key = ? AND revision = ?")
+            .bind(request.value.as_ref().map(SettingValue::format)).bind(timestamp).bind(next).bind(def.key).bind(request.expected_revision).execute(&mut *tx).await?;
         if updated.rows_affected() != 1 {
             return Err(AppError::new(
                 ErrorCode::StaleRevision,
@@ -529,12 +524,5 @@ pub async fn update_manager_setting(
         tx.commit().await?;
         Ok((view, true))
     }
-    match update(pool, clock, request).await {
-        Ok((data, true)) => CommandResult::Success {
-            data,
-            warnings: Vec::new(),
-        },
-        Ok((data, false)) => CommandResult::NoChange { data },
-        Err(error) => CommandResult::from(Err(error)),
-    }
+    crate::error::mutation_result(update(pool, clock, request).await)
 }

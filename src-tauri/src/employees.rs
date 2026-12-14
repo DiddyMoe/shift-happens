@@ -1,8 +1,8 @@
 use crate::{
     error::{AppError, AppResult, CommandResult, ErrorCode},
     local_values::{LocalDate, Weekday},
-    metadata::{MetadataClock, clock_timestamp, parse_metadata_instant},
-    text::{normalize_notes, normalize_required_text, stable_text_order_key},
+    metadata::{MetadataClock, clock_timestamp},
+    text::{normalize_required_text, stable_text_order_key},
 };
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,12 @@ use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::collections::HashSet;
 
 pub const EMPLOYEE_RULE_LIMIT: i64 = 1_000_000;
-pub const MAX_REVISION: i64 = 9_007_199_254_740_991;
+pub use crate::error::mutation_result;
+pub use crate::metadata::{
+    MAX_REVISION, advance_source_metadata, check_revision, validate_revision, validate_sort_order,
+    verify_metadata,
+};
+pub use crate::text::{normalize_optional_label, normalize_optional_notes};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -212,12 +217,6 @@ pub struct ListEmployeesRequest {
 pub fn invalid_employee(message: &'static str) -> AppError {
     AppError::new(ErrorCode::InvalidEmployee, message)
 }
-pub fn normalize_optional_notes(notes: Option<String>) -> AppResult<Option<String>> {
-    Ok(notes
-        .map(|v| normalize_notes(&v))
-        .transpose()?
-        .filter(|v| !v.is_empty()))
-}
 pub fn normalize_weekend_anchor(value: &str) -> AppResult<String> {
     let date = LocalDate::parse(value)?;
     match date.weekday() {
@@ -317,28 +316,6 @@ impl EmployeeData {
     }
 }
 
-pub fn validate_revision(expected: i64) -> AppResult<()> {
-    if !(1..=MAX_REVISION).contains(&expected) {
-        return Err(AppError::new(
-            ErrorCode::InvalidRevision,
-            "Reload the record to obtain a valid revision.",
-        ));
-    }
-    Ok(())
-}
-pub fn check_revision(id: &str, current: i64, expected: i64) -> AppResult<()> {
-    validate_revision(expected)?;
-    if current != expected {
-        let mut error = AppError::new(
-            ErrorCode::StaleRevision,
-            "This record changed. Reload it before applying your changes.",
-        );
-        error.context.id = Some(id.to_owned());
-        error.context.current_revision = Some(current);
-        return Err(error);
-    }
-    Ok(())
-}
 pub fn require_not_archived(archived_at: &Option<String>) -> AppResult<()> {
     if archived_at.is_some() {
         return Err(AppError::new(
@@ -348,30 +325,6 @@ pub fn require_not_archived(archived_at: &Option<String>) -> AppResult<()> {
     }
     Ok(())
 }
-pub fn verify_metadata(
-    created: &str,
-    updated: &str,
-    archived: &Option<String>,
-    revision: i64,
-) -> AppResult<()> {
-    parse_metadata_instant(created)?;
-    parse_metadata_instant(updated)?;
-    if let Some(value) = archived {
-        parse_metadata_instant(value)?;
-    }
-    validate_revision(revision)
-}
-pub fn mutation_result<T>(result: AppResult<(T, bool)>) -> CommandResult<T> {
-    match result {
-        Ok((data, true)) => CommandResult::Success {
-            data,
-            warnings: Vec::new(),
-        },
-        Ok((data, false)) => CommandResult::NoChange { data },
-        Err(error) => Err(error).into(),
-    }
-}
-
 pub async fn read_employee(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<Employee> {
     normalize_required_text(id)?;
     let employee = sqlx::query_as::<_, Employee>("SELECT * FROM employees WHERE id = ?")
@@ -587,13 +540,8 @@ async fn commit_employee_change(
         tx.rollback().await?;
         return Ok((employee, false));
     }
-    employee.revision = employee
-        .revision
-        .checked_add(1)
-        .filter(|v| *v <= MAX_REVISION)
-        .ok_or_else(|| invalid_employee("The revision limit has been reached."))?;
+    advance_source_metadata(&mut employee.revision, &mut employee.updated_at, clock)?;
     employee.data = data;
-    employee.updated_at = clock_timestamp(clock)?;
     write_employee(&mut tx, &employee).await?;
     tx.commit().await?;
     Ok((employee, true))
@@ -668,41 +616,30 @@ pub async fn reset_employment_defaults(
     )
 }
 
-/// Employee restrictions describe this employee and can remain historical on archive.
-/// Future active configuration references must be checked here, inside the archive transaction.
-pub async fn employee_archive_dependencies(
-    tx: &mut Transaction<'_, Sqlite>,
-    id: &str,
-) -> AppResult<Vec<String>> {
-    read_employee(tx, id).await?;
-    // Active configuration tables do not block archiving an employee.
-    Ok(Vec::new())
-}
+/// Restrictions describe this employee and remain historical on archive.
 pub async fn archive_employee(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
     request: RevisionRequest,
 ) -> CommandResult<Employee> {
-    mutation_result(async {
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let mut employee = read_employee(&mut tx, &request.id).await?;
-        check_revision(&employee.id, employee.revision, request.expected_revision)?;
-        if employee.archived_at.is_some() { tx.rollback().await?; return Ok((employee, false)); }
-        let dependencies = employee_archive_dependencies(&mut tx, &employee.id).await?;
-        if !dependencies.is_empty() {
-            let mut error = AppError::new(ErrorCode::ActiveDependencies, "Update the active configuration that depends on this employee before archiving.");
-            error.context.id = Some(employee.id);
-            error.context.dependency_ids = Some(dependencies);
-            return Err(error);
+    mutation_result(
+        async {
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+            let mut employee = read_employee(&mut tx, &request.id).await?;
+            check_revision(&employee.id, employee.revision, request.expected_revision)?;
+            if employee.archived_at.is_some() {
+                tx.rollback().await?;
+                return Ok((employee, false));
+            }
+            advance_source_metadata(&mut employee.revision, &mut employee.updated_at, clock)?;
+            employee.archived_at = Some(employee.updated_at.clone());
+            employee.data.active_status = ActiveStatus::Inactive;
+            write_employee(&mut tx, &employee).await?;
+            tx.commit().await?;
+            Ok((employee, true))
         }
-        employee.revision = employee.revision.checked_add(1).filter(|v| *v <= MAX_REVISION).ok_or_else(|| invalid_employee("The revision limit has been reached."))?;
-        employee.updated_at = clock_timestamp(clock)?;
-        employee.archived_at = Some(employee.updated_at.clone());
-        employee.data.active_status = ActiveStatus::Inactive;
-        write_employee(&mut tx, &employee).await?;
-        tx.commit().await?;
-        Ok((employee, true))
-    }.await)
+        .await,
+    )
 }
 
 #[derive(Deserialize)]
@@ -844,21 +781,6 @@ pub async fn delete_employee(
 }
 
 // Shared source-record helpers used by positions and coverage configuration.
-pub fn normalize_optional_label(value: Option<String>) -> AppResult<Option<String>> {
-    value
-        .filter(|v| !v.trim().is_empty())
-        .map(|v| normalize_required_text(&v))
-        .transpose()
-}
-pub fn validate_sort_order(value: i64) -> AppResult<()> {
-    if !(-MAX_REVISION..=MAX_REVISION).contains(&value) {
-        return Err(AppError::new(
-            ErrorCode::OutOfRange,
-            "Use a whole sort order within the supported integer range.",
-        ));
-    }
-    Ok(())
-}
 pub fn record_filter_values(filter: RecordFilter) -> (Option<bool>, Option<ActiveStatus>) {
     match filter {
         RecordFilter::Current => (Some(false), None),
@@ -882,24 +804,6 @@ pub(crate) fn push_record_filter(query: &mut QueryBuilder<Sqlite>, filter: Recor
     if let Some(status) = active {
         query.push(" AND active_status=").push_bind(status);
     }
-}
-
-pub fn advance_source_metadata(
-    revision: &mut i64,
-    updated_at: &mut String,
-    clock: &dyn MetadataClock,
-) -> AppResult<()> {
-    *revision = revision
-        .checked_add(1)
-        .filter(|v| *v <= MAX_REVISION)
-        .ok_or_else(|| {
-            AppError::new(
-                ErrorCode::InvalidRevision,
-                "The revision limit has been reached.",
-            )
-        })?;
-    *updated_at = clock_timestamp(clock)?;
-    Ok(())
 }
 
 pub(crate) fn employee_data(request: CreateEmployeeRequest) -> AppResult<EmployeeData> {

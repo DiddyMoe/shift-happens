@@ -382,3 +382,14 @@ impl<T> From<AppResult<T>> for CommandResult<T> {
         }
     }
 }
+
+pub fn mutation_result<T>(result: AppResult<(T, bool)>) -> CommandResult<T> {
+    match result {
+        Ok((data, true)) => CommandResult::Success {
+            data,
+            warnings: Vec::new(),
+        },
+        Ok((data, false)) => CommandResult::NoChange { data },
+        Err(error) => Err(error).into(),
+    }
+}

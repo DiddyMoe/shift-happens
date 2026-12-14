@@ -1058,7 +1058,7 @@ pub async fn generate_schedule(
             ));
         }
         if let Some(expected) = request.expected_current_setting_revision {
-            crate::employees::validate_revision(expected)?;
+            crate::metadata::validate_revision(expected)?;
         }
         let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
         let inputs = generation_inputs::preflight(

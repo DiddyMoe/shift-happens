@@ -330,7 +330,8 @@ under a policy requiring application-level encryption.
   limits, and sorts by NFC lowercase with stable ID tiebreakers.
 - **Record metadata (`metadata.rs`):** Uses canonical UTC RFC 3339 timestamps
   (9 fractional digits) and precision-preserving instant comparisons for history
-  and audit timestamps.
+  and audit timestamps. Revisions must be positive integers that JavaScript
+  can represent exactly. Use `next_revision` to check the limit before a write.
 
 ---
 

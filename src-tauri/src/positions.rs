@@ -1,13 +1,18 @@
 use crate::{
     employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, advance_source_metadata,
-        check_revision, mutation_result, normalize_optional_label, normalize_optional_notes,
-        push_record_filter, require_not_archived, validate_sort_order, verify_metadata,
+        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, push_record_filter,
+        require_not_archived,
     },
-    error::{AppError, AppResult, CommandResult, ErrorCode},
-    metadata::{MetadataClock, clock_timestamp},
+    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, clock_timestamp,
+        validate_sort_order, verify_metadata,
+    },
     shift_templates::{DependencySource, require_can_deactivate_source},
-    text::{normalize_required_text, stable_text_order_key},
+    text::{
+        normalize_optional_label, normalize_optional_notes, normalize_required_text,
+        stable_text_order_key,
+    },
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};

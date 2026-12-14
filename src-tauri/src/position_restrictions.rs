@@ -1,12 +1,10 @@
 use crate::{
-    employees::{
-        ActiveStatus, IdRequest, RevisionRequest, normalize_optional_notes, read_employee,
-    },
+    employees::{ActiveStatus, IdRequest, RevisionRequest, read_employee},
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::MetadataClock,
     positions::read_position,
     target_restrictions::{self as store, Target},
-    text::normalize_required_text,
+    text::{normalize_optional_notes, normalize_required_text},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};

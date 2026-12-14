@@ -67,3 +67,74 @@ pub fn clock_timestamp(clock: &dyn MetadataClock) -> AppResult<String> {
     }
     Ok(value)
 }
+
+/// Integers sent through the webview must be exactly representable in JavaScript.
+pub const MAX_IPC_INTEGER: i64 = 9_007_199_254_740_991;
+pub const MAX_REVISION: i64 = MAX_IPC_INTEGER;
+
+pub fn validate_sort_order(value: i64) -> AppResult<()> {
+    if !(-MAX_IPC_INTEGER..=MAX_IPC_INTEGER).contains(&value) {
+        return Err(AppError::new(
+            ErrorCode::OutOfRange,
+            "Use a whole sort order within the supported integer range.",
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_revision(expected: i64) -> AppResult<()> {
+    if !(1..=MAX_REVISION).contains(&expected) {
+        return Err(AppError::new(
+            ErrorCode::InvalidRevision,
+            "Reload the record to obtain a valid revision.",
+        ));
+    }
+    Ok(())
+}
+pub fn check_revision(id: &str, current: i64, expected: i64) -> AppResult<()> {
+    validate_revision(expected)?;
+    if current != expected {
+        let mut error = AppError::new(
+            ErrorCode::StaleRevision,
+            "This record changed. Reload it before applying your changes.",
+        );
+        error.context.id = Some(id.to_owned());
+        error.context.current_revision = Some(current);
+        return Err(error);
+    }
+    Ok(())
+}
+pub fn verify_metadata(
+    created: &str,
+    updated: &str,
+    archived: &Option<String>,
+    revision: i64,
+) -> AppResult<()> {
+    parse_metadata_instant(created)?;
+    parse_metadata_instant(updated)?;
+    if let Some(value) = archived {
+        parse_metadata_instant(value)?;
+    }
+    validate_revision(revision)
+}
+pub(crate) fn next_revision(current: i64) -> AppResult<i64> {
+    validate_revision(current)?;
+    if current == MAX_REVISION {
+        return Err(AppError::new(
+            ErrorCode::InvalidRevision,
+            "The revision limit has been reached.",
+        ));
+    }
+    Ok(current + 1)
+}
+
+pub fn advance_source_metadata(
+    revision: &mut i64,
+    updated_at: &mut String,
+    clock: &dyn MetadataClock,
+) -> AppResult<()> {
+    let next = next_revision(*revision)?;
+    *updated_at = clock_timestamp(clock)?;
+    *revision = next;
+    Ok(())
+}

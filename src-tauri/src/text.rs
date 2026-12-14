@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult, ErrorCode};
+use std::borrow::Cow;
 use unicode_normalization::UnicodeNormalization;
 
 pub const NAME_SCALAR_LIMIT: usize = 120;
@@ -6,6 +7,13 @@ pub const NOTES_SCALAR_LIMIT: usize = 4_000;
 
 pub fn normalize_required_text(value: &str) -> AppResult<String> {
     trimmed_required_text(value).map(str::to_owned)
+}
+
+pub fn normalize_optional_label(value: Option<String>) -> AppResult<Option<String>> {
+    value
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| normalize_required_text(&v))
+        .transpose()
 }
 
 pub(crate) fn trimmed_required_text(value: &str) -> AppResult<&str> {
@@ -24,9 +32,13 @@ pub(crate) fn trimmed_required_text(value: &str) -> AppResult<&str> {
     Ok(value)
 }
 
-pub fn normalize_notes(value: &str) -> AppResult<String> {
-    let value = value.replace("\r\n", "\n").replace('\r', "\n");
+fn normalized_notes(value: &str) -> AppResult<Cow<'_, str>> {
     let value = value.trim();
+    let value = if value.contains('\r') {
+        Cow::Owned(value.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(value)
+    };
     if value.chars().count() > NOTES_SCALAR_LIMIT
         || value
             .chars()
@@ -37,7 +49,30 @@ pub fn normalize_notes(value: &str) -> AppResult<String> {
             "Notes may contain up to 4,000 characters, with tabs and line breaks.",
         ));
     }
-    Ok(value.to_owned())
+    Ok(value)
+}
+
+pub fn normalize_notes(value: &str) -> AppResult<String> {
+    normalized_notes(value).map(Cow::into_owned)
+}
+
+/// Check a stored note without copying its contents on every schedule read.
+pub(crate) fn canonical_notes(notes: Option<&str>) -> AppResult<bool> {
+    match notes {
+        Some(value) => Ok(!value.is_empty() && normalized_notes(value)? == value),
+        None => Ok(true),
+    }
+}
+
+pub fn normalize_optional_notes(notes: Option<String>) -> AppResult<Option<String>> {
+    optional_notes(notes.as_deref())
+}
+
+pub(crate) fn optional_notes(notes: Option<&str>) -> AppResult<Option<String>> {
+    Ok(notes
+        .map(normalize_notes)
+        .transpose()?
+        .filter(|v| !v.is_empty()))
 }
 
 pub fn stable_text_order_key(value: &str) -> String {

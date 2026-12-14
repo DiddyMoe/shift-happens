@@ -1,12 +1,13 @@
 //! Shared lifecycle for employee links to shift templates and positions.
 use crate::{
     employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, advance_source_metadata,
-        check_revision, mutation_result, read_employee, record_filter_values, require_not_archived,
-        verify_metadata,
+        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, read_employee,
+        record_filter_values, require_not_archived,
     },
-    error::{AppError, AppResult, CommandResult, ErrorCode},
-    metadata::{MetadataClock, clock_timestamp},
+    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
+    },
     text::normalize_required_text,
 };
 use futures_util::TryStreamExt;

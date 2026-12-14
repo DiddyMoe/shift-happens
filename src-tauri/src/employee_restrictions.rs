@@ -1,15 +1,16 @@
 use crate::{
     employees::{
-        ActiveStatus, MAX_REVISION, RecordFilter, RevisionRequest, TimeOfDay, check_revision,
-        mutation_result, normalize_optional_notes, read_employee, require_not_archived,
-        verify_metadata,
+        ActiveStatus, RecordFilter, RevisionRequest, TimeOfDay, read_employee, require_not_archived,
     },
-    error::{AppError, AppResult, CommandResult, ErrorCode},
+    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
     local_values::{
         ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDate, LocalDateTime, LocalInterval,
         LocalTime, Weekday, input_limit_error,
     },
-    metadata::{MetadataClock, clock_timestamp},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
+    },
+    text::normalize_optional_notes,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
@@ -237,12 +238,7 @@ pub async fn update_restriction(
                 return Ok((r, false));
             }
             r.data = data;
-            r.revision = r
-                .revision
-                .checked_add(1)
-                .filter(|v| *v <= MAX_REVISION)
-                .ok_or_else(invalid)?;
-            r.updated_at = clock_timestamp(clock)?;
+            advance_source_metadata(&mut r.revision, &mut r.updated_at, clock)?;
             write_restriction(&mut tx, &r, false).await?;
             tx.commit().await?;
             Ok((r, true))
@@ -266,12 +262,7 @@ pub async fn archive_restriction(
                 tx.rollback().await?;
                 return Ok((r, false));
             }
-            r.revision = r
-                .revision
-                .checked_add(1)
-                .filter(|v| *v <= MAX_REVISION)
-                .ok_or_else(invalid)?;
-            r.updated_at = clock_timestamp(clock)?;
+            advance_source_metadata(&mut r.revision, &mut r.updated_at, clock)?;
             r.archived_at = Some(r.updated_at.clone());
             r.data.active_status = ActiveStatus::Inactive;
             write_restriction(&mut tx, &r, false).await?;

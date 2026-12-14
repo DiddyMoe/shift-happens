@@ -614,7 +614,7 @@ fn check(
     }
     if !raw.absent("position_seed_key_snapshot")
         && raw.s("position_seed_key_snapshot").is_none_or(|s| {
-            crate::employees::normalize_optional_label(Some(s.to_owned())).ok()
+            crate::text::normalize_optional_label(Some(s.to_owned())).ok()
                 != Some(Some(s.to_owned()))
         })
     {
