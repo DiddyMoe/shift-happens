@@ -12,10 +12,17 @@ import { AvailabilityTimeline } from "./AvailabilityTimeline";
 import { EntryPanel } from "./EntryPanel";
 
 export function AvailabilityPto() {
-  const [searchParams] = useSearchParams();
-  const initialEmployee = searchParams.get("employee");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const employeeId = searchParams.get("employee") || null;
+  function chooseEmployee(id: string | null) {
+    if (id === employeeId) return;
+    const next = new URLSearchParams(searchParams);
+    if (id) next.set("employee", id);
+    else next.delete("employee");
+    setSearchParams(next, { replace: true });
+  }
   const employees = useCommandQuery("employees", () =>
-    listEmployees("all", null, ""),
+    listEmployees("all", null, "", { omit_notes: true }),
   );
   // An employee saved elsewhere shows here with its current name and status.
   useOtherScreenChanges(employees.reload);
@@ -31,52 +38,45 @@ export function AvailabilityPto() {
   );
   const [staffSearch, setStaffSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
-  const [filters, setFilters] = useState<EntryFilters>({
-    employee_id: initialEmployee,
+  const [criteria, setFilters] = useState<Omit<EntryFilters, "employee_id">>({
     filter: "current",
     start_date: null,
     end_date: null,
   });
 
-  const [seenEmployee, setSeenEmployee] = useState(initialEmployee);
-  if (initialEmployee !== seenEmployee) {
-    setSeenEmployee(initialEmployee);
-    setStaffSearch("");
-    setFilters((f) =>
-      f.employee_id === initialEmployee
-        ? f
-        : { ...f, employee_id: initialEmployee },
-    );
-  }
+  const filters = useMemo(
+    () => ({ ...criteria, employee_id: employeeId }),
+    [criteria, employeeId],
+  );
 
   const list = useMemo(
     () => (employees.data ? staffLabels(employees.data).employees() : null),
     [employees.data],
   );
+  const chosen =
+    employeeId === null ? null : list?.find((e) => e.id === employeeId);
+  // A list search narrows the picker, not the employee selected for review.
+  // On the timeline a new search replaces that single-person view.
+  const pinned = mode === "timeline" && filters.employee_id !== null;
+  const query = pinned ? "" : staffSearch;
   const findStaff = useMemo(() => staffSearchIndex(list ?? []), [list]);
-  const visibleStaff = useMemo(
-    () =>
-      findStaff(staffSearch).filter((e) => {
-        if (
-          activeOnly &&
-          (e.archived_at !== null || e.active_status !== "active")
-        ) {
-          return e.id === filters.employee_id;
-        }
-        return true;
-      }),
-    [findStaff, staffSearch, activeOnly, filters.employee_id],
-  );
+  const visibleStaff = useMemo(() => {
+    if (pinned) return chosen ? [chosen] : [];
+    const matches = findStaff(query);
+    return activeOnly
+      ? matches.filter(
+          (e) =>
+            e === chosen ||
+            (e.archived_at === null && e.active_status === "active"),
+        )
+      : matches;
+  }, [findStaff, query, activeOnly, pinned, chosen]);
 
   const dateRangeInvalid =
     filters.start_date !== null &&
     filters.end_date !== null &&
     filters.start_date > filters.end_date;
 
-  const chosen =
-    filters.employee_id === null
-      ? null
-      : list?.find((e) => e.id === filters.employee_id);
   const allSelected = filters.employee_id === null;
 
   return (
@@ -154,13 +154,17 @@ export function AvailabilityPto() {
               allEmployees={list}
               selectedEmployeeId={filters.employee_id}
               selectedEmployeeName={chosen?.display_name ?? null}
-              staffSearch={staffSearch}
-              onStaffSearchChange={setStaffSearch}
+              staffSearch={query}
+              onStaffSearchChange={(value) => {
+                setStaffSearch(value);
+                if (pinned) chooseEmployee(null);
+              }}
               activeOnly={activeOnly}
               onActiveOnlyChange={setActiveOnly}
-              onClearSelectedEmployee={() =>
-                setFilters((f) => ({ ...f, employee_id: null }))
-              }
+              onClearSelectedEmployee={() => {
+                setStaffSearch("");
+                chooseEmployee(null);
+              }}
             />
           ) : (
             <>
@@ -248,9 +252,7 @@ export function AvailabilityPto() {
                         className={`record-item${allSelected ? " is-selected" : ""}`}
                         type="button"
                         aria-current={allSelected ? "true" : undefined}
-                        onClick={() =>
-                          setFilters((f) => ({ ...f, employee_id: null }))
-                        }
+                        onClick={() => chooseEmployee(null)}
                       >
                         <span className="record-title">All staff</span>
                         <span className="record-meta">
@@ -266,9 +268,7 @@ export function AvailabilityPto() {
                             className={`record-item${selected ? " is-selected" : ""}`}
                             type="button"
                             aria-current={selected ? "true" : undefined}
-                            onClick={() =>
-                              setFilters((f) => ({ ...f, employee_id: e.id }))
-                            }
+                            onClick={() => chooseEmployee(e.id)}
                           >
                             <span className="record-title">
                               {e.display_name}

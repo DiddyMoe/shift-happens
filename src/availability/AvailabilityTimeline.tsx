@@ -63,7 +63,7 @@ export function AvailabilityTimeline({
   setNewKind,
   newType,
   setNewType,
-  employees,
+  employees: visibleStaff,
   allEmployees,
   selectedEmployeeId,
   selectedEmployeeName,
@@ -145,6 +145,7 @@ export function AvailabilityTimeline({
                 await listPto(
                   {
                     ...filters,
+                    omit_notes: true,
                     employee_id: null,
                     start_date: start,
                     end_date: end,
@@ -165,13 +166,6 @@ export function AvailabilityTimeline({
   useOtherScreenChanges(timelineQuery.reload);
   const data =
     timelineQuery.stale || timelineQuery.error ? null : timelineQuery.data;
-  const visibleStaff = useMemo(
-    () =>
-      selectedEmployeeId
-        ? employees.filter((e) => e.id === selectedEmployeeId)
-        : employees,
-    [employees, selectedEmployeeId],
-  );
   const staffById = useMemo(
     () => new Map(allEmployees.map((e) => [e.id, e])),
     [allEmployees],
@@ -272,6 +266,7 @@ export function AvailabilityTimeline({
   const editor = useEntryEditor(timelineQuery.reload);
   const { draft, open, busy, feedback, setFeedback, run } = editor;
   const originCell = useRef<HTMLTableCellElement>(null);
+  const body = useRef<HTMLTableSectionElement>(null);
   useEffect(() => {
     if (draft || busy || timelineQuery.loading) return;
     const cell = originCell.current;
@@ -280,8 +275,10 @@ export function AvailabilityTimeline({
       cell?.isConnected &&
       (document.activeElement === document.body ||
         document.activeElement === cell)
-    )
-      cell.focus();
+    ) {
+      cell.focus({ preventScroll: true });
+      cell.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, [draft, busy, timelineQuery.loading]);
   const rememberCell = useCallback(() => {
     originCell.current =
@@ -299,17 +296,37 @@ export function AvailabilityTimeline({
     [newKind, newType, rememberCell, open],
   );
 
+  const keys = useTimelineKeys(visibleStaff, days, openNewEntry);
+  const { select } = keys;
+  const selection = dragRange ?? keys.range;
   const openExisting = useCallback(
-    (row: Entry, approve = false) => {
-      rememberCell();
-      const data = entryData(row);
-      if (approve && "status" in data) data.status = "approved";
-      open(row, data);
+    (row: Entry, date: string, button: HTMLButtonElement) => {
+      originCell.current = button.closest("td");
+      select(row.employee_id, date);
+      open(row, entryData(row));
     },
-    [rememberCell, open],
+    [select, open],
   );
 
+  // A decision removes its own button. Fall back to the request's first
+  // visible cell if the original control is gone when the editor closes.
+  function rememberRequest(entry: PtoEntry) {
+    const row = visibleStaff.findIndex((e) => e.id === entry.employee_id);
+    const col = days.findIndex((d) => d.date >= entry.start_date);
+    if (row < 0 || col < 0) return;
+    originCell.current = body.current?.rows[row]?.cells[col + 1] ?? null;
+    select(entry.employee_id, days[col]!.date);
+  }
+
+  function reviewRequest(entry: PtoEntry, approve = false) {
+    rememberRequest(entry);
+    const data = entryData(entry);
+    if (approve && "status" in data) data.status = "approved";
+    open(entry, data);
+  }
+
   function denyPto(entry: PtoEntry) {
+    rememberRequest(entry);
     const updated = { ...entryData(entry), status: "denied" as const };
     void run(() => updatePto(entry, updated), {
       success: `Denied PTO for ${employeeName(entry.employee_id)}.`,
@@ -318,9 +335,6 @@ export function AvailabilityTimeline({
       },
     });
   }
-
-  const keys = useTimelineKeys(visibleStaff, days, openNewEntry);
-  const selection = dragRange ?? keys.range;
 
   return (
     <div className="timeline-section">
@@ -506,7 +520,7 @@ export function AvailabilityTimeline({
                       type="button"
                       className="btn btn-sm btn-primary"
                       disabled={busy || timelineQuery.loading}
-                      onClick={() => openExisting(entry, true)}
+                      onClick={() => reviewRequest(entry, true)}
                     >
                       Review &amp; approve
                     </button>
@@ -522,7 +536,7 @@ export function AvailabilityTimeline({
                       type="button"
                       className="btn btn-sm btn-quiet"
                       disabled={busy || timelineQuery.loading}
-                      onClick={() => openExisting(entry)}
+                      onClick={() => reviewRequest(entry)}
                     >
                       Edit
                     </button>
@@ -631,7 +645,7 @@ export function AvailabilityTimeline({
               })}
             </tr>
           </thead>
-          <tbody onKeyDown={keys.navigate}>
+          <tbody ref={body} onKeyDown={keys.navigate}>
             {data &&
               visibleStaff.map((emp) => (
                 <TimelineRow
@@ -667,9 +681,9 @@ export function AvailabilityTimeline({
                       type="button"
                       className="btn btn-sm btn-quiet"
                       onClick={() => {
-                        onStaffSearchChange("");
-                        onActiveOnlyChange(true);
                         if (selectedEmployeeId) onClearSelectedEmployee();
+                        else onStaffSearchChange("");
+                        onActiveOnlyChange(true);
                       }}
                     >
                       Reset filter
@@ -745,7 +759,7 @@ const TimelineRow = memo(function TimelineRow({
   setDragRange: React.Dispatch<React.SetStateAction<Selection | null>>;
   select: (employee: string, date: string) => void;
   openNewEntry: (employee: string, from: string, to: string) => void;
-  openExisting: (entry: Entry) => void;
+  openExisting: (entry: Entry, date: string, button: HTMLButtonElement) => void;
 }) {
   const selStart = selection
     ? selection.anchorDate <= selection.hoverDate
@@ -836,7 +850,7 @@ const TimelineRow = memo(function TimelineRow({
                   type="button"
                   className={`timeline-pill is-pto-${p.status}`}
                   title={`${ptoLabels[p.status]} PTO · ${d.date} · ${entryHoursOnDate(p, d.date)}`}
-                  onClick={() => openExisting(p)}
+                  onClick={(e) => openExisting(p, d.date, e.currentTarget)}
                 >
                   {p.status === "approved" ? "PTO" : "PTO?"}
                 </button>
@@ -848,7 +862,7 @@ const TimelineRow = memo(function TimelineRow({
                   type="button"
                   className={`timeline-pill is-avail-${a.entry_type}`}
                   title={`${availabilityLabels[a.entry_type]} · ${d.date} · ${entryHoursOnDate(a, d.date)}`}
-                  onClick={() => openExisting(a)}
+                  onClick={(e) => openExisting(a, d.date, e.currentTarget)}
                 >
                   {a.entry_type === "available"
                     ? "Avail"

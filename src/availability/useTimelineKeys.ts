@@ -13,13 +13,20 @@ export function useTimelineKeys(
   create: (employee: string, from: string, to: string) => void,
 ) {
   const [cursor, setCursor] = useState<Cursor | null>(null);
-  const active =
+  // Forget a selection once the window or staff filter removes it. Otherwise
+  // returning to the grid can silently restore a multi-day entry on Enter.
+  if (
     cursor &&
-    staff.some((e) => e.id === cursor.employee) &&
-    days.some((d) => d.date === cursor.date) &&
-    days.some((d) => d.date === cursor.anchor)
-      ? cursor
-      : { employee: staff[0]?.id, date: days[0]?.date, anchor: days[0]?.date };
+    (!staff.some((e) => e.id === cursor.employee) ||
+      !days.some((d) => d.date === cursor.date) ||
+      !days.some((d) => d.date === cursor.anchor))
+  )
+    setCursor(null);
+  const active = cursor ?? {
+    employee: staff[0]?.id,
+    date: days[0]?.date,
+    anchor: days[0]?.date,
+  };
   const range =
     active.date &&
     active.anchor &&
@@ -42,13 +49,13 @@ export function useTimelineKeys(
     const r = rowElement.sectionRowIndex;
     const c = cell.cellIndex - 1; // Staff name occupies the first column.
     if (c < 0) return;
-    const buttons = Array.from(cell.querySelectorAll("button"));
     if (e.target !== cell) {
       if (e.key === "Escape" || e.key === "F2") {
         e.preventDefault();
         cell.focus();
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
+        const buttons = Array.from(cell.querySelectorAll("button"));
         const n = buttons.indexOf(e.target as HTMLButtonElement);
         buttons[
           (n + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) %
@@ -89,14 +96,16 @@ export function useTimelineKeys(
         return;
       case "F2":
         e.preventDefault();
-        buttons[0]?.focus();
+        cell.querySelector("button")?.focus();
         return;
       case "Enter":
         e.preventDefault();
         if (!e.repeat)
           create(
             employee,
-            range?.employeeId === employee ? range.anchorDate : date,
+            range?.employeeId === employee && range.hoverDate === date
+              ? range.anchorDate
+              : date,
             date,
           );
         select(employee, date);
@@ -113,7 +122,11 @@ export function useTimelineKeys(
       extend && active.employee === employee && active.date === date
         ? (active.anchor ?? date)
         : next;
-    cell.closest("table")?.tBodies[0]?.rows[row]?.cells[col + 1]?.focus();
+    // Explicit scrolling respects the timeline's scroll padding for the
+    // sticky staff column and date headers, even on a partially visible cell.
+    const target = e.currentTarget.rows[row]?.cells[col + 1];
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
     setCursor({ employee: person, date: next, anchor });
   }
   return { active, range, navigate, select };
