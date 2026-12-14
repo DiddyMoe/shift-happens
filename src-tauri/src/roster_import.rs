@@ -5,6 +5,7 @@ use crate::{
         employee_data, insert_employees, invalid_employee, new_employee,
     },
     error::{AppError, AppResult, ErrorCode},
+    local_values::ANALYSIS_EMPLOYEE_LIMIT,
     metadata::MetadataClock,
     text::stable_text_order_key,
 };
@@ -71,6 +72,13 @@ fn workbook(bytes: Vec<u8>) -> AppResult<Sheet> {
 
 #[derive(Serialize)]
 pub struct Preview {
+    rows: Vec<PreviewRow>,
+    active_employees: usize,
+    scheduling_limit: usize,
+}
+
+#[derive(Serialize)]
+struct PreviewRow {
     row: usize,
     cells: Vec<String>,
     duplicate: bool,
@@ -125,19 +133,24 @@ fn parse(cells: &[String]) -> AppResult<EmployeeData> {
 
 #[derive(Default)]
 struct Names {
+    active_employees: usize,
     full: HashSet<(String, String)>,
     display: HashSet<String>,
 }
 impl Names {
     async fn read(tx: &mut Transaction<'_, Sqlite>) -> AppResult<Self> {
         let mut names = Self::default();
-        for (first, last, display) in sqlx::query_as::<_, (String, String, String)>(
-            "SELECT first_name,last_name,display_name FROM employees",
+        for (first, last, display, active) in sqlx::query_as::<_, (String, String, String, bool)>(
+            "SELECT first_name,last_name,display_name,
+                    active_status='active' AND archived_at IS NULL FROM employees",
         )
         .fetch_all(&mut **tx)
         .await?
         {
             names.add(&first, &last, &display);
+            if active {
+                names.active_employees += 1;
+            }
         }
         Ok(names)
     }
@@ -153,7 +166,7 @@ impl Names {
     }
 }
 
-pub async fn preview(pool: &SqlitePool, source: Source) -> AppResult<Vec<Preview>> {
+pub async fn preview(pool: &SqlitePool, source: Source) -> AppResult<Preview> {
     let sheet = match source {
         Source::Rows(rows) => rows,
         Source::Workbook(bytes) => tauri::async_runtime::spawn_blocking(move || workbook(bytes))
@@ -193,7 +206,7 @@ pub async fn preview(pool: &SqlitePool, source: Source) -> AppResult<Vec<Preview
             Ok(d) => (names.duplicate(&d), None),
             Err(e) => (false, Some(e.message)),
         };
-        rows.push(Preview {
+        rows.push(PreviewRow {
             row: index + 1,
             cells,
             duplicate,
@@ -205,7 +218,11 @@ pub async fn preview(pool: &SqlitePool, source: Source) -> AppResult<Vec<Preview
             "Add at least one employee below the header.",
         ));
     }
-    Ok(rows)
+    Ok(Preview {
+        rows,
+        active_employees: names.active_employees,
+        scheduling_limit: ANALYSIS_EMPLOYEE_LIMIT,
+    })
 }
 
 pub async fn commit(

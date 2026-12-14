@@ -126,7 +126,7 @@ desktop_commands! {
     create_availability_series(availability_pto::SeriesRequest) -> availability_pto::AvailabilityEntry
         => availability_pto::create_series [clock],
 
-    preview_employee_import(crate::roster_import::Source) -> Vec<crate::roster_import::Preview>
+    preview_employee_import(crate::roster_import::Source) -> crate::roster_import::Preview
         => crate::roster_import::preview,
     create_employee_batch(Vec<crate::roster_import::Selection>) -> usize
         => crate::roster_import::commit [clock],

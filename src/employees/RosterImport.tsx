@@ -8,10 +8,10 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { useModalDialog } from "../hooks/useModalDialog";
-import { trapDialogFocus } from "../lib/dialogFocus";
+import { ModalDialog } from "../components/ModalDialog";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { staffNameKey } from "../lib/staffLabels";
+import { nameError } from "../lib/text";
 import { errorText } from "../lib/recordFeedback";
 
 const headers = [
@@ -29,6 +29,11 @@ interface Row {
   cells: string[];
   error: string | null;
   duplicate: boolean;
+}
+interface ImportPreview {
+  rows: Row[];
+  active_employees: number;
+  scheduling_limit: number;
 }
 type Decision = "skip" | "add" | "";
 
@@ -109,7 +114,7 @@ const ImportRow = memo(function ImportRow({
   busy: boolean;
   decision: Decision;
   label: string | undefined;
-  conflict: number | undefined;
+  conflict: string | undefined;
   setChoices: Dispatch<SetStateAction<Record<number, Decision>>>;
   setLabels: Dispatch<SetStateAction<Record<number, string>>>;
 }) {
@@ -135,8 +140,7 @@ const ImportRow = memo(function ImportRow({
             />
             {conflict && (
               <small id={"name-conflict-" + r.row} role="alert">
-                Row {conflict} also uses this name. Change the display name or
-                skip one of the rows.
+                {conflict}
               </small>
             )}
           </label>
@@ -181,8 +185,8 @@ const ImportRow = memo(function ImportRow({
   );
 });
 
-function displayKey(row: Row, label?: string) {
-  return staffNameKey(label?.trim() || row.cells[0] + " " + row.cells[1]);
+function displayName(row: Row, label?: string) {
+  return label?.trim() || row.cells[0]?.trim() + " " + row.cells[1]?.trim();
 }
 
 export function RosterImport({
@@ -192,12 +196,12 @@ export function RosterImport({
   onClose: () => void;
   onSaved: (n: number) => void;
 }) {
-  const dialog = useModalDialog();
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [review, setReview] = useState<ImportPreview | null>(null);
+  const rows = review?.rows;
   const { requestClose, confirmation } = useDialogDraft(
     !!text.trim() || !!file || !!rows,
     "the employee import",
@@ -209,22 +213,33 @@ export function RosterImport({
   const decision = (r: Row): Decision =>
     choices[r.row] ?? (r.error ? "skip" : r.duplicate ? "" : "add");
   const selected = rows?.filter((r) => decision(r) === "add") ?? [];
+  const projected = (review?.active_employees ?? 0) + selected.length;
   const undecided = rows?.some((r) => !decision(r));
   // An edited match can turn a later "New" row into an unreviewed
   // duplicate. Re-previewing the original file cannot fix that conflict.
   const newNames = useMemo(() => {
     const names = new Map<string, number>();
     for (const r of rows ?? []) {
-      if (!r.duplicate && !r.error) names.set(displayKey(r, r.cells[2]), r.row);
+      if (!r.duplicate && !r.error)
+        names.set(staffNameKey(displayName(r, r.cells[2])), r.row);
     }
     return names;
   }, [rows]);
-  const conflicts = new Map<number, number>();
+  const conflicts = new Map<number, string>();
   for (const r of selected) {
     if (labels[r.row] === undefined) continue;
-    const other = newNames.get(displayKey(r, labels[r.row]));
+    const name = displayName(r, labels[r.row]);
+    const error = nameError(name, "Display name");
+    if (error) {
+      conflicts.set(r.row, error);
+      continue;
+    }
+    const other = newNames.get(staffNameKey(name));
     if (other && other > r.row && choices[other] !== "skip")
-      conflicts.set(r.row, other);
+      conflicts.set(
+        r.row,
+        `Row ${other} also uses this name. Change the display name or skip one of the rows.`,
+      );
   }
   const canImport =
     selected.length > 0 && !undecided && conflicts.size === 0 && !busy;
@@ -247,17 +262,19 @@ export function RosterImport({
               ),
             };
       const data = readCommandResult(
-        await desktopInvoke<Row[]>("preview_employee_import", { request }),
+        await desktopInvoke<ImportPreview>("preview_employee_import", {
+          request,
+        }),
       );
       // Back to source may just be a quick check. Keep the decisions only
       // when both the rows and their current duplicate checks still match.
-      const previewKey = JSON.stringify(data);
+      const previewKey = JSON.stringify(data.rows);
       if (previousPreview.current !== previewKey) {
         setChoices({});
         setLabels({});
         previousPreview.current = previewKey;
       }
-      setRows(data);
+      setReview(data);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -288,15 +305,12 @@ export function RosterImport({
     }
   }
   return (
-    <dialog
-      ref={dialog}
+    <ModalDialog
+      closedby="closerequest"
       className="dialog dialog-wide roster-import"
       aria-labelledby="import-title"
-      onKeyDown={trapDialogFocus}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) requestClose();
-      }}
+      busy={busy}
+      onClose={requestClose}
     >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
       <h2 id="import-title">
@@ -345,10 +359,17 @@ export function RosterImport({
             {selected.length} to add ·{" "}
             {rows.filter((r) => decision(r) === "skip").length} skipped ·{" "}
             {rows.filter((r) => r.error).length} invalid
-            {conflicts.size > 0 &&
-              " · Resolve conflicting display names to continue"}
+            {conflicts.size > 0 && " · Resolve display name errors to continue"}
             {undecided ? " · Decide each name match to continue" : ""}
           </p>
+          {review && projected > review.scheduling_limit && (
+            <p className="notice notice-warn" role="alert">
+              This selection would bring active staff to{" "}
+              {projected.toLocaleString()}. Schedule generation requires{" "}
+              {review.scheduling_limit.toLocaleString()} or fewer. Skip rows or
+              deactivate profiles before generating a schedule.
+            </p>
+          )}
         </>
       ) : (
         <>
@@ -436,7 +457,7 @@ export function RosterImport({
               className="btn"
               disabled={busy}
               onClick={() => {
-                setRows(null);
+                setReview(null);
                 setError("");
               }}
             >
@@ -464,6 +485,6 @@ export function RosterImport({
           </button>
         )}
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
