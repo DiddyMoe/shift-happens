@@ -34,7 +34,17 @@ export function Sidebar({
     openShifts: 0,
     errors: 0,
   });
-  useEffect(() => onAppEvent("schedule-badge", setScheduleBadge), []);
+  useEffect(
+    () =>
+      onAppEvent("schedule-badge", (next) =>
+        setScheduleBadge((badge) =>
+          badge.openShifts === next.openShifts && badge.errors === next.errors
+            ? badge
+            : next,
+        ),
+      ),
+    [],
+  );
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
