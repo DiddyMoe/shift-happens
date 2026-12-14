@@ -859,12 +859,24 @@ overtime, and staff who still need shifts to reach their minimum target.
 
 ## Schedule validation
 
-`validation_snapshot.rs` and `validation.rs` evaluate any schedule (draft,
-final, or archived) on a dedicated read-only SQLite connection and close it
-before CPU analysis. Validation never modifies saved data.
+`validation_snapshot.rs` reads any schedule (draft, final, or archived) on a
+dedicated read-only SQLite connection and closes it before CPU analysis.
+Finalization loads the same facts inside its write transaction.
+`validation.rs` coordinates both evaluations without modifying saved data.
+
+- `validation/assignments.rs` resolves legacy fields, checks intervals and
+  paid time, and detects duplicate or missing slots.
+- `validation/rules.rs` checks employee eligibility and reuses the results
+  when emitting warnings. Invalid sources limit which conclusions it can draw.
+- `validation/workload.rs` counts paid periods, sweeps for overlapping
+  shifts, and checks workdays and rest. The sweep emits pairs directly in
+  employee and assignment order and stops when the findings budget runs out.
 
 Validation reads the five rule sources separately so it can report malformed
-rows as findings. The usable rows go through the same `RuleSources::into_indexes`
+rows as findings. Only malformed rows require a second read for their raw
+diagnostic facts. The reader retrieves up to 256 IDs at a time within the
+same transaction and checks their identity and order. The usable rows go
+through the same `RuleSources::into_indexes`
 in `scheduling_rules.rs` as generation and editor analysis.
 
 - Uses captured shift/coverage/position/holiday snapshots alongside **current**

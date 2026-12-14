@@ -1,0 +1,488 @@
+//! Paid periods, overlapping assignments, operational days and rest.
+use super::{C, Checked, Output, Target, ValidationSnapshot, assignments::Assignments, revisions};
+use crate::{
+    employees::{Employee, EmploymentType, RulePeriod},
+    error::AppResult,
+    generation_inputs::Policy,
+    local_values::{LocalDate, LocalDateTime},
+    scheduling_rules,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) struct Total {
+    end: LocalDate,
+    minutes: i64,
+    count: i64,
+    complete: bool,
+}
+
+impl Total {
+    fn empty(end: LocalDate, complete: bool) -> Self {
+        Self {
+            end,
+            minutes: 0,
+            count: 0,
+            complete,
+        }
+    }
+}
+
+// Sort by the serialized period label to retain the original emission order.
+type Periods<'a> = BTreeMap<(&'a str, &'static str, LocalDate), Total>;
+
+pub(super) fn totals<'a>(
+    out: &mut Output,
+    snapshot: &'a ValidationSnapshot,
+    rows: &'a [Checked],
+    assignments: &mut Assignments,
+    (start, end): (LocalDate, LocalDate),
+    policy: &Policy,
+) -> AppResult<Option<Periods<'a>>> {
+    let mut periods = Periods::new();
+    // Workweeks and pay periods are shared by the whole schedule. Keep
+    // the valid prefix even if the final period exceeds the date bounds.
+    let calendar = |kind| {
+        let mut ranges = Vec::new();
+        let mut date = start;
+        while date <= end {
+            let Ok(range) = policy.period(date, kind) else {
+                return (ranges, false);
+            };
+            date = range.end_exclusive;
+            ranges.push(range);
+        }
+        (ranges, true)
+    };
+    let weeks = calendar(RulePeriod::Week);
+    let fortnights = policy.anchor.map(|_| calendar(RulePeriod::TwoWeek));
+    let calendars_for = |e: &Employee| {
+        let two_week = e.data.uses_two_week_period();
+        std::iter::once((RulePeriod::Week, "week", &weeks)).chain(
+            fortnights
+                .as_ref()
+                .filter(|_| two_week)
+                .map(|bounds| (RulePeriod::TwoWeek, "two_week", bounds)),
+        )
+    };
+    for (id, e) in &snapshot.employees {
+        if assignments.tainted.contains(id)
+            || snapshot.employee_bad.contains_key(id)
+            || assignments.unknown_membership
+        {
+            continue;
+        }
+        for (kind, label, (ranges, bounded)) in calendars_for(e) {
+            if !bounded
+                && !out.plain(
+                    C::HardRuleDataIncomplete,
+                    Target::employee(id),
+                    json!({"missing_fact":"bounded_work_period","period":label}),
+                )?
+            {
+                return Ok(None);
+            }
+            // Only a minimum can produce a finding for zero shifts.
+            // Leave maximum and overtime totals to the assignment pass.
+            if assignments.incomplete_slots
+                || e.data.minimum_period != kind
+                || snapshot.employee_states.get(id) != Some(&true)
+            {
+                continue;
+            }
+            for p in ranges {
+                if p.complete_in(start, end) {
+                    periods.insert(
+                        (id.as_str(), label, p.start),
+                        Total::empty(p.end_exclusive, true),
+                    );
+                }
+            }
+        }
+    }
+    for row in rows {
+        let (Some(id), Some(date), Some(paid)) = (&row.employee, row.date, row.paid) else {
+            continue;
+        };
+        if !row.membership || assignments.tainted.contains(id) || assignments.unknown_membership {
+            continue;
+        }
+        let Some(e) = snapshot.employees.get(id) else {
+            continue;
+        };
+        if snapshot.employee_bad.contains_key(id) {
+            continue;
+        }
+        for (_, label, (ranges, _)) in calendars_for(e) {
+            let index = ranges.partition_point(|p| p.end_exclusive <= date);
+            if let Some(p) = ranges.get(index).filter(|p| date >= p.start) {
+                let total = periods
+                    .entry((id.as_str(), label, p.start))
+                    .or_insert(Total::empty(p.end_exclusive, p.complete_in(start, end)));
+                if let (Some(minutes), Some(count)) =
+                    (total.minutes.checked_add(paid), total.count.checked_add(1))
+                {
+                    total.minutes = minutes;
+                    total.count = count;
+                } else {
+                    assignments.tainted.insert(id.clone());
+                    if !out.plain(
+                        C::HardRuleDataIncomplete,
+                        Target::employee(id),
+                        json!({"missing_fact":"checked_period_totals"}),
+                    )? {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Some(periods))
+}
+
+pub(super) fn period_warnings(
+    out: &mut Output,
+    snapshot: &ValidationSnapshot,
+    assignments: &Assignments,
+    policy: &Policy,
+    periods: &Periods<'_>,
+) -> AppResult<bool> {
+    for ((id, kind, first), total) in periods {
+        let id = *id;
+        let e = &snapshot.employees[id];
+        if assignments.tainted.contains(id) {
+            continue;
+        }
+        let rule = if *kind == "week" {
+            RulePeriod::Week
+        } else {
+            RulePeriod::TwoWeek
+        };
+        let target = || Target {
+            date: Some(first.format()),
+            ..Target::employee(id)
+        };
+        let excess = |threshold, keys: &[&str]| {
+            json!({
+                "period": kind, "period_start": first.format(), "period_end_exclusive": total.end.format(),
+                "complete_period": total.complete, "metric": "paid_minutes", "total": total.minutes,
+                "threshold": threshold, "excess": total.minutes - threshold, "policy_revisions": revisions(snapshot, keys)
+            })
+        };
+        if rule == RulePeriod::Week
+            && total.minutes > policy.overtime
+            && !out.plain(
+                C::OvertimeWeekExceeded,
+                target(),
+                excess(
+                    policy.overtime,
+                    &[
+                        "workweek_start_weekday",
+                        "weekly_overtime_threshold_minutes",
+                    ],
+                ),
+            )?
+        {
+            return Ok(false);
+        }
+        // A manager may confirm hours past the maximum, as with overtime.
+        if e.data.maximum_period == rule
+            && let Some(max) = e.data.maximum_paid_minutes.filter(|m| total.minutes > *m)
+            && !out.plain(
+                C::MaximumPaidMinutesExceeded,
+                target(),
+                excess(
+                    max,
+                    &["workweek_start_weekday", "two_week_period_anchor_date"],
+                ),
+            )?
+        {
+            return Ok(false);
+        }
+        if snapshot.employee_states.get(id) != Some(&true)
+            || !total.complete
+            || assignments.incomplete_slots
+            || e.data.minimum_period != rule
+        {
+            continue;
+        }
+        let (metric, amount, required) = if let Some(n) = e.data.minimum_paid_minutes {
+            ("paid_minutes", total.minutes, n)
+        } else if let Some(n) = e.data.minimum_assignment_count {
+            ("assignment_count", total.count, n)
+        } else {
+            continue;
+        };
+        if amount < required {
+            let code = match (e.data.employment_type, metric, rule, required) {
+                (EmploymentType::FullTime, "paid_minutes", RulePeriod::Week, 2400) => {
+                    C::FullTimeWeekMinimumNotMet
+                }
+                (EmploymentType::PartTime, "paid_minutes", RulePeriod::TwoWeek, 2400) => {
+                    C::PartTimeTwoWeekMinimumNotMet
+                }
+                _ => C::CustomEmployeeMinimumNotMet,
+            };
+            let revision = if rule == RulePeriod::Week {
+                "workweek_start_weekday"
+            } else {
+                "two_week_period_anchor_date"
+            };
+            if !out.plain(
+                code,
+                target(),
+                json!({
+                    "period": kind, "period_start": first.format(), "period_end_exclusive": total.end.format(),
+                    "complete_period": true, "metric": metric, "total": amount, "threshold": required,
+                    "shortfall": required - amount, "policy_revisions": revisions(snapshot, &[revision])
+                }),
+            )? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+type Chronology = Vec<Vec<usize>>;
+
+// Emit pairs in employee and active ID order. Stop on the first real overflow
+// without retaining a separate list of pairs. Rest needs fully ordered rows.
+pub(super) fn overlaps(
+    out: &mut Output,
+    rows: &[Checked],
+    assignments: &Assignments,
+) -> AppResult<Option<Chronology>> {
+    let mut chronological = Chronology::new();
+    // Bound even malformed snapshots whose duplicate IDs can suppress findings.
+    let mut remaining = out.limit + 1;
+    for indices in assignments.by_employee.values() {
+        let mut order = indices.clone();
+        order.sort_unstable_by_key(|i| {
+            (
+                rows[*i].start,
+                // Check the gap before a simultaneous double against the
+                // generated shift, even when the manual shift ends earlier.
+                rows[*i].raw.s("assignment_source") == Some("manual"),
+                rows[*i].interval.map(|v| v.end()),
+                rows[*i].raw.id(),
+            )
+        });
+        let mut active = BTreeMap::<&str, usize>::new();
+        let mut expires = BTreeSet::<(LocalDateTime, &str, usize)>::new();
+        for &i in &order {
+            let row = &rows[i];
+            let Some(interval) = row.interval.filter(|_| row.membership) else {
+                continue;
+            };
+            while let Some((end, id, _)) = expires.first().copied() {
+                if end > interval.start() {
+                    break;
+                }
+                expires.pop_first();
+                active.remove(id);
+            }
+            for &j in active.values().take(remaining) {
+                remaining -= 1;
+                let other = &rows[j];
+                // Only shifts with a known interval enter the active set.
+                if let Some(prior) = other.interval
+                    && !out.plain(
+                        C::AssignmentOverlapConflict,
+                        Target::pair(other, row),
+                        json!({
+                            "intervals": pair_intervals(other, row),
+                            "intersection_start": prior.start().max(interval.start()).format(),
+                            "intersection_end": prior.end().min(interval.end()).format()
+                        }),
+                    )?
+                {
+                    return Ok(None);
+                }
+            }
+            active.insert(row.raw.id(), i);
+            expires.insert((interval.end(), row.raw.id(), i));
+        }
+        if order.iter().all(|&i| rows[i].start.is_some()) {
+            chronological.push(order);
+        }
+    }
+    Ok(Some(chronological))
+}
+
+pub(super) fn daily_warnings(
+    out: &mut Output,
+    snapshot: &ValidationSnapshot,
+    rows: &[Checked],
+    assignments: &Assignments,
+    policy: &Policy,
+) -> AppResult<bool> {
+    for (id, indices) in &assignments.by_employee {
+        if assignments.unknown_membership
+            || indices
+                .iter()
+                .any(|i| !rows[*i].membership || rows[*i].date.is_none())
+        {
+            continue;
+        }
+        let mut days = BTreeMap::<LocalDate, Vec<&Checked>>::new();
+        for i in indices {
+            if let Some(date) = rows[*i].date {
+                days.entry(date).or_default().push(&rows[*i]);
+            }
+        }
+        for (date, shifts) in &mut days {
+            shifts.sort_by_key(|row| (row.start, row.raw.id()));
+            for pair in shifts.windows(2) {
+                if !out.plain(
+                    C::MultipleShiftsSameDay,
+                    Target::pair(pair[0], pair[1]),
+                    json!({
+                        "date": date.format(),
+                        "intervals": pair_intervals(pair[0], pair[1]),
+                        "shift_count": shifts.len()
+                    }),
+                )? {
+                    return Ok(false);
+                }
+            }
+        }
+        let mut run: Option<(LocalDate, LocalDate)> = None;
+        for &date in days.keys() {
+            match run {
+                Some((a, b)) if date.days_since(b) == 1 => run = Some((a, date)),
+                Some((a, b)) => {
+                    if !emit_run(out, id, a, b, policy, snapshot)? {
+                        return Ok(false);
+                    }
+                    run = Some((date, date));
+                }
+                None => run = Some((date, date)),
+            }
+        }
+        if let Some((a, b)) = run
+            && !emit_run(out, id, a, b, policy, snapshot)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn rest_warnings(
+    out: &mut Output,
+    snapshot: &ValidationSnapshot,
+    rows: &[Checked],
+    chronological: &Chronology,
+    policy: &Policy,
+) -> AppResult<bool> {
+    for indices in chronological {
+        // Overlapping shifts (a double shift, for example) are one stretch of
+        // work, so rest runs from the latest end so far to the next shift; a
+        // shift inside that stretch has no rest before it. An untrustworthy row
+        // breaks the chain, so rest is never measured across it.
+        let mut latest: Option<usize> = None;
+        for &next in indices {
+            let b = &rows[next];
+            let Some(bi) = b
+                .interval
+                .filter(|_| b.membership && b.trustworthy_interval)
+            else {
+                latest = None;
+                continue;
+            };
+            // Manual cover is exempt. It must neither trigger a rest
+            // warning nor hide a short gap between generated shifts.
+            if b.raw.s("assignment_source") == Some("manual") {
+                continue;
+            }
+            let prior = latest;
+            latest = match prior.and_then(|p| rows[p].interval.map(|ai| (p, ai))) {
+                Some((p, ai))
+                    if ai.end() > bi.end()
+                        || (ai.end() == bi.end() && rows[p].recovery >= b.recovery) =>
+                {
+                    Some(p)
+                }
+                _ => Some(next),
+            };
+            let Some(a) = prior.map(|p| &rows[p]) else {
+                continue;
+            };
+            let (Some(ai), Some(recovery)) = (a.interval, a.recovery) else {
+                continue;
+            };
+            let Some(violation) = scheduling_rules::rest_violation(ai, bi, recovery, policy)?
+            else {
+                continue;
+            };
+            let code = if recovery {
+                C::RecoveryRuleViolation
+            } else {
+                C::MinimumRestViolation
+            };
+            if !out.plain(
+                code,
+                Target::pair(a, b),
+                json!({
+                    "prior_assignment_id": a.raw.id(), "next_assignment_id": b.raw.id(),
+                    "intervals": pair_intervals(a, b), "required_rest_minutes": policy.rest,
+                    "gap_minutes": violation.gap, "deficit_minutes": violation.deficit, "recovery": recovery,
+                    "also_minimum_rest": violation.also_minimum_rest,
+                    "policy_revisions": revisions(snapshot, &[
+                        "minimum_rest_minutes_between_shifts",
+                        "quick_turnaround_rule_enabled"
+                    ])
+                }),
+            )? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn pair_intervals(a: &Checked, b: &Checked) -> Value {
+    let (first, second) = if a.raw.id() < b.raw.id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let interval = |row: &Checked| {
+        json!({
+            "assignment_id": row.raw.id(),
+            "start": row.raw.s("actual_start_datetime"),
+            "end": row.raw.s("actual_end_datetime"),
+        })
+    };
+    json!([interval(first), interval(second)])
+}
+fn emit_run(
+    out: &mut Output,
+    id: &str,
+    a: LocalDate,
+    b: LocalDate,
+    policy: &Policy,
+    snapshot: &ValidationSnapshot,
+) -> AppResult<bool> {
+    let days = b.days_since(a) + 1;
+    if days <= policy.consecutive {
+        return Ok(true);
+    }
+    out.plain(
+        C::ConsecutiveWorkdaysExceeded,
+        Target {
+            date: Some(a.format()),
+            ..Target::employee(id)
+        },
+        json!({
+            "run_start": a.format(),
+            "run_end": b.format(),
+            "distinct_operational_days": days,
+            "threshold": policy.consecutive,
+            "excess": days-policy.consecutive,
+            "policy_revisions": revisions(snapshot, &["max_consecutive_workdays"])
+        }),
+    )
+}

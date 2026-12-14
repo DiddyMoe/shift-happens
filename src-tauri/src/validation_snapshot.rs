@@ -4,10 +4,11 @@ use crate::{
     database::{self, DatabasePaths},
     employee_restrictions::EmployeeRestriction,
     employees::Employee,
+    entry_intervals::touched_days,
     error::{AppError, AppResult, ErrorCode},
     generation_inputs,
     generation_snapshot::SNAPSHOT_SETTINGS,
-    local_values::{LocalDate, LocalDateTime, SourceRowBudget},
+    local_values::{LocalDate, LocalDateTime, LocalInterval, SourceRowBudget},
     metadata::validate_revision,
     position_restrictions::PositionRestriction,
     settings::{REGISTRY, SettingView},
@@ -238,35 +239,22 @@ pub async fn load_validation_snapshot(
         schedule_id,
     )
     .await?;
-    let employee_filter = generation_inputs::SCHEDULE_EMPLOYEE_FILTER;
-    let count_sql = format!("SELECT count(*) FROM employees WHERE {employee_filter}");
-    let count: i64 = sqlx::QueryBuilder::<Sqlite>::new("")
-        .push(&count_sql)
-        .build_query_scalar()
-        .bind(schedule_id)
-        .fetch_one(&mut **tx)
-        .await?;
-    let count = usize::try_from(count).unwrap_or(usize::MAX);
-    if count > limits.employees {
-        snapshot.stopped = Some(("employee_rows", limits.employees, count));
-        snapshot.rows.clear();
-        return Ok(snapshot);
-    }
     let columns = generation_inputs::EMPLOYEE_COLUMNS.replace(
         "first_name,last_name,display_name",
         "'Employee' AS first_name,'Record' AS last_name,'Employee Record' AS display_name",
     );
-    let numeric = generation_inputs::numeric_valid("employees");
-    let employee_sql = format!(
-        "SELECT {columns},{numeric} AS numeric_valid FROM employees WHERE {employee_filter} ORDER BY id"
-    );
-    for row in sqlx::QueryBuilder::<Sqlite>::new("")
-        .push(&employee_sql)
-        .build()
-        .bind(schedule_id)
-        .fetch_all(&mut **tx)
-        .await?
-    {
+    let rows =
+        match generation_inputs::employee_rows(tx, Some(schedule_id), &columns, limits.employees)
+            .await?
+        {
+            generation_inputs::EmployeeRows::Loaded(rows) => rows,
+            generation_inputs::EmployeeRows::OverLimit(count) => {
+                snapshot.stopped = Some(("employee_rows", limits.employees, count));
+                snapshot.rows.clear();
+                return Ok(snapshot);
+            }
+        };
+    for row in rows {
         let id: String = row.try_get("id")?;
         let active = row.try_get::<String, _>("active_status").ok().as_deref() == Some("active")
             && row.try_get::<Option<String>, _>("archived_at").ok() == Some(None);
@@ -334,6 +322,17 @@ pub async fn load_validation_snapshot(
         .iter()
         .filter_map(|r| r.s("assigned_employee_id"));
     let ids = generation_inputs::json_ids(assigned_ids)?;
+    // Use the same roster snapshot for both restriction lookups. Include
+    // targets from open slots too, as the schedule-wide SQL lookups did.
+    let targets = if ids == "[]" {
+        &[][..]
+    } else {
+        &snapshot.rows[..]
+    };
+    let target_ids =
+        |column: &str| generation_inputs::json_ids(targets.iter().filter_map(|r| r.s(column)));
+    let template_ids = target_ids("shift_template_id")?;
+    let position_ids = target_ids("shift_position_id")?;
     // Restrict actual source windows to parseable, bounded intervals (at most 24h).
     // Unorderable/huge corrupt rows get structural errors, never source expansion.
     let (first, last) = snapshot
@@ -347,7 +346,7 @@ pub async fn load_validation_snapshot(
             if !(1..=1439).contains(&duration) {
                 return None;
             }
-            Some((a.date(), b.date()))
+            touched_days(LocalInterval::new(a, b).ok()?).ok()
         })
         .reduce(|(first, last), (a, b)| (first.min(a), last.max(b)))
         .unwrap_or((start, end));
@@ -360,13 +359,13 @@ pub async fn load_validation_snapshot(
         limit: limits.sources,
     };
     macro_rules! sources {
-        ($table:literal,$cols:expr,$filter:expr,$type:ty,$target:ident,$verify:expr,$hard:expr) => {{
+        ($table:literal,$cols:expr,$filter:expr,$keys:expr,$type:ty,$target:ident,$verify:expr,$hard:expr) => {{
+            let first_problem = snapshot.source_problems.len();
             let result = load_rows(
                 tx,
                 &mut budget,
                 ($table, $cols, $filter),
-                (&first, &last, &ids, &restriction_days),
-                schedule_id,
+                (&first, &last, &ids, $keys),
                 |r| {
                     let id: &str = r.try_get("id")?;
                     let numeric_valid =
@@ -382,13 +381,7 @@ pub async fn load_validation_snapshot(
                             id: id.to_owned(),
                             kind: $table,
                             hard: ($hard)(r),
-                            material: serde_json::from_str(r.try_get("validation_material")?)
-                                .map_err(|_| {
-                                    AppError::new(
-                                        ErrorCode::ConfigurationInvalid,
-                                        "Stored rule facts could not be read.",
-                                    )
-                                })?,
+                            material: Value::Null,
                         }),
                     }
                     Ok(())
@@ -405,14 +398,22 @@ pub async fn load_validation_snapshot(
                     return Ok(snapshot);
                 }
                 Err(e) => return Err(e),
-                Ok(()) => {}
+                Ok(()) => {
+                    load_problem_material(
+                        tx,
+                        $table,
+                        &mut snapshot.source_problems[first_problem..],
+                    )
+                    .await?;
+                }
             }
         }};
     }
     sources!(
         "employee_restrictions",
         generation_inputs::RESTRICTION_COLUMNS,
-        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND (restriction_kind='time_of_day_block' OR weekday IN (SELECT value FROM json_each(?5)) OR restriction_kind IS NULL OR restriction_kind NOT IN ('time_of_day_block','recurring_day_time_block') OR weekday IS NULL OR weekday NOT IN ('sunday','monday','tuesday','wednesday','thursday','friday','saturday'))",
+        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND (restriction_kind='time_of_day_block' OR weekday IN (SELECT value FROM json_each(?4)) OR restriction_kind IS NULL OR restriction_kind NOT IN ('time_of_day_block','recurring_day_time_block') OR weekday IS NULL OR weekday NOT IN ('sunday','monday','tuesday','wednesday','thursday','friday','saturday'))",
+        &restriction_days,
         EmployeeRestriction,
         restrictions,
         |r: &EmployeeRestriction| r.data.clone().normalized().is_ok_and(|v| v == r.data),
@@ -422,6 +423,7 @@ pub async fn load_validation_snapshot(
         "availability_entries",
         generation_inputs::AVAILABILITY_COLUMNS,
         generation_inputs::AVAILABILITY_FILTER,
+        "[]",
         AvailabilityEntry,
         availability,
         |r: &AvailabilityEntry| crate::availability_pto::verify_availability(r).is_ok(),
@@ -441,6 +443,7 @@ pub async fn load_validation_snapshot(
         "pto_entries",
         generation_inputs::PTO_COLUMNS,
         generation_inputs::PTO_FILTER,
+        "[]",
         PtoEntry,
         pto,
         |r: &PtoEntry| crate::availability_pto::verify_pto(r).is_ok(),
@@ -449,7 +452,8 @@ pub async fn load_validation_snapshot(
     sources!(
         "employee_shift_template_restrictions",
         generation_inputs::TEMPLATE_BLOCK_COLUMNS,
-        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_template_id IN (SELECT shift_template_id FROM schedule_assignments WHERE schedule_id IN (SELECT id FROM schedules WHERE id=?4)) AND shift_template_id IN (SELECT id FROM shift_templates WHERE active_status='active' AND archived_at IS NULL)",
+        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_template_id IN (SELECT value FROM json_each(?4)) AND shift_template_id IN (SELECT id FROM shift_templates WHERE active_status='active' AND archived_at IS NULL)",
+        &template_ids,
         TemplateRestriction,
         template_blocks,
         |r: &TemplateRestriction| crate::template_restrictions::verify_restriction(r).is_ok(),
@@ -458,7 +462,8 @@ pub async fn load_validation_snapshot(
     sources!(
         "employee_position_restrictions",
         generation_inputs::POSITION_BLOCK_COLUMNS,
-        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_position_id IN (SELECT shift_position_id FROM schedule_assignments WHERE schedule_id IN (SELECT id FROM schedules WHERE id=?4)) AND shift_position_id IN (SELECT id FROM shift_positions WHERE active_status='active' AND archived_at IS NULL)",
+        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_position_id IN (SELECT value FROM json_each(?4)) AND shift_position_id IN (SELECT id FROM shift_positions WHERE active_status='active' AND archived_at IS NULL)",
+        &position_ids,
         PositionRestriction,
         position_blocks,
         |r: &PositionRestriction| crate::position_restrictions::verify_restriction(r).is_ok(),
@@ -567,15 +572,60 @@ async fn load_rows(
     budget: &mut SourceRowBudget,
     source: (&str, &str, &str),
     window: (&str, &str, &str, &str),
-    schedule_id: &str,
     mut consume: impl FnMut(&SqliteRow) -> AppResult<()>,
 ) -> AppResult<()> {
     let (table, columns, filter) = source;
-    let (first, last, ids, restriction_days) = window;
+    let (first, last, ids, source_keys) = window;
     if ids == "[]" {
         return Ok(());
     }
     let numeric = generation_inputs::numeric_valid(table);
+    // Decode directly into the snapshot. Only an overflow needs a second
+    // pass to report the exact count for the entire source.
+    let scope =
+        format!("FROM {table} WHERE ({filter}) AND ?1<=?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL");
+    let remaining = budget.limit - budget.count;
+    let sql = format!(
+        "SELECT {columns}, {numeric} AS validation_numeric_valid {scope} ORDER BY id LIMIT ?5"
+    );
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new("");
+    let mut rows = query
+        .push(&sql)
+        .build()
+        .bind(first)
+        .bind(last)
+        .bind(ids)
+        .bind(source_keys)
+        .bind(remaining as i64 + 1)
+        .fetch(&mut **tx);
+    let mut count = 0;
+    while let Some(row) = rows.try_next().await? {
+        if count == remaining {
+            drop(rows);
+            let total: i64 = sqlx::QueryBuilder::<Sqlite>::new("SELECT count(*) ")
+                .push(&scope)
+                .build_query_scalar()
+                .bind(first)
+                .bind(last)
+                .bind(ids)
+                .bind(source_keys)
+                .fetch_one(&mut **tx)
+                .await?;
+            return budget.reserve(total);
+        }
+        consume(&row)?;
+        count += 1;
+    }
+    budget.reserve(count as i64)
+}
+
+// Only malformed sources need raw facts for finding fingerprints. Read those
+// IDs in bounded groups in the same transaction, preserving SQLite value types.
+async fn load_problem_material(
+    tx: &mut Transaction<'_, Sqlite>,
+    table: &str,
+    problems: &mut [SourceProblem],
+) -> AppResult<()> {
     let material_columns: &[&str] = match table {
         "employee_restrictions" => &[
             "id",
@@ -614,47 +664,34 @@ async fn load_rows(
         }
         _ => &[],
     };
-    let scope = format!(
-        "FROM {table} WHERE ({filter}) AND ?1<=?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL"
-    );
-    // Decode directly into the snapshot. Only an overflow needs a second
-    // pass to report the exact count for the entire source.
-    let remaining = budget.limit - budget.count;
-    let sql = format!(
-        "SELECT {columns}, {numeric} AS validation_numeric_valid, {} AS validation_material {scope} ORDER BY id LIMIT ?6",
-        projection(material_columns, "")
-    );
-    let mut query = sqlx::QueryBuilder::<Sqlite>::new("");
-    let mut rows = query
-        .push(&sql)
-        .build()
-        .bind(first)
-        .bind(last)
-        .bind(ids)
-        .bind(schedule_id)
-        .bind(restriction_days)
-        .bind(remaining as i64 + 1)
-        .fetch(&mut **tx);
-    let mut count = 0;
-    while let Some(row) = rows.try_next().await? {
-        if count == remaining {
-            drop(rows);
-            let total: i64 = sqlx::QueryBuilder::<Sqlite>::new("SELECT count(*) ")
-                .push(&scope)
-                .build_query_scalar()
-                .bind(first)
-                .bind(last)
-                .bind(ids)
-                .bind(schedule_id)
-                .bind(restriction_days)
-                .fetch_one(&mut **tx)
-                .await?;
-            return budget.reserve(total);
+    let unreadable = || {
+        AppError::new(
+            ErrorCode::ConfigurationInvalid,
+            "Stored rule facts could not be read.",
+        )
+    };
+    for batch in problems.chunks_mut(256) {
+        let ids = serde_json::to_string(&batch.iter().map(|p| &p.id).collect::<Vec<_>>())
+            .map_err(|_| unreadable())?;
+        let rows = facts(
+            tx,
+            table,
+            material_columns,
+            "id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+            &ids,
+        )
+        .await?;
+        if rows.len() != batch.len() {
+            return Err(unreadable());
         }
-        consume(&row)?;
-        count += 1;
+        for (problem, row) in batch.iter_mut().zip(rows) {
+            if row.s("id") != Some(problem.id.as_str()) {
+                return Err(unreadable());
+            }
+            problem.material = row.0;
+        }
     }
-    budget.reserve(count as i64)
+    Ok(())
 }
 
 pub async fn validate_schedule(

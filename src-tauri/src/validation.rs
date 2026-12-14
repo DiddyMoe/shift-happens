@@ -1,6 +1,6 @@
 //! Deterministic read-only validation. Emission passes: header/limits, rows and
 //! structural slots, source/configuration hard errors, assignment hard rules,
-//! maxima, overlap sweep, then audit/assignment/workload/same-day/run/rest warnings.
+//! period totals, then audit/overlap/assignment/workload/same-day/run/rest warnings.
 //! Each pass uses stable employee/date/assignment-ID order and stops immediately
 //! on output exhaustion. Presentation sorts errors first, then date, datetime,
 //! code, assignment, counterpart and identity; nullable keys sort last.
@@ -9,23 +9,23 @@ pub use crate::validation_snapshot::{
 };
 use crate::{
     availability_rules::RuleCode,
-    employees::{Employee, EmploymentType, RulePeriod, TimeOfDay},
     error::{AppResult, DIAGNOSTIC_SOURCE_ID_LIMIT},
-    generation::ExclusionReason,
     generation_inputs::Policy,
     generation_snapshot::{ASSIGNMENT_LIMIT, GenerationSettingsSnapshot},
-    holidays::{self, HolidaySet},
+    local_values::LocalDateTime,
     local_values::{
         ANALYSIS_EMPLOYEE_LIMIT, ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDate,
-        LocalDateTime, LocalInterval, LocalTime, wall_clock_minutes,
     },
     rule_facts::MaterialFacts,
-    scheduling_rules::{self, RuleIndexes, SlotRules},
-    validation_snapshot::Facts,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod assignments;
+mod rules;
+mod workload;
+use assignments::Checked;
 
 pub const VALIDATION_OUTPUT_LIMIT: usize = 10_000;
 #[derive(Clone, Copy)]
@@ -345,317 +345,6 @@ impl Output {
         })
     }
 }
-struct Checked {
-    raw: Facts,
-    date: Option<LocalDate>,
-    start: Option<LocalDateTime>,
-    interval: Option<LocalInterval>,
-    trustworthy_interval: bool,
-    employee: Option<String>,
-    membership: bool,
-    structural: bool,
-    paid: Option<i64>,
-    category: Option<TimeOfDay>,
-    night: Option<bool>,
-    recovery: Option<bool>,
-    holiday: bool,
-    holiday_set: Option<HolidaySet>,
-    legacy: Vec<(String, String)>,
-    missing: Vec<String>,
-    bad: Vec<String>,
-}
-fn fallback(
-    row: &mut Facts,
-    snapshot: &ValidationSnapshot,
-    table: &'static str,
-    id_key: &str,
-    mapping: &[(&str, &str)],
-    legacy: &mut Vec<(String, String)>,
-    missing: &mut Vec<String>,
-) {
-    for &(dest, source) in mapping {
-        if !row.absent(dest) {
-            continue;
-        }
-        let id = row.s(id_key).unwrap_or("").to_owned();
-        let value = snapshot
-            .fallback
-            .get(table)
-            .and_then(|m| m.get(&id))
-            .and_then(|r| r.0.get(source))
-            .filter(|v| !v.is_null())
-            .cloned();
-        if let Some(v) = value {
-            if let Some(m) = row.0.as_object_mut() {
-                m.insert(dest.to_owned(), v);
-            }
-            legacy.push((dest.to_owned(), id));
-        } else {
-            missing.push(dest.to_owned());
-        }
-    }
-}
-fn check(
-    mut raw: Facts,
-    snapshot: &ValidationSnapshot,
-    start: LocalDate,
-    end: LocalDate,
-) -> Checked {
-    let mut legacy = Vec::new();
-    let mut missing = Vec::new();
-    let mut bad = Vec::new();
-    fallback(
-        &mut raw,
-        snapshot,
-        "shift_templates",
-        "shift_template_id",
-        &[
-            ("shift_start_snapshot", "start_time"),
-            ("shift_end_snapshot", "end_time"),
-            ("shift_category_snapshot", "time_of_day"),
-            ("shift_lunch_minutes_snapshot", "unpaid_lunch_minutes"),
-            ("shift_paid_minutes_snapshot", "paid_minutes"),
-            ("shift_recovery_snapshot", "requires_recovery_after_shift"),
-            ("shift_night_snapshot", "is_night_shift"),
-        ],
-        &mut legacy,
-        &mut missing,
-    );
-    fallback(
-        &mut raw,
-        snapshot,
-        "coverage_template_items",
-        "coverage_item_id",
-        &[
-            ("coverage_required_count_snapshot", "required_count"),
-            ("coverage_start_offset_snapshot", "actual_start_day_offset"),
-            ("coverage_end_offset_snapshot", "actual_end_day_offset"),
-            ("coverage_sort_order_snapshot", "sort_order"),
-        ],
-        &mut legacy,
-        &mut missing,
-    );
-    fallback(
-        &mut raw,
-        snapshot,
-        "coverage_templates",
-        "coverage_template_id",
-        &[("coverage_day_type_snapshot", "day_type")],
-        &mut legacy,
-        &mut missing,
-    );
-    let holiday = !raw.absent("holiday_id");
-    if holiday {
-        fallback(
-            &mut raw,
-            snapshot,
-            "holidays",
-            "holiday_id",
-            &[
-                ("holiday_set_snapshot", "holiday_set"),
-                ("holiday_coverage_behavior_snapshot", "coverage_behavior"),
-            ],
-            &mut legacy,
-            &mut missing,
-        );
-    }
-    // A nullable position seed is authoritative when the position snapshot exists.
-    if raw.b("position_name_valid") != Some(true) {
-        fallback(
-            &mut raw,
-            snapshot,
-            "shift_positions",
-            "shift_position_id",
-            &[("position_seed_key_snapshot", "seed_key")],
-            &mut legacy,
-            &mut missing,
-        );
-    }
-    let employee = raw.s("assigned_employee_id").map(str::to_owned);
-    let names = [
-        raw.b("first_present"),
-        raw.b("last_present"),
-        raw.b("display_present"),
-    ];
-    let membership = match raw.b("open_shift") {
-        Some(true) => raw.absent("assigned_employee_id") && names.iter().all(|v| *v == Some(false)),
-        Some(false) => employee.is_some() && raw.b("names_valid") == Some(true),
-        None => false,
-    };
-    if !membership {
-        bad.push("employee_membership_or_snapshots".to_owned());
-    }
-    let date = raw
-        .s("schedule_date")
-        .and_then(|v| LocalDate::parse(v).ok());
-    let actual_start = raw
-        .s("actual_start_datetime")
-        .and_then(|v| LocalDateTime::parse(v).ok());
-    let actual_end = raw
-        .s("actual_end_datetime")
-        .and_then(|v| LocalDateTime::parse(v).ok());
-    let interval = actual_start
-        .zip(actual_end)
-        .and_then(|(a, b)| LocalInterval::new(a, b).ok())
-        .filter(|i| wall_clock_minutes(i.start(), i.end()).is_ok_and(|n| (1..=1439).contains(&n)));
-    let snapped_start = raw
-        .s("shift_start_snapshot")
-        .and_then(|v| LocalTime::parse(v).ok());
-    let snapped_end = raw
-        .s("shift_end_snapshot")
-        .and_then(|v| LocalTime::parse(v).ok());
-    let offsets = raw
-        .n("coverage_start_offset_snapshot")
-        .zip(raw.n("coverage_end_offset_snapshot"))
-        .filter(|v| matches!(v, (0, 0) | (0, 1) | (1, 1)));
-    let snapped = date
-        .zip(snapped_start.zip(snapped_end))
-        .zip(offsets)
-        .and_then(|((d, (a, b)), (x, y))| {
-            Some((
-                LocalDateTime::from_date_time(d, a, x).ok()?,
-                LocalDateTime::from_date_time(d, b, y).ok()?,
-            ))
-        });
-    let trustworthy_interval = interval.is_some()
-        && snapped_start.zip(snapped_end).is_some_and(|(a, b)| a != b)
-        && snapped == actual_start.zip(actual_end);
-    let category = raw
-        .s("shift_category_snapshot")
-        .and_then(|v| serde_json::from_value::<TimeOfDay>(json!(v)).ok());
-    let night = raw.b("shift_night_snapshot");
-    let recovery = raw.b("shift_recovery_snapshot");
-    let holiday_set = raw
-        .s("holiday_set_snapshot")
-        .and_then(|v| serde_json::from_value::<HolidaySet>(json!(v)).ok());
-    if category.is_none() || night.is_none() || recovery.is_none() {
-        bad.push("shift_rule_snapshots".to_owned());
-    }
-    if holiday
-        && (holiday_set.is_none()
-            || !matches!(
-                raw.s("holiday_coverage_behavior_snapshot"),
-                Some("normal" | "custom")
-            )
-            || raw.b("holiday_name_valid") != Some(true))
-        || !holiday
-            && [
-                "holiday_set_snapshot",
-                "holiday_seed_key_snapshot",
-                "holiday_coverage_behavior_snapshot",
-            ]
-            .iter()
-            .any(|k| !raw.absent(k))
-        || !holiday && raw.b("holiday_name_present") != Some(false)
-    {
-        bad.push("holiday_snapshots".to_owned());
-    }
-    let count = raw.n("coverage_required_count_snapshot");
-    let index = raw.n("coverage_slot_index_snapshot");
-    let slot = count.is_some_and(|n| (1..=100).contains(&n))
-        && index.zip(count).is_some_and(|(i, n)| i >= 1 && i <= n);
-    if !slot {
-        bad.push("slot_index_or_count".to_owned());
-    }
-    let custom = raw.s("holiday_coverage_behavior_snapshot") == Some("custom");
-    let day_type_ok = date.is_some_and(|d| {
-        raw.s("coverage_day_type_snapshot")
-            == Some(if custom {
-                "holiday_custom"
-            } else {
-                d.weekday().as_str()
-            })
-    });
-    if !day_type_ok {
-        bad.push("coverage_day_type".to_owned());
-    }
-    for key in [
-        "id",
-        "coverage_template_id",
-        "coverage_item_id",
-        "shift_position_id",
-        "shift_template_id",
-    ] {
-        if raw.s(key).is_none_or(|v| {
-            v.trim().is_empty() || v.len() > crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
-        }) {
-            bad.push(key.to_owned());
-        }
-    }
-    for key in ["assigned_employee_id", "holiday_id"] {
-        if !raw.absent(key)
-            && raw.s(key).is_none_or(|v| {
-                v.trim().is_empty() || v.len() > crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
-            })
-        {
-            bad.push(key.to_owned());
-        }
-    }
-    if raw.b("shift_name_valid") != Some(true)
-        || raw.b("position_name_valid") != Some(true)
-        || raw.b("coverage_name_valid") != Some(true)
-    {
-        bad.push("required_display_snapshots".to_owned());
-    }
-    if raw.n("coverage_sort_order_snapshot").is_none()
-        || !matches!(raw.s("assignment_source"), Some("generated" | "manual"))
-        || ["locked", "manually_edited"]
-            .iter()
-            .any(|k| raw.b(k).is_none())
-    {
-        bad.push("assignment_flags_or_sort_order".to_owned());
-    }
-    if !raw.absent("shift_color_snapshot")
-        && raw.s("shift_color_snapshot").is_none_or(|c| {
-            crate::shift_time::normalize_color(Some(c.to_owned())).ok() != Some(Some(c.to_owned()))
-        })
-    {
-        bad.push("shift_color_snapshot".to_owned());
-    }
-    if !raw.absent("position_seed_key_snapshot")
-        && raw.s("position_seed_key_snapshot").is_none_or(|s| {
-            crate::text::normalize_optional_label(Some(s.to_owned())).ok()
-                != Some(Some(s.to_owned()))
-        })
-    {
-        bad.push("position_seed_key_snapshot".to_owned());
-    }
-    let paid = raw
-        .n("shift_paid_minutes_snapshot")
-        .filter(|n| (1..=1439).contains(n));
-    if paid.is_none() {
-        bad.push("paid_minutes".to_owned());
-    }
-    let structural = slot
-        && date.is_some_and(|d| d >= start && d <= end)
-        && raw.s("coverage_item_id").is_some_and(|v| !v.is_empty())
-        && day_type_ok;
-    bad.sort();
-    bad.dedup();
-    missing.sort();
-    missing.dedup();
-    legacy.sort();
-    legacy.dedup();
-    Checked {
-        raw,
-        date,
-        start: actual_start,
-        interval,
-        trustworthy_interval,
-        employee,
-        membership,
-        structural,
-        paid,
-        category,
-        night,
-        recovery,
-        holiday,
-        holiday_set,
-        legacy,
-        missing,
-        bad,
-    }
-}
 fn revisions(snapshot: &ValidationSnapshot, keys: &[&str]) -> Value {
     json!(
         snapshot
@@ -693,57 +382,46 @@ fn limited_ids<'a>(values: impl IntoIterator<Item = &'a str>) -> Value {
     }
     json!({"items":kept,"omitted_source_id_count":omitted})
 }
-fn rule_code(reason: ExclusionReason) -> C {
-    match reason {
-        ExclusionReason::ApprovedPtoConflict => C::ApprovedPtoConflict,
-        ExclusionReason::AvailabilityHardConflict => C::AvailabilityHardConflict,
-        ExclusionReason::ExplicitAvailabilityMissing => C::ExplicitAvailabilityMissing,
-        ExclusionReason::EmployeeRestriction => C::EmployeeRestrictionConflict,
-        ExclusionReason::ShiftTemplateRestriction => C::ShiftTemplateRestrictionConflict,
-        ExclusionReason::PositionRestriction => C::PositionRestrictionConflict,
-        ExclusionReason::DayCapabilityMissing => C::DayShiftIneligible,
-        ExclusionReason::EveningCapabilityMissing => C::EveningShiftIneligible,
-        ExclusionReason::NightCapabilityMissing => C::NightShiftIneligible,
-        ExclusionReason::OrthoOrCapabilityMissing => C::OrthoOrIneligible,
-        ExclusionReason::WeekendCapabilityMissing => C::WeekendIneligible,
-        ExclusionReason::HolidayCapabilityMissing => C::HolidayIneligible,
-        ExclusionReason::WeekendOffRotation => C::WeekendRotationMismatch,
-        ExclusionReason::HolidayGroupMismatch => C::HolidayGroupMismatch,
-        ExclusionReason::WeekdayAvailabilityMissing => C::WeekdayAvailabilityMissing,
-        _ => C::HardRuleDataIncomplete,
-    }
-}
-fn holiday_group(row: &Checked, policy: &Policy) -> Option<crate::employees::HolidayGroup> {
-    holidays::rotation_for_year(row.date?.year(), policy.holiday_year)
-        .ok()?
-        .required_group(row.holiday_set?)
-}
-fn slot_rules<'a>(row: &'a Checked, policy: &Policy) -> Option<SlotRules<'a>> {
-    // Missing holiday/position facts cannot establish rotation or capability.
-    // Unrelated display/slot corruption still permits independent eligibility.
-    if row.holiday && row.holiday_set.is_none()
-        || row
-            .bad
-            .iter()
-            .any(|field| field == "position_seed_key_snapshot")
-    {
-        return None;
-    }
-    Some(SlotRules {
-        date: row.date?,
-        interval: row.interval?,
-        category: row.category?,
-        night: row.night?,
-        ortho: row.raw.s("position_seed_key_snapshot") == Some("position_ortho_or"),
-        is_holiday: row.holiday,
-        holiday_group: holiday_group(row, policy),
-        shift_id: row.raw.s("shift_template_id")?,
-        position_id: row.raw.s("shift_position_id")?,
-    })
+
+struct Audit {
+    known: bool,
+    expected: Option<u64>,
+    damaged: bool,
 }
 
-pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<ValidationResult> {
-    let mut out = Output::new(&snapshot.schedule_id, snapshot.limits.findings);
+fn read_audit(audit: Option<&str>) -> Audit {
+    if let Some(valid) = audit.and_then(|s| GenerationSettingsSnapshot::parse(s).ok()) {
+        return Audit {
+            known: true,
+            expected: Some(u64::from(valid.expected_assignment_count)),
+            damaged: false,
+        };
+    }
+    // Damaged metadata can still contain usable count evidence.
+    // Only this path needs a second, permissive JSON parse.
+    let raw = audit.and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let known = raw
+        .as_ref()
+        .and_then(|v| v.get("version"))
+        .and_then(Value::as_u64)
+        == Some(1);
+    let expected = raw
+        .as_ref()
+        .filter(|_| known)
+        .and_then(|v| v.get("expected_assignment_count"))
+        .and_then(Value::as_u64)
+        .filter(|n| (1..=ASSIGNMENT_LIMIT as u64).contains(n));
+    Audit {
+        known,
+        expected,
+        damaged: true,
+    }
+}
+
+fn read_header(
+    out: &mut Output,
+    snapshot: &ValidationSnapshot,
+) -> AppResult<Option<(LocalDate, LocalDate, Audit)>> {
     let Some(header) = &snapshot.header else {
         out.incomplete = true;
         out.plain(
@@ -751,7 +429,7 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             Target::default(),
             json!({"missing_fact":"schedule"}),
         )?;
-        return out.finish();
+        return Ok(None);
     };
     let start = header
         .s("start_date")
@@ -764,12 +442,20 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             Target::default(),
             json!({"missing_fact":"canonical_schedule_dates"}),
         )?;
-        return out.finish();
+        return Ok(None);
     };
     if start > end || !matches!(header.s("status"), Some("draft" | "final")) {
         out.incomplete = true;
-        out.plain(C::InvalidScheduleState,Target::default(),json!({"start_date":start.format(),"end_date":end.format(),"status":header.0.get("status")}))?;
-        return out.finish();
+        out.plain(
+            C::InvalidScheduleState,
+            Target::default(),
+            json!({
+                "start_date": start.format(),
+                "end_date": end.format(),
+                "status": header.0.get("status")
+            }),
+        )?;
+        return Ok(None);
     }
     if let Some((kind, limit, observed)) = snapshot.stopped {
         out.incomplete = true;
@@ -778,7 +464,7 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             Target::default(),
             json!({"limit_kind":kind,"limit":limit,"observed_count":observed}),
         )?;
-        return out.finish();
+        return Ok(None);
     }
     // Pure callers receive the same header/count boundaries before any expansion.
     // Failed source rows live only in source_problems; each selected physical
@@ -820,38 +506,64 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                 Target::default(),
                 json!({"limit_kind":kind,"limit":limit,"observed_count":observed}),
             )?;
-            return out.finish();
+            return Ok(None);
         }
     }
-    let audit = header.s("generation_settings_snapshot");
-    let (known, expected, audit_bad) =
-        match audit.and_then(|s| GenerationSettingsSnapshot::parse(s).ok()) {
-            Some(valid) => (
-                true,
-                Some(u64::from(valid.expected_assignment_count)),
-                false,
-            ),
-            None => {
-                // Damaged metadata can still contain usable count evidence.
-                // Only this path needs a second, permissive JSON parse.
-                let raw = audit.and_then(|s| serde_json::from_str::<Value>(s).ok());
-                let known = raw
-                    .as_ref()
-                    .and_then(|v| v.get("version"))
-                    .and_then(Value::as_u64)
-                    == Some(1);
-                let expected = raw
-                    .as_ref()
-                    .filter(|_| known)
-                    .and_then(|v| v.get("expected_assignment_count"))
-                    .and_then(Value::as_u64)
-                    .filter(|n| (1..=ASSIGNMENT_LIMIT as u64).contains(n));
-                (known, expected, true)
-            }
-        };
+    Ok(Some((
+        start,
+        end,
+        read_audit(header.s("generation_settings_snapshot")),
+    )))
+}
+
+fn audit_warnings(
+    out: &mut Output,
+    snapshot: &ValidationSnapshot,
+    audit: &Audit,
+    policy: Option<&Policy>,
+) -> AppResult<bool> {
+    if audit.damaged
+        && !out.plain(
+            C::IncompleteData,
+            Target::default(),
+            json!({
+                "missing_fact": "generation_audit_metadata",
+                "recognized_count_format": audit.known,
+                "historical_count_evidence_available": audit.known && audit.expected.is_some(),
+                "current_policy_used": true
+            }),
+        )?
+    {
+        return Ok(false);
+    }
+    if policy.is_some_and(|p| p.anchor.is_none())
+        && snapshot
+            .employees
+            .values()
+            .any(|e| e.data.uses_two_week_period())
+    {
+        return out.plain(
+            C::TwoWeekAnchorMissing,
+            Target::default(),
+            json!({
+                "anchor": null, "minimums_suppressed": true,
+                "policy_revisions": revisions(snapshot,&["two_week_period_anchor_date"])
+            }),
+        );
+    }
+    Ok(true)
+}
+
+// A pass that exhausts the output budget returns None (or false for a
+// warning-only pass). Finish immediately so no later pass can add findings.
+pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<ValidationResult> {
+    let mut out = Output::new(&snapshot.schedule_id, snapshot.limits.findings);
+    let Some((start, end, audit)) = read_header(&mut out, &snapshot)? else {
+        return out.finish();
+    };
     let mut rows: Vec<_> = std::mem::take(&mut snapshot.rows)
         .into_iter()
-        .map(|r| check(r, &snapshot, start, end))
+        .map(|r| assignments::check(r, &snapshot, start, end))
         .collect();
     rows.sort_unstable_by(|a, b| {
         (&a.raw.0["schedule_date"].as_str(), a.raw.id())
@@ -873,851 +585,85 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             .into_indexes(&windows, &mut expanded)
             .map(Some)
     };
-    let mut index_failed = false;
-    let indexes = match indexes {
-        Ok(v) => v,
+    let (indexes, index_failed) = match indexes {
+        Ok(v) => (v, false),
         Err(e) if matches!(e.code, crate::error::ErrorCode::InputLimitExceeded) => {
             // Input-limit responses discard partial findings and make no validation claim.
             let mut limited = Output::new(&snapshot.schedule_id, snapshot.limits.findings);
             limited.incomplete = true;
-            limited.plain(C::ValidationInputLimitExceeded,Target::default(),json!({"limit_kind":e.context.limit_kind,"limit":e.context.limit,"observed_count":e.context.observed_count}))?;
+            limited.plain(
+                C::ValidationInputLimitExceeded,
+                Target::default(),
+                json!({
+                    "limit_kind": e.context.limit_kind,
+                    "limit": e.context.limit,
+                    "observed_count": e.context.observed_count
+                }),
+            )?;
             return limited.finish();
         }
-        Err(_) => {
-            index_failed = true;
-            None
-        }
+        Err(_) => (None, true),
     };
-    let mut tainted = BTreeMap::<String, BTreeSet<String>>::new();
-    let mut unknown_membership = false;
-    let mut by_employee = BTreeMap::<String, Vec<usize>>::new();
-    let mut slots = Vec::with_capacity(rows.len());
-    let mut valid_dates = BTreeSet::new();
-    for (i, row) in rows.iter().enumerate() {
-        if let (Some(date), Some(item)) = (row.date, row.raw.s("coverage_item_id")) {
-            let index = row.raw.n("coverage_slot_index_snapshot");
-            slots.push(((date, item), index, i));
-            if row.structural {
-                valid_dates.insert(date);
-            }
-        }
-        if let Some(id) = &row.employee {
-            by_employee.entry(id.clone()).or_default().push(i);
-        }
-        if !row.membership && row.employee.is_none() {
-            unknown_membership = true;
-        }
-        if !row.bad.is_empty()
-            && !out.plain(
-                C::CorruptAssignmentState,
-                Target::row(row),
-                json!({"invalid_facts":row.bad}),
-            )?
-        {
-            return out.finish();
-        }
-        if !row.missing.is_empty()
-            && !out.plain(
-                C::MissingReference,
-                Target::row(row),
-                json!({"missing_snapshots_and_sources":row.missing}),
-            )?
-        {
-            return out.finish();
-        }
-        if row.date.is_none_or(|d|d<start||d>end)&&!out.plain(C::AssignmentOutsideScheduleRange,Target::row(row),json!({"schedule_date":row.raw.0.get("schedule_date"),"start_date":start.format(),"end_date":end.format()}))?{return out.finish();}
-        if !row.trustworthy_interval&&!out.plain(C::InvalidAssignmentInterval,Target::row(row),json!({"actual_start":row.raw.0.get("actual_start_datetime"),"actual_end":row.raw.0.get("actual_end_datetime"),"snapped_start":row.raw.0.get("shift_start_snapshot"),"snapped_end":row.raw.0.get("shift_end_snapshot"),"start_offset":row.raw.0.get("coverage_start_offset_snapshot"),"end_offset":row.raw.0.get("coverage_end_offset_snapshot")}))?{return out.finish();}
-        let elapsed = row
-            .interval
-            .and_then(|v| wall_clock_minutes(v.start(), v.end()).ok());
-        let lunch = row.raw.n("shift_lunch_minutes_snapshot");
-        let lunch_ok = elapsed.is_some_and(|n| lunch == Some(if n >= 480 { 30 } else { 0 }));
-        let paid_ok = elapsed
-            .zip(lunch)
-            .and_then(|(n, l)| n.checked_sub(l))
-            .zip(row.paid)
-            .is_some_and(|(a, b)| a == b);
-        if elapsed.is_some()&&!lunch_ok&&!out.plain(C::LunchPolicyViolation,Target::row(row),json!({"elapsed_minutes":elapsed,"lunch_minutes":row.raw.0.get("shift_lunch_minutes_snapshot"),"required_lunch_minutes":elapsed.map(|n|if n>=480{30}else{0})}))?{return out.finish();}
-        if elapsed.is_some()&&!paid_ok&&!out.plain(C::AssignmentPaidTimeMismatch,Target::row(row),json!({"elapsed_minutes":elapsed,"lunch_minutes":lunch,"paid_minutes":row.raw.0.get("shift_paid_minutes_snapshot")}))?{return out.finish();}
-        if let Some(id) = &row.employee {
-            if !row.membership
-                || !row.trustworthy_interval
-                || !paid_ok
-                || !lunch_ok
-                || row.date.is_none_or(|d| d < start || d > end)
-            {
-                tainted
-                    .entry(id.clone())
-                    .or_default()
-                    .insert("assignment_membership_interval_or_paid_minutes".to_owned());
-            }
-            if !snapshot.employee_states.contains_key(id)
-                && !out.plain(
-                    C::MissingReference,
-                    Target::row(row),
-                    json!({"missing_fact":"assigned_employee","employee_id":id}),
-                )?
-            {
-                return out.finish();
-            }
-            if snapshot.employee_states.get(id) == Some(&false)
-                && !out.plain(
-                    C::InactiveOrArchivedEmployeeAssigned,
-                    Target::row(row),
-                    json!({"employee_id":id,"currently_active":false}),
-                )?
-            {
-                return out.finish();
-            }
-        }
-    }
-    // One ordering serves duplicate detection and coverage counts. The row
-    // index breaks ties in assignment-ID order for stable finding identities.
-    slots.sort_unstable();
-    for group in slots.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
-        let ((date, item), Some(index), _) = group[0] else {
-            continue;
-        };
-        if group.len() < 2 {
-            continue;
-        }
-        let identity = (date.format(), item, index);
-        let full: Vec<_> = group.iter().map(|&(_, _, i)| rows[i].raw.id()).collect();
-        if !out.emit(
-            C::DuplicateScheduleSlot,
-            Target {
-                date: Some(date.format()),
-                ..Target::default()
-            },
-            json!({"slot_identity":identity,"assignment_ids":limited_ids(full.iter().copied())}),
-            |f| {
-                for id in &full {
-                    f.text(id);
-                }
-                Ok(())
-            },
-        )? {
-            return out.finish();
-        }
-    }
-    let mut missing_dates = Vec::new();
-    let mut date = start;
-    loop {
-        if !valid_dates.contains(&date) {
-            missing_dates.push(date.format());
-        }
-        if date == end {
-            break;
-        }
-        date = date.add_days(1)?;
-    }
-    let mut bad_groups = Vec::new();
-    for group in slots.chunk_by(|a, b| a.0 == b.0) {
-        let required = |i: usize| rows[i].raw.n("coverage_required_count_snapshot");
-        let correct = group.len() <= 100
-            && group.iter().enumerate().all(|(pos, &(_, index, i))| {
-                index == Some(pos as i64 + 1) && required(i) == Some(group.len() as i64)
-            });
-        if !correct {
-            let (date, item) = group[0].0;
-            let counts: BTreeSet<_> = group.iter().map(|&(_, _, i)| required(i)).collect();
-            let indices: BTreeSet<_> = group.iter().filter_map(|slot| slot.1).collect();
-            bad_groups.push(json!({"schedule_date":date.format(),"coverage_item_id":item,"required_counts":limited(counts),"observed_indices":limited(indices),"observed_rows":group.len()}));
-        }
-    }
-    drop(slots);
-    let count_bad = known && expected.is_none_or(|n| n as usize != rows.len());
-    let incomplete_slots = count_bad || !missing_dates.is_empty() || !bad_groups.is_empty();
-    if incomplete_slots {
-        let context = json!({"missing_dates":limited(&missing_dates),"invalid_groups":limited(&bad_groups),"expected_assignment_count":expected,"observed_assignment_count":rows.len(),"recognized_count_format":known,"count_invalid_or_mismatched":count_bad});
-        if !out.emit(
-            C::IncompleteScheduleSlots,
-            Target::default(),
-            context,
-            |f| {
-                for d in &missing_dates {
-                    f.text(d);
-                }
-                for g in &bad_groups {
-                    f.text(&g.to_string());
-                }
-                Ok(())
-            },
-        )? {
-            return out.finish();
-        }
-    }
+    let Some(mut assignments) =
+        assignments::inspect(&mut out, &snapshot, &rows, (start, end), &audit)?
+    else {
+        return out.finish();
+    };
     let policy = if snapshot.settings_bad.is_empty() {
         Policy::from_settings(&snapshot.settings).ok()
     } else {
         None
     };
-    if policy.is_none()
-        && !out.plain(
-            C::HardRuleDataIncomplete,
-            Target::default(),
-            json!({"missing_or_invalid_settings":snapshot.settings_bad}),
+    let policy = policy.as_ref();
+    let indexes = indexes.as_ref();
+    let Some(evaluated) = rules::evaluate(
+        &mut out,
+        &snapshot,
+        &rows,
+        &assignments,
+        policy,
+        indexes,
+        index_failed,
+    )?
+    else {
+        return out.finish();
+    };
+    let periods = if let Some(policy) = policy {
+        let Some(totals) = workload::totals(
+            &mut out,
+            &snapshot,
+            &rows,
+            &mut assignments,
+            (start, end),
+            policy,
         )?
-    {
+        else {
+            return out.finish();
+        };
+        Some((policy, totals))
+    } else {
+        None
+    };
+
+    // Every hard pass has finished. Preserve warning order even when truncated.
+    if !audit_warnings(&mut out, &snapshot, &audit, policy)? {
         return out.finish();
     }
-    if unknown_membership&&!out.plain(C::HardRuleDataIncomplete,Target::default(),json!({"missing_fact":"assignment_employee_membership","dependent_workload_claims_suppressed":true}))?{return out.finish();}
-    if index_failed && !out.plain(C::HardRuleDataIncomplete, Target::default(), json!({"missing_fact":"current_rule_interval_index","dependent_eligibility_claims_suppressed":true}))? { return out.finish(); }
-    let mut hard_problems =
-        BTreeMap::<String, Vec<&crate::validation_snapshot::SourceProblem>>::new();
-    let mut soft_problems =
-        BTreeMap::<String, Vec<&crate::validation_snapshot::SourceProblem>>::new();
-    for problem in &snapshot.source_problems {
-        if problem.hard {
-            hard_problems
-                .entry(problem.employee.clone())
-                .or_default()
-                .push(problem);
-        } else {
-            soft_problems
-                .entry(problem.employee.clone())
-                .or_default()
-                .push(problem);
-        }
+    let Some(chronological) = workload::overlaps(&mut out, &rows, &assignments)? else {
+        return out.finish();
+    };
+    if !rules::warnings(&mut out, &snapshot, &rows, policy, indexes, evaluated)? {
+        return out.finish();
     }
-    let mut source_failures = BTreeMap::<&str, BTreeSet<&str>>::new();
-    for problem in &snapshot.source_problems {
-        source_failures
-            .entry(&problem.employee)
-            .or_default()
-            .insert(problem.kind);
-    }
-    let mut hard_reasons = snapshot.employee_bad.clone();
-    for (id, reasons) in &tainted {
-        hard_reasons
-            .entry(id.clone())
-            .or_default()
-            .extend(reasons.iter().cloned());
-    }
-    for (id, problems) in &hard_problems {
-        for p in problems {
-            hard_reasons
-                .entry(id.clone())
-                .or_default()
-                .push(format!("unsupported_or_corrupt_{}", p.kind));
-        }
-    }
-    if let Some(policy) = &policy {
-        for (id, e) in &snapshot.employees {
-            if e.data.maximum_period == RulePeriod::TwoWeek
-                && e.data.maximum_paid_minutes.is_some()
-                && policy.anchor.is_none()
-            {
-                hard_reasons
-                    .entry(id.clone())
-                    .or_default()
-                    .push("two_week_maximum_anchor".to_owned());
-            }
-        }
-    }
-    for (id, reasons) in &mut hard_reasons {
-        reasons.sort();
-        reasons.dedup();
-        if !out.emit(C::HardRuleDataIncomplete,Target::employee(id),json!({"missing_or_invalid_facts":reasons,"source_ids":limited_ids(hard_problems.get(id).into_iter().flatten().map(|p|p.id.as_str())),"policy_revisions":revisions(&snapshot,&["two_week_period_anchor_date"])}),|f|{for p in hard_problems.get(id).into_iter().flatten(){f.text(&p.id);f.text(p.kind);f.text(&p.material.to_string());}Ok(())})?{return out.finish();}
-    }
-    // Both passes use the same sorted rows. Keep skipped rows empty so a
-    // soft finding always uses the evaluation from its own assignment.
-    let mut evaluations = vec![None; rows.len()];
-    if let (Some(policy), Some(indexes)) = (&policy, &indexes) {
-        for (i, row) in rows.iter().enumerate() {
-            let Some(employee) = row
-                .employee
-                .as_ref()
-                .and_then(|id| snapshot.employees.get(id))
-            else {
-                continue;
-            };
-            let rules = slot_rules(row, policy);
-            if !row.membership || !row.trustworthy_interval {
-                continue;
-            }
-            let Some(rules) = rules else {
-                continue;
-            };
-            match scheduling_rules::evaluate_slot(rules, employee, indexes) {
-                Ok(result) => {
-                    for reason in &result.0 {
-                        let code = rule_code(*reason);
-                        if !source_authoritative(code, &employee.id, &source_failures) {
-                            continue;
-                        }
-                        if code.severity() != Severity::Error {
-                            continue;
-                        }
-                        if !emit_rule(&mut out, code, row, employee, policy, indexes, &snapshot)? {
-                            return out.finish();
-                        }
-                    }
-                    evaluations[i] = Some(result);
-                }
-                Err(_) => {
-                    if !out.plain(
-                        C::HardRuleDataIncomplete,
-                        Target::row(row),
-                        json!({"missing_fact":"assignment_rule_evaluation"}),
-                    )? {
-                        return out.finish();
-                    }
-                }
-            }
-        }
-    }
-    let mut periods =
-        BTreeMap::<(&str, &'static str, LocalDate), (LocalDate, i64, i64, bool)>::new();
-    if let Some(policy) = &policy {
-        // Workweeks and pay periods are shared by the whole schedule. Keep
-        // the valid prefix even if the final period exceeds the date bounds.
-        let calendar = |kind| {
-            let mut ranges = Vec::new();
-            let mut date = start;
-            while date <= end {
-                let Ok(range) = policy.period(date, kind) else {
-                    return (ranges, false);
-                };
-                date = range.end_exclusive;
-                ranges.push(range);
-            }
-            (ranges, true)
-        };
-        let weeks = calendar(RulePeriod::Week);
-        let fortnights = policy.anchor.map(|_| calendar(RulePeriod::TwoWeek));
-        let calendars_for = |e: &Employee| {
-            let two_week = e.data.minimum_period == RulePeriod::TwoWeek
-                || e.data.maximum_period == RulePeriod::TwoWeek;
-            std::iter::once((RulePeriod::Week, "week", &weeks)).chain(
-                fortnights
-                    .as_ref()
-                    .filter(|_| two_week)
-                    .map(|bounds| (RulePeriod::TwoWeek, "two_week", bounds)),
-            )
-        };
-        for (id, e) in &snapshot.employees {
-            if tainted.contains_key(id)
-                || snapshot.employee_bad.contains_key(id)
-                || unknown_membership
-            {
-                continue;
-            }
-            for (kind, label, (ranges, bounded)) in calendars_for(e) {
-                if !bounded
-                    && !out.plain(
-                        C::HardRuleDataIncomplete,
-                        Target::employee(id),
-                        json!({"missing_fact":"bounded_work_period","period":label}),
-                    )?
-                {
-                    return out.finish();
-                }
-                // Only a minimum can produce a finding for zero shifts.
-                // Leave maximum and overtime totals to the assignment pass.
-                if incomplete_slots
-                    || e.data.minimum_period != kind
-                    || snapshot.employee_states.get(id) != Some(&true)
-                {
-                    continue;
-                }
-                for p in ranges {
-                    if p.start >= start && p.end_exclusive.days_since(end) <= 1 {
-                        periods
-                            .insert((id.as_str(), label, p.start), (p.end_exclusive, 0, 0, true));
-                    }
-                }
-            }
-        }
-        for row in &rows {
-            let (Some(id), Some(date), Some(paid)) = (&row.employee, row.date, row.paid) else {
-                continue;
-            };
-            if !row.membership || tainted.contains_key(id) || unknown_membership {
-                continue;
-            }
-            let Some(e) = snapshot.employees.get(id) else {
-                continue;
-            };
-            if snapshot.employee_bad.contains_key(id) {
-                continue;
-            }
-            for (_, label, (ranges, _)) in calendars_for(e) {
-                let index = ranges.partition_point(|p| p.end_exclusive <= date);
-                if let Some(p) = ranges.get(index).filter(|p| date >= p.start) {
-                    let total = periods.entry((id.as_str(), label, p.start)).or_insert((
-                        p.end_exclusive,
-                        0,
-                        0,
-                        p.start >= start && p.end_exclusive.days_since(end) <= 1,
-                    ));
-                    if let (Some(minutes), Some(count)) =
-                        (total.1.checked_add(paid), total.2.checked_add(1))
-                    {
-                        total.1 = minutes;
-                        total.2 = count;
-                    } else {
-                        tainted
-                            .entry(id.clone())
-                            .or_default()
-                            .insert("paid_total_overflow".to_owned());
-                        if !out.plain(
-                            C::HardRuleDataIncomplete,
-                            Target::employee(id),
-                            json!({"missing_fact":"checked_period_totals"}),
-                        )? {
-                            return out.finish();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // Sweep: O(n log n + emitted pairs), never an all-pairs collection. Active
-    // IDs give deterministic pair emission; expiry is ordered by actual end.
-    // Overlapping pairs are warned in the warning passes, since a manager may
-    // confirm a double shift. Collection stops past the output limit, which the
-    // warning emission then reports as truncation.
-    let mut overlaps = Vec::<(usize, usize)>::new();
-    let mut chronological = BTreeMap::<String, Vec<usize>>::new();
-    let mut unorderable = BTreeSet::<String>::new();
-    for (id, indices) in &by_employee {
-        if indices.iter().any(|i| rows[*i].start.is_none()) {
-            unorderable.insert(id.clone());
-        }
-        let mut order = indices.clone();
-        order.sort_unstable_by_key(|i| {
-            (
-                rows[*i].start,
-                // Check the gap before a simultaneous double against the
-                // generated shift, even when the manual shift ends earlier.
-                rows[*i].raw.s("assignment_source") == Some("manual"),
-                rows[*i].interval.map(|v| v.end()),
-                rows[*i].raw.id(),
-            )
-        });
-        let mut active = BTreeMap::<&str, usize>::new();
-        let mut expires = BTreeSet::<(LocalDateTime, &str, usize)>::new();
-        for &i in &order {
-            let row = &rows[i];
-            let Some(interval) = row.interval.filter(|_| row.membership) else {
-                continue;
-            };
-            while let Some((end, id, _)) = expires.first().copied() {
-                if end > interval.start() {
-                    break;
-                }
-                expires.pop_first();
-                active.remove(id);
-            }
-            for &j in active.values() {
-                if overlaps.len() > out.limit {
-                    break;
-                }
-                if rows[j].interval.is_some() {
-                    overlaps.push((j, i));
-                }
-            }
-            active.insert(row.raw.id(), i);
-            expires.insert((interval.end(), row.raw.id(), i));
-        }
-        chronological.insert(id.clone(), order);
-    }
-    // Every hard pass has finished. Warning passes begin here.
-    if audit_bad&&!out.plain(C::IncompleteData,Target::default(),json!({"missing_fact":"generation_audit_metadata","recognized_count_format":known,"historical_count_evidence_available":known&&expected.is_some(),"current_policy_used":true}))?{return out.finish();}
-    if let Some(policy)=&policy&&policy.anchor.is_none()&&snapshot.employees.values().any(|e|e.data.minimum_period==RulePeriod::TwoWeek||e.data.maximum_period==RulePeriod::TwoWeek) && !out.plain(C::TwoWeekAnchorMissing,Target::default(),json!({"anchor":null,"minimums_suppressed":true,"policy_revisions":revisions(&snapshot,&["two_week_period_anchor_date"])}))?{return out.finish();}
-    for &(j, i) in &overlaps {
-        let (other, row) = (&rows[j], &rows[i]);
-        let (Some(a), Some(b)) = (other.interval, row.interval) else {
-            continue;
-        };
-        if !out.plain(C::AssignmentOverlapConflict,Target::pair(other,row),json!({"intervals":pair_intervals(other,row),"intersection_start":a.start().max(b.start()).format(),"intersection_end":a.end().min(b.end()).format()}))?{return out.finish();}
-    }
-    for (id, problems) in &soft_problems {
-        if !out.emit(C::IncompleteData,Target::employee(id),json!({"missing_fact":"soft_rule_source","source_ids":limited_ids(problems.iter().map(|p|p.id.as_str()))}),|f|{for p in problems{f.text(&p.id);f.text(p.kind);f.text(&p.material.to_string());}Ok(())})?{return out.finish();}
-    }
-    for (i, row) in rows.iter().enumerate() {
-        if !row.legacy.is_empty()
-            && !out.emit(
-                C::IncompleteData,
-                Target::row(row),
-                json!({"missing_fact":"legacy_snapshots","fallbacks":limited(&row.legacy)}),
-                |f| {
-                    for (field, id) in &row.legacy {
-                        f.text(field);
-                        f.text(id);
-                        f.text(&row.raw.0[field].to_string());
-                    }
-                    Ok(())
-                },
-            )?
+    if let Some((policy, totals)) = periods {
+        if !workload::period_warnings(&mut out, &snapshot, &assignments, policy, &totals)?
+            || !workload::daily_warnings(&mut out, &snapshot, &rows, &assignments, policy)?
         {
             return out.finish();
         }
-        let valid_open = row.raw.b("open_shift") == Some(true)
-            && row.membership
-            && row.bad.is_empty()
-            && row.missing.is_empty()
-            && row.trustworthy_interval
-            && row.structural
-            && row.paid.is_some()
-            && row.interval.is_some_and(|i| {
-                wall_clock_minutes(i.start(), i.end()).is_ok_and(|elapsed| {
-                    row.raw.n("shift_lunch_minutes_snapshot")
-                        == Some(if elapsed >= 480 { 30 } else { 0 })
-                        && row.paid
-                            == elapsed.checked_sub(
-                                row.raw.n("shift_lunch_minutes_snapshot").unwrap_or(-1),
-                            )
-                })
-            });
-        if valid_open && !out.plain(C::OpenShift,Target::row(row),json!({"operational_date":row.date.map(LocalDate::format),"actual_start":row.raw.0.get("actual_start_datetime"),"actual_end":row.raw.0.get("actual_end_datetime"),"coverage_item_id":row.raw.s("coverage_item_id"),"slot_index":row.raw.n("coverage_slot_index_snapshot")}))?{return out.finish();}
-        if let (Some(policy), Some(indexes), Some((reasons, assessment)), Some(employee)) = (
-            &policy,
-            &indexes,
-            evaluations[i].as_ref(),
-            row.employee
-                .as_ref()
-                .and_then(|id| snapshot.employees.get(id)),
-        ) {
-            for reason in reasons {
-                let code = rule_code(*reason);
-                if !source_authoritative(code, &employee.id, &source_failures) {
-                    continue;
-                }
-                if code.severity() != Severity::Warning {
-                    continue;
-                }
-                if !emit_rule(&mut out, code, row, employee, policy, indexes, &snapshot)? {
-                    return out.finish();
-                }
-            }
-            if assessment.requested_pto
-                && source_authoritative(C::RequestedPtoOverlap, &employee.id, &source_failures)
-                && !emit_rule(
-                    &mut out,
-                    C::RequestedPtoOverlap,
-                    row,
-                    employee,
-                    policy,
-                    indexes,
-                    &snapshot,
-                )?
-            {
-                return out.finish();
-            }
-            if assessment.facts.has_relevant_preferred_entries
-                && !assessment.facts.has_preferred_overlap
-                && source_authoritative(
-                    C::PreferredAvailabilityNotMet,
-                    &employee.id,
-                    &source_failures,
-                )
-                && !emit_rule(
-                    &mut out,
-                    C::PreferredAvailabilityNotMet,
-                    row,
-                    employee,
-                    policy,
-                    indexes,
-                    &snapshot,
-                )?
-            {
-                return out.finish();
-            }
-            if employee.data.preferred_time_of_day.is_some_and(|p|Some(p)!=row.category)&&!out.plain(C::PreferredTimeMismatch,Target::row(row),json!({"preferred_category":employee.data.preferred_time_of_day,"assignment_category":row.category,"actual_start":row.start.map(LocalDateTime::format),"actual_end":row.interval.map(|i|i.end().format())}))?{return out.finish();}
-        }
-    }
-    if let Some(policy) = &policy {
-        for ((id, kind, first), total) in &periods {
-            let id = *id;
-            let e = &snapshot.employees[id];
-            if tainted.contains_key(id) {
-                continue;
-            }
-            let rule = if *kind == "week" {
-                RulePeriod::Week
-            } else {
-                RulePeriod::TwoWeek
-            };
-            if *kind=="week"&&total.1>policy.overtime&&!out.plain(C::OvertimeWeekExceeded,Target{date:Some(first.format()),..Target::employee(id)},json!({"period":"week","period_start":first.format(),"period_end_exclusive":total.0.format(),"complete_period":total.3,"metric":"paid_minutes","total":total.1,"threshold":policy.overtime,"excess":total.1-policy.overtime,"policy_revisions":revisions(&snapshot,&["workweek_start_weekday","weekly_overtime_threshold_minutes"])}))?{return out.finish();}
-            // A manager may confirm hours past the maximum, as with overtime.
-            if e.data.maximum_period == rule
-                && let Some(max) = e.data.maximum_paid_minutes.filter(|m| total.1 > *m)
-                && !out.plain(C::MaximumPaidMinutesExceeded,Target{date:Some(first.format()),..Target::employee(id)},json!({"period":kind,"period_start":first.format(),"period_end_exclusive":total.0.format(),"complete_period":total.3,"metric":"paid_minutes","total":total.1,"threshold":max,"excess":total.1-max,"policy_revisions":revisions(&snapshot,&["workweek_start_weekday","two_week_period_anchor_date"])}))?
-            {
-                return out.finish();
-            }
-            if snapshot.employee_states.get(id) != Some(&true)
-                || !total.3
-                || incomplete_slots
-                || e.data.minimum_period != rule
-            {
-                continue;
-            }
-            let (metric, amount, required) = if let Some(n) = e.data.minimum_paid_minutes {
-                ("paid_minutes", total.1, n)
-            } else if let Some(n) = e.data.minimum_assignment_count {
-                ("assignment_count", total.2, n)
-            } else {
-                continue;
-            };
-            if amount < required {
-                let code = match (e.data.employment_type, metric, rule, required) {
-                    (EmploymentType::FullTime, "paid_minutes", RulePeriod::Week, 2400) => {
-                        C::FullTimeWeekMinimumNotMet
-                    }
-                    (EmploymentType::PartTime, "paid_minutes", RulePeriod::TwoWeek, 2400) => {
-                        C::PartTimeTwoWeekMinimumNotMet
-                    }
-                    _ => C::CustomEmployeeMinimumNotMet,
-                };
-                if !out.plain(code,Target{date:Some(first.format()),..Target::employee(id)},json!({"period":kind,"period_start":first.format(),"period_end_exclusive":total.0.format(),"complete_period":true,"metric":metric,"total":amount,"threshold":required,"shortfall":required-amount,"policy_revisions":revisions(&snapshot,&[if rule==RulePeriod::Week{"workweek_start_weekday"}else{"two_week_period_anchor_date"}])}))?{return out.finish();}
-            }
-        }
-        for (id, indices) in &by_employee {
-            if unknown_membership
-                || indices
-                    .iter()
-                    .any(|i| !rows[*i].membership || rows[*i].date.is_none())
-            {
-                continue;
-            }
-            let mut days = BTreeMap::<LocalDate, Vec<&Checked>>::new();
-            for i in indices {
-                if let Some(date) = rows[*i].date {
-                    days.entry(date).or_default().push(&rows[*i]);
-                }
-            }
-            for (date, shifts) in &mut days {
-                shifts.sort_by_key(|row| (row.start, row.raw.id()));
-                for pair in shifts.windows(2) {
-                    if !out.plain(C::MultipleShiftsSameDay,Target::pair(pair[0],pair[1]),json!({"date":date.format(),"intervals":pair_intervals(pair[0],pair[1]),"shift_count":shifts.len()}))?{return out.finish();}
-                }
-            }
-            let mut run: Option<(LocalDate, LocalDate)> = None;
-            for &date in days.keys() {
-                match run {
-                    Some((a, b)) if date.days_since(b) == 1 => run = Some((a, date)),
-                    Some((a, b)) => {
-                        if !emit_run(&mut out, id, a, b, policy, &snapshot)? {
-                            return out.finish();
-                        }
-                        run = Some((date, date));
-                    }
-                    None => run = Some((date, date)),
-                }
-            }
-            if let Some((a, b)) = run
-                && !emit_run(&mut out, id, a, b, policy, &snapshot)?
-            {
-                return out.finish();
-            }
-        }
-        for (id, indices) in &chronological {
-            if unorderable.contains(id) {
-                continue;
-            }
-            // Overlapping shifts (a double shift, for example) are one stretch of
-            // work, so rest runs from the latest end so far to the next shift; a
-            // shift inside that stretch has no rest before it. An untrustworthy row
-            // breaks the chain, so rest is never measured across it.
-            let mut latest: Option<usize> = None;
-            for &next in indices {
-                let b = &rows[next];
-                let Some(bi) = b
-                    .interval
-                    .filter(|_| b.membership && b.trustworthy_interval)
-                else {
-                    latest = None;
-                    continue;
-                };
-                // Manual cover is exempt. It must neither trigger a rest
-                // warning nor hide a short gap between generated shifts.
-                if b.raw.s("assignment_source") == Some("manual") {
-                    continue;
-                }
-                let prior = latest;
-                latest = match prior.and_then(|p| rows[p].interval.map(|ai| (p, ai))) {
-                    Some((p, ai))
-                        if ai.end() > bi.end()
-                            || (ai.end() == bi.end() && rows[p].recovery >= b.recovery) =>
-                    {
-                        Some(p)
-                    }
-                    _ => Some(next),
-                };
-                let Some(a) = prior.map(|p| &rows[p]) else {
-                    continue;
-                };
-                let (Some(ai), Some(recovery)) = (a.interval, a.recovery) else {
-                    continue;
-                };
-                let (gap, deficit, violates, also_minimum_rest) =
-                    scheduling_rules::rest_fact(ai, bi, recovery, policy)?;
-                if !violates {
-                    continue;
-                }
-                let code = if recovery {
-                    C::RecoveryRuleViolation
-                } else {
-                    C::MinimumRestViolation
-                };
-                if !out.plain(code,Target::pair(a,b),json!({"prior_assignment_id":a.raw.id(),"next_assignment_id":b.raw.id(),"intervals":pair_intervals(a,b),"required_rest_minutes":policy.rest,"gap_minutes":gap,"deficit_minutes":deficit,"recovery":recovery,"also_minimum_rest":also_minimum_rest,"policy_revisions":revisions(&snapshot,&["minimum_rest_minutes_between_shifts","quick_turnaround_rule_enabled"])}))?{return out.finish();}
-            }
-        }
+        workload::rest_warnings(&mut out, &snapshot, &rows, &chronological, policy)?;
     }
     out.finish()
-}
-fn pair_intervals(a: &Checked, b: &Checked) -> Value {
-    let (first, second) = if a.raw.id() < b.raw.id() {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    json!([{ "assignment_id":first.raw.id(),"start":first.raw.s("actual_start_datetime"),"end":first.raw.s("actual_end_datetime") },{ "assignment_id":second.raw.id(),"start":second.raw.s("actual_start_datetime"),"end":second.raw.s("actual_end_datetime") }])
-}
-fn emit_run(
-    out: &mut Output,
-    id: &str,
-    a: LocalDate,
-    b: LocalDate,
-    policy: &Policy,
-    snapshot: &ValidationSnapshot,
-) -> AppResult<bool> {
-    let days = b.days_since(a) + 1;
-    if days <= policy.consecutive {
-        return Ok(true);
-    }
-    out.plain(C::ConsecutiveWorkdaysExceeded,Target{date:Some(a.format()),..Target::employee(id)},json!({"run_start":a.format(),"run_end":b.format(),"distinct_operational_days":days,"threshold":policy.consecutive,"excess":days-policy.consecutive,"policy_revisions":revisions(snapshot,&["max_consecutive_workdays"])}))
-}
-fn emit_rule(
-    out: &mut Output,
-    code: C,
-    row: &Checked,
-    employee: &Employee,
-    policy: &Policy,
-    indexes: &RuleIndexes,
-    snapshot: &ValidationSnapshot,
-) -> AppResult<bool> {
-    let Some(interval) = row.interval else {
-        return Ok(true);
-    };
-    let mut context =
-        json!({"actual_start":interval.start().format(),"actual_end":interval.end().format()});
-    let availability_code = match code {
-        C::ApprovedPtoConflict => Some(RuleCode::ApprovedPtoConflict),
-        C::AvailabilityHardConflict => Some(RuleCode::AvailabilityHardConflict),
-        C::ExplicitAvailabilityMissing => Some(RuleCode::ExplicitAvailabilityMissing),
-        C::RequestedPtoOverlap => Some(RuleCode::RequestedPtoOverlap),
-        C::PreferredAvailabilityNotMet => Some(RuleCode::PreferredAvailabilityNotMet),
-        _ => None,
-    };
-    let mut material = MaterialFacts::new("validation_source_facts", code.as_str());
-    if let Some(rule) = availability_code {
-        context["intervals"] =
-            indexes
-                .availability
-                .display_material(&employee.id, interval, rule)?;
-        if code.severity() == Severity::Warning {
-            let (ids, omitted) = indexes.availability.material_sources(
-                &employee.id,
-                interval,
-                rule,
-                &mut material,
-            )?;
-            context["source_ids"] = json!(ids);
-            context["omitted_source_id_count"] = json!(omitted);
-        } else {
-            indexes.availability.append_hard_material(
-                &employee.id,
-                interval,
-                code == C::ExplicitAvailabilityMissing,
-                &mut material,
-            )?;
-        }
-        if code == C::ExplicitAvailabilityMissing {
-            context["requires_explicit_availability"] = json!(true);
-            context["coverage"] =
-                indexes
-                    .availability
-                    .positive_material(&employee.id, interval, &mut material)?;
-        }
-    }
-    match code {
-        C::EmployeeRestrictionConflict => {
-            if let Some(category) = row.category {
-                let ids = indexes
-                    .restrictions
-                    .evaluate(&employee.id, category, interval)?;
-                context["source_ids"] = limited_ids(ids.iter().copied());
-                indexes.restrictions.append_hard_material(
-                    &employee.id,
-                    category,
-                    interval,
-                    &mut material,
-                )?;
-            }
-        }
-        C::ShiftTemplateRestrictionConflict | C::PositionRestrictionConflict => {
-            let (map, key) = if code == C::ShiftTemplateRestrictionConflict {
-                (&indexes.template_blocks, row.raw.s("shift_template_id"))
-            } else {
-                (&indexes.position_blocks, row.raw.s("shift_position_id"))
-            };
-            if let Some(key) = key
-                && let Some(ids) = map.get(&employee.id).and_then(|m| m.get(key))
-            {
-                context["source_ids"] = limited_ids(ids.iter().map(String::as_str));
-                material.text(key);
-                for id in ids {
-                    material.text(id);
-                }
-            }
-        }
-        C::WeekendRotationMismatch => {
-            context["anchor"] = json!(employee.data.weekend_rotation_anchor_date);
-            context["pattern"] = json!(employee.data.weekend_rotation_pattern);
-        }
-        C::HolidayGroupMismatch => {
-            context["holiday_set"] = json!(row.holiday_set);
-            context["required_group"] = json!(holiday_group(row, policy));
-            context["employee_group"] = json!(employee.data.holiday_group);
-            context["rotation_start_year"] = json!(policy.holiday_year);
-            context["policy_revisions"] = revisions(snapshot, &["holiday_rotation_start_year"]);
-        }
-        C::WeekdayAvailabilityMissing => {
-            context["can_work_weekdays"] = json!(employee.data.can_work_weekdays);
-            context["ordinary_weekday"] = json!(true);
-            context["requires_explicit_availability"] = json!(false);
-            context["coverage"] =
-                indexes
-                    .availability
-                    .positive_material(&employee.id, interval, &mut material)?;
-        }
-        C::DayShiftIneligible => {
-            context["category_snapshot"] = json!(row.category);
-            context["can_work_day_shift"] = json!(employee.data.can_work_day_shift);
-        }
-        C::EveningShiftIneligible => {
-            context["category_snapshot"] = json!(row.category);
-            context["can_work_evening_shift"] = json!(employee.data.can_work_evening_shift);
-        }
-        C::NightShiftIneligible => {
-            context["night_snapshot"] = json!(row.night);
-            context["can_work_nights"] = json!(employee.data.can_work_night_shift);
-        }
-        C::OrthoOrIneligible => {
-            context["position_seed"] = json!(row.raw.s("position_seed_key_snapshot"));
-            context["can_work_ortho_or"] = json!(employee.data.can_work_ortho_or);
-        }
-        _ => {}
-    }
-    let digest = material.finish();
-    out.emit(code, Target::row(row), context, |f| {
-        f.text(&digest);
-        Ok(())
-    })
 }
 
 /// Manager-invoked CLI access to the same read-only command. Summary only: no
@@ -1761,25 +707,4 @@ pub fn execute_cli(mut args: impl Iterator<Item = String>) {
         )),
     };
     crate::cli::print_summary(result, "The validation summary could not be formatted.");
-}
-
-fn source_authoritative(
-    code: C,
-    employee: &str,
-    failures: &BTreeMap<&str, BTreeSet<&str>>,
-) -> bool {
-    // A valid source interval proves a positive conflict even when another
-    // source row is corrupt. In particular, malformed soft PTO/preference data
-    // must never hide an independently observed approved-PTO or hard-block
-    // error. Only absence/full-coverage claims require the complete source set:
-    // an omitted interval could supply availability or a preferred overlap.
-    let source = match code {
-        C::ExplicitAvailabilityMissing
-        | C::WeekdayAvailabilityMissing
-        | C::PreferredAvailabilityNotMet => "availability_entries",
-        _ => return true,
-    };
-    !failures
-        .get(employee)
-        .is_some_and(|kinds| kinds.contains(source))
 }
