@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { onAppEvent } from "../lib/appEvents";
 import { entryHours } from "../availability/intervalPreview";
 import { useCommandQuery } from "../hooks/useCommandQuery";
@@ -143,6 +143,7 @@ export function EmployeeSchedule({
   error,
   loading,
   onRetry,
+  children,
 }: {
   employeeId: string;
   schedule: Schedule | null;
@@ -151,6 +152,8 @@ export function EmployeeSchedule({
   error: string;
   loading: boolean;
   onRetry: () => void;
+  /** Shown after the scheduled shifts, e.g. the set schedule editor. */
+  children?: ReactNode;
 }) {
   const today = useLocalToday();
   const timeOff = useCommandQuery(employeeId + today, () =>
@@ -211,6 +214,7 @@ export function EmployeeSchedule({
       ) : (
         <p className="muted">No current schedule to show.</p>
       )}
+      {children}
     </div>
   );
 }

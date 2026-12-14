@@ -641,9 +641,11 @@ pub struct EmployeeDeletion {
     pub availability_count: i64,
     pub pto_count: i64,
     pub restriction_count: i64,
+    pub set_schedule_count: i64,
 }
 /// Records that describe only this employee go with them: (count, delete) per table.
-const EMPLOYEE_OWNED_TABLES: [(&str, &str); 5] = [
+/// Set shifts precede the set schedule they reference.
+const EMPLOYEE_OWNED_TABLES: [(&str, &str); 7] = [
     (
         "SELECT count(*) FROM availability_entries WHERE employee_id=?",
         "DELETE FROM availability_entries WHERE employee_id=?",
@@ -663,6 +665,14 @@ const EMPLOYEE_OWNED_TABLES: [(&str, &str); 5] = [
     (
         "SELECT count(*) FROM employee_position_restrictions WHERE employee_id=?",
         "DELETE FROM employee_position_restrictions WHERE employee_id=?",
+    ),
+    (
+        "SELECT count(*) FROM set_schedule_shifts WHERE employee_id=?",
+        "DELETE FROM set_schedule_shifts WHERE employee_id=?",
+    ),
+    (
+        "SELECT count(*) FROM set_schedules WHERE employee_id=?",
+        "DELETE FROM set_schedules WHERE employee_id=?",
     ),
 ];
 /// Deletes an employee with no schedule history. Anyone on a schedule that was
@@ -718,6 +728,7 @@ pub async fn delete_employee(
             availability_count: counts[0],
             pto_count: counts[1],
             restriction_count: counts[2] + counts[3] + counts[4],
+            set_schedule_count: counts[6],
         };
         if !request.confirmed {
             tx.rollback().await?;

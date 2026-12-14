@@ -10,6 +10,7 @@ use crate::{
     generation_inputs::{Policy, arithmetic_error},
     local_values::{ExpandedIntervalBudget, LocalDate, LocalInterval, Weekday, wall_clock_minutes},
     position_restrictions::PositionRestriction,
+    set_schedules::{SetShiftRow, SetShifts},
     target_restrictions::{Restriction, Target, verify_restriction},
     template_restrictions::TemplateRestriction,
 };
@@ -34,6 +35,7 @@ pub(crate) struct RuleSources {
     pub pto: Vec<PtoEntry>,
     pub template_blocks: Vec<TemplateRestriction>,
     pub position_blocks: Vec<PositionRestriction>,
+    pub set_shifts: Vec<SetShiftRow>,
 }
 
 // Employee -> restricted template or position -> ordered source IDs.
@@ -58,6 +60,7 @@ pub(crate) struct RuleIndexes {
     pub availability: AvailabilityPtoIndex,
     pub template_blocks: Blocks,
     pub position_blocks: Blocks,
+    pub set_shifts: SetShifts,
 }
 
 impl RuleSources {
@@ -82,6 +85,7 @@ impl RuleSources {
             availability,
             template_blocks,
             position_blocks,
+            set_shifts: SetShifts::new(self.set_shifts)?,
         })
     }
 }

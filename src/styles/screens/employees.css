@@ -133,4 +133,24 @@
   .employee-shifts li + li {
     border-top: 1px solid var(--rule);
   }
+  .set-schedule {
+    display: grid;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .set-schedule > label {
+    max-width: 240px;
+  }
+  .set-schedule-week {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 10px 12px;
+  }
+  .employee-schedule section > .notice {
+    margin: 0 14px 12px;
+  }
+  .set-schedule-week legend {
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+  }
 }

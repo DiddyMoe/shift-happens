@@ -275,6 +275,13 @@ export const howTo = [
     ],
   },
   {
+    title: "Give someone a set schedule",
+    text: [
+      "In Employees, open the employee and choose Schedule & time off. Under Set schedule, choose whether it repeats every week or every two weeks, then pick a shift for each day they normally work. Choose No set shift for every day to remove it.",
+      "Generate offers each person their set shifts first and keeps them for those shifts. Time off, restrictions and work rules still apply, so a set shift can go to someone else or stay open. Two-week set schedules count week 1 from the two-week pay period start in Settings.",
+    ],
+  },
+  {
     title: "Build a draft schedule",
     text: [
       "Open Schedule and choose Generate to pick a calendar month or custom date range. Shift Happens suggests a draft name automatically and fills each required shift using your staff rules, availability, and rotations.",

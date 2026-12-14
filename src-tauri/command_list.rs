@@ -202,6 +202,10 @@ desktop_commands! {
     copy_monday_coverage([coverage::ExpectedCoverageDay; 5]) -> coverage::CopyCounts
         => coverage::copy_monday [clock],
     get_date_coverage,
+    get_set_schedule(crate::set_schedules::Get) -> crate::set_schedules::SetSchedule
+        => crate::set_schedules::get,
+    update_set_schedule(crate::set_schedules::Update) -> crate::set_schedules::SetSchedule
+        => crate::set_schedules::update,
     update_date_coverage(crate::date_coverage::Update) -> ()
         => crate::date_coverage::update,
     swap_position_order([RevisionRequest; 2]) -> ()

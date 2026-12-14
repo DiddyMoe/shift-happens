@@ -361,8 +361,8 @@ function SettingForm({
         current.value === null && (
           <p className="notice notice-warn">
             Enter the first day of any two-week pay period (your payroll office
-            can confirm the date). Schedules for staff with two-week minimums or
-            maximums require this before generating.
+            can confirm the date). Schedules for staff with two-week minimums,
+            maximums or set schedules require this before generating.
           </p>
         )}
       {stale && (

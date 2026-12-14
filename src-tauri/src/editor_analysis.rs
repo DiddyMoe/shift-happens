@@ -614,7 +614,8 @@ impl Sources {
         // Adjacent slots of the same shift have identical analysis windows.
         windows.dedup_by_key(|i| (i.start(), i.end()));
         let mut expanded = ExpandedIntervalBudget::default();
-        let indexes = self.rule_sources.into_indexes(&windows, &mut expanded)?;
+        let mut indexes = self.rule_sources.into_indexes(&windows, &mut expanded)?;
+        indexes.set_shifts.plan(&slots);
         let mut workloads = BTreeMap::<String, Workload>::new();
         for (i, row) in rows.iter().enumerate() {
             if !(vacate_targets && targets.contains(&i))

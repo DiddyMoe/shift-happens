@@ -85,6 +85,8 @@
     "allow-copy-monday-coverage",
     "allow-get-date-coverage",
     "allow-update-date-coverage",
+    "allow-get-set-schedule",
+    "allow-update-set-schedule",
     "allow-swap-position-order",
     "allow-create-coverage-item",
     "allow-get-coverage-item",

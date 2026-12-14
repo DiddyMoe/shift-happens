@@ -211,6 +211,7 @@ export interface EmployeeDeletion {
   readonly availability_count: number;
   readonly pto_count: number;
   readonly restriction_count: number;
+  readonly set_schedule_count: number;
 }
 /** Call with `confirmed: false` first for the preview, then `true` to delete.
  * Anyone on a schedule is blocked: finalized schedules keep them as a record

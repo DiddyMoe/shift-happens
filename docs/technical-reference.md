@@ -449,6 +449,7 @@ offered. Instead, the manager can:
 | 0013 | `0013_roster_publication.sql`   | `roster_publication` stores the current publication date                                             |
 | 0014 | `0014_published_roster.sql`     | `published_roster` and `published_slots` retain the last shared schedule                             |
 | 0015 | `0015_date_coverage.sql`        | `date_coverage` stores headcounts that differ from the resolved template for a specific date         |
+| 0016 | `0016_set_schedules.sql`        | `set_schedules` and `set_schedule_shifts` store each employee's weekly or two-week set schedule      |
 
 ### Settings
 
@@ -873,7 +874,9 @@ Because hard exclusions already filter out rest, recovery, and consecutive-day
 violations before ranking, eligible candidates are compared in this priority
 order:
 
-1. Avoids requested PTO overlap, then lowest projected weekly overtime
+1. Avoids requested PTO overlap, then set schedule (the employee's set shift
+   for that day first; staff whose set shift that day is a different planned
+   shift last), then lowest projected weekly overtime
 2. Minimum target status (unmet complete period first, then no minimum or
    partial period, then already met)
 3. Preferred availability match, then preferred time of day match
@@ -883,7 +886,18 @@ order:
 6. Soft-rule completeness, display name (alphabetical), and employee ID
 
 Preferences therefore outrank hour balancing and yield only to requested PTO,
-overtime, and staff who still need shifts to reach their minimum target.
+set schedules, overtime, and staff who still need shifts to reach their minimum
+target.
+
+### Set schedules
+
+`set_schedules.rs` stores one optional pattern per employee that repeats every
+week or every two weeks. Each day names one shift template or none. Two-week
+patterns count week 1 from the two-week pay period start in Settings, so
+generation readiness requires that date while an active employee has one. A
+set schedule is a ranking preference only: every hard exclusion above still
+applies, and an inactive or archived shift template never matches. Deleting an
+employee deletes their set schedule.
 
 ### Bounds
 

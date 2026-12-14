@@ -29,6 +29,9 @@ enum MinimumStatus {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Rank {
     pub requested_pto: bool,
+    // The employee's set schedule names this shift (Match) or another shift
+    // needed that date (Mismatch). Hard rules already excluded candidates.
+    pub set_shift: Preference,
     pub overtime: i64,
     minimum: MinimumStatus,
     pub availability: Preference,
@@ -258,9 +261,20 @@ pub(super) fn evaluate_workload(
         Some(_) => Preference::Mismatch,
         None => Preference::Unspecified,
     };
+    let set_shift = match inputs.indexes.set_shifts.matches(
+        &inputs.employees[employee_index].id,
+        slot.date,
+        &s.shift_template_id,
+        inputs.policy.anchor,
+    ) {
+        Some(true) => Preference::Match,
+        Some(false) => Preference::Mismatch,
+        None => Preference::Unspecified,
+    };
     Ok(Ok(Candidate {
         rank: Rank {
             requested_pto: availability.requested_pto,
+            set_shift,
             overtime: week
                 .paid
                 .checked_sub(inputs.policy.overtime)

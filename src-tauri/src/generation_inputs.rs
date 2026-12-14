@@ -740,11 +740,15 @@ pub(crate) async fn preflight(
         verify_employee_row(employee, row)?;
     }
     let anchor_required = employees.iter().any(|e| e.data.uses_two_week_period());
-    if anchor_required && policy.anchor.is_none() {
-        return Err(AppError::new(
-            ErrorCode::TwoWeekAnchorRequired,
-            "Some active employees have two-week rules. Set the two-week pay period start in Settings, then try again.",
-        ));
+    if policy.anchor.is_none() {
+        let set_two_week = crate::set_schedules::uses_two_week(tx).await?;
+        sql_reads = add(sql_reads, 1)?;
+        if anchor_required || set_two_week {
+            return Err(AppError::new(
+                ErrorCode::TwoWeekAnchorRequired,
+                "Some active employees have two-week rules or set schedules. Set the two-week pay period start in Settings, then try again.",
+            ));
+        }
     }
     // No date or source expansion occurs before the mandatory anchor check.
     let mut budget = SourceRowBudget::default();
@@ -957,7 +961,8 @@ pub(crate) async fn preflight(
             return Err(arithmetic_error());
         }
         let mut expanded = ExpandedIntervalBudget::default();
-        let indexes = rule_sources.into_indexes(&windows, &mut expanded)?;
+        let mut indexes = rule_sources.into_indexes(&windows, &mut expanded)?;
+        indexes.set_shifts.plan(&slots);
         let summary = PreflightSummary {
             adjusted_dates,
             active_employee_count: employees.len(),

@@ -46,6 +46,7 @@ import {
   listEmployeeAssignments,
 } from "../lib/schedules";
 import { EmployeeSchedule } from "./EmployeeSchedule";
+import { SetScheduleSection } from "./SetScheduleSection";
 import { EmployeeForm } from "./EmployeeForm";
 import { EmployeeRestrictions } from "./EmployeeRestrictions";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
@@ -157,14 +158,18 @@ function EmployeeDirectory({
   const [localSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
   const saveActionRef = useRef<(() => boolean) | null>(null);
   const afterSaveRef = useRef<SwitchTarget | null>(null);
+  // Guards the inline editor on the Restrictions or Schedule tab.
   const restrictions = useDraftSwitch();
   const dirty = formDirty || restrictions.dirty;
+  const inlineDraft = detailTab === "schedule" ? "set schedule" : "restriction";
+  const inlineDrafts =
+    detailTab === "schedule" ? "set schedule" : "restrictions";
   useWindowDraft(
     dirty,
     (restrictions.dirty
       ? formDirty
-        ? "profile and restrictions for "
-        : "restrictions for "
+        ? `profile and ${inlineDrafts} for `
+        : `${inlineDrafts} for `
       : "profile for ") +
       (selection?.employee?.display_name ?? "a new employee"),
   );
@@ -714,7 +719,13 @@ function EmployeeDirectory({
                     dashboard.reload();
                     assigned.reload();
                   }}
-                />
+                >
+                  <SetScheduleSection
+                    key={formKey}
+                    employee={selection.employee}
+                    edits={restrictions}
+                  />
+                </EmployeeSchedule>
               )}
               {detailTab === "restrictions" && selection.employee && (
                 <EmployeeRestrictions
@@ -811,7 +822,7 @@ function EmployeeDirectory({
       )}
       {restrictions.pending && (
         <DirtySwitchDialog
-          subject="this restriction"
+          subject={`this ${inlineDraft}`}
           onCancel={restrictions.cancel}
           onDiscard={restrictions.discard}
         />
@@ -823,8 +834,8 @@ function EmployeeDirectory({
               ? pendingDrafts()
               : restrictions.dirty
                 ? formDirty
-                  ? "this employee and restriction"
-                  : "this restriction"
+                  ? `this employee and ${inlineDraft}`
+                  : `this ${inlineDraft}`
                 : (selection?.employee?.display_name ?? "this new employee")
           }
           busy={busy}
@@ -870,6 +881,7 @@ function deletionSummary(preview: EmployeeDeletion): string {
     [preview.availability_count, "availability entry", "availability entries"],
     [preview.pto_count, "time off entry", "time off entries"],
     [preview.restriction_count, "restriction", "restrictions"],
+    [preview.set_schedule_count, "set schedule", "set schedules"],
   ] as const;
   const owned = parts
     .filter(([count]) => count > 0)

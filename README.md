@@ -82,8 +82,10 @@ to return to your work or **Discard and close** to exit.
   reminders** to 0–365 days before the first day. The filter includes drafts
   due through seven days from today and overdue drafts that have not ended.
   Leave the setting blank to turn reminders off.
-- **People:** Manage **Employees** (organized into **Profile & Hours**,
-  **Eligibility & Rotation**, and **Restrictions** tabs) and **Availability &
+- **People:** Manage **Employees** (organized into **Profile & hours**,
+  **Eligibility & rotation**, **Restrictions**, and **Schedule & time off**
+  tabs; **Schedule & time off** also holds each person's weekly or two-week
+  **Set schedule**, which generation offers them first) and **Availability &
   PTO** (two- or four-week timeline, pending requests, and a searchable list).
   **Import roster** accepts Excel, CSV, TSV or pasted spreadsheet cells.
   If a name matches, choose **Add separately** to give the new employee a
