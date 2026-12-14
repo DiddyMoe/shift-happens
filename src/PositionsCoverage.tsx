@@ -25,7 +25,8 @@ export function PositionsCoverage() {
   const [seen, setSeen] = useState({ employeeParam, dateParam });
   if (employeeParam !== seen.employeeParam || dateParam !== seen.dateParam) {
     setSeen({ employeeParam, dateParam });
-    setActiveTab(target);
+    // Clearing the employee picker leaves the restrictions tab open.
+    if (employeeParam || dateParam !== seen.dateParam) setActiveTab(target);
   }
   // Bumped after each change here, so every tab works from fresh records.
   const [version, setVersion] = useState(0);
