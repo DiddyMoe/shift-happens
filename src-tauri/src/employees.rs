@@ -212,6 +212,8 @@ pub struct ListEmployeesRequest {
     pub filter: RecordFilter,
     pub employment_type: Option<EmploymentType>,
     pub search: Option<String>,
+    #[serde(default)]
+    pub omit_notes: bool,
 }
 
 pub fn invalid_employee(message: &'static str) -> AppError {
@@ -400,15 +402,15 @@ pub async fn list_employees(
     pool: &SqlitePool,
     request: ListEmployeesRequest,
 ) -> AppResult<Vec<Employee>> {
-    let search = request
-        .search
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(normalize_required_text)
-        .transpose()?
-        .map(|v| stable_text_order_key(&v));
-    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM employees WHERE 1");
+    let search = crate::text::search_key(request.search.as_deref())?;
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT ");
+    query
+        .push(if request.omit_notes {
+            crate::generation_inputs::EMPLOYEE_COLUMNS
+        } else {
+            "*"
+        })
+        .push(" FROM employees WHERE 1");
     push_record_filter(&mut query, request.filter);
     if let Some(kind) = request.employment_type {
         query.push(" AND employment_type=").push_bind(kind);

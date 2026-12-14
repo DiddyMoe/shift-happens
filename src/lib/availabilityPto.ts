@@ -81,8 +81,10 @@ export function entryData(row: Entry): EntryDraft {
     : { ...data, status: row.status };
 }
 type EntryPage = { offset: number; limit: number };
+// Read-only overlays and overlap counts don't need the editor's notes.
+type EntryRead = EntryFilters & { omit_notes?: true };
 export const listAvailability = (
-  filters: EntryFilters,
+  filters: EntryRead,
   entryType: AvailabilityType | null,
   page?: EntryPage,
 ) =>
@@ -90,7 +92,7 @@ export const listAvailability = (
     request: { ...filters, entry_type: entryType, page },
   });
 export const listPto = (
-  filters: EntryFilters & { scheduling_only?: boolean },
+  filters: EntryRead & { scheduling_only?: boolean },
   status: PtoStatus | null,
   page?: EntryPage,
 ) =>
@@ -98,7 +100,7 @@ export const listPto = (
     request: { ...filters, status, page },
   });
 /** Both the timeline and the board use the scheduling subset of PTO. */
-export async function loadSchedulingEntries(filters: EntryFilters) {
+export async function loadSchedulingEntries(filters: EntryRead) {
   const [availability, pto] = await Promise.all([
     listAvailability(filters, null),
     listPto({ ...filters, scheduling_only: true }, null),

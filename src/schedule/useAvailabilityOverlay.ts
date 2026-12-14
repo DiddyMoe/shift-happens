@@ -22,6 +22,7 @@ export function useAvailabilityOverlay(
   const key = enabled && first && last ? first + ":" + last : null;
   const overlay = useAsyncQuery(key, () =>
     loadSchedulingEntries({
+      omit_notes: true,
       employee_id: null,
       filter: "active",
       start_date: first ?? null,

@@ -159,7 +159,7 @@ export async function loadSetupStatus(
 
 async function blockedSetupDetails() {
   const [employees, settings] = await Promise.all([
-    listEmployees("active", null, ""),
+    listEmployees("active", null, "", { omit_notes: true }),
     getSettings(),
   ]);
   const anchor = readCommandResult(settings).find(

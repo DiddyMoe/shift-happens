@@ -5,6 +5,7 @@ use crate::{
     },
     entry_intervals::EntryShape,
     error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
+    generation_inputs::{AVAILABILITY_COLUMNS, PTO_COLUMNS},
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
     },
@@ -163,6 +164,8 @@ fn apply_page(query: &mut QueryBuilder<Sqlite>, page: Option<EntryPage>) {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListAvailabilityRequest {
+    #[serde(default)]
+    pub omit_notes: bool,
     pub page: Option<EntryPage>,
     pub employee_id: Option<String>,
     #[serde(default)]
@@ -336,7 +339,15 @@ pub async fn list_availability(
     pool: &SqlitePool,
     request: ListAvailabilityRequest,
 ) -> AppResult<Vec<AvailabilityEntry>> {
-    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM availability_entries WHERE 1");
+    // The timeline opens the editor from its rows. Only read-only views
+    // can skip loading notes into the sort and the desktop response.
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT ");
+    if request.omit_notes {
+        query.push(AVAILABILITY_COLUMNS).push(",series_id");
+    } else {
+        query.push("*");
+    }
+    query.push(" FROM availability_entries WHERE 1");
     entry_filters(
         &mut query,
         request.employee_id,
@@ -659,6 +670,8 @@ pub struct UpdatePtoRequest {
 #[serde(deny_unknown_fields)]
 pub struct ListPtoRequest {
     #[serde(default)]
+    pub omit_notes: bool,
+    #[serde(default)]
     pub scheduling_only: bool,
     pub page: Option<EntryPage>,
     pub employee_id: Option<String>,
@@ -707,7 +720,10 @@ pub async fn get_pto(pool: &SqlitePool, request: IdRequest) -> AppResult<PtoEntr
     Ok(row)
 }
 pub async fn list_pto(pool: &SqlitePool, request: ListPtoRequest) -> AppResult<Vec<PtoEntry>> {
-    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM pto_entries WHERE 1");
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT ");
+    query
+        .push(if request.omit_notes { PTO_COLUMNS } else { "*" })
+        .push(" FROM pto_entries WHERE 1");
     entry_filters(
         &mut query,
         request.employee_id,

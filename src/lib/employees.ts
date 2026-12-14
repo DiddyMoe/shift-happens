@@ -153,9 +153,10 @@ export const listEmployees = (
   filter: RecordFilter,
   employmentType: EmploymentType | null,
   search: string,
+  options?: { omit_notes: true },
 ) =>
   desktopInvoke<readonly Employee[]>("list_employees", {
-    request: { filter, employment_type: employmentType, search },
+    request: { filter, employment_type: employmentType, search, ...options },
   });
 export const getEmployee = (id: string) =>
   desktopInvoke<Employee>("get_employee", { request: { id } });
