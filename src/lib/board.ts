@@ -113,8 +113,10 @@ export function indexAssignments(
     // The active directory can lack former staff or a name used on an
     // earlier shift. Keep these aliases out of the candidate picker.
     const employee = employeesById.get(id);
+    const shown = employeeLabel(assignment);
     if (
       !employee ||
+      employee.display_name !== shown ||
       employee.first_name !== assignment.employee_first_name_snapshot ||
       employee.last_name !== assignment.employee_last_name_snapshot
     ) {
@@ -126,6 +128,9 @@ export function indexAssignments(
         .join(" ");
       const names = capturedNames.get(id) ?? new Set<string>();
       if (fullName) names.add(fullName);
+      // A renamed employee's magnet can differ from both the directory
+      // entry and the numbered name on the staff copy.
+      names.add(shown);
       capturedNames.set(id, names);
     }
     if (printed) {
