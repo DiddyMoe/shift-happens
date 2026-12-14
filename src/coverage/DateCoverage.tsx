@@ -39,9 +39,11 @@ interface Day {
 export function DateCoverage({
   initialDate,
   edits,
+  onSavingChange,
 }: {
   initialDate: string | null;
   edits: DraftSwitch;
+  onSavingChange: (saving: boolean) => void;
 }) {
   const today = useLocalToday();
   const [date, setDate] = useState(
@@ -51,7 +53,7 @@ export function DateCoverage({
   const query = useCommandQuery(parsed.ok ? date : null, () =>
     desktopInvoke<Day>("get_date_coverage", { date }),
   );
-  const mutation = useRecordMutation();
+  const mutation = useRecordMutation(onSavingChange);
   useOtherScreenChanges(() => {
     if (!edits.dirty) query.reload();
   });

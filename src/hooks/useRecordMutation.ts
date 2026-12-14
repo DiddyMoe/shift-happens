@@ -15,7 +15,7 @@ export interface MutationOptions<T> {
 }
 
 /** Runs one record change at a time and keeps its outcome as feedback. */
-export function useRecordMutation() {
+export function useRecordMutation(onBusyChange?: (busy: boolean) => void) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const inFlight = useRef(false);
@@ -27,6 +27,7 @@ export function useRecordMutation() {
       if (inFlight.current) return null;
       inFlight.current = true;
       setBusy(true);
+      onBusyChange?.(true);
       setFeedback(null);
       try {
         const result = await operation();
@@ -46,9 +47,10 @@ export function useRecordMutation() {
       } finally {
         inFlight.current = false;
         setBusy(false);
+        onBusyChange?.(false);
       }
     },
-    [],
+    [onBusyChange],
   );
   return { busy, feedback, setFeedback, run };
 }

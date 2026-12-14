@@ -31,6 +31,7 @@ import { CoverageItemForm } from "./CoverageItemForm";
 
 export function CoverageItemsTable({
   edits,
+  onSavingChange,
   template,
   positions,
   templates,
@@ -40,6 +41,7 @@ export function CoverageItemsTable({
   reloadToken,
 }: {
   edits: DraftSwitch;
+  onSavingChange: (saving: boolean) => void;
   template: CoverageTemplate;
   positions: readonly Position[];
   templates: readonly CoverageTemplate[];
@@ -64,7 +66,8 @@ export function CoverageItemsTable({
   } | null>(null);
   // A fresh form for every opened draft.
   const [epoch, setEpoch] = useState(0);
-  const { busy, feedback, setFeedback, run } = useRecordMutation();
+  const { busy, feedback, setFeedback, run } =
+    useRecordMutation(onSavingChange);
   const [confirmation, setConfirmation] = useState<
     | { kind: "archive"; row: CoverageItem }
     | { kind: "inactive"; row: CoverageItem; data: CoverageItemData }

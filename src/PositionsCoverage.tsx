@@ -17,6 +17,9 @@ type TabKey = "positions" | "coverage" | "restrictions";
 export function PositionsCoverage() {
   const edits = useDraftSwitch();
   const [positionDirty, setPositionDirty] = useState(false);
+  // A completed save can select its template and refresh the current day.
+  // Keep that view in place until its write has settled.
+  const [savingCoverage, setSavingCoverage] = useState(false);
   const [params] = useSearchParams();
   const employeeParam = params.get("employee");
   const dateParam = params.get("date");
@@ -101,6 +104,7 @@ export function PositionsCoverage() {
           type="button"
           className="tab"
           {...tabProps(activeTab === "positions")}
+          disabled={savingCoverage}
           onClick={() => switchTab("positions")}
         >
           Positions{activePosCount !== null ? ` (${activePosCount})` : ""}
@@ -109,6 +113,7 @@ export function PositionsCoverage() {
           type="button"
           className="tab"
           {...tabProps(activeTab === "restrictions")}
+          disabled={savingCoverage}
           onClick={() => switchTab("restrictions")}
         >
           Staff position restrictions
@@ -150,6 +155,8 @@ export function PositionsCoverage() {
             key={dateParam}
             edits={edits}
             positions={positions.data}
+            saving={savingCoverage}
+            onSavingChange={setSavingCoverage}
             templates={templates.data}
             shifts={shifts.data}
             reloadPositions={positions.reload}

@@ -61,6 +61,7 @@ function useMatrixDay(template: CoverageTemplate | undefined, version: number) {
  */
 export function CoverageBlueprintMatrix({
   positions,
+  onSavingChange,
   templates,
   shifts,
   sourceRefresh,
@@ -69,6 +70,7 @@ export function CoverageBlueprintMatrix({
   positionsPending,
 }: {
   positions: readonly Position[];
+  onSavingChange: (saving: boolean) => void;
   templates: readonly CoverageTemplate[];
   shifts: readonly ShiftTemplate[];
   sourceRefresh: number;
@@ -98,7 +100,7 @@ export function CoverageBlueprintMatrix({
     if (addModal && dialog && !dialog.open) dialog.showModal();
   }, [addModal]);
 
-  const mutation = useRecordMutation();
+  const mutation = useRecordMutation(onSavingChange);
   const { feedback, setFeedback, run } = mutation;
 
   const activePositions = useMemo(

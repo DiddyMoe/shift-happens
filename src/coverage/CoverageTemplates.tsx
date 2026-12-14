@@ -38,6 +38,8 @@ import type { DraftSwitch } from "../hooks/useDraftSwitch";
 
 type Sources = {
   edits: DraftSwitch;
+  saving: boolean;
+  onSavingChange: (saving: boolean) => void;
   positions: readonly Position[];
   templates: readonly CoverageTemplate[];
   shifts: readonly ShiftTemplate[];
@@ -83,6 +85,7 @@ export function CoverageTemplates(props: Sources) {
           <button
             type="button"
             aria-pressed={viewMode === "matrix"}
+            disabled={props.saving}
             onClick={() => chooseView("matrix")}
           >
             Weekly matrix
@@ -90,6 +93,7 @@ export function CoverageTemplates(props: Sources) {
           <button
             type="button"
             aria-pressed={viewMode === "date"}
+            disabled={props.saving}
             onClick={() => chooseView("date")}
           >
             By date
@@ -97,6 +101,7 @@ export function CoverageTemplates(props: Sources) {
           <button
             type="button"
             aria-pressed={viewMode === "templates"}
+            disabled={props.saving}
             onClick={() => chooseView("templates")}
           >
             Templates &amp; holidays
@@ -106,7 +111,12 @@ export function CoverageTemplates(props: Sources) {
       {viewMode === "matrix" ? (
         <CoverageBlueprintMatrix {...props} />
       ) : viewMode === "date" ? (
-        <DateCoverage key={date} initialDate={date} edits={props.edits} />
+        <DateCoverage
+          key={date}
+          initialDate={date}
+          edits={props.edits}
+          onSavingChange={props.onSavingChange}
+        />
       ) : (
         <>
           <div className="pc-day-row">
@@ -126,6 +136,7 @@ export function CoverageTemplates(props: Sources) {
                     d === "holiday_custom" ? "pc-day-holiday" : undefined
                   }
                   aria-pressed={d === day}
+                  disabled={props.saving}
                   onClick={() => {
                     if (day !== d) props.edits.change(() => setDay(d));
                   }}
@@ -144,6 +155,8 @@ export function CoverageTemplates(props: Sources) {
 
 function DayCoverage({
   edits,
+  saving: busy,
+  onSavingChange,
   day,
   setDay,
   positions,
@@ -161,7 +174,7 @@ function DayCoverage({
   } | null>(null);
   // A fresh form for every opened draft; also resets the coverage items.
   const [epoch, setEpoch] = useState(0);
-  const { busy, feedback, setFeedback, run } = useRecordMutation();
+  const { feedback, setFeedback, run } = useRecordMutation(onSavingChange);
   const [confirmation, setConfirmation] = useState<
     | { kind: "archive"; row: CoverageTemplate }
     | { kind: "inactive"; row: CoverageTemplate; data: CoverageTemplateData }
@@ -456,6 +469,7 @@ function DayCoverage({
         {selected && !draft && (
           <CoverageItemsTable
             edits={edits}
+            onSavingChange={onSavingChange}
             reloadToken={epoch}
             template={selected}
             positions={positions}
