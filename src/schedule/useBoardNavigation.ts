@@ -128,7 +128,15 @@ export function useBoardNavigation({
   if (focusKey !== followed || onClock !== wasOnClock) {
     setWasOnClock(onClock);
     setFollowed(focusKey);
+    // A mode switch should translate the selected shift's day only when
+    // the manager is still viewing that day. Preserve manual navigation.
+    const onSelectedDay = wasOnClock
+      ? focusShift &&
+        focusShift.actual_start_datetime.slice(0, 10) <= anchor &&
+        focusShift.actual_end_datetime > anchor + "T00:00:00"
+      : anchor === focusDate;
     if (
+      (focusKey !== followed || onSelectedDay) &&
       focusShift &&
       focusDate &&
       focusDate >= startDate &&
