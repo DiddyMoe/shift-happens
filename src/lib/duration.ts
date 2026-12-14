@@ -33,8 +33,13 @@ export function parseHoursInput(text: string): number | null {
   const clock = /^(\d{1,4}):([0-5]\d)$/.exec(value);
   if (clock) return Number(clock[1]) * MINUTES_PER_HOUR + Number(clock[2]);
   // Decimal keyboards may supply a comma. Reject ambiguous grouping ("1,000").
-  if (/^\d{0,4},\d{1,2}$/.test(value))
-    return Math.round(Number(value.replace(",", ".")) * MINUTES_PER_HOUR);
-  if (!/^(\d{1,4}(\.\d*)?|\.\d+)$/.test(value)) return null;
-  return Math.round(Number(value) * MINUTES_PER_HOUR);
+  if (!/^(\d{1,4}(\.\d*)?|\.\d+|\d{0,4},\d{1,2})$/.test(value)) return null;
+  const [hours, fraction = ""] = value.split(/[.,]/);
+  // Multiply the fractional digits from right to left, retaining tenths
+  // of a minute. In binary floating point 8.075 * 60 falls just below 484.5.
+  let tenths = 0;
+  for (let i = fraction.length - 1; i >= 0; i--) {
+    tenths = Number(fraction[i]) * MINUTES_PER_HOUR + Math.floor(tenths / 10);
+  }
+  return Number(hours) * MINUTES_PER_HOUR + Math.round(tenths / 10);
 }
