@@ -472,45 +472,63 @@ pub async fn boundary(pool: &SqlitePool, request: BoundaryRequest) -> AppResult<
     } else {
         (first, first.add_days(6).unwrap_or(last))
     };
-    let shifts = sqlx::query_as(
+    let edge = if request.previous { last } else { first };
+    let shifts = sqlx::query_as::<_, BoundaryShift>(
         "SELECT schedule_id, assigned_employee_id, employee_display_name_snapshot,
-      schedule_date, actual_start_datetime, actual_end_datetime, shift_paid_minutes_snapshot,
-      shift_recovery_snapshot, assignment_source FROM schedule_assignments
-      WHERE schedule_id=? AND schedule_date BETWEEN ? AND ? AND assigned_employee_id IS NOT NULL",
+         employee_first_name_snapshot, employee_last_name_snapshot,
+         schedule_date, actual_start_datetime, actual_end_datetime, shift_paid_minutes_snapshot,
+         shift_recovery_snapshot, assignment_source, shift_night_snapshot AS night,
+         unixepoch(actual_end_datetime)-unixepoch(actual_start_datetime) >= 43200 AS long,
+         CAST(abs(julianday(schedule_date)-julianday(?)) AS INTEGER) AS distance
+         FROM schedule_assignments
+         WHERE schedule_id=? AND schedule_date BETWEEN ? AND ? AND open_shift=0
+         ORDER BY distance, actual_start_datetime, id",
     )
+    .bind(edge.format())
     .bind(&row.id)
     .bind(a.format())
     .bind(b.format())
     .fetch_all(&mut *tx)
     .await?;
-    let edge = if request.previous { last } else { first };
-    let days = sqlx::query_as::<_, (String, i64, bool, bool)>(
-        "SELECT assigned_employee_id, CAST(abs(julianday(schedule_date)-julianday(?)) AS INTEGER) AS distance,
-         max(shift_night_snapshot), max(unixepoch(actual_end_datetime)-unixepoch(actual_start_datetime) >= 43200)
-         FROM schedule_assignments WHERE schedule_id=? AND assigned_employee_id IS NOT NULL AND open_shift=0
-         GROUP BY assigned_employee_id,schedule_date ORDER BY distance",
-    )
-    .bind(edge.format())
-    .bind(&row.id)
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
     let mut runs = BTreeMap::<String, EdgeRun>::new();
-    for (id, distance, night, long) in days {
-        if distance != 0 && !runs.contains_key(&id) {
-            continue;
+    for shift in &shifts {
+        let id = &shift.assigned_employee_id;
+        if shift.distance == 0 {
+            runs.entry(id.clone()).or_default();
         }
-        let run = runs.entry(id).or_default();
-        if run.work == distance {
-            run.work += 1;
-        }
-        if night && run.night == distance {
-            run.night += 1;
-        }
-        if long && run.long == distance {
-            run.long += 1;
+        if let Some(run) = runs.get_mut(id) {
+            run.include(shift.distance, shift.night, shift.long);
         }
     }
+    // Only staff working all seven dates can have a run extending beyond
+    // the detail already loaded. Most reviews need no older history at all.
+    if last.days_since(first) >= 7 && runs.values().any(|run| run.work == 7) {
+        let ids = crate::generation_inputs::json_ids(
+            runs.iter()
+                .filter(|(_, run)| run.work == 7)
+                .map(|(id, _)| id.as_str()),
+        )?;
+        let mut days = sqlx::query_as::<_, (String, i64, bool, bool)>(
+            "SELECT assigned_employee_id, CAST(abs(julianday(schedule_date)-julianday(?)) AS INTEGER) AS distance,
+             max(shift_night_snapshot), max(unixepoch(actual_end_datetime)-unixepoch(actual_start_datetime) >= 43200)
+             FROM schedule_assignments WHERE schedule_id=? AND open_shift=0
+             AND assigned_employee_id IN (SELECT value FROM json_each(?))
+             AND schedule_date NOT BETWEEN ? AND ?
+             GROUP BY assigned_employee_id,schedule_date ORDER BY distance",
+        )
+        .bind(edge.format())
+        .bind(&row.id)
+        .bind(ids)
+        .bind(a.format())
+        .bind(b.format())
+        .fetch(&mut *tx);
+        while let Some((id, distance, night, long)) = days.try_next().await? {
+            if let Some(run) = runs.get_mut(&id) {
+                run.include(distance, night, long);
+            }
+        }
+    }
+    tx.commit().await?;
     Ok(Boundary { shifts, runs })
 }
 
@@ -540,12 +558,17 @@ struct HistoryRange {
     last: String,
 }
 
+struct HistorySelection {
+    windows: String,
+    publications: BTreeMap<String, String>,
+}
+
 // Both reports use the same revision, window and overlap checks within
 // the transaction that reads the aggregates.
 async fn history_ranges(
     tx: &mut Transaction<'_, Sqlite>,
     request: HistoryRequest,
-) -> AppResult<String> {
+) -> AppResult<HistorySelection> {
     use crate::error::{AppError, ErrorCode};
     let start = LocalDate::parse(&request.start)?;
     let end = LocalDate::parse(&request.end)?;
@@ -591,11 +614,20 @@ async fn history_ranges(
     }
     // Bind the validated windows together to drive the assignment index once
     // per range without a database round trip for each selected final.
-    serde_json::to_string(&ranges).map_err(|_| {
+    let windows = serde_json::to_string(&ranges).map_err(|_| {
         AppError::new(
             ErrorCode::InvalidSchedule,
             "Could not prepare the history window.",
         )
+    })?;
+    // The schedule read already fetched and validated each publication date.
+    let publications = schedules
+        .into_iter()
+        .filter_map(|(id, row)| row.published_on.map(|date| (id, date)))
+        .collect();
+    Ok(HistorySelection {
+        windows,
+        publications,
     })
 }
 

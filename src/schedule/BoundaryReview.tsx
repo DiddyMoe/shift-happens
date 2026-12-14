@@ -8,7 +8,12 @@ import {
   formatLocalDate,
   parseLocalDate,
 } from "../lib/localDate";
-import type { Assignment, Schedule } from "../lib/schedules";
+import {
+  planChoiceDetails,
+  planLabel,
+  type Assignment,
+  type Schedule,
+} from "../lib/schedules";
 import { staffLabels } from "../lib/staffLabels";
 import { workweekRange, type SchedulingPolicy } from "../lib/schedulingPolicy";
 import { LoadError } from "../RecordControls";
@@ -24,6 +29,9 @@ type Shift = Pick<
   | "schedule_id"
   | "assigned_employee_id"
   | "employee_display_name_snapshot"
+  | "employee_first_name_snapshot"
+  | "employee_last_name_snapshot"
+  | "roster_label"
   | "schedule_date"
   | "actual_start_datetime"
   | "actual_end_datetime"
@@ -55,6 +63,7 @@ function useNeighbor(options: readonly Schedule[], previous: boolean) {
       }),
   );
   const label = previous ? "Previous" : "Next";
+  const details = planChoiceDetails(options);
   const control = (
     <label>
       {label} final
@@ -68,7 +77,8 @@ function useNeighbor(options: readonly Schedule[], previous: boolean) {
           <option value="">Choose a roster to include</option>
           {options.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.name} · {s.start_date} – {s.end_date}
+              {planLabel(s)}
+              {details.has(s.id) && " · " + details.get(s.id)}
             </option>
           ))}
         </select>
@@ -93,6 +103,7 @@ function crossingRuns(
   rows: readonly Assignment[],
   before: Edge | null,
   after: Edge | null,
+  names: ReadonlyMap<string, string>,
 ) {
   const result: {
     name: string;
@@ -103,7 +114,6 @@ function crossingRuns(
   }[] = [];
   if (!before && !after) return result;
   const grouped = new Map<string, Map<string, Record<RunKind, boolean>>>();
-  const names = new Map<string, string>();
   for (const a of rows) {
     const id = a.assigned_employee_id;
     if (!id || a.open_shift || (!before?.runs[id] && !after?.runs[id]))
@@ -115,20 +125,16 @@ function crossingRuns(
       long: false,
     };
     day.night ||= a.shift_night_snapshot;
-    const from = wallClockMinutes(a.actual_start_datetime),
-      to = wallClockMinutes(a.actual_end_datetime);
-    day.long ||= from !== null && to !== null && to - from >= 12 * 60;
+    // Assignment loading verifies both durations against the actual interval.
+    day.long ||=
+      a.shift_paid_minutes_snapshot + a.shift_lunch_minutes_snapshot >= 12 * 60;
     days.set(a.schedule_date, day);
     grouped.set(id, days);
-    names.set(
-      id,
-      a.roster_label ?? a.employee_display_name_snapshot ?? "Employee",
-    );
   }
   const first = schedule.start_date,
     last = schedule.end_date;
   for (const [id, days] of grouped) {
-    const name = names.get(id)!;
+    const name = names.get(id) ?? "Employee";
     for (const kind of ["work", "night", "long"] as const) {
       const previous = before?.runs[id]?.[kind] ?? 0;
       const next = after?.runs[id]?.[kind] ?? 0;
@@ -168,9 +174,9 @@ function crossingRuns(
 
 function analyze(
   schedule: Schedule,
-  rows: readonly Shift[],
-  before: readonly Shift[] | null,
-  after: readonly Shift[] | null,
+  rows: readonly Assignment[],
+  previous: Edge | null,
+  next: Edge | null,
   policy: SchedulingPolicy,
 ) {
   const alerts: string[] = [];
@@ -178,13 +184,13 @@ function analyze(
     string,
     Map<string, { name: string; draft: number; final: number }>
   >();
-  if (!before && !after) return { alerts, weeks };
+  if (!previous && !next) return { alerts, weeks, runs: [] };
+  const before = previous?.shifts;
+  const after = next?.shifts;
+  // Draft shifts are added first. Keep that label across runs, rest alerts
+  // and weekly totals even if a final captured an older name.
   const labels = staffLabels([], rows, before ?? [], after ?? []);
-  function shiftName(a: Shift) {
-    return a.assigned_employee_id && a.employee_display_name_snapshot
-      ? labels.label(a.assigned_employee_id, a.employee_display_name_snapshot)
-      : "Employee";
-  }
+  const names = new Map<string, string>();
   const first = workweekRange(schedule.start_date, policy.workweekStart);
   const last = workweekRange(schedule.end_date, policy.workweekStart);
   if (before && first && first.start < schedule.start_date)
@@ -197,6 +203,10 @@ function analyze(
   function add(a: Shift) {
     const id = a.assigned_employee_id;
     if (!id) return;
+    if (!names.has(id)) {
+      const display = a.roster_label ?? a.employee_display_name_snapshot;
+      names.set(id, display ? labels.label(id, display) : "Employee");
+    }
     const group = grouped.get(id);
     if (group) group.push(a);
     else grouped.set(id, [a]);
@@ -215,7 +225,7 @@ function analyze(
     const totals = weeks.get(week.start);
     if (!totals) return;
     const item = totals.get(id) ?? {
-      name: shiftName(a),
+      name: names.get(id)!,
       draft: 0,
       final: 0,
     };
@@ -265,8 +275,9 @@ function analyze(
       `${name} · ${formatHours(start - end)} rest from ${displayLocalDateTime(prior.actual_end_datetime)} to ${displayLocalDateTime(current.actual_start_datetime)} (target ${formatHours(policy.minimumRestMinutes)}${manual ? ", manual override" : ""})`,
     );
   }
-  for (const items of grouped.values()) {
+  for (const [id, items] of grouped) {
     if (items.length < 2) continue;
+    const name = names.get(id)!;
     // A manual double must not turn a generated shift's short rest into a
     // manual override just because it was listed first.
     items.sort(
@@ -279,7 +290,6 @@ function analyze(
     let generated: Shift | undefined;
     const active: Shift[] = [];
     for (const current of items) {
-      const name = shiftName(current);
       for (let i = active.length - 1; i >= 0; i--) {
         const prior = active[i]!;
         if (prior.actual_end_datetime <= current.actual_start_datetime) {
@@ -303,7 +313,8 @@ function analyze(
       latest = later(latest, current);
     }
   }
-  return { alerts, weeks };
+  const runs = crossingRuns(schedule, rows, previous, next, names);
+  return { alerts, weeks, runs };
 }
 
 export function BoundaryReview({
@@ -330,26 +341,20 @@ export function BoundaryReview({
     finals.filter((s) => s.start_date === nextDate),
     false,
   );
-  const { alerts, weeks } = useMemo(
-    () =>
-      analyze(
-        schedule,
-        assignments,
-        previous.edge?.shifts ?? null,
-        next.edge?.shifts ?? null,
-        policy,
-      ),
+  const { alerts, weeks, runs } = useMemo(
+    () => analyze(schedule, assignments, previous.edge, next.edge, policy),
     [schedule, assignments, previous.edge, next.edge, policy],
-  );
-  const runs = useMemo(
-    () => crossingRuns(schedule, assignments, previous.edge, next.edge),
-    [schedule, assignments, previous.edge, next.edge],
   );
   const overLimit = runs.filter(
     (r) => r.kind === "work" && r.count > policy.maxConsecutiveWorkdays,
   ).length;
   const any = previous.edge || next.edge;
-  const failure = previous.query.error || next.query.error;
+  const knownStart =
+    previous.edge && previous.selected
+      ? previous.selected.start_date
+      : schedule.start_date;
+  const knownEnd =
+    next.edge && next.selected ? next.selected.end_date : schedule.end_date;
   return (
     <section className="roster-review" aria-label="Adjacent schedules">
       <h3>Adjacent schedules</h3>
@@ -358,22 +363,25 @@ export function BoundaryReview({
         {next.control}
       </div>
       <small>
-        Advisory only. Counts cover this draft and selected finals. Dates
-        outside them are unknown and runs may be longer.
-        {!previous.selected && priorDate && ` Work on ${priorDate} is unknown.`}
-        {!next.selected && nextDate && ` Work on ${nextDate} is unknown.`}
+        Advisory only. Counts cover this draft and loaded finals. Dates outside
+        them are unknown and runs may be longer.
+        {!previous.edge && priorDate && ` Work on ${priorDate} is unknown.`}
+        {!next.edge && nextDate && ` Work on ${nextDate} is unknown.`}
       </small>
       {[previous, next].map(
         ({ query }, i) =>
           query.error && (
-            <LoadError key={i} message={query.error} onRetry={query.reload} />
+            <LoadError
+              key={i}
+              message={`${i === 0 ? "Previous" : "Next"} final could not be included. ${query.error}`}
+              onRetry={query.reload}
+            />
           ),
       )}
       {previous.query.loading || next.query.loading ? (
         <p role="status">Checking adjacent shifts…</p>
       ) : (
-        any &&
-        !failure && (
+        any && (
           <>
             {alerts.length ? (
               <ul className="notice notice-warn">
@@ -383,7 +391,7 @@ export function BoundaryReview({
               </ul>
             ) : (
               <p>
-                No overlapping shifts or short rest found across the selected
+                No overlapping shifts or short rest found across the loaded
                 schedules.
               </p>
             )}
@@ -417,10 +425,12 @@ export function BoundaryReview({
                 </ul>
               </details>
             ) : (
-              <p>No consecutive workdays cross the selected boundaries.</p>
+              <p>No consecutive workdays cross the loaded boundaries.</p>
             )}
             {Array.from(weeks, ([date, totals]) => {
-              const staff = [...totals.values()].filter((t) => t.final > 0);
+              const staff = [...totals.values()];
+              const weekEnd = offset(date, 6);
+              const partial = knownStart > date || knownEnd < weekEnd;
               const threshold = policy.weeklyOvertimeThresholdMinutes;
               const over = staff.filter(
                 (t) => t.draft + t.final > threshold,
@@ -428,10 +438,18 @@ export function BoundaryReview({
               return (
                 <details key={date} open={over > 0}>
                   <summary>
-                    Week of {date} · {over} over {formatHours(threshold)}
+                    Week of {date}
+                    {partial && " (partial)"} · {over} over{" "}
+                    {formatHours(threshold)}
                   </summary>
+                  {partial && (
+                    <p>
+                      Hours include only {knownStart > date ? knownStart : date}{" "}
+                      through {knownEnd < weekEnd ? knownEnd : weekEnd}.
+                    </p>
+                  )}
                   {staff.length === 0 ? (
-                    <p>No adjacent paid shifts this week.</p>
+                    <p>No paid shifts in the included dates.</p>
                   ) : (
                     <ul>
                       {staff.map((t, i) => {

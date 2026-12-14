@@ -9,7 +9,9 @@ type NameSnapshot = Pick<
   Partial<
     Pick<
       Assignment,
-      "employee_first_name_snapshot" | "employee_last_name_snapshot"
+      | "employee_first_name_snapshot"
+      | "employee_last_name_snapshot"
+      | "roster_label"
     >
   >;
 
@@ -90,10 +92,15 @@ function resolve(
   for (const e of staff) add(e.id, e.display_name, e.first_name, e.last_name);
   for (const rows of rosters) {
     for (const a of rows) {
-      if (a.assigned_employee_id && a.employee_display_name_snapshot)
+      // A review may merge already labelled board shifts with a second
+      // roster. Reserve the names actually shown, including numbered ones.
+      // Staff copies always use the captured spelling.
+      const name =
+        (!staffCopy && a.roster_label) || a.employee_display_name_snapshot;
+      if (a.assigned_employee_id && name)
         add(
           a.assigned_employee_id,
-          a.employee_display_name_snapshot,
+          name,
           a.employee_first_name_snapshot ?? null,
           a.employee_last_name_snapshot ?? null,
         );
@@ -152,11 +159,12 @@ function resolve(
     return rows.map((a) => {
       const name = a.employee_display_name_snapshot;
       if (!name || !a.assigned_employee_id) return a;
-      const value = label(a.assigned_employee_id, name);
+      const shown = a.roster_label ?? name;
+      const value = label(a.assigned_employee_id, shown);
       const printed = copy?.label(a.assigned_employee_id, name);
       if (printed && printed !== name)
         return { ...a, roster_label: value, staff_copy_label: printed };
-      return name === value ? a : { ...a, roster_label: value };
+      return shown === value ? a : { ...a, roster_label: value };
     });
   }
   return { label, employees, assignments };
