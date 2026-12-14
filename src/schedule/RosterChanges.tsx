@@ -8,7 +8,7 @@ import { desktopInvoke } from "../lib/ipc";
 import type { Schedule } from "../lib/schedules";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
 import { DirtySwitchDialog, LoadError } from "../RecordControls";
-import { OutputDialog } from "../ScheduleOutput";
+import { ModalDialog } from "../components/ModalDialog";
 
 interface ShiftChange {
   assignment_id: string;
@@ -200,9 +200,10 @@ export function RosterChanges({
   const canRecord =
     published && schedule.status === "final" && !schedule.archived_at;
   return (
-    <OutputDialog
+    <ModalDialog
+      portal
       className="print-dialog"
-      labelledBy="change-title"
+      aria-labelledby="change-title"
       busy={busy}
       onClose={close}
     >
@@ -339,6 +340,6 @@ export function RosterChanges({
           </article>
         )}
       </div>
-    </OutputDialog>
+    </ModalDialog>
   );
 }

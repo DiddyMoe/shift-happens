@@ -1,6 +1,5 @@
 import { useRef } from "react";
-import { useModalDialog } from "../hooks/useModalDialog";
-import { trapDialogFocus } from "../lib/dialogFocus";
+import { ModalDialog } from "../components/ModalDialog";
 import type { Employee } from "../lib/employees";
 import { Confirmation, RecordFeedback } from "../RecordControls";
 import { EntryForm } from "./EntryForm";
@@ -44,7 +43,6 @@ export function EntryEditor(props: EditorProps) {
 }
 
 function EntryDrawer({ editor, employees, coworkerCount }: EditorProps) {
-  const dialog = useModalDialog();
   const closeRequest = useRef<(() => void) | null>(null);
   const { draft, busy, feedback, reload, save, close, setConfirmation } =
     editor;
@@ -52,16 +50,11 @@ function EntryDrawer({ editor, employees, coworkerCount }: EditorProps) {
   const noun = "entry_type" in draft.data ? "availability" : "PTO";
   const title = `${draft.row ? "Edit" : "New"} ${noun} entry`;
   return (
-    <dialog
-      closedby="any"
-      ref={dialog}
+    <ModalDialog
       className="sheet"
       aria-label={title}
-      onKeyDown={trapDialogFocus}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) closeRequest.current?.();
-      }}
+      busy={busy}
+      onClose={() => closeRequest.current?.()}
     >
       <div className="sheet-header">
         <div>
@@ -95,6 +88,6 @@ function EntryDrawer({ editor, employees, coworkerCount }: EditorProps) {
           onArchive={() => setConfirmation(draft.row)}
         />
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

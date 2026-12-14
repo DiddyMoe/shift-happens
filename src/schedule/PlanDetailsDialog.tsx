@@ -2,9 +2,8 @@ import { formatLocalTimestamp } from "../lib/fileDetails";
 import { DirtySwitchDialog, RecordNameField } from "../RecordControls";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { useState, type FormEvent } from "react";
-import { useModalDialog } from "../hooks/useModalDialog";
+import { ModalDialog } from "../components/ModalDialog";
 import { NotesInput } from "../components/RecordFields";
-import { trapDialogFocus } from "../lib/dialogFocus";
 import { displayLocalDate } from "../lib/localDate";
 import type { Schedule } from "../lib/schedules";
 import { PlanTags } from "./PlanTags";
@@ -31,7 +30,6 @@ export function PlanDetailsDialog({
   const editable = schedule.status === "draft" && !schedule.archived_at;
   const [name, setName] = useState(schedule.name);
   const [notes, setNotes] = useState(schedule.notes ?? "");
-  const dialog = useModalDialog();
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editable || busy || stale || !name.trim()) return;
@@ -45,16 +43,12 @@ export function PlanDetailsDialog({
   );
   return (
     <>
-      <dialog
+      <ModalDialog
         closedby={unchanged ? "any" : "closerequest"}
-        ref={dialog}
         className="dialog plan-details"
         aria-labelledby="plan-details-title"
-        onKeyDown={trapDialogFocus}
-        onCancel={(e) => {
-          e.preventDefault();
-          if (!busy) requestClose();
-        }}
+        busy={busy}
+        onClose={requestClose}
       >
         <h2 id="plan-details-title">
           {editable ? "Rename and notes" : "Schedule details"}
@@ -139,7 +133,7 @@ export function PlanDetailsDialog({
             </button>
           )}
         </div>
-      </dialog>
+      </ModalDialog>
       {confirmation && <DirtySwitchDialog {...confirmation} />}
     </>
   );

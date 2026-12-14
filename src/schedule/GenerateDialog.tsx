@@ -1,5 +1,5 @@
 import { displayLocalDateTime } from "../lib/localDateTime";
-import { useModalDialog } from "../hooks/useModalDialog";
+import { ModalDialog } from "../components/ModalDialog";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { MONTH_NAMES } from "../lib/calendar";
@@ -13,7 +13,6 @@ import {
   LoadError,
   RecordNameField,
 } from "../RecordControls";
-import { trapDialogFocus } from "../lib/dialogFocus";
 import {
   commandOutcome,
   exclusionLabels,
@@ -298,7 +297,6 @@ export function GenerateDialog({
    * nothing (canceled). */
   onClose: (next: "draft" | "issues" | null) => void;
 }) {
-  const dialog = useModalDialog();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [month, setMonth] = useState(currentLocalCalendarMonth);
   const [mode, setMode] = useState<"month" | "custom">("month");
@@ -457,16 +455,11 @@ export function GenerateDialog({
   }
 
   return (
-    <dialog
-      closedby="any"
-      ref={dialog}
+    <ModalDialog
       className="dialog gen-dialog"
       aria-labelledby="gen-title"
-      onKeyDown={trapDialogFocus}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) requestClose();
-      }}
+      busy={busy}
+      onClose={requestClose}
     >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
       <div className="detail-header" style={{ marginBottom: 14 }}>
@@ -910,6 +903,6 @@ export function GenerateDialog({
           </>
         )}
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { OutputDialog } from "../ScheduleOutput";
+import { ModalDialog } from "../components/ModalDialog";
 export function ReviewDialog({
   title,
   onClose,
@@ -12,9 +12,10 @@ export function ReviewDialog({
   children: ReactNode;
 }) {
   return (
-    <OutputDialog
+    <ModalDialog
+      portal
       className="dialog plan-review"
-      labelledBy="plan-review-title"
+      aria-labelledby="plan-review-title"
       busy={busy}
       onClose={onClose}
     >
@@ -25,7 +26,7 @@ export function ReviewDialog({
         </button>
       </header>
       {children}
-    </OutputDialog>
+    </ModalDialog>
   );
 }
 

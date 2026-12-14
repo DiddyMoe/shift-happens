@@ -1,8 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { lazy, Suspense, useState } from "react";
 import { MenuChevron, Popover } from "./Popover";
-import { useModalDialog } from "./hooks/useModalDialog";
-import { trapDialogFocus } from "./lib/dialogFocus";
 import type { Weekday } from "./lib/ipc";
 import type { Schedule } from "./lib/schedules";
 
@@ -12,38 +9,6 @@ const ExportDialog = lazy(() =>
 const PrintDialog = lazy(() =>
   import("./ScheduleDocuments").then((m) => ({ default: m.PrintDialog })),
 );
-
-export function OutputDialog({
-  className,
-  labelledBy,
-  busy,
-  onClose,
-  children,
-}: {
-  className: string;
-  labelledBy: string;
-  busy: boolean;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const dialog = useModalDialog();
-  return createPortal(
-    <dialog
-      closedby="any"
-      ref={dialog}
-      className={className}
-      aria-labelledby={labelledBy}
-      onKeyDown={trapDialogFocus}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onClose();
-      }}
-    >
-      {children}
-    </dialog>,
-    document.body,
-  );
-}
 
 export type OutputDialogKind = "export" | "print" | "manager-pdf";
 

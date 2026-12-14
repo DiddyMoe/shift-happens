@@ -1,9 +1,8 @@
+import { type RecordFilter } from "./lib/records";
 import { pendingDrafts, useWindowDraft } from "./hooks/useWindowDraft";
 import { useBlocker } from "react-router";
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { useModalDialog } from "./hooks/useModalDialog";
-import { trapDialogFocus } from "./lib/dialogFocus";
-import type { RecordFilter } from "./lib/employees";
+import { ModalDialog } from "./components/ModalDialog";
 import type { Feedback } from "./lib/recordFeedback";
 
 export function RecordFeedback({
@@ -119,24 +118,13 @@ export function DirtySwitchDialog({
   onDiscard: () => void;
   onCancel: () => void;
 }) {
-  const dialog = useModalDialog();
   const titleId = useId();
   return (
-    <dialog
-      closedby="any"
-      ref={dialog}
-      className="dialog"
+    <ModalDialog
+      isolateKeys
       aria-labelledby={titleId}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        trapDialogFocus(event);
-      }}
-      onCancel={(e) => {
-        // A parent dialog must stay open when this confirmation is dismissed.
-        e.stopPropagation();
-        e.preventDefault();
-        if (!busy) onCancel();
-      }}
+      busy={busy}
+      onClose={onCancel}
     >
       <h2 id={titleId}>
         {closingWindow ? "Close Shift Happens?" : "Unsaved changes"}
@@ -183,7 +171,7 @@ export function DirtySwitchDialog({
           </button>
         )}
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -320,20 +308,9 @@ export function Confirmation({
   /** Styles the confirm action as destructive. */
   danger?: boolean;
 }) {
-  const dialog = useModalDialog();
   const titleId = useId();
   return (
-    <dialog
-      closedby="any"
-      ref={dialog}
-      className="dialog"
-      aria-labelledby={titleId}
-      onKeyDown={trapDialogFocus}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onCancel();
-      }}
-    >
+    <ModalDialog aria-labelledby={titleId} busy={busy} onClose={onCancel}>
       <h2 id={titleId}>{title}</h2>
       {children}
       <div className="dialog-actions">
@@ -354,7 +331,7 @@ export function Confirmation({
           {busy ? busyLabel : confirmLabel}
         </button>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
 
