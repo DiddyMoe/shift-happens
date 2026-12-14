@@ -7,7 +7,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,7 +17,6 @@ import { useSearchParams } from "react-router";
 import { Finalization } from "../Finalization";
 import { usePlanData } from "./usePlanData";
 import { useInspectorLayout } from "./useInspectorLayout";
-import { MenuChevron } from "../Popover";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
 import { ScheduleBoard, type ReassignmentPreview } from "../ScheduleBoard";
 import {
@@ -28,7 +26,6 @@ import {
 import { employeeLabel, positionWithSlot } from "../lib/board";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import type { GenerationWarning } from "../lib/generation";
-import { displayLocalDate } from "../lib/localDate";
 import { displayShiftInterval } from "../lib/localDateTime";
 import { errorText, type Feedback } from "../lib/recordFeedback";
 import { type EditorAction, type EditorOutcome } from "../lib/scheduleEditor";
@@ -48,8 +45,8 @@ import { IssuesPanel, type IssueView } from "./IssuesPanel";
 import { PlanLifecycleDialog, type Lifecycle } from "./PlanLifecycleDialog";
 import { useShiftNotes } from "./useShiftNotes";
 import { PlanMenu } from "./PlanMenu";
-import { PlanPicker } from "./PlanPicker";
-import { PlanTags } from "./PlanTags";
+import { PlanTitle, HistoryActions, ReviewIssuesButton } from "./PlanHeader";
+import { usePlanShortcuts } from "./usePlanShortcuts";
 import { useCurrentSelection } from "./useCurrentSelection";
 import {
   affectedAssignments,
@@ -91,9 +88,6 @@ const CallOff = lazy(() =>
 const RosterChanges = lazy(() =>
   import("./RosterChanges").then((m) => ({ default: m.RosterChanges })),
 );
-
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
 
 /**
  * One open plan: unified Schedule Command Header, full-bleed staffing board,
@@ -648,197 +642,56 @@ export function PlanWorkspace({
     setInspectorMode(null);
   }
 
-  const shortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (
-      event.key === "Escape" &&
-      isDocked &&
-      inspectorMode &&
-      !event.defaultPrevented &&
-      !document.querySelector("dialog[open],:popover-open") &&
-      !busy
-    ) {
-      event.preventDefault();
-      closeInspector();
-      return;
-    }
-    if (
-      event.altKey ||
-      event.metaKey ||
-      !event.ctrlKey ||
-      event.defaultPrevented ||
-      event.repeat ||
-      document.querySelector("dialog[open]")
-    )
-      return;
-    const key = event.key.toLowerCase();
-    if (key === "p" && !event.shiftKey) {
-      event.preventDefault();
+  usePlanShortcuts({
+    canDismiss: isDocked && !!inspectorMode && !busy,
+    closeInspector,
+    print: () => {
       if (plan && !disabled) setOutput("print");
-      return;
-    }
-    // Keep undo and redo local to the field being edited.
-    const target = event.target;
-    if (
-      target instanceof HTMLElement &&
-      (target.isContentEditable ||
-        target.closest("input, textarea, select") !== null)
-    )
-      return;
-    if (key === "z" && !event.shiftKey) {
-      event.preventDefault();
-      undo();
-    } else if (key === "y" || (key === "z" && event.shiftKey)) {
-      event.preventDefault();
-      redo();
-    }
+    },
+    undo,
+    redo,
   });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => shortcut(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
 
   const result = issues.result;
-  const issueCount = (result?.error_count ?? 0) + (result?.warning_count ?? 0);
-  const openCount = openShifts ?? 0;
-  const issuesLabel =
-    issues.status === "checking"
-      ? "Review issues · Checking"
-      : issues.status === "failed"
-        ? "Review issues · Check failed"
-        : issues.status === "idle"
-          ? "Review issues · Not checked"
-          : !result?.complete || result.truncated
-            ? `Review issues · Incomplete check · ${plural(issueCount, "finding", "findings")} returned · ${plural(openCount, "open shift", "open shifts")} on the schedule`
-            : `Review issues · ${plural(issueCount, "finding", "findings")} across the schedule · ${plural(openCount, "open shift", "open shifts")} · ${plural(Math.max(0, result.warning_count - openCount), "rule warning", "rule warnings")} · ${plural(result.error_count, "blocking error", "blocking errors")}`;
-
   function commandBar(finalizeButton: ReactNode) {
     if (!plan) return null;
-    const undoTitle = detail?.history.undo?.summary
-      ? `Undo: ${detail.history.undo.summary} (Ctrl+Z)`
-      : "Undo (Ctrl+Z)";
-    const redoTitle = detail?.history.redo?.summary
-      ? `Redo: ${detail.history.redo.summary} (Ctrl+Y)`
-      : "Redo (Ctrl+Y)";
     return (
       <header className="ws-command-header">
-        <div className="ws-cmd-left">
-          <div className="ws-title-row">
-            <h1
-              id="page-title"
-              ref={title}
-              tabIndex={-1}
-              className="visually-hidden"
-            >
-              {plan.name}
-              {planDetail && " · " + planDetail}
-            </h1>
-            <PlanPicker
-              schedules={schedules}
-              details={planDetails}
-              openId={scheduleId}
-              currentId={
-                current?.kind === "current" ? current.schedule.id : null
-              }
-              onSwitch={onSwitch}
-              onGenerate={onGenerate}
-              triggerClassName="btn ws-title-picker"
-              triggerLabel={
-                <>
-                  <span className="ws-title-picker-text">{plan.name}</span>
-                  <MenuChevron />
-                </>
-              }
-            />
-            <span className="ws-kind">
-              {kind === "current" && (
-                <span className="tag tag-current">Current</span>
-              )}
-              {kind === "most_recent" && (
-                <span className="tag">Most recent</span>
-              )}
-              <PlanTags schedule={plan} current={false} />
-            </span>
-            <span className="ws-date-inline display">
-              {displayLocalDate(plan.start_date)} –{" "}
-              {displayLocalDate(plan.end_date)}
-            </span>
-            {planDetail && <span className="fine-print">{planDetail}</span>}
-            {final && (
-              <span className="ws-readonly-hint">Read-only (Final)</span>
-            )}
-            {detail?.schedule.archived_at && (
-              <span className="ws-readonly-hint">Read-only (Archived)</span>
-            )}
-          </div>
-        </div>
-
+        <PlanTitle
+          ref={title}
+          plan={plan}
+          schedules={schedules}
+          details={planDetails}
+          currentId={current?.kind === "current" ? current.schedule.id : null}
+          kind={kind}
+          final={final}
+          archived={!!detail?.schedule.archived_at}
+          onSwitch={onSwitch}
+          onGenerate={onGenerate}
+        />
         <div
           className="ws-cmd-actions"
           role="group"
           aria-label="Schedule actions"
         >
           {detail && !readOnly && (
-            <>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={disabled || !detail.history.undo}
-                aria-label={undoTitle}
-                aria-keyshortcuts="Control+Z"
-                title={undoTitle}
-                onClick={undo}
-              >
-                <span aria-hidden="true">↶</span>
-                <span>Undo</span>
-                {detail.history.undo_count > 0 && (
-                  <span className="ws-count">{detail.history.undo_count}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={disabled || !detail.history.redo}
-                aria-label={redoTitle}
-                aria-keyshortcuts="Control+Y Control+Shift+Z"
-                title={redoTitle}
-                onClick={redo}
-              >
-                <span aria-hidden="true">↷</span>
-                <span>Redo</span>
-                {detail.history.redo_count > 0 && (
-                  <span className="ws-count">{detail.history.redo_count}</span>
-                )}
-              </button>
-              <span className="ws-cmd-sep" aria-hidden="true" />
-            </>
+            <HistoryActions
+              history={detail.history}
+              disabled={disabled}
+              undo={undo}
+              redo={redo}
+            />
           )}
-          <button
+          <ReviewIssuesButton
             ref={issuesButton}
-            type="button"
-            className="btn btn-sm ws-issues"
+            result={result}
+            status={issues.status}
+            openCount={openShifts ?? 0}
             disabled={!detail || loading}
-            aria-pressed={isDocked ? issuesOpen : undefined}
-            aria-haspopup={isDocked ? undefined : "dialog"}
-            aria-label={issuesLabel}
-            title={issuesLabel}
+            isDocked={isDocked}
+            issuesOpen={issuesOpen}
             onClick={showIssues}
-          >
-            Review issues
-            <span className="ws-issues-status" aria-hidden="true">
-              {issues.status === "checking" && "…"}
-              {issues.status === "failed" && "failed"}
-              {issues.status === "idle" && "check"}
-              {issues.status === "done" && result && (
-                <span
-                  className={`ws-issue ${result.error_count ? "is-error" : issueCount || !result.complete || result.truncated ? "is-warn" : "is-ok"}`}
-                >
-                  {issueCount}
-                  {(!result.complete || result.truncated) && "+"}
-                </span>
-              )}
-            </span>
-          </button>
+          />
           {detail && (
             <ScheduleOutputActions
               unsavedNotes={noteDrafts.size}

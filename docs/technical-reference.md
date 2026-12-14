@@ -54,6 +54,17 @@ the [README](../README.md).
   undo history. It keeps the prior board visible during refresh and suspends
   candidate reads until the new assignments, employees and policy arrive.
   `PlanWorkspace.tsx` owns shift selection, navigation and the inspector.
+  `schedule/PlanHeader.tsx` renders the schedule title, history controls and
+  issue count. `schedule/usePlanShortcuts.ts` handles window shortcuts.
+  `schedule/BoardToolbar.tsx` uses the board's navigation and filter state.
+  `schedule/SwapPicker.tsx` owns search and paging for unlocked swap targets.
+- `hooks/useFileSave.ts` handles backup and export results. While a replacement
+  awaits confirmation, the hook holds the original write operation together
+  with the destination and token returned by the desktop. Changing the schedule
+  revision closes the old export dialog and invalidates its pending selection.
+- Screen styles live in `styles/screens/`, including the Welcome Guide,
+  Help and Fairness. Shared controls live in `styles/components.css`.
+  `styles/index.css` sets the import order and loads print styles last.
 
 ### Navigation
 
