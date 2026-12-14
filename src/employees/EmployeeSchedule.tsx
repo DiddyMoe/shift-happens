@@ -1,5 +1,6 @@
 import { Link } from "react-router";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import { onAppEvent } from "../lib/appEvents";
 import { entryHours } from "../availability/intervalPreview";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
@@ -45,12 +46,22 @@ function AssignedShifts({
   shifts: readonly Assignment[];
   minutes: number;
 }) {
-  // Keep the schedule-wide check mounted as individual employees load.
+  // Every assigned shift has positive paid minutes. The dashboard lets us
+  // skip a whole-plan check for unscheduled staff while shifts are loading.
   const validation = useCommandQuery(
-    schedule.id + ":" + schedule.revision,
+    minutes > 0 || shifts.length ? schedule.id + ":" + schedule.revision : null,
     () => validateSchedule(schedule.id),
   );
-  useOtherScreenChanges(validation.reload);
+  // Saving a profile while switching employees can change eligibility
+  // without changing either the route or the schedule revision.
+  const reload = validation.reload;
+  useEffect(
+    () =>
+      onAppEvent("data-changed", ({ keepFindings }) => {
+        if (!keepFindings) reload();
+      }),
+    [reload],
+  );
   const checked = shifts.length ? validation.currentData : null;
   const tagsByShift = useMemo(() => {
     const tags = new Map<string, Finding[]>();
