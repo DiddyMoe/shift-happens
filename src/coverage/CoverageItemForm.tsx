@@ -18,13 +18,7 @@ import {
   type Position,
 } from "../lib/positionsCoverage";
 import { IntervalPreview } from "./IntervalPreview";
-
-/** Where an item's shift falls, relative to its operational day. */
-const timings = [
-  { value: "0,0", start: 0, end: 0, label: "Same day" },
-  { value: "0,1", start: 0, end: 1, label: "Ends next day" },
-  { value: "1,1", start: 1, end: 1, label: "Starts next day" },
-] as const;
+import { timings } from "./timings";
 
 export function CoverageItemForm({
   template,

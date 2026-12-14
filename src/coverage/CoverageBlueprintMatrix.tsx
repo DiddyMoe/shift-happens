@@ -30,8 +30,9 @@ import {
   type Position,
 } from "../lib/positionsCoverage";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
+import { timings, type TimingValue } from "./timings";
 
-const defaultTiming = (shift: ShiftTemplate) =>
+const defaultTiming = (shift: ShiftTemplate): TimingValue =>
   isOvernightShift(shift) ? "0,1" : "0,0";
 
 function useMatrixDay(template: CoverageTemplate | undefined, version: number) {
@@ -91,9 +92,7 @@ export function CoverageBlueprintMatrix({
   } | null>(null);
   const [newShiftId, setNewShiftId] = useState("");
   const [newCount, setNewCount] = useState("1");
-  const [newOffsetMode, setNewOffsetMode] = useState<"0,0" | "0,1" | "1,1">(
-    "0,0",
-  );
+  const [newOffsetMode, setNewOffsetMode] = useState<TimingValue>("0,0");
   const addDialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = addDialogRef.current;
@@ -694,24 +693,22 @@ export function CoverageBlueprintMatrix({
                   <select
                     disabled={mutation.busy}
                     value={newOffsetMode}
-                    onChange={(e) =>
-                      setNewOffsetMode(e.target.value as "0,0" | "0,1" | "1,1")
-                    }
+                    onChange={(e) => {
+                      const timing = timings.find(
+                        (t) => t.value === e.target.value,
+                      );
+                      if (timing) setNewOffsetMode(timing.value);
+                    }}
                   >
-                    {selectedIsOvernight ? (
-                      <option value="0,1">
-                        Starts operational day, ends next morning (0 → +1)
-                      </option>
-                    ) : (
-                      <>
-                        <option value="0,0">
-                          Same operational day (0 → 0)
+                    {timings
+                      .filter(
+                        (t) => selectedIsOvernight === (t.start !== t.end),
+                      )
+                      .map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
                         </option>
-                        <option value="1,1">
-                          Next calendar morning (+1 → +1)
-                        </option>
-                      </>
-                    )}
+                      ))}
                   </select>
                 </label>
               </div>
