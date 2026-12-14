@@ -283,7 +283,7 @@ export function CompareDrafts({
           <option key={p.id} value={p.id}>
             {planLabel(p)} ·{" "}
             {details.get(p.id) ??
-              `rev ${p.revision} · ${formatLocalTimestamp(p.created_at)}`}
+              `Created ${formatLocalTimestamp(p.created_at)}`}
           </option>
         ))}
       </select>

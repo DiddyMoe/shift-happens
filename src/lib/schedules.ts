@@ -74,7 +74,7 @@ export function planChoiceDetails(plans: readonly PlanChoice[]) {
     group.forEach((plan, i) => {
       details.set(
         plan.id,
-        `#${i + 1} · Created ${formatLocalTimestamp(plan.created_at)} · rev ${plan.revision}`,
+        `#${i + 1} · Created ${formatLocalTimestamp(plan.created_at)}`,
       );
     });
   }

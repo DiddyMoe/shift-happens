@@ -281,8 +281,7 @@ export function RosterChanges({
               <p>
                 {schedule.start_date} – {schedule.end_date} ·{" "}
                 {published && <>Published {data?.published_on} · </>}
-                Final revision {revision} to {schedule.status} revision{" "}
-                {schedule.revision} · {report.changed} changed{" "}
+                {report.changed} changed{" "}
                 {report.changed === 1 ? "slot" : "slots"}
               </p>
               {report.reusedName && (
