@@ -381,6 +381,7 @@ export interface FairnessRow {
   readonly minimum: ReturnType<typeof minimumProgress>;
   readonly overtimeMinutes: number;
   readonly shiftCount: number;
+  readonly weekendEligible: boolean;
   readonly weekendShifts: number;
   readonly nightShifts: number;
   readonly holidayShifts: number;
@@ -392,8 +393,7 @@ export interface FairnessSummary {
   readonly filledSlots: number;
   readonly coveragePct: number;
   readonly totalOvertimeMinutes: number;
-  readonly minWeekends: number;
-  readonly maxWeekends: number;
+  readonly weekendRange: { min: number; max: number } | null;
   readonly overallPreferencePct: number | null;
   readonly rows: readonly FairnessRow[];
 }
@@ -428,8 +428,7 @@ export function computeFairnessSummary(
   let prefTotal = 0;
   let prefMatched = 0;
   let totalOvertimeMinutes = 0;
-  let minWeekends = Number.POSITIVE_INFINITY;
-  let maxWeekends = 0;
+  let weekendRange: FairnessSummary["weekendRange"] = null;
   const rows: FairnessRow[] = [];
 
   for (const [employeeId, displayName] of roster.employeeNames) {
@@ -459,9 +458,11 @@ export function computeFairnessSummary(
     const prefChecked = emp?.preferred_time_of_day ? shifts.length : 0;
     prefTotal += prefChecked;
     prefMatched += prefHits;
-    if (emp?.can_work_weekends) {
-      minWeekends = Math.min(minWeekends, weekendShifts);
-      maxWeekends = Math.max(maxWeekends, weekendShifts);
+    const weekendEligible = emp?.can_work_weekends ?? false;
+    if (weekendEligible) {
+      weekendRange ??= { min: weekendShifts, max: weekendShifts };
+      weekendRange.min = Math.min(weekendRange.min, weekendShifts);
+      weekendRange.max = Math.max(weekendRange.max, weekendShifts);
     }
 
     rows.push({
@@ -473,6 +474,7 @@ export function computeFairnessSummary(
       minimum: minimumProgress(emp, calendar, byWeek, byTwoWeek),
       overtimeMinutes,
       shiftCount: shifts.length,
+      weekendEligible,
       weekendShifts,
       nightShifts,
       holidayShifts,
@@ -480,8 +482,6 @@ export function computeFairnessSummary(
         prefChecked > 0 ? Math.round((prefHits / prefChecked) * 100) : null,
     });
   }
-
-  rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
 
   return {
     totalSlots,
@@ -491,8 +491,7 @@ export function computeFairnessSummary(
         ? 100
         : Math.min(99, Math.round((filledSlots / totalSlots) * 100)),
     totalOvertimeMinutes,
-    minWeekends: Number.isFinite(minWeekends) ? minWeekends : 0,
-    maxWeekends,
+    weekendRange,
     overallPreferencePct:
       prefTotal > 0 ? Math.round((prefMatched / prefTotal) * 100) : null,
     rows,

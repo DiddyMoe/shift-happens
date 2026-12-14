@@ -140,7 +140,7 @@ export function FairnessView({
     );
   };
 
-  const weekendSpread = summary.maxWeekends - summary.minWeekends;
+  const { weekendRange } = summary;
 
   return (
     <div className="fairness-view">
@@ -200,10 +200,12 @@ export function FairnessView({
         <div className="fairness-kpi">
           <span className="fairness-kpi-label">Weekend spread</span>
           <strong className="fairness-kpi-value">
-            {summary.minWeekends}–{summary.maxWeekends}
+            {weekendRange ? `${weekendRange.min}–${weekendRange.max}` : "—"}
           </strong>
           <span className="fairness-kpi-sub">
-            Min–max weekend shifts per eligible staff
+            {weekendRange
+              ? "Min–max weekend shifts per eligible staff"
+              : "No active staff eligible for weekends"}
           </span>
         </div>
         <div className="fairness-kpi">
@@ -245,9 +247,10 @@ export function FairnessView({
                 ? (100 * row.nightShifts) / row.shiftCount
                 : 0;
               const isWeekendOutlier =
-                weekendSpread >= 2 &&
-                row.weekendShifts === summary.maxWeekends &&
-                row.weekendShifts > 0;
+                row.weekendEligible &&
+                weekendRange &&
+                weekendRange.max - weekendRange.min >= 2 &&
+                row.weekendShifts === weekendRange.max;
               return (
                 <tr
                   key={row.employeeId}
