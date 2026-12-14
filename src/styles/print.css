@@ -269,7 +269,8 @@
     .dock-inspector {
     display: none;
   }
-  dialog.help-dialog {
+  dialog.help-dialog,
+  dialog.print-dialog[open] {
     position: static;
     display: block;
     width: auto;
@@ -282,6 +283,8 @@
     background: white;
     box-shadow: none;
     color: black;
+  }
+  dialog.help-dialog {
     page: help-cheat-sheet;
   }
   dialog.help-dialog:not([open]) {
@@ -345,20 +348,6 @@
      body; a page name on the dialog itself is not applied. */
   body:has(dialog.print-dialog[open]):not(:has(dialog.help-dialog[open])) {
     page: schedule-export;
-  }
-  dialog.print-dialog[open] {
-    position: static;
-    display: block;
-    width: auto;
-    height: auto;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    overflow: visible;
-    border: 0;
-    background: white;
-    box-shadow: none;
-    color: black;
   }
   .print-dialog::backdrop,
   .print-dialog-bar,
