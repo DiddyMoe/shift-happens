@@ -1,4 +1,5 @@
 import { type RecordMetadata } from "./records";
+import { formatLocalTimestamp } from "./fileDetails";
 import { desktopInvoke } from "./ipc";
 import type { DayType } from "./positionsCoverage";
 import type { TimeOfDay } from "./employees";
@@ -6,7 +7,13 @@ import type { CoverageBehavior, HolidaySet } from "./holidays";
 
 export type ScheduleStatus = "draft" | "final";
 export type ScheduleFilter =
-  "non_archived" | "draft" | "final" | "archived" | "current" | "all";
+  | "non_archived"
+  | "draft"
+  | "final"
+  | "all_finals"
+  | "archived"
+  | "current"
+  | "all";
 export interface Schedule extends RecordMetadata {
   readonly name: string;
   readonly start_date: string;
@@ -27,6 +34,51 @@ export function planLabel(plan: Schedule) {
     plan.end_date +
     (plan.archived_at ? " · Archived" : "")
   );
+}
+
+export type PlanChoice = Pick<
+  Schedule,
+  | "id"
+  | "name"
+  | "status"
+  | "start_date"
+  | "end_date"
+  | "created_at"
+  | "revision"
+> & { readonly archived_at?: string | null };
+
+/** Same-name drafts and finals may cover identical dates. Keep ordinary
+ * choices short, and distinguish copies even if created in the same second. */
+export function planChoiceDetails(plans: readonly PlanChoice[]) {
+  const groups = new Map<string, PlanChoice[]>();
+  for (const plan of plans) {
+    const key = JSON.stringify([
+      plan.name.normalize("NFC").replace(/\s+/gu, " "),
+      plan.status,
+      plan.start_date,
+      plan.end_date,
+      Boolean(plan.archived_at),
+    ]);
+    const group = groups.get(key);
+    if (group) group.push(plan);
+    else groups.set(key, [plan]);
+  }
+  const details = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    group.sort(
+      (a, b) =>
+        Date.parse(a.created_at) - Date.parse(b.created_at) ||
+        a.id.localeCompare(b.id),
+    );
+    group.forEach((plan, i) => {
+      details.set(
+        plan.id,
+        `#${i + 1} · Created ${formatLocalTimestamp(plan.created_at)} · rev ${plan.revision}`,
+      );
+    });
+  }
+  return details;
 }
 
 export type CurrentSchedule =

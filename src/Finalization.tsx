@@ -136,6 +136,7 @@ function Findings({
 export function Finalization({
   schedule,
   schedules,
+  planDetail,
   policy,
   unsavedNotes,
   disabled = false,
@@ -148,6 +149,7 @@ export function Finalization({
 }: {
   schedule: Schedule;
   schedules: readonly Schedule[];
+  planDetail: string | undefined;
   policy: SchedulingPolicy;
   unsavedNotes: ReadonlyMap<string, string>;
   disabled?: boolean;
@@ -444,6 +446,7 @@ export function Finalization({
         >
           <h2 id="review-title">
             Review &amp; finalize · {review.schedule.name}
+            {planDetail && " · " + planDetail}
           </h2>
           <div className="review-split">
             <section

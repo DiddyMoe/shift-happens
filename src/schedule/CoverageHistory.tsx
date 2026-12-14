@@ -80,12 +80,14 @@ function summarize(days: PositionDay[]) {
 
 export function CoverageHistory({
   plans,
+  details,
   start,
   end,
   onDirty,
   onBusy,
 }: {
   plans: Schedule[];
+  details: ReadonlyMap<string, string>;
   start: string;
   end: string;
   onDirty: (id: string, dirty: boolean) => void;
@@ -189,6 +191,7 @@ export function CoverageHistory({
           <Publication
             key={plan.id + ":" + plan.revision}
             plan={plan}
+            detail={details.get(plan.id)}
             initial={report.data?.publications[plan.id] ?? null}
             today={today}
             onDirty={(dirty) => onDirty(plan.id, dirty)}

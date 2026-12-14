@@ -18,6 +18,8 @@ import {
   archiveSchedule,
   getCurrentSchedule,
   listSchedules,
+  planChoiceDetails,
+  planLabel,
   type Schedule,
   type ScheduleFilter,
 } from "./lib/schedules";
@@ -43,7 +45,8 @@ const FairnessHistory = lazy(() =>
   })),
 );
 
-type IndexFilter = Exclude<ScheduleFilter, "current"> | "due" | "awaiting";
+type IndexFilter =
+  Exclude<ScheduleFilter, "current" | "all_finals"> | "due" | "awaiting";
 const filters: readonly { value: IndexFilter; label: string }[] = [
   { value: "non_archived", label: "Active" },
   { value: "draft", label: "Drafts" },
@@ -116,7 +119,7 @@ function ScheduleIndex() {
 
   const today = useLocalToday();
   const settings = useCommandQuery("publication", getSettings);
-  const target = settings.data?.find(
+  const target = settings.currentData?.find(
     (s) => s.key === "publication_lead_days",
   )?.value;
   const lead = target?.kind === "integer" ? target.value : null;
@@ -124,30 +127,29 @@ function ScheduleIndex() {
     "compare" | "copy" | "history" | "coverage" | null
   >(null);
   const [search, setSearch] = useState("");
+  // These pairs of tabs share a database query. Apply the narrower filter
+  // locally, including when the tab changes during an in-flight read.
+  const sourceFilter =
+    filter === "due" ? "draft" : filter === "awaiting" ? "final" : filter;
   const {
     data: loaded,
     error,
     reload,
     loading,
     stale,
-  } = useAsyncQuery(filter, async () => {
+  } = useAsyncQuery(sourceFilter, async () => {
     const [rows, current] = await Promise.all([
-      listSchedules(
-        filter === "due" ? "draft" : filter === "awaiting" ? "final" : filter,
-      ).then(readCommandResult),
+      listSchedules(sourceFilter).then(readCommandResult),
       getCurrentSchedule().then(readCommandResult),
     ]);
-    return {
-      filter,
-      rows:
-        filter === "awaiting"
-          ? rows.filter((plan) => !plan.published_on)
-          : rows,
-      current,
-    };
+    return { rows, current };
   });
   const { busy: archiving, run, feedback, setFeedback } = useRecordMutation();
   const [archiveTarget, setArchiveTarget] = useState<Schedule | null>(null);
+  const details = useMemo(
+    () => planChoiceDetails(loaded?.rows ?? []),
+    [loaded],
+  );
   const [publishing, setPublishing] = useState<Schedule | null>(null);
 
   const selection = useCurrentSelection(
@@ -200,12 +202,17 @@ function ScheduleIndex() {
   }, [lead, loaded]);
   const through = moveDate(today, 7) || "9999-12-31";
   const tabRows = useMemo(() => {
-    if (loaded?.filter !== "due") return loaded?.rows;
+    if (!loaded || stale) return;
+    // Number all matching finals before hiding the ones already published.
+    if (filter === "awaiting")
+      return loaded.rows.filter((plan) => !plan.published_on);
+    if (filter !== "due") return loaded.rows;
+    if (lead === null) return;
     return loaded.rows.filter((s) => {
       const due = deadlines.get(s.id);
       return due && due <= through && s.end_date >= today;
     });
-  }, [loaded, deadlines, through, today]);
+  }, [loaded, stale, filter, lead, deadlines, through, today]);
   const names = useMemo(
     () => tabRows?.map((s) => textSearchKey(s.name)),
     [tabRows],
@@ -253,6 +260,7 @@ function ScheduleIndex() {
           <RosterChanges
             source="published"
             schedule={publishing}
+            detail={details.get(publishing.id)}
             onClose={() => setPublishing(null)}
             onRecorded={() => {
               setPublishing(null);
@@ -328,7 +336,7 @@ function ScheduleIndex() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {query && tabRows && !stale && (
+          {query && tabRows && (
             <>
               <span className="fine-print display">
                 {rows?.length ?? 0} of {tabRows.length}
@@ -364,56 +372,50 @@ function ScheduleIndex() {
         </p>
       )}
       {error && <LoadError message={error} onRetry={reload} />}
-      {loading && !rows?.length && (
+      {(loading || (filter === "due" && settings.loading)) && !rows?.length && (
         <p className="status-line" role="status">
           Loading schedules…
         </p>
       )}
-      {rows &&
-        rows.length === 0 &&
-        !loading &&
-        !error &&
-        (filter !== "due" ||
-          (lead !== null && !settings.loading && !settings.error)) && (
-          <div className="empty">
-            <h2>No schedules found</h2>
-            <p>
-              {query
-                ? "No schedules match that name."
-                : filter === "awaiting"
-                  ? "No active finals are awaiting publication."
-                  : filter === "due"
-                    ? "No upcoming drafts are due in the next seven days or overdue."
-                    : filter === "non_archived" || filter === "all"
-                      ? "Generate a new draft schedule to get started."
-                      : "No schedules match this category."}
-            </p>
-            <div className="cluster" style={{ marginTop: 12 }}>
-              {query && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setSearch("")}
-                >
-                  Clear search
-                </button>
-              )}
-              <Link className="btn btn-primary" to="/?open=generate">
-                Generate schedule…
-              </Link>
-            </div>
+      {rows && rows.length === 0 && !loading && !error && (
+        <div className="empty">
+          <h2>No schedules found</h2>
+          <p>
+            {query
+              ? "No schedules match that name."
+              : filter === "awaiting"
+                ? "No active finals are awaiting publication."
+                : filter === "due"
+                  ? "No upcoming drafts are due in the next seven days or overdue."
+                  : filter === "non_archived" || filter === "all"
+                    ? "Generate a new draft schedule to get started."
+                    : "No schedules match this category."}
+          </p>
+          <div className="cluster" style={{ marginTop: 12 }}>
+            {query && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setSearch("")}
+              >
+                Clear search
+              </button>
+            )}
+            <Link className="btn btn-primary" to="/?open=generate">
+              Generate schedule…
+            </Link>
           </div>
-        )}
-      {rows && rows.length > 0 && !(stale && error) && (
+        </div>
+      )}
+      {rows && rows.length > 0 && (
         <div
-          className={stale ? "table-wrap is-refreshing" : "table-wrap"}
+          className="table-wrap"
           inert={loading || !!error}
           aria-busy={loading}
         >
           <table className="data-table all-table">
             <caption className="visually-hidden">
-              Saved schedules,{" "}
-              {filters.find((f) => f.value === loaded?.filter)?.label}
+              Saved schedules, {filters.find((f) => f.value === filter)?.label}
             </caption>
             <thead>
               <tr>
@@ -431,6 +433,9 @@ function ScheduleIndex() {
                 const isCurr = schedule.id === currentId;
                 const archived = schedule.archived_at !== null;
                 const deadline = deadlines.get(schedule.id);
+                const label = [planLabel(schedule), details.get(schedule.id)]
+                  .filter(Boolean)
+                  .join(" · ");
                 return (
                   <tr
                     key={schedule.id}
@@ -447,6 +452,12 @@ function ScheduleIndex() {
                     <td>
                       <Link to={`/?id=${encodeURIComponent(schedule.id)}`}>
                         {schedule.name}
+                        {details.has(schedule.id) && (
+                          <span className="fine-print">
+                            {" "}
+                            · {details.get(schedule.id)}
+                          </span>
+                        )}
                       </Link>
                       {deadline && (
                         <div className="all-deadline">
@@ -489,7 +500,7 @@ function ScheduleIndex() {
                                 type="button"
                                 onClick={() => setPublishing(schedule)}
                                 aria-haspopup="dialog"
-                                aria-label={`Awaiting publication. Review changes and record publication for ${schedule.name}`}
+                                aria-label={`Awaiting publication. Review changes and record publication for ${label}`}
                               >
                                 {filter === "awaiting"
                                   ? "Record publication…"
@@ -505,6 +516,7 @@ function ScheduleIndex() {
                     <td className="actions">
                       <Link
                         className="btn btn-sm"
+                        aria-label={`Open ${schedule.status} · ${label}`}
                         to={`/?id=${encodeURIComponent(schedule.id)}`}
                       >
                         Open
@@ -549,7 +561,10 @@ function ScheduleIndex() {
           onCancel={() => setArchiveTarget(null)}
         >
           <p>
-            <strong>{archiveTarget.name}</strong> (
+            <strong>{archiveTarget.name}</strong>
+            {details.has(archiveTarget.id) &&
+              " · " + details.get(archiveTarget.id)}{" "}
+            (
             <span className="display">
               {displayLocalDate(archiveTarget.start_date)} to{" "}
               {displayLocalDate(archiveTarget.end_date)}

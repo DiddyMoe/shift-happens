@@ -9,6 +9,7 @@ import { PlanTags } from "./PlanTags";
  * listed in All schedules. */
 export function PlanPicker({
   schedules,
+  details,
   openId,
   currentId,
   onSwitch,
@@ -17,6 +18,7 @@ export function PlanPicker({
   triggerClassName,
 }: {
   schedules: readonly Schedule[];
+  details: ReadonlyMap<string, string>;
   openId: string | null;
   currentId: string | null;
   onSwitch: () => void;
@@ -66,6 +68,11 @@ export function PlanPicker({
                       current={schedule.id === currentId}
                     />
                   </span>
+                  {details.has(schedule.id) && (
+                    <span className="plan-picker-meta">
+                      {details.get(schedule.id)}
+                    </span>
+                  )}
                 </Link>
               </li>
             ))}

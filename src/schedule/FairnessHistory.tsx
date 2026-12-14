@@ -7,7 +7,12 @@ import { desktopInvoke } from "../lib/ipc";
 import { listEmployees, employmentLabels } from "../lib/employees";
 import { formatHours } from "../lib/duration";
 import { staffLabels } from "../lib/staffLabels";
-import { listSchedules, planLabel, type Schedule } from "../lib/schedules";
+import {
+  listSchedules,
+  planChoiceDetails,
+  planLabel,
+  type Schedule,
+} from "../lib/schedules";
 import { isWeekendOperationalDate, shiftShare } from "../lib/schedulingPolicy";
 import { moveDate } from "../lib/localDate";
 import { CoverageHistory } from "./CoverageHistory";
@@ -71,11 +76,11 @@ export function FairnessHistory({
   onClose: () => void;
   initialEnd?: string | undefined;
 }) {
-  const plans = useCommandQuery("finals", () => listSchedules("all"));
+  const plans = useCommandQuery("finals", () => listSchedules("all_finals"));
   const dates = useDraftSwitch();
   const [saving, setSaving] = useState(0);
   const coverage = mode === "coverage";
-  const finals = plans.data?.filter((p) => p.status === "final") ?? [];
+  const finals = plans.data ?? [];
   return (
     <ReviewDialog
       title={coverage ? "Coverage history" : "Fairness history"}
@@ -124,7 +129,7 @@ function History({
   onBusy,
 }: {
   coverage: boolean;
-  plans: Schedule[];
+  plans: readonly Schedule[];
   initialEnd: string;
   edits: DraftSwitch;
   saving: boolean;
@@ -146,34 +151,54 @@ function History({
     });
   }
   const [end, setEnd] = useState(initialEnd);
-  const start = moveDate(end, -55);
   const [sort, setSort] = useState<Sort>("minutes");
   const [peer, setPeer] = useState("all");
   const [chosen, setChosen] = useState<Set<string> | null>(null);
-  const available = plans.filter(
-    (p) => start && p.start_date <= end && p.end_date >= start,
-  );
-  const isSelected = (p: Schedule) =>
-    chosen ? chosen.has(p.id) : !p.archived_at;
-  const selected = available.filter(isSelected);
-  const dates = Array.from({ length: 56 }, (_, i) => moveDate(start, i));
-  const counts = dates.map(
-    (d) => selected.filter((p) => p.start_date <= d && p.end_date >= d).length,
-  );
-  const dup = counts.findIndex((n) => n > 1);
-  const gaps = dates.filter((_, i) => !counts[i]);
-  const schedules = selected.map((p) => ({
-    id: p.id,
-    expected_revision: p.revision,
-  }));
-  const request = { schedules, start, end };
-  const ready = schedules.length > 0 && dup < 0 && !!start;
+  const details = useMemo(() => planChoiceDetails(plans), [plans]);
+  const { start, available, dates, dayIndex } = useMemo(() => {
+    const start = moveDate(end, -55);
+    const dates = start
+      ? Array.from({ length: 56 }, (_, i) => moveDate(start, i))
+      : [];
+    return {
+      start,
+      available: start
+        ? plans.filter((p) => p.start_date <= end && p.end_date >= start)
+        : [],
+      dates,
+      dayIndex: new Map(dates.map((date, i) => [date, i])),
+    };
+  }, [plans, end]);
+  const { selected, duplicate, gaps, request } = useMemo(() => {
+    const selected = available.filter((p) =>
+      chosen ? chosen.has(p.id) : !p.archived_at,
+    );
+    // Count starts and the day after each inclusive end, clipping to the window.
+    const changes = new Int32Array(dates.length + 1);
+    const schedules = selected.map((p) => {
+      const first = dayIndex.get(p.start_date) ?? 0;
+      const after = (dayIndex.get(p.end_date) ?? dates.length - 1) + 1;
+      changes[first]!++;
+      changes[after]!--;
+      return { id: p.id, expected_revision: p.revision };
+    });
+    let count = 0;
+    let duplicate: string | undefined;
+    const gaps: string[] = [];
+    for (const [i, day] of dates.entries()) {
+      count += changes[i]!;
+      if (!count) gaps.push(day);
+      if (count > 1) duplicate ??= day;
+    }
+    return { selected, duplicate, gaps, request: { schedules, start, end } };
+  }, [available, chosen, dates, dayIndex, start, end]);
+  const ready = selected.length > 0 && !duplicate;
   const work = useCommandQuery(
     !coverage && ready ? JSON.stringify(request) : null,
     () => desktopInvoke<DailyWork[]>("get_fairness_history", { request }),
   );
   const staff = useCommandQuery(coverage ? null : "staff", () =>
-    listEmployees("active", null, ""),
+    listEmployees("active", null, "", { omit_notes: true }),
   );
   const staffTotals = useMemo(() => {
     const historyNames = (work.data ?? []).map((d) => ({
@@ -318,7 +343,7 @@ function History({
           <label key={p.id}>
             <input
               type="checkbox"
-              checked={isSelected(p)}
+              checked={chosen ? chosen.has(p.id) : !p.archived_at}
               onChange={(e) => {
                 const ids = new Set(selected.map((s) => s.id));
                 if (e.target.checked) ids.add(p.id);
@@ -326,7 +351,8 @@ function History({
                 changeWindow(() => setChosen(ids));
               }}
             />
-            {planLabel(p)} · {formatLocalTimestamp(p.updated_at)}
+            {planLabel(p)} · {details.has(p.id) && details.get(p.id) + " · "}
+            Updated {formatLocalTimestamp(p.updated_at)}
           </label>
         ))}
         {!available.length && (
@@ -336,9 +362,9 @@ function History({
       {available.length > 0 && !selected.length && (
         <p>Select a final roster to view history.</p>
       )}
-      {dup >= 0 && (
+      {duplicate && (
         <p className="notice notice-warn" role="alert">
-          Multiple final schedules cover {dates[dup]}. Deselect overlapping
+          Multiple final schedules cover {duplicate}. Deselect overlapping
           rosters to avoid counting work twice.
         </p>
       )}
@@ -351,6 +377,7 @@ function History({
       {ready && coverage && (
         <CoverageHistory
           plans={selected}
+          details={details}
           start={start}
           end={end}
           onDirty={markDate}

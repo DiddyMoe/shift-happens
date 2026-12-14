@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Confirmation } from "../RecordControls";
 import { useWindowDraft } from "../hooks/useWindowDraft";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { localDateOrdinal, parseLocalDate } from "../lib/localDate";
@@ -20,6 +21,7 @@ function leadTime(start: string, published: string | null) {
 
 export function Publication({
   plan,
+  detail,
   initial,
   today,
   onSaved,
@@ -27,6 +29,7 @@ export function Publication({
   onDirty,
 }: {
   plan: Schedule;
+  detail: string | undefined;
   initial: string | null;
   today: string;
   onSaved?: () => void;
@@ -35,17 +38,26 @@ export function Publication({
 }) {
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial ?? "");
+  const [incomplete, setIncomplete] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState("");
-  useWindowDraft(draft !== (saved ?? ""), "publication date for " + plan.name);
+  const label = planLabel(plan) + (detail ? " · " + detail : "");
+  const dirty = incomplete || draft !== (saved ?? "");
+  const invalid = incomplete || (draft !== "" && !parseLocalDate(draft).ok);
+  const clearing = !invalid && !draft && !!saved;
+  const disabled = busy || !dirty || invalid || draft > today;
+  useWindowDraft(dirty, "publication date for " + label);
+  function editDate(input: HTMLInputElement) {
+    // A partially filled native date has the same value as an empty one.
+    const partial = input.validity.badInput;
+    setIncomplete(partial);
+    setDraft(input.value);
+    onDirty?.(partial || input.value !== (saved ?? ""));
+    setError("");
+  }
   async function save() {
-    if (
-      busy ||
-      draft === (saved ?? "") ||
-      draft > today ||
-      (draft && !parseLocalDate(draft).ok)
-    )
-      return;
+    if (disabled) return;
     setBusy(true);
     onBusy?.(true);
     setError("");
@@ -75,7 +87,9 @@ export function Publication({
       className="publication-row"
       onSubmit={(event) => {
         event.preventDefault();
-        void save();
+        if (disabled) return;
+        if (clearing) setConfirmClear(true);
+        else void save();
       }}
     >
       <div>
@@ -83,6 +97,7 @@ export function Publication({
         <div className="fine-print">
           {plan.start_date} – {plan.end_date}
           {plan.archived_at && " · Archived"}
+          {detail && " · " + detail}
         </div>
       </div>
       {plan.archived_at ? (
@@ -90,26 +105,25 @@ export function Publication({
       ) : (
         <div className="cluster">
           <input
-            aria-label={"Publication date for " + planLabel(plan)}
+            aria-label={"Publication date for " + label}
             type="date"
             max={today}
             min="0001-01-01"
             value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              onDirty?.(e.target.value !== (saved ?? ""));
-              setError("");
+            onChange={(e) => editDate(e.currentTarget)}
+            onKeyUp={(e) => {
+              // Erasing the final segment can change validity without
+              // changing the empty string exposed by the date control.
+              if (e.currentTarget.validity.badInput !== incomplete)
+                editDate(e.currentTarget);
             }}
             disabled={busy}
           />
-          <button
-            className="btn btn-sm"
-            disabled={busy || (saved ?? "") === draft || draft > today}
-          >
+          <button className="btn btn-sm" disabled={disabled}>
             {busy
               ? "Saving…"
-              : !draft && saved
-                ? "Clear publication"
+              : clearing
+                ? "Clear publication…"
                 : saved
                   ? "Update date"
                   : "Record publication"}
@@ -117,13 +131,34 @@ export function Publication({
         </div>
       )}
       <span role="status">{leadTime(plan.start_date, saved)}</span>
-      {draft > today && !plan.archived_at && (
+      {invalid && (
+        <p role="alert">Enter a complete date or clear all the date fields.</p>
+      )}
+      {!invalid && draft > today && !plan.archived_at && (
         <p role="alert">Choose today or an earlier publication date.</p>
       )}
-      {!draft && saved && (
+      {clearing && (
         <p className="notice notice-warn">
           Clearing this publication also removes its saved staff comparison.
         </p>
+      )}
+      {confirmClear && (
+        <Confirmation
+          title="Clear publication?"
+          confirmLabel="Clear publication"
+          danger
+          busy={busy}
+          onCancel={() => setConfirmClear(false)}
+          onConfirm={() => {
+            setConfirmClear(false);
+            void save();
+          }}
+        >
+          <p>
+            This removes the publication date ({saved}) and the saved staff
+            comparison for {label}. The schedule itself will be kept.
+          </p>
+        </Confirmation>
       )}
       {error && <p role="alert">{error}</p>}
     </form>

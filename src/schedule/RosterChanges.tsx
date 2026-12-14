@@ -168,11 +168,13 @@ function shifts(rows: ShiftChange[]) {
 export function RosterChanges({
   source,
   schedule,
+  detail,
   onRecorded,
   onClose,
 }: {
   source: "published" | "final";
   schedule: Schedule;
+  detail: string | undefined;
   onRecorded?: () => void;
   onClose: () => void;
 }) {
@@ -247,6 +249,7 @@ export function RosterChanges({
             </p>
             <Publication
               plan={schedule}
+              detail={detail}
               today={today}
               initial={data.current_date}
               onSaved={onRecorded ?? result.reload}
