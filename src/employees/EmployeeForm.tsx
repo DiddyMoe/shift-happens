@@ -1,4 +1,4 @@
-import { notesError } from "../lib/text";
+import { nameError, notesError } from "../lib/text";
 import { NotesInput, ActiveStatusField } from "../components/RecordFields";
 import {
   useEffect,
@@ -186,6 +186,7 @@ export function EmployeeForm({
     }
   }
   function chooseMinimumRule(rule: MinimumRule) {
+    setValidationError("");
     setCustomized((c) => ({ ...c, minimum: true }));
     setMinimumRule(rule);
     setData((d) => ({
@@ -206,24 +207,13 @@ export function EmployeeForm({
   }
   function validateAndSave(): boolean {
     if (locked) return false;
-    const error = notesError(data.notes);
+    const error =
+      nameError(data.first_name, "First name") ||
+      nameError(data.last_name, "Last name") ||
+      nameError(data.display_name, "Display name") ||
+      notesError(data.notes);
     if (error) {
       setValidationError(error);
-      onSwitchSection?.("profile");
-      return false;
-    }
-    if (!data.first_name.trim()) {
-      setValidationError("Enter a first name on Profile & Hours.");
-      onSwitchSection?.("profile");
-      return false;
-    }
-    if (!data.last_name.trim()) {
-      setValidationError("Enter a last name on Profile & Hours.");
-      onSwitchSection?.("profile");
-      return false;
-    }
-    if (!data.display_name.trim()) {
-      setValidationError("Enter a display name on Profile & Hours.");
       onSwitchSection?.("profile");
       return false;
     }
@@ -257,14 +247,27 @@ export function EmployeeForm({
       return false;
     }
     if (
-      data.weekend_rotation_pattern === "every_other_weekend" &&
-      !data.weekend_rotation_anchor_date
+      data.minimum_period === data.maximum_period &&
+      data.minimum_paid_minutes !== null &&
+      data.maximum_paid_minutes !== null &&
+      data.minimum_paid_minutes > data.maximum_paid_minutes
     ) {
       setValidationError(
-        "Pick a weekend anchor date on Eligibility & Rotation.",
+        "Minimum paid hours cannot exceed the maximum for the same period.",
       );
-      onSwitchSection?.("eligibility");
+      onSwitchSection?.("profile");
       return false;
+    }
+    if (data.weekend_rotation_pattern === "every_other_weekend") {
+      const anchor = parseLocalDate(data.weekend_rotation_anchor_date ?? "");
+      const day = anchor.ok ? localWeekday(anchor.value) : null;
+      if (day !== 0 && day !== 6) {
+        setValidationError(
+          "Choose a Saturday or Sunday on Eligibility & Rotation.",
+        );
+        onSwitchSection?.("eligibility");
+        return false;
+      }
     }
     setValidationError("");
     onSave(data);
@@ -321,7 +324,10 @@ export function EmployeeForm({
         />
         <HoursSection
           data={data}
-          setData={setData}
+          setData={(update) => {
+            setValidationError("");
+            setData(update);
+          }}
           minimumRule={minimumRule}
           onMinimumRule={chooseMinimumRule}
           onMinimumEdit={() => setCustomized((c) => ({ ...c, minimum: true }))}
