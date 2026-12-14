@@ -814,8 +814,9 @@ export function ScheduleBoard({
                 ? "Open shift"
                 : employeeLabel(keyboardSwapSource)}
             </strong>{" "}
-            ({positionLabel(keyboardSwapSource)},{" "}
-            {keyboardSwapSource.schedule_date}).
+            ({positionWithSlot(keyboardSwapSource)},{" "}
+            {keyboardSwapSource.schedule_date} ·{" "}
+            {boardShiftClock(keyboardSwapSource)}).
           </span>
           <button
             type="button"
