@@ -1,19 +1,24 @@
 use crate::{
     employees::{
-        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, advance_source_metadata,
-        check_revision, mutation_result, normalize_optional_label, normalize_optional_notes,
-        push_record_filter, require_not_archived, validate_sort_order,
+        ActiveStatus, IdRequest, RecordFilter, RevisionRequest, push_record_filter,
+        require_not_archived,
     },
-    error::{AppError, AppResult, CommandResult, ErrorCode},
+    error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
     local_values::{LocalDate, LocalDateTime, LocalInterval, LocalTime, wall_clock_minutes},
-    metadata::{MetadataClock, clock_timestamp},
+    metadata::{
+        MetadataClock, advance_source_metadata, check_revision, clock_timestamp,
+        validate_sort_order,
+    },
     positions::{Position, configuration_error, read_position, verify_source_shape},
     shift_templates::{
         DependencySource, ShiftTemplate, ShiftTemplateData, read_template,
         require_can_deactivate_source, source_deactivation_dependencies,
     },
     shift_time::{ShiftTimeCalculation, calculate_parsed},
-    text::{normalize_required_text, stable_text_order_key},
+    text::{
+        normalize_optional_label, normalize_optional_notes, normalize_required_text,
+        stable_text_order_key,
+    },
 };
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
@@ -367,42 +372,95 @@ pub async fn set_default_template(
     clock: &dyn MetadataClock,
     request: SetDefaultCoverageTemplateRequest,
 ) -> CommandResult<CoverageTemplate> {
-    mutation_result(async {
-        let mut tx=pool.begin_with("BEGIN IMMEDIATE").await?;
-        validate_weekday_defaults(&mut tx).await?;
-        let mut row=read_coverage_template(&mut tx,&request.id).await?;
-        check_revision(&row.id,row.revision,request.expected_revision)?;
-        require_not_archived(&row.archived_at)?;
-        if request.day_type==DayType::HolidayCustom || row.data.day_type!=request.day_type || row.data.active_status!=ActiveStatus::Active {
-            return Err(AppError::new(ErrorCode::InvalidCoverageDefault,"Select an active, non-archived, populated template for the matching normal weekday."));
+    mutation_result(change_default(pool, clock, request).await)
+}
+
+async fn change_default(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    request: SetDefaultCoverageTemplateRequest,
+) -> AppResult<(CoverageTemplate, bool)> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    validate_weekday_defaults(&mut tx).await?;
+    let mut row = read_coverage_template(&mut tx, &request.id).await?;
+    check_revision(&row.id, row.revision, request.expected_revision)?;
+    require_not_archived(&row.archived_at)?;
+    if request.day_type == DayType::HolidayCustom
+        || row.data.day_type != request.day_type
+        || row.data.active_status != ActiveStatus::Active
+    {
+        return Err(AppError::new(
+            ErrorCode::InvalidCoverageDefault,
+            "Select an active, non-archived, populated template for the matching normal weekday.",
+        ));
+    }
+
+    let mut current = sqlx::query_as::<_, CoverageTemplate>(
+        "SELECT * FROM coverage_templates WHERE day_type=? AND is_default=1
+         AND active_status='active' AND archived_at IS NULL",
+    )
+    .bind(request.day_type)
+    .fetch_one(&mut *tx)
+    .await?;
+    verify_template(&current)?;
+    if current.id != request.previous_default_id {
+        let mut error = AppError::new(
+            ErrorCode::StaleRevision,
+            "The selected default changed. Reload the templates before selecting again.",
+        );
+        error.context.id = Some(current.id);
+        error.context.current_revision = Some(current.revision);
+        return Err(error);
+    }
+    check_revision(
+        &current.id,
+        current.revision,
+        request.previous_default_revision,
+    )?;
+
+    let items = read_items(&mut tx, &row.id, RecordFilter::Active).await?;
+    if items.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::InvalidCoverageDefault,
+            "Add an active coverage item before selecting this template as the weekday default.",
+        ));
+    }
+    let sources = ItemSources::load(&mut tx, &row.id).await?;
+    for item in &items {
+        sources.validate(item, &row)?;
+    }
+    if current.id == row.id {
+        tx.rollback().await?;
+        return Ok((row, false));
+    }
+
+    // Clear first to satisfy partial uniqueness. Both rows share one timestamp.
+    let timestamp = clock_timestamp(clock)?;
+    for (template, selected) in [(&mut current, false), (&mut row, true)] {
+        let next = crate::metadata::next_revision(template.revision)?;
+        let result = sqlx::query(
+            "UPDATE coverage_templates SET is_default=?,updated_at=?,revision=? WHERE id=? AND revision=?",
+        )
+        .bind(selected)
+        .bind(&timestamp)
+        .bind(next)
+        .bind(&template.id)
+        .bind(template.revision)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            return Err(AppError::new(
+                ErrorCode::StaleRevision,
+                "Reload the coverage templates before changing the default.",
+            ));
         }
-        let current=sqlx::query_as::<_,CoverageTemplate>("SELECT * FROM coverage_templates WHERE day_type=? AND is_default=1 AND active_status='active' AND archived_at IS NULL").bind(request.day_type).fetch_one(&mut *tx).await?;
-        verify_template(&current)?;
-        if current.id!=request.previous_default_id {
-            let mut error=AppError::new(ErrorCode::StaleRevision,"The selected default changed. Reload the templates before selecting again.");
-            error.context.id=Some(current.id); error.context.current_revision=Some(current.revision); return Err(error);
-        }
-        check_revision(&current.id,current.revision,request.previous_default_revision)?;
-        let items=sqlx::query_as::<_,CoverageItem>("SELECT * FROM coverage_template_items WHERE coverage_template_id=? AND active_status='active' AND archived_at IS NULL ORDER BY sort_order,id").bind(&row.id).fetch_all(&mut *tx).await?;
-        if items.is_empty() { return Err(AppError::new(ErrorCode::InvalidCoverageDefault,"Add an active coverage item before selecting this template as the weekday default.")); }
-        for item in &items { validate_item_sources(&mut tx,item).await?; }
-        if current.id==row.id { tx.rollback().await?; return Ok((row,false)); }
-        // Clear first to satisfy partial uniqueness, but expose neither intermediate state.
-        let mut previous=current.clone();
-        advance_source_metadata(&mut previous.revision,&mut previous.updated_at,clock)?;
-        advance_source_metadata(&mut row.revision,&mut row.updated_at,clock)?;
-        row.updated_at=previous.updated_at.clone();
-        let result=sqlx::query("UPDATE coverage_templates SET is_default=0,updated_at=?,revision=? WHERE id=? AND revision=?")
-            .bind(&previous.updated_at).bind(previous.revision).bind(&current.id).bind(current.revision).execute(&mut *tx).await?;
-        if result.rows_affected()!=1 { return Err(AppError::new(ErrorCode::StaleRevision,"Reload the selected default before changing it.")); }
-        let result=sqlx::query("UPDATE coverage_templates SET is_default=1,updated_at=?,revision=? WHERE id=? AND revision=?")
-            .bind(&row.updated_at).bind(row.revision).bind(&row.id).bind(request.expected_revision).execute(&mut *tx).await?;
-        if result.rows_affected()!=1 { return Err(AppError::new(ErrorCode::StaleRevision,"Reload the replacement default before changing it.")); }
-        row.is_default=true;
-        validate_weekday_defaults(&mut tx).await?;
-        tx.commit().await?;
-        Ok((row,true))
-    }.await)
+        template.is_default = selected;
+        template.revision = next;
+        template.updated_at.clone_from(&timestamp);
+    }
+    validate_weekday_defaults(&mut tx).await?;
+    tx.commit().await?;
+    Ok((row, true))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
@@ -622,22 +680,87 @@ pub async fn list_items(
 ) -> AppResult<Vec<CoverageItem>> {
     let mut tx = pool.begin().await?;
     read_coverage_template(&mut tx, &request.coverage_template_id).await?;
+    let rows = read_items(&mut tx, &request.coverage_template_id, request.filter).await?;
+    tx.rollback().await?;
+    Ok(rows)
+}
+
+async fn read_items(
+    tx: &mut Transaction<'_, Sqlite>,
+    template_id: &str,
+    filter: RecordFilter,
+) -> AppResult<Vec<CoverageItem>> {
     let mut query = QueryBuilder::<Sqlite>::new(
         "SELECT * FROM coverage_template_items WHERE coverage_template_id=",
     );
-    query.push_bind(&request.coverage_template_id);
-    push_record_filter(&mut query, request.filter);
+    query.push_bind(template_id);
+    push_record_filter(&mut query, filter);
     let rows = query
         .push(" ORDER BY sort_order,id")
         .build_query_as::<CoverageItem>()
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
     for row in &rows {
         verify_item(row)?;
     }
-    tx.rollback().await?;
     Ok(rows)
 }
+
+// Default selection and Monday copy hold a write transaction. Read only the
+// distinct sources for the active lines, once for the whole operation.
+#[derive(Default)]
+struct ItemSources {
+    positions: std::collections::HashMap<String, Position>,
+    shifts: std::collections::HashMap<String, ShiftTemplate>,
+}
+
+impl ItemSources {
+    async fn load(tx: &mut Transaction<'_, Sqlite>, template_id: &str) -> AppResult<Self> {
+        let mut sources = Self::default();
+        let positions = sqlx::query_as::<_, Position>(
+            "SELECT * FROM shift_positions WHERE id IN (
+             SELECT shift_position_id FROM coverage_template_items
+             WHERE coverage_template_id=? AND active_status='active' AND archived_at IS NULL)",
+        )
+        .bind(template_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        for position in positions {
+            crate::positions::verify_position(&position)?;
+            sources.positions.insert(position.id.clone(), position);
+        }
+        let shifts = sqlx::query_as::<_, ShiftTemplate>(
+            "SELECT * FROM shift_templates WHERE id IN (
+             SELECT shift_template_id FROM coverage_template_items
+             WHERE coverage_template_id=? AND active_status='active' AND archived_at IS NULL)",
+        )
+        .bind(template_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        for shift in shifts {
+            crate::shift_templates::verify_template(&shift)?;
+            sources.shifts.insert(shift.id.clone(), shift);
+        }
+        Ok(sources)
+    }
+
+    fn validate(&self, row: &CoverageItem, template: &CoverageTemplate) -> AppResult<()> {
+        let d = &row.data;
+        if d.coverage_template_id != template.id {
+            return Err(configuration_error());
+        }
+        let position = self
+            .positions
+            .get(&d.shift_position_id)
+            .ok_or_else(configuration_error)?;
+        let shift = self
+            .shifts
+            .get(&d.shift_template_id)
+            .ok_or_else(configuration_error)?;
+        validate_item_links(row, template, position, shift)
+    }
+}
+
 pub(crate) async fn validate_item_sources(
     tx: &mut Transaction<'_, Sqlite>,
     row: &CoverageItem,
@@ -699,6 +822,15 @@ async fn write_item(
     create: bool,
 ) -> AppResult<()> {
     validate_item_sources(tx, row).await?;
+    persist_item(tx, row, create).await
+}
+
+// Call only after verifying the row and its links in this transaction.
+async fn persist_item(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &CoverageItem,
+    create: bool,
+) -> AppResult<()> {
     let d = &row.data;
     if d.active_status == ActiveStatus::Active && row.archived_at.is_none() {
         let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coverage_template_items WHERE coverage_template_id=? AND shift_position_id=? AND shift_template_id=? AND actual_start_day_offset=? AND actual_end_day_offset=? AND id<>? AND active_status='active' AND archived_at IS NULL)")
@@ -794,6 +926,7 @@ async fn copy_weekdays(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     validate_weekday_defaults(&mut tx).await?;
     let mut monday = Vec::<CoverageItem>::new();
+    let mut sources = ItemSources::default();
     let mut counts = CopyCounts::default();
     let stale = || {
         AppError::new(
@@ -811,20 +944,18 @@ async fn copy_weekdays(
             template.revision,
             expected.template.expected_revision,
         )?;
-        let items = sqlx::query_as::<_, CoverageItem>(
-                "SELECT * FROM coverage_template_items WHERE coverage_template_id=? AND active_status='active' AND archived_at IS NULL ORDER BY sort_order,id"
-            ).bind(&template.id).fetch_all(&mut *tx).await?;
+        let items = read_items(&mut tx, &template.id, RecordFilter::Active).await?;
         if items.len() != expected.items.len() {
             return Err(stale());
         }
         for (item, seen) in items.iter().zip(expected.items) {
-            verify_item(item)?;
             if item.id != seen.id {
                 return Err(stale());
             }
             check_revision(&item.id, item.revision, seen.expected_revision)?;
         }
         if day == DayType::Monday {
+            sources = ItemSources::load(&mut tx, &template.id).await?;
             monday = items;
             continue;
         }
@@ -840,22 +971,26 @@ async fn copy_weekdays(
         let existing: std::collections::BTreeMap<_, _> =
             items.iter().map(|item| (key(item), item)).collect();
         for source in &monday {
-            if let Some(&target) = existing.get(&key(source)) {
+            let (row, create) = if let Some(&target) = existing.get(&key(source)) {
                 if target.data.required_count == source.data.required_count {
                     continue;
                 }
                 let mut row = target.clone();
                 row.data.required_count = source.data.required_count;
                 advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-                write_item(&mut tx, &row, false).await?;
                 counts.updated += 1;
+                (row, false)
             } else {
                 let mut data = source.data.clone();
                 data.coverage_template_id = template.id.clone();
-                let row = new_item(clock, data)?;
-                write_item(&mut tx, &row, true).await?;
                 counts.added += 1;
-            }
+                (new_item(clock, data)?, true)
+            };
+            // Matching includes both source IDs and offsets. Recheck the
+            // interval against the destination weekday before writing.
+            verify_item(&row)?;
+            sources.validate(&row, &template)?;
+            persist_item(&mut tx, &row, create).await?;
         }
     }
     let changed = counts.added != 0 || counts.updated != 0;
