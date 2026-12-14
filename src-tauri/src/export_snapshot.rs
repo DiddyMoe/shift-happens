@@ -283,10 +283,13 @@ fn normalized(
     row: Option<usize>,
     field: &str,
 ) -> AppResult<String> {
-    let replace = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+    // U+FFFE and U+FFFF are not XML 1.0 characters, so a workbook could not hold them.
+    let replace = |c: char| {
+        (c.is_control() && !matches!(c, '\n' | '\t')) || matches!(c, '\u{FFFE}' | '\u{FFFF}')
+    };
     let mut bytes = value.len();
     for c in value.chars().filter(|&c| replace(c)) {
-        // [U+0000] through [U+009F], visibly preserving the offending scalar.
+        // [U+0000] through [U+009F] or [U+FFFE]/[U+FFFF], visibly preserving the scalar.
         bytes = bytes
             .checked_add(8 - c.len_utf8())
             .ok_or_else(|| text_limit(usize::MAX))?;
