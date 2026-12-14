@@ -111,8 +111,14 @@ pub fn verify_metadata(
     revision: i64,
 ) -> AppResult<()> {
     parse_metadata_instant(created)?;
-    parse_metadata_instant(updated)?;
-    if let Some(value) = archived {
+    // Newly generated assignments share their creation and update timestamp.
+    if updated != created {
+        parse_metadata_instant(updated)?;
+    }
+    if let Some(value) = archived
+        && value != updated
+        && value != created
+    {
         parse_metadata_instant(value)?;
     }
     validate_revision(revision)
