@@ -700,16 +700,10 @@ pub async fn delete_employee(
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let employee = read_employee(&mut tx, &request.id).await?;
         check_revision(&employee.id, employee.revision, request.expected_revision)?;
-        let retained: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM schedule_assignments a JOIN schedules s ON s.id=a.schedule_id WHERE a.assigned_employee_id=? AND (s.status<>'draft' OR s.finalized_once<>0))",
-        )
-        .bind(&employee.id)
-        .fetch_one(&mut *tx)
-        .await?;
-        if retained {
+        if crate::schedules::retains_employee(&mut tx, &employee.id).await? {
             let mut error = AppError::new(
                 ErrorCode::FinalizedScheduleRetained,
-                "This employee is on a schedule that was finalized, so they are kept as a record. Archive the employee instead.",
+                "This employee appears in a current or saved roster for a schedule that was finalized. Archive the employee instead.",
             );
             error.context.id = Some(employee.id);
             return Err(error);

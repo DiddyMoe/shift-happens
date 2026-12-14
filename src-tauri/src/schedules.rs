@@ -148,18 +148,47 @@ pub fn require_draft(row: &Schedule) -> AppResult<()> {
     }
     Ok(())
 }
-/// `SELECT … FROM schedules` followed by `$tail`, as one static statement.
 /// Migration 9 began recording finalization. A schedule created before this
 /// database applied it may have been finalized and reopened without any record,
 /// so it reads as once-final: kept as a record, never deleted.
+macro_rules! finalized_once_sql {
+    () => {
+        concat!(
+            "(schedules.finalized_once = 1 OR coalesce(julianday(schedules.created_at) < (SELECT ",
+            "julianday(installed_on) FROM _sqlx_migrations WHERE version = 9), 1))"
+        )
+    };
+}
+
+// Historical rosters keep labels without a live employee foreign key. A
+// reassignment can remove the last live link while either roster still exists.
+pub(crate) async fn retains_employee(
+    tx: &mut Transaction<'_, Sqlite>,
+    employee_id: &str,
+) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT EXISTS(
+            SELECT 1 FROM schedule_assignments a JOIN schedules ON schedules.id=a.schedule_id
+            WHERE a.assigned_employee_id=?1 AND (schedules.status<>'draft' OR ",
+        finalized_once_sql!(),
+        ")
+            UNION ALL SELECT 1 FROM reopened_roster WHERE employee_id=?1
+            UNION ALL SELECT 1 FROM published_slots WHERE employee_id=?1
+        )"
+    ))
+    .bind(employee_id)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// `SELECT … FROM schedules` followed by `$tail`, as one static statement.
 macro_rules! select_schedules {
     ($tail:literal) => {
         concat!(
             "SELECT id, name, start_date, end_date, status, notes, ",
             "generation_settings_snapshot, created_at, updated_at, archived_at, revision, ",
-            "(finalized_once = 1 OR coalesce(julianday(created_at) < (SELECT ",
-            "julianday(installed_on) FROM _sqlx_migrations WHERE version = 9), 1)) ",
-            "AS finalized_once, CASE WHEN status='final' THEN ",
+            finalized_once_sql!(),
+            " AS finalized_once, CASE WHEN status='final' THEN ",
             "(SELECT published_on FROM roster_publication WHERE schedule_id=schedules.id) ",
             "END AS published_on FROM schedules ",
             $tail

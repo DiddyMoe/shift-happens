@@ -512,9 +512,12 @@ and hour rules before generating.
   availability, PTO, and restrictions, after a preview (`confirmed: false`)
   that counts them. Anyone on a schedule that was ever finalized is retained
   (`finalized_schedule_retained`; archive instead), matching schedule deletion.
-  Anyone on a draft is blocked with the draft names (`active_dependencies`)
+  This includes employees still listed in the saved final or published
+  roster after reassignment, and schedules predating migration 9.
+  Anyone on a never-finalized draft is blocked with the draft names (`active_dependencies`)
   until they are taken off it or the draft is deleted. Shift rows keep their
-  `ON DELETE RESTRICT` foreign key, so storage enforces the same rule.
+  `ON DELETE RESTRICT` foreign key. The deletion transaction also checks the
+  saved rosters, whose historical employee IDs have no foreign key.
 
 ---
 

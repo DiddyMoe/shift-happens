@@ -342,7 +342,7 @@ export const howTo = [
     title: "Archive or delete an employee",
     text: [
       "Archiving keeps a former staff member on past schedules but leaves them out of new ones.",
-      "Deleting permanently removes an employee who isn't on any schedule, such as a duplicate or someone added by mistake, along with their availability, time off, and restrictions. Anyone on a finalized schedule is kept as a record and can only be archived. If they're on a draft schedule, take them off it or delete the draft first.",
+      "Deleting permanently removes an employee who isn't on any schedule, such as a duplicate or someone added by mistake, along with their availability, time off, and restrictions. Archive anyone listed on a schedule that was ever finalized, including its saved final and published rosters. For other drafts, take the employee off the draft or delete the draft first.",
     ],
   },
   {
