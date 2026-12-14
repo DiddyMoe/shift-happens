@@ -3,11 +3,14 @@
 @import "./base.css";
 @import "./components.css";
 @import "./shell.css";
+@import "./screens/welcome.css";
+@import "./screens/help.css";
 @import "./magnets.css";
 @import "./board.css";
 @import "./screens/assignment-sheet.css";
 @import "./screens/handoff.css";
 @import "./screens/workspace.css";
+@import "./screens/fairness.css";
 @import "./screens/all-schedules.css";
 @import "./screens/employees.css";
 @import "./screens/shift-templates.css";

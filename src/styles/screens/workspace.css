@@ -121,176 +121,6 @@
     font-size: 12.5px;
   }
 
-  /* ---------- Workload Fairness & Equity view ---------- */
-  .fairness-view {
-    display: grid;
-    gap: 14px;
-  }
-  .fairness-scope-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 16px;
-  }
-  .fairness-scope-pill {
-    border-color: color-mix(in oklab, var(--marker) 40%, transparent);
-    background: var(--info-soft);
-    color: var(--marker);
-  }
-  .fairness-kpis {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 10px;
-  }
-  .fairness-kpi {
-    display: grid;
-    gap: 2px;
-    padding: 12px 14px;
-    border: 1px solid var(--rule);
-    border-radius: 10px;
-    background: var(--board);
-  }
-  .fairness-kpi-label {
-    color: var(--ink-3);
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-  }
-  .fairness-kpi-value {
-    font-family: var(--font-display);
-    font-size: 24px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-  }
-  .fairness-kpi-value.is-danger {
-    color: var(--danger);
-  }
-  .fairness-kpi-value.is-ok {
-    color: var(--ok);
-  }
-  .fairness-kpi-sub {
-    color: var(--ink-2);
-    font-size: 12px;
-  }
-  .fairness-table-wrap {
-    overflow: auto;
-    border: 1px solid var(--rule-strong);
-    border-radius: 10px;
-    background: var(--board);
-  }
-  .fairness-table {
-    width: 100%;
-    min-width: 720px;
-    border-collapse: collapse;
-    font-size: 13px;
-  }
-  .fairness-table th,
-  .fairness-table td {
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--rule);
-    text-align: left;
-    vertical-align: middle;
-  }
-  .fairness-table thead th {
-    background: var(--board-2);
-    border-bottom-color: var(--rule-strong);
-    font-weight: 650;
-  }
-  .fairness-table th.is-num,
-  .fairness-table td.is-num {
-    text-align: right;
-  }
-  .fairness-table thead th.is-sorted {
-    background: var(--highlight-soft);
-    color: var(--highlight-ink);
-  }
-  .fairness-sort-btn.is-num {
-    justify-content: flex-end;
-    width: 100%;
-  }
-  .fairness-metric-cell {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-  .fairness-micro-track {
-    width: 42px;
-    height: 5px;
-    border-radius: 999px;
-    background: var(--rule);
-    overflow: hidden;
-  }
-  .fairness-micro-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--marker);
-  }
-  .fairness-micro-fill.is-warn {
-    background: var(--warn);
-  }
-  .fairness-micro-fill.is-night {
-    background: var(--ink-2);
-  }
-  .fairness-outlier {
-    color: var(--warn);
-    font-weight: 700;
-  }
-  .fairness-row {
-    cursor: pointer;
-  }
-  .fairness-row:hover {
-    background: var(--board-2);
-  }
-  .fairness-sort-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    border: 0;
-    padding: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-  }
-  .fairness-sort-caret {
-    color: var(--ink-3);
-    font-size: 11px;
-  }
-  .fairness-staff-btn {
-    font-weight: 650;
-    margin-right: 6px;
-  }
-  .fairness-group-pill {
-    display: inline-block;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--board-2);
-    border: 1px solid var(--rule);
-    color: var(--ink-2);
-    font-size: 11px;
-    font-weight: 600;
-  }
-  .fairness-hours-cell {
-    display: grid;
-    gap: 4px;
-    min-width: 150px;
-  }
-  .fairness-hours-text {
-    font-variant-numeric: tabular-nums;
-  }
-  .ws-header {
-    padding-bottom: 12px;
-    margin-bottom: 14px;
-  }
-  .ws-heading {
-    display: grid;
-    flex: 1 1 360px;
-    gap: 5px;
-    min-width: 0;
-  }
   .ws-title-row {
     display: flex;
     flex-wrap: wrap;
@@ -301,9 +131,6 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-  .ws-notes-link {
-    font-size: 13px;
   }
   .ws-readonly-hint {
     color: var(--ink-3);
@@ -316,53 +143,12 @@
   .ws-title:focus-visible {
     outline: none;
   }
-  .ws-facts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 20px;
-    color: var(--ink-2);
-  }
-  .ws-facts > .display {
-    color: var(--ink);
-    font-size: 15px;
-  }
-  .ws-open .display {
-    color: var(--ink);
-    font-size: 15px;
-    font-weight: 600;
-  }
-  .ws-open.has-open .display {
-    padding: 0 5px;
-    border: 1.5px dashed var(--rule-strong);
-    border-radius: 4px;
-  }
   .ws-archived-note {
     margin-top: 16px;
   }
 
-  /* One action row: editing and checking on the left, output and lifecycle
-     on the right. At narrow widths the right group wraps under the left. */
   .page-workspace .finalization-panel {
     margin: 0 0 16px;
-  }
-  .page-workspace > .ws-toolbar {
-    margin-bottom: 16px;
-  }
-  .ws-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 16px;
-  }
-  .ws-toolbar-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .ws-toolbar-end {
-    margin-left: auto;
   }
   .ws-count {
     min-width: 18px;
@@ -614,9 +400,6 @@
   }
 
   /* ---------- Assignment sheet ---------- */
-  .sheet-more {
-    margin-top: 12px;
-  }
   .sheet-actions {
     margin-top: 12px;
   }
@@ -706,9 +489,6 @@
     gap: 4px 16px;
     margin-top: 4px;
     font-size: 13px;
-  }
-  .iss-reference {
-    margin-top: 24px;
   }
   .iss-code-message {
     margin-top: 4px;

@@ -55,6 +55,7 @@
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
     background: var(--board);
+    scroll-padding: 96px 8px 50px 188px;
   }
   .board-table {
     width: 100%;
@@ -625,9 +626,6 @@
   }
 }
 @layer components {
-  .board-wrap {
-    scroll-padding: 96px 8px 50px 188px;
-  }
   .board-wrap :is(.magnet, .cov-foot-btn):focus-visible {
     outline: 3px solid var(--focus);
     outline-offset: 1px;
