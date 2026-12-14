@@ -16,7 +16,7 @@ export interface ThemeDefinition {
   readonly colorScheme: "dark" | "light" | "system";
 }
 
-export const THEME_IDS = [
+const THEME_IDS = [
   "system",
   "dark",
   "light",

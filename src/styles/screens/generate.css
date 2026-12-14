@@ -121,10 +121,6 @@
     font-size: 13px;
     font-weight: 600;
   }
-  .gen-readiness-note {
-    padding-top: 10px;
-    border-top: 1px solid var(--rule);
-  }
 
   /* Generation failure and result */
   .gen-outcome {

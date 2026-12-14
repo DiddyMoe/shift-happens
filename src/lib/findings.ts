@@ -25,13 +25,13 @@ const isMinutes = (key: string, siblings: Context) =>
   (METRIC_AMOUNTS.has(key) && siblings.metric === "paid_minutes");
 
 /** "required_rest_minutes" → "Required rest", "metric" → "Metric". */
-export function factLabel(key: string): string {
+function factLabel(key: string): string {
   const words = key.replace(/_minutes$/, "").replaceAll("_", " ");
   return capitalize(words);
 }
 
 /** One context value as text, with minute amounts shown in hours. */
-export function factValue(
+function factValue(
   key: string,
   value: unknown,
   siblings: Context = {},

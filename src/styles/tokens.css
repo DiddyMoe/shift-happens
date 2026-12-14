@@ -47,7 +47,6 @@
   --backdrop: rgb(5 10 14 / 0.72);
 
   --weekend: #192734;
-  --today: #f4d35e;
 }
 
 /* ---------- Classic Light ---------- */
@@ -89,7 +88,6 @@
   --backdrop: rgb(22 32 42 / 0.45);
 
   --weekend: #f5f7f8;
-  --today: #c9a400;
 }
 
 /* ---------- Calm Clinical & Light ---------- */
@@ -131,7 +129,6 @@
   --backdrop: rgb(20 49 58 / 0.42);
 
   --weekend: #edf6f6;
-  --today: #0e7c86;
 }
 
 :root[data-theme="paper-sepia"] {
@@ -172,7 +169,6 @@
   --backdrop: rgb(42 32 20 / 0.44);
 
   --weekend: #f4ebd8;
-  --today: #b07016;
 }
 
 :root[data-theme="catppuccin-latte"] {
@@ -214,7 +210,6 @@
   --backdrop: rgb(44 46 64 / 0.44);
 
   --weekend: #e8ebf2;
-  --today: #1e66f5;
 }
 
 :root[data-theme="rose-pine-dawn"] {
@@ -256,7 +251,6 @@
   --backdrop: rgb(52 48 74 / 0.44);
 
   --weekend: #f4ece4;
-  --today: #b4637a;
 }
 
 :root[data-theme="solarized-light"] {
@@ -297,7 +291,6 @@
   --backdrop: rgb(0 43 54 / 0.44);
 
   --weekend: #f6f0de;
-  --today: #b58900;
 }
 
 :root[data-theme="everforest-light"] {
@@ -338,7 +331,6 @@
   --backdrop: rgb(45 54 59 / 0.44);
 
   --weekend: #ece8d7;
-  --today: #5f6e00;
 }
 
 /* ---------- Focused Dark ---------- */
@@ -379,7 +371,6 @@
   --backdrop: rgb(18 22 28 / 0.72);
 
   --weekend: #323946;
-  --today: #ebcb8b;
 }
 
 :root[data-theme="catppuccin-mocha"] {
@@ -419,7 +410,6 @@
   --backdrop: rgb(12 12 20 / 0.74);
 
   --weekend: #232336;
-  --today: #f9e2af;
 }
 
 :root[data-theme="tokyo-night"] {
@@ -459,7 +449,6 @@
   --backdrop: rgb(10 10 16 / 0.75);
 
   --weekend: #1f2230;
-  --today: #e0af68;
 }
 
 :root[data-theme="gruvbox-dark"] {
@@ -499,7 +488,6 @@
   --backdrop: rgb(14 14 14 / 0.74);
 
   --weekend: #2d2b2a;
-  --today: #fabd2f;
 }
 
 :root[data-theme="rose-pine"] {
@@ -539,7 +527,6 @@
   --backdrop: rgb(12 10 18 / 0.74);
 
   --weekend: #1f1c2e;
-  --today: #f6c177;
 }
 
 :root[data-theme="solarized-dark"] {
@@ -579,7 +566,6 @@
   --backdrop: rgb(0 20 26 / 0.74);
 
   --weekend: #04323e;
-  --today: #d9a716;
 }
 
 :root[data-theme="dracula"] {
@@ -619,7 +605,6 @@
   --backdrop: rgb(16 17 24 / 0.74);
 
   --weekend: #2e303e;
-  --today: #bd93f9;
 }
 
 /* ---------- Accessibility (WCAG AAA & Colorblind Safe) ---------- */
@@ -660,7 +645,6 @@
   --backdrop: rgb(0 0 0 / 0.82);
 
   --weekend: #141414;
-  --today: #ffd700;
 }
 
 :root[data-theme="high-contrast-light"] {
@@ -700,7 +684,6 @@
   --backdrop: rgb(0 0 0 / 0.55);
 
   --weekend: #efefef;
-  --today: #004c99;
 }
 
 :root[data-theme="colorblind-safe"] {
@@ -742,7 +725,6 @@
   --backdrop: rgb(13 27 42 / 0.45);
 
   --weekend: #f0f5fa;
-  --today: #0072b2;
 }
 
 @theme {

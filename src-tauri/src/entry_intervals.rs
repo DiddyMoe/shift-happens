@@ -114,10 +114,6 @@ impl EntryShape {
     }
 }
 
-pub fn midnight(date: LocalDate) -> AppResult<LocalDateTime> {
-    Ok(date.midnight())
-}
-
 /// Civil days touched by a half-open interval; exact midnight excludes its end day.
 pub fn touched_days(interval: LocalInterval) -> AppResult<(LocalDate, LocalDate)> {
     let end = interval.end();

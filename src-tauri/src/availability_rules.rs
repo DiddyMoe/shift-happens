@@ -587,17 +587,9 @@ fn finding(
 }
 
 /// Owned rows loaded in the caller's consistent transaction; release it before expansion.
-pub struct AvailabilityPtoSources {
-    pub availability: Vec<AvailabilityEntry>,
-    pub pto: Vec<PtoEntry>,
-}
-pub async fn load_sources(
-    tx: &mut Transaction<'_, Sqlite>,
-    employee_ids: &[String],
-    windows: &[LocalInterval],
-    budget: &mut SourceRowBudget,
-) -> AppResult<AvailabilityPtoSources> {
-    load_retained(tx, employee_ids, windows, budget, false).await
+struct AvailabilityPtoSources {
+    availability: Vec<AvailabilityEntry>,
+    pto: Vec<PtoEntry>,
 }
 /// Keeps a note only if `verify_availability`/`verify_pto` would reject it.
 fn drop_valid_note(notes: &mut Option<String>) {
@@ -605,72 +597,57 @@ fn drop_valid_note(notes: &mut Option<String>) {
         *notes = None;
     }
 }
-/// `load_sources`, optionally discarding valid notes as rows are retained. Notes
-/// are not analysis inputs; an invalid note stays, so `build` still rejects that
-/// stored row exactly as it would the full row.
-async fn load_retained(
+/// One employee's rows for the windows' source days, discarding valid notes as
+/// rows are retained. Notes are not analysis inputs; an invalid note stays, so
+/// `build` still rejects that stored row exactly as it would the full row.
+async fn load_employee_sources(
     tx: &mut Transaction<'_, Sqlite>,
-    employee_ids: &[String],
+    employee_id: &str,
     windows: &[LocalInterval],
     budget: &mut SourceRowBudget,
-    drop_valid_notes: bool,
 ) -> AppResult<AvailabilityPtoSources> {
-    if employee_ids.len() > ANALYSIS_EMPLOYEE_LIMIT {
-        return Err(input_limit_error(
-            "employee_rows",
-            ANALYSIS_EMPLOYEE_LIMIT,
-            employee_ids.len(),
-        ));
-    }
     let windows = EvaluationWindows::new(windows)?;
     let mut availability = BTreeMap::new();
     let mut pto = BTreeMap::new();
-    let ids: BTreeSet<_> = employee_ids.iter().collect();
-    for id in ids {
-        for &(first, last) in windows.source_days() {
-            // The maps already order by ID. Stream each date range once and
-            // charge a spanning entry only the first time we retain it.
-            let first = first.format();
-            let last = last.format();
-            {
-                let mut rows = sqlx::query_as::<_, AvailabilityEntry>(
-                    "SELECT * FROM availability_entries WHERE employee_id=?1
-                     AND active_status='active' AND archived_at IS NULL
-                     AND start_date<=?2 AND end_date>=?3",
-                )
-                .bind(id)
-                .bind(&last)
-                .bind(&first)
-                .fetch(&mut **tx);
-                while let Some(mut row) = rows.try_next().await? {
-                    if !availability.contains_key(&row.id) {
-                        budget.reserve(1)?;
-                        if drop_valid_notes {
-                            drop_valid_note(&mut row.data.notes);
-                        }
-                        availability.insert(row.id.clone(), row);
-                    }
+    for &(first, last) in windows.source_days() {
+        // The maps already order by ID. Stream each date range once and
+        // charge a spanning entry only the first time we retain it.
+        let first = first.format();
+        let last = last.format();
+        {
+            let mut rows = sqlx::query_as::<_, AvailabilityEntry>(
+                "SELECT * FROM availability_entries WHERE employee_id=?1
+                 AND active_status='active' AND archived_at IS NULL
+                 AND start_date<=?2 AND end_date>=?3",
+            )
+            .bind(employee_id)
+            .bind(&last)
+            .bind(&first)
+            .fetch(&mut **tx);
+            while let Some(mut row) = rows.try_next().await? {
+                if !availability.contains_key(&row.id) {
+                    budget.reserve(1)?;
+                    drop_valid_note(&mut row.data.notes);
+                    availability.insert(row.id.clone(), row);
                 }
             }
-            {
-                let mut rows = sqlx::query_as::<_, PtoEntry>(
-                    "SELECT * FROM pto_entries WHERE employee_id=?1
-                     AND active_status='active' AND archived_at IS NULL
-                     AND status IN ('requested','approved')
-                     AND start_date<=?2 AND end_date>=?3",
-                )
-                .bind(id)
-                .bind(&last)
-                .bind(&first)
-                .fetch(&mut **tx);
-                while let Some(mut row) = rows.try_next().await? {
-                    if !pto.contains_key(&row.id) {
-                        budget.reserve(1)?;
-                        if drop_valid_notes {
-                            drop_valid_note(&mut row.data.notes);
-                        }
-                        pto.insert(row.id.clone(), row);
-                    }
+        }
+        {
+            let mut rows = sqlx::query_as::<_, PtoEntry>(
+                "SELECT * FROM pto_entries WHERE employee_id=?1
+                 AND active_status='active' AND archived_at IS NULL
+                 AND status IN ('requested','approved')
+                 AND start_date<=?2 AND end_date>=?3",
+            )
+            .bind(employee_id)
+            .bind(&last)
+            .bind(&first)
+            .fetch(&mut **tx);
+            while let Some(mut row) = rows.try_next().await? {
+                if !pto.contains_key(&row.id) {
+                    budget.reserve(1)?;
+                    drop_valid_note(&mut row.data.notes);
+                    pto.insert(row.id.clone(), row);
                 }
             }
         }
@@ -704,12 +681,11 @@ pub async fn evaluate_availability(
         ));
     }
     // Evaluator-private retention: rows are validated in `build`, notes are unused.
-    let sources = load_retained(
+    let sources = load_employee_sources(
         &mut tx,
-        std::slice::from_ref(&employee.id),
+        &employee.id,
         &[candidate],
         &mut SourceRowBudget::default(),
-        true,
     )
     .await?;
     tx.rollback().await?;

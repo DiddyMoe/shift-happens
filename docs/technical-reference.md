@@ -341,7 +341,7 @@ under a policy requiring application-level encryption.
 ## Dates, times, and text
 
 - **No JS `Date` or UTC for schedules:** Frontend (`src/lib/localDate.ts`,
-  `localTime.ts`, `localDateTime.ts`, `localIntervals.ts`) and backend
+  `localTime.ts`, `localDateTime.ts`) and backend
   (`src-tauri/src/local_values.rs`) use validated, immutable local civil types:
   - Date: `YYYY-MM-DD` (`0001-01-01` through `9999-12-31`)
   - Time: `HHMM` (HTML `<input type="time">` converts explicitly to/from `HH:MM`)

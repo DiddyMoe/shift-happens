@@ -47,7 +47,7 @@ export type ValidationCode =
   | "incomplete_data";
 
 /** Human-friendly titles for all 44 validation rule codes. */
-export const validationCodeLabels: Readonly<Record<ValidationCode, string>> = {
+const validationCodeLabels: Readonly<Record<ValidationCode, string>> = {
   invalid_schedule_state: "Invalid schedule state",
   corrupt_assignment_state: "Invalid shift assignment data",
   duplicate_schedule_slot: "Duplicate coverage slot",

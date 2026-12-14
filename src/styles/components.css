@@ -216,11 +216,6 @@
   .detail-header h2 {
     font-size: 22px;
   }
-  .detail-sub {
-    margin-top: 4px;
-    color: var(--ink-2);
-    font-size: 13px;
-  }
 
   /* ---------- Forms ---------- */
   .toolbar {

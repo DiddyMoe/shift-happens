@@ -30,13 +30,6 @@
     margin-top: 0;
   }
 
-  /* Links to the restrictions kept on the template and position screens. */
-  .emp-related {
-    gap: 6px 20px;
-    margin-bottom: 18px;
-    font-size: 13.5px;
-  }
-
   /* One recurring restriction: summary on the left, actions on the right. */
   .emp-restriction {
     display: flex;

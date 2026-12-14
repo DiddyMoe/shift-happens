@@ -1,8 +1,4 @@
-import {
-  localValueError,
-  type LocalValueResult,
-  type Ordering,
-} from "./localValueResult.ts";
+import { localValueError, type LocalValueResult } from "./localValueResult.ts";
 
 /** A validated local clock time with minute precision. */
 export class LocalTime {
@@ -51,15 +47,7 @@ export function localTimeMinutes(time: LocalTime): number {
   return time.hour * 60 + time.minute;
 }
 
-export function compareLocalTimes(left: LocalTime, right: LocalTime): Ordering {
-  const a = localTimeMinutes(left);
-  const b = localTimeMinutes(right);
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-export function fromNativeTimeInput(
-  value: string,
-): LocalValueResult<LocalTime> {
+function fromNativeTimeInput(value: string): LocalValueResult<LocalTime> {
   if (value.length !== 5 || !/^[0-9]{2}:[0-9]{2}$/.test(value)) {
     return localValueError(
       "invalid_time",

@@ -16,8 +16,6 @@ export type LocalValueResult<T> =
       };
     };
 
-export type Ordering = -1 | 0 | 1;
-
 export function localValueError(
   code: LocalValueErrorCode,
   message: string,

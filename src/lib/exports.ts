@@ -129,7 +129,7 @@ export const exportSchedule = (
     },
   );
 /** Keep the audience and extension visible even for long Unicode names. */
-export function exportFileName(
+function exportFileName(
   format: ExportFormat,
   scheduleName: string,
   audience: "Staff" | "Manager" | "Manager summary",

@@ -122,7 +122,7 @@ export function anchoredTwoWeekRange(
   return weekAlignedRange(parsed.value, workweekStart, 14);
 }
 
-export function isPeriodComplete(
+function isPeriodComplete(
   period: PeriodRange,
   scheduleStart: string,
   scheduleEnd: string,

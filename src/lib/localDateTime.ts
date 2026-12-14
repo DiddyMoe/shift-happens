@@ -1,5 +1,4 @@
 import {
-  addLocalDays,
   localDateOrdinal,
   formatLocalDate,
   parseLocalDate,
@@ -11,11 +10,7 @@ import {
   toNativeTimeInput,
   type LocalTime,
 } from "./localTime.ts";
-import {
-  localValueError,
-  type LocalValueResult,
-  type Ordering,
-} from "./localValueResult.ts";
+import { localValueError, type LocalValueResult } from "./localValueResult.ts";
 
 /** A validated local datetime; it has no timezone or offset. */
 export class LocalDateTime {
@@ -103,33 +98,9 @@ export function wallClockMinutes(value: string) {
   return localDateOrdinal(date) * 1440 + localTimeMinutes(time);
 }
 
-export function compareLocalDateTimes(
-  left: LocalDateTime,
-  right: LocalDateTime,
-): Ordering {
-  // Fixed-width validated local values compare chronologically without timezone conversion.
-  const a = formatLocalDateTime(left);
-  const b = formatLocalDateTime(right);
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-export function addLocalDateTimeDays(
-  datetime: LocalDateTime,
-  days: number,
-): LocalValueResult<LocalDateTime> {
-  const date = addLocalDays(datetime.date, days);
-  if (!date.ok) return date;
-  return LocalDateTime.fromParts(date.value, datetime.time, datetime.second);
-}
-
 /** Native controls may omit seconds; omitted seconds are explicitly zero. */
 export function fromNativeDateTimeInput(
   value: string,
 ): LocalValueResult<LocalDateTime> {
   return parseLocalDateTime(value.length === 16 ? value + ":00" : value);
-}
-
-/** Use step="1" on the control to preserve second precision. */
-export function toNativeDateTimeInput(datetime: LocalDateTime): string {
-  return formatLocalDateTime(datetime);
 }

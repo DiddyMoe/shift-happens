@@ -1,12 +1,8 @@
-import {
-  localValueError,
-  type LocalValueResult,
-  type Ordering,
-} from "./localValueResult.ts";
+import { localValueError, type LocalValueResult } from "./localValueResult.ts";
 
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-export function isLeapYear(year: number): boolean {
+function isLeapYear(year: number): boolean {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
 
@@ -69,12 +65,6 @@ export function parseLocalDate(value: string): LocalValueResult<LocalDate> {
 
 export function formatLocalDate(date: LocalDate): string {
   return `${String(date.year).padStart(4, "0")}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`;
-}
-
-export function compareLocalDates(left: LocalDate, right: LocalDate): Ordering {
-  const a = localDateOrdinal(left);
-  const b = localDateOrdinal(right);
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function daysBeforeYear(year: number): number {
@@ -150,16 +140,6 @@ export function localWeekday(date: LocalDate): Weekday {
     default:
       return 6;
   }
-}
-
-export function fromNativeDateInput(
-  value: string,
-): LocalValueResult<LocalDate> {
-  return parseLocalDate(value);
-}
-
-export function toNativeDateInput(date: LocalDate): string {
-  return formatLocalDate(date);
 }
 
 /** Display a wire-format civil value without timezone conversion. */
