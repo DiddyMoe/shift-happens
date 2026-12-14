@@ -1,10 +1,12 @@
+import { useDialogDraft } from "../hooks/useWindowDraft";
+import { DirtySwitchDialog } from "../RecordControls";
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Navigate } from "react-router";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 import { exclusionLabels } from "../lib/generation";
-import type { Schedule } from "../lib/schedules";
-import { moveDate, planLabel } from "./reviewDates";
+import { planLabel, type Schedule } from "../lib/schedules";
+import { moveDate } from "../lib/localDate";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 interface Decision {
@@ -13,6 +15,7 @@ interface Decision {
   start: string;
   end: string;
   employee: string | null;
+  copy_as: string | null;
   copied: boolean;
   reasons: string[];
 }
@@ -21,6 +24,7 @@ interface Preview {
   rows: Decision[];
   unmatched: number;
 }
+const isException = (row: Decision) => !!row.copy_as || row.reasons.length > 0;
 const labels: Readonly<Record<string, string>> = {
   ...exclusionLabels,
   source_open: "Already open",
@@ -35,7 +39,7 @@ export function CopyWeek({
   plans: readonly Schedule[];
   onClose: () => void;
 }) {
-  const navigate = useNavigate();
+  const [createdId, setCreatedId] = useState("");
   const sources = plans.filter((p) => moveDate(p.end_date, -6) >= p.start_date);
   const [sourceId, setSourceId] = useState("");
   const source = sources.find((p) => p.id === sourceId) ?? sources[0];
@@ -46,6 +50,15 @@ export function CopyWeek({
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [exceptions, setExceptions] = useState(true);
+  const { requestClose, confirmation } = useDialogDraft(
+    !createdId &&
+      (!!name.trim() ||
+        source?.id !== sources[0]?.id ||
+        from !== (sources[0]?.start_date ?? "") ||
+        start !== moveDate(from, 7)),
+    "the week copy",
+    onClose,
+  );
   function reset() {
     setError("");
     setPreview(null);
@@ -68,13 +81,14 @@ export function CopyWeek({
             request: { request, token: preview.token },
           }),
         );
-        void navigate("/?id=" + encodeURIComponent(plan.id));
+        // Retire the draft before the router checks for unsaved edits.
+        setCreatedId(plan.id);
       } else {
         const result = readCommandResult(
           await desktopInvoke<Preview>("preview_week_copy", { request }),
         );
         setPreview(result);
-        setExceptions(result.rows.some((row) => row.reasons.length));
+        setExceptions(result.rows.some(isException));
       }
     } catch (e) {
       setError(errorText(e));
@@ -83,11 +97,14 @@ export function CopyWeek({
       setBusy(false);
     }
   }
+  if (createdId)
+    return <Navigate to={"/?id=" + encodeURIComponent(createdId)} />;
   const open = preview?.rows.filter((r) => !r.copied).length ?? 0;
   const shown =
-    preview?.rows.filter((r) => !exceptions || r.reasons.length) ?? [];
+    preview?.rows.filter((r) => !exceptions || isException(r)) ?? [];
   return (
-    <ReviewDialog title="Copy a week" busy={busy} onClose={onClose}>
+    <ReviewDialog title="Copy a week" busy={busy} onClose={requestClose}>
+      {confirmation && <DirtySwitchDialog {...confirmation} />}
       {!source ? (
         <p>A source schedule must span at least seven days.</p>
       ) : (
@@ -202,7 +219,13 @@ export function CopyWeek({
                       </td>
                       <td>{r.employee ?? "—"}</td>
                       <td>
-                        <strong>{r.copied ? "Copy" : "Leave open"}</strong>
+                        <strong>
+                          {r.copy_as
+                            ? `Copy as ${r.copy_as}`
+                            : r.copied
+                              ? "Copy"
+                              : "Leave open"}
+                        </strong>
                         {r.reasons.map((reason) => (
                           <div key={reason}>{labels[reason] ?? reason}</div>
                         ))}

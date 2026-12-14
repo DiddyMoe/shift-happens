@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { staffLabels, staffSearchIndex } from "../lib/staffLabels";
 import { Link, useSearchParams } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { useTablistKeys } from "../hooks/useTablistKeys";
-import type { EntryFilters } from "../lib/availabilityPto";
+import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import type { AvailabilityType, EntryFilters } from "../lib/availabilityPto";
 import { employmentLabels, listEmployees } from "../lib/employees";
 import { LoadError, RecordFilterSelect } from "../RecordControls";
 import { AvailabilityTimeline } from "./AvailabilityTimeline";
@@ -19,13 +20,14 @@ export function AvailabilityPto() {
   // An employee saved elsewhere shows here with its current name and status.
   useOtherScreenChanges(employees.reload);
   const [mode, setMode] = useState<"timeline" | "list">("timeline");
-  const [activeTab, setActiveTab] = useState<"availability" | "pto">(
-    "availability",
-  );
+  const [newType, setNewType] = useState<AvailabilityType>("available");
+  const [newKind, setNewKind] = useState<"pto" | "availability">("pto");
+  const [timelineStart, setTimelineStart] = useState<string | null>(null);
+  const [horizon, setHorizon] = useState<14 | 28>(14);
   const onTabKeyDown = useTablistKeys(
     ["availability", "pto"] as const,
-    activeTab,
-    setActiveTab,
+    newKind,
+    setNewKind,
   );
   const [staffSearch, setStaffSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
@@ -47,20 +49,24 @@ export function AvailabilityPto() {
     );
   }
 
-  const list = employees.data;
-  const query = staffSearch.trim().toLowerCase();
-  const visibleStaff = (list ?? []).filter((e) => {
-    const matchesSearch =
-      !query || e.display_name.toLowerCase().includes(query);
-    if (!matchesSearch) return false;
-    if (
-      activeOnly &&
-      (e.archived_at !== null || e.active_status !== "active")
-    ) {
-      return e.id === filters.employee_id;
-    }
-    return true;
-  });
+  const list = useMemo(
+    () => (employees.data ? staffLabels(employees.data).employees() : null),
+    [employees.data],
+  );
+  const findStaff = useMemo(() => staffSearchIndex(list ?? []), [list]);
+  const visibleStaff = useMemo(
+    () =>
+      findStaff(staffSearch).filter((e) => {
+        if (
+          activeOnly &&
+          (e.archived_at !== null || e.active_status !== "active")
+        ) {
+          return e.id === filters.employee_id;
+        }
+        return true;
+      }),
+    [findStaff, staffSearch, activeOnly, filters.employee_id],
+  );
 
   const dateRangeInvalid =
     filters.start_date !== null &&
@@ -136,6 +142,14 @@ export function AvailabilityPto() {
           )}
           {mode === "timeline" ? (
             <AvailabilityTimeline
+              start={timelineStart}
+              setStartDate={setTimelineStart}
+              horizon={horizon}
+              setHorizon={setHorizon}
+              newType={newType}
+              setNewType={setNewType}
+              newKind={newKind}
+              setNewKind={setNewKind}
               employees={visibleStaff}
               allEmployees={list}
               selectedEmployeeId={filters.employee_id}
@@ -294,39 +308,37 @@ export function AvailabilityPto() {
                   >
                     <button
                       type="button"
-                      role="tab"
                       className="tab"
-                      aria-selected={activeTab === "availability"}
-                      onClick={() => setActiveTab("availability")}
+                      {...tabProps(newKind === "availability")}
+                      onClick={() => setNewKind("availability")}
                     >
                       Availability
                     </button>
                     <button
                       type="button"
-                      role="tab"
                       className="tab"
-                      aria-selected={activeTab === "pto"}
-                      onClick={() => setActiveTab("pto")}
+                      {...tabProps(newKind === "pto")}
+                      onClick={() => setNewKind("pto")}
                     >
                       Time off (PTO)
                     </button>
                   </div>
 
-                  {activeTab === "availability" ? (
-                    <EntryPanel
-                      key="availability"
-                      kind="availability"
-                      employees={list}
-                      filters={filters}
-                    />
-                  ) : (
-                    <EntryPanel
-                      key="pto"
-                      kind="pto"
-                      employees={list}
-                      filters={filters}
-                    />
-                  )}
+                  <EntryPanel
+                    key={newKind}
+                    kind={newKind}
+                    newType={newType}
+                    setNewType={setNewType}
+                    employees={list}
+                    defaultEmployeeId={
+                      chosen?.id ??
+                      (allSelected && visibleStaff.length === 1
+                        ? (visibleStaff[0]?.id ?? "")
+                        : "")
+                    }
+                    filters={filters}
+                    dateRangeInvalid={dateRangeInvalid}
+                  />
                 </div>
               </div>
             </>

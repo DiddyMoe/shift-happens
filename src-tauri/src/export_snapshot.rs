@@ -4,8 +4,9 @@
 use crate::{
     database::{self, DatabasePaths},
     error::{AppError, AppResult, DIAGNOSTIC_LIMIT, ErrorCode},
-    local_values::{LocalDate, LocalDateTime, LocalTime},
+    local_values::LocalDate,
     metadata::{MetadataClock, clock_timestamp},
+    roster_labels::{Labels, Source},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, Row, Sqlite, Transaction, sqlite::SqliteRow};
@@ -110,7 +111,14 @@ pub struct ExportDiagnostic {
     pub field: String,
 }
 #[derive(Serialize)]
+pub struct PdfPages {
+    pub roster: usize,
+    pub appendix: usize,
+}
+#[derive(Serialize)]
 pub struct ExportSnapshot {
+    pub compact_manager: bool,
+    pub pdf_pages: Option<PdfPages>,
     pub staff_copy: bool,
     pub assignment_count: usize,
     pub schedule_id: String,
@@ -143,6 +151,8 @@ impl ExportSnapshot {
             format!("Schedule: {}", self.schedule_name),
             if self.staff_copy {
                 "Staff copy".to_owned()
+            } else if self.compact_manager {
+                "Manager summary".to_owned()
             } else {
                 format!("ID: {}", self.schedule_id)
             },
@@ -254,31 +264,26 @@ impl Diagnostics {
 fn normalized(
     budget: &mut TextBudget,
     diagnostics: &mut Diagnostics,
-    value: &str,
+    value: String,
     row: Option<usize>,
     field: &str,
 ) -> AppResult<String> {
-    let mut bytes = 0usize;
-    let mut controls = false;
-    for c in value.chars() {
-        let size = if c.is_control() && !matches!(c, '\n' | '\t') {
-            controls = true;
-            // [U+0000] through [U+009F], visibly preserving the offending scalar.
-            8
-        } else {
-            c.len_utf8()
-        };
+    let replace = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+    let mut bytes = value.len();
+    for c in value.chars().filter(|&c| replace(c)) {
+        // [U+0000] through [U+009F], visibly preserving the offending scalar.
         bytes = bytes
-            .checked_add(size)
+            .checked_add(8 - c.len_utf8())
             .ok_or_else(|| text_limit(usize::MAX))?;
     }
     budget.reserve(bytes)?;
-    if controls {
-        diagnostics.push(ExportDiagnosticCode::LegacyControlReplaced, row, field);
+    if bytes == value.len() {
+        return Ok(value);
     }
+    diagnostics.push(ExportDiagnosticCode::LegacyControlReplaced, row, field);
     let mut output = String::with_capacity(bytes);
     for c in value.chars() {
-        if c.is_control() && !matches!(c, '\n' | '\t') {
+        if replace(c) {
             use std::fmt::Write;
             write!(output, "[U+{:04X}]", u32::from(c)).map_err(|_| structural())?;
         } else {
@@ -431,7 +436,7 @@ async fn load(
         .bind(schedule_id)
         .fetch_one(&mut **tx)
         .await?;
-    let mut text = |field| normalized(&mut budget, &mut diagnostics, &raw(&s, field)?, None, field);
+    let mut text = |field| normalized(&mut budget, &mut diagnostics, raw(&s, field)?, None, field);
     let id = text("id")?;
     let name = text("name")?;
     let start_date = text("start_date")?;
@@ -448,6 +453,8 @@ async fn load(
     }
     let timestamp = budget.derived(clock_timestamp(clock)?)?;
     let mut snapshot = ExportSnapshot {
+        compact_manager: false,
+        pdf_pages: None,
         staff_copy,
         assignment_count: count,
         schedule_id: id,
@@ -472,10 +479,6 @@ async fn load(
     budget.xlsx_available = snapshot.schedule_name.encode_utf16().count() + "Schedule: ".len()
         <= XLSX_CELL_LIMIT
         && snapshot.schedule_id.encode_utf16().count() + "ID: ".len() <= XLSX_CELL_LIMIT;
-    // Row IDs are integers, never an unbounded legacy text projection. Fetch one
-    // row at a time, in the canonical order, and stop immediately at any limit.
-    let ids: Vec<i64> = sqlx::query_scalar("SELECT rowid FROM schedule_assignments WHERE schedule_id=? ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id LIMIT ?")
-        .bind(schedule_id).bind(if sample {8} else {100000}).fetch_all(&mut **tx).await?;
     let numeric = [
         "coverage_sort_order_snapshot",
         "coverage_required_count_snapshot",
@@ -496,7 +499,9 @@ async fn load(
         .collect::<Vec<_>>()
         .join(" AND ");
     let sql = format!(
-        "SELECT {},{},({numeric_check}) AS numeric_valid FROM schedule_assignments WHERE schedule_id=?1 AND rowid=?2",
+        "SELECT {},{},({numeric_check}) AS numeric_valid FROM schedule_assignments NOT INDEXED
+         WHERE schedule_id=?1 AND rowid IN (SELECT value FROM json_each(?2))
+         ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id",
         ROW_TEXT.join(","),
         numeric.join(",")
     );
@@ -505,53 +510,94 @@ async fn load(
         .map(|c| format!("coalesce(length(CAST({c} AS BLOB)),0)"))
         .collect::<Vec<_>>()
         .join("+");
-    let size_sql =
-        format!("SELECT {lengths} FROM schedule_assignments WHERE schedule_id=?1 AND rowid=?2");
-    for (index, id) in ids.into_iter().enumerate() {
-        let size: i64 = sqlx::QueryBuilder::<Sqlite>::new("")
-            .push(&size_sql)
-            .build_query_scalar()
-            .bind(schedule_id)
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await?;
-        let bytes = budget
-            .used
-            .saturating_add(usize::try_from(size).map_err(|_| structural())?);
-        if bytes > TEXT_BUDGET {
-            return Err(text_limit(bytes));
+    // Read only integer IDs and byte counts in the indexed export order.
+    // Check each row against the remaining budget before loading its text.
+    let sizes_sql = format!(
+        "SELECT rowid, {lengths} FROM schedule_assignments WHERE schedule_id=?
+         ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id LIMIT ?"
+    );
+    let sizes = sqlx::QueryBuilder::<Sqlite>::new("")
+        .push(&sizes_sql)
+        .build_query_as::<(i64, i64)>()
+        .bind(schedule_id)
+        .bind(if sample { 8 } else { 100_000 })
+        .fetch_all(&mut **tx)
+        .await?;
+    // Read bounded batches of rowids from the same snapshot. Keep the exact
+    // preflight order for the sample, diagnostics and page breaks. Large rows
+    // can still use the remaining budget individually.
+    let labels = Labels::read(tx, schedule_id, Source::Assignments).await?;
+    let mut index = 0;
+    while index < sizes.len() {
+        let mut ids = Vec::new();
+        let mut raw_bytes = 0usize;
+        for &(id, size) in sizes[index..].iter().take(128) {
+            let bytes = raw_bytes.saturating_add(usize::try_from(size).map_err(|_| structural())?);
+            if !ids.is_empty() && bytes > 1_048_576.min(TEXT_BUDGET - budget.used) {
+                break;
+            }
+            if bytes > TEXT_BUDGET - budget.used {
+                return Err(text_limit(budget.used.saturating_add(bytes)));
+            }
+            ids.push(id);
+            raw_bytes = bytes;
         }
-        let r = sqlx::QueryBuilder::<Sqlite>::new("")
+        let rows = sqlx::QueryBuilder::<Sqlite>::new("")
             .push(&sql)
             .build()
             .bind(schedule_id)
-            .bind(id)
-            .fetch_one(&mut **tx)
+            .bind(serde_json::to_string(&ids).map_err(|_| structural())?)
+            .fetch_all(&mut **tx)
             .await?;
-        let mut row =
-            build_row(tx, &r, index + 1, &snapshot, &mut budget, &mut diagnostics).await?;
-        if staff_copy {
-            // Remove internal fields before rendering, font inspection or serialization.
-            row.details.clear();
-            row.detail_key.clear();
-            row.compact[9].clear();
-            for (column, cell) in row.cells.iter_mut().enumerate() {
-                if !snapshot.workbook_columns().contains(&column) {
-                    *cell = ExportCell::Text(String::new());
+        if rows.len() != ids.len() {
+            return Err(structural());
+        }
+        for r in rows {
+            // Earlier normalized rows can consume more than their raw bytes.
+            let bytes = budget.used.saturating_add(sizes[index].1 as usize);
+            if bytes > TEXT_BUDGET {
+                return Err(text_limit(bytes));
+            }
+            index += 1;
+            let mut row = build_row(
+                tx,
+                &r,
+                index,
+                &snapshot,
+                &mut budget,
+                &mut diagnostics,
+                &labels,
+            )
+            .await?;
+            // The workbook only consumes cells. Release the print appendix
+            // and compact table as we go, after normalizing and budgeting.
+            if matches!(format, ExportFormat::Xlsx) && !sample {
+                row.details = Vec::new();
+                row.detail_key = String::new();
+                row.compact = Default::default();
+            } else if staff_copy {
+                // Remove internal fields before rendering, font inspection or serialization.
+                row.details.clear();
+                row.detail_key.clear();
+                row.compact[9].clear();
+            }
+            if staff_copy {
+                for (column, cell) in row.cells.iter_mut().enumerate() {
+                    if !snapshot.workbook_columns().contains(&column) {
+                        *cell = ExportCell::Text(String::new());
+                    }
                 }
             }
-        }
-        if row
-            .cells
-            .iter()
-            .any(|c| matches!(c,ExportCell::Text(v) if v.encode_utf16().count()>XLSX_CELL_LIMIT))
-        {
-            budget.xlsx_available = false;
-        }
-        // For a PDF/print row-limit error, check XLSX viability without building
-        // an oversized output DTO or DOM. Only one normalized row is retained.
-        if count <= format.row_limit() {
-            snapshot.rows.push(row);
+            if row.cells.iter().any(
+                |c| matches!(c,ExportCell::Text(v) if v.encode_utf16().count()>XLSX_CELL_LIMIT),
+            ) {
+                budget.xlsx_available = false;
+            }
+            // For a PDF/print row-limit error, check XLSX viability without building
+            // an oversized output DTO or DOM. Only one normalized row is retained.
+            if count <= format.row_limit() {
+                snapshot.rows.push(row);
+            }
         }
     }
     if count > format.row_limit() {
@@ -570,6 +616,7 @@ async fn build_row(
     schedule: &ExportSnapshot,
     budget: &mut TextBudget,
     diagnostics: &mut Diagnostics,
+    labels: &Labels,
 ) -> AppResult<ExportRow> {
     if integer(r, "numeric_valid")? != 1 {
         return Err(structural());
@@ -606,18 +653,16 @@ async fn build_row(
     let actual_end = raw(r, "actual_end_datetime")?;
     let paid = integer(r, "shift_paid_minutes_snapshot")?;
     let lunch = integer(r, "shift_lunch_minutes_snapshot")?;
-    let shift_time =
-        crate::shift_time::calculate_shift_time(&start, &end).map_err(|_| structural())?;
+    let (interval, shift_time) =
+        crate::coverage::shift_interval(date, &start, &end, start_offset, end_offset)
+            .map_err(|_| structural())?;
+    let weekday = date.weekday();
     let required = integer(r, "coverage_required_count_snapshot")?;
     let slot = integer(r, "coverage_slot_index_snapshot")?;
-    if !matches!((start_offset, end_offset), (0, 0) | (0, 1) | (1, 1))
-        || !(1..=100).contains(&required)
+    if !(1..=100).contains(&required)
         || !(1..=required).contains(&slot)
-        || LocalDateTime::from_date_time(date, LocalTime::parse(&start)?, start_offset)?.format()
-            != actual_start
-        || LocalDateTime::from_date_time(date, LocalTime::parse(&end)?, end_offset)?.format()
-            != actual_end
-        || actual_end <= actual_start
+        || interval.start().format() != actual_start
+        || interval.end().format() != actual_end
         || paid != shift_time.paid_minutes
         || lunch != shift_time.unpaid_lunch_minutes
     {
@@ -657,7 +702,7 @@ async fn build_row(
     let display = raw(r, "employee_display_name_snapshot")?;
     let first = raw(r, "employee_first_name_snapshot")?;
     let last = raw(r, "employee_last_name_snapshot")?;
-    let employee = if open {
+    let mut employee = if open {
         "Open Shift".to_owned()
     } else if usable(&display) {
         display
@@ -712,12 +757,15 @@ async fn build_row(
             "Unknown employee (incomplete data)".to_owned()
         }
     };
+    if let Some(id) = assigned.as_deref() {
+        labels.apply(id, &mut employee);
+    }
     let locked = boolean(r, "locked")?;
     let manual = boolean(r, "manually_edited")?;
     let recovery = boolean(r, "shift_recovery_snapshot")?;
     let night = boolean(r, "shift_night_snapshot")?;
     let mut norm =
-        |field: &str| normalized(budget, diagnostics, &raw(r, field)?, Some(index), field);
+        |field: &str| normalized(budget, diagnostics, raw(r, field)?, Some(index), field);
     let assignment_id = norm("id")?;
     let holiday_id = norm("holiday_id")?;
     let employee_id = norm("assigned_employee_id")?;
@@ -756,22 +804,11 @@ async fn build_row(
         || !usable(&position_name)
         || !usable(&shift_name)
         || (custom_holiday && day_type != "holiday_custom")
-        || (!custom_holiday && day_type != LocalDate::parse(&date)?.weekday().as_str())
-        || !matches!(
-            day_type.as_str(),
-            "monday"
-                | "tuesday"
-                | "wednesday"
-                | "thursday"
-                | "friday"
-                | "saturday"
-                | "sunday"
-                | "holiday_custom"
-        )
+        || (!custom_holiday && day_type != weekday.as_str())
     {
         return Err(structural());
     }
-    let employee = normalized(budget, diagnostics, &employee, Some(index), "employee")?;
+    let employee = normalized(budget, diagnostics, employee, Some(index), "employee")?;
     let position = budget.copy(if usable(&position_label) {
         &position_label
     } else {
@@ -782,7 +819,7 @@ async fn build_row(
     } else {
         &shift_name
     })?;
-    let day = budget.copy(LocalDate::parse(&date)?.weekday().english_label())?;
+    let day = budget.copy(weekday.english_label())?;
     let time = budget.derived(format!("{start}–{end}"))?;
     let slot_text = budget.derived(format!("{slot} of {required}"))?;
     let actual_start = budget.copy(&actual_start)?;

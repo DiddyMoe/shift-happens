@@ -1,22 +1,16 @@
 import { Link } from "react-router";
 import { useMemo } from "react";
-import {
-  entryHours,
-  lastTouchedDate,
-  previousDate,
-} from "../availability/intervalPreview";
+import { entryHours } from "../availability/intervalPreview";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import {
   availabilityLabels,
-  listAvailability,
-  listPto,
+  upcomingEntries,
   ptoLabels,
 } from "../lib/availabilityPto";
 import { boardShiftClock, positionLabel } from "../lib/board";
 import { formatHours } from "../lib/duration";
-import { readCommandResult } from "../lib/ipc";
-import { currentLocalCalendarMonth } from "../lib/localDate";
+import { useLocalToday } from "../hooks/useLocalToday";
 import type { Assignment, Schedule } from "../lib/schedules";
 import {
   validateSchedule,
@@ -24,7 +18,7 @@ import {
   type Finding,
 } from "../lib/validation";
 import { LoadError } from "../RecordControls";
-import { ScheduleStatusTag } from "../ScheduleBoard";
+import { ScheduleStatusTag } from "../schedule/PlanTags";
 
 function statusLabel(f: Finding) {
   switch (f.code) {
@@ -43,15 +37,16 @@ function AssignedShifts({
   schedule,
   shifts,
   minutes,
-  onLeave,
+  loading,
 }: {
+  loading: boolean;
   schedule: Schedule;
   shifts: readonly Assignment[];
   minutes: number;
-  onLeave: (to: string) => boolean;
 }) {
+  // Keep the schedule-wide check mounted as individual employees load.
   const validation = useCommandQuery(
-    shifts.length ? schedule.id + ":" + schedule.revision : null,
+    schedule.id + ":" + schedule.revision,
     () => validateSchedule(schedule.id),
   );
   useOtherScreenChanges(validation.reload);
@@ -85,6 +80,7 @@ function AssignedShifts({
     }
     return tags;
   }, [checked, shifts]);
+  if (loading) return <p role="status">Loading scheduled shifts…</p>;
   return (
     <section>
       <header>
@@ -108,12 +104,7 @@ function AssignedShifts({
             const tags = tagsByShift.get(a.id) ?? [];
             return (
               <li key={a.id}>
-                <Link
-                  to={to}
-                  onClick={(e) => {
-                    if (!onLeave(to)) e.preventDefault();
-                  }}
-                >
+                <Link to={to}>
                   <span>
                     {a.operational_day_label}, {a.schedule_date} ·{" "}
                     {positionLabel(a)} · {boardShiftClock(a)}
@@ -147,7 +138,6 @@ export function EmployeeSchedule({
   error,
   loading,
   onRetry,
-  onLeave,
 }: {
   employeeId: string;
   schedule: Schedule | null;
@@ -156,34 +146,13 @@ export function EmployeeSchedule({
   error: string;
   loading: boolean;
   onRetry: () => void;
-  onLeave: (to: string) => boolean;
 }) {
-  const now = new Date();
-  const today =
-    currentLocalCalendarMonth(now) +
-    "-" +
-    String(now.getDate()).padStart(2, "0");
-  const timeOff = useCommandQuery(employeeId + today, async () => {
-    const filters = {
-      employee_id: employeeId,
-      filter: "active" as const,
-      start_date: previousDate(today),
-      end_date: null,
-    };
-    const [availability, pto] = await Promise.all([
-      listAvailability(filters, null),
-      listPto(filters, null),
-    ]);
-    const data = [
-      ...readCommandResult(availability),
-      ...readCommandResult(pto).filter(
-        (p) => p.status === "approved" || p.status === "requested",
-      ),
-    ]
-      .filter((entry) => lastTouchedDate(entry) >= today)
-      .sort((a, b) => a.start_date.localeCompare(b.start_date));
-    return { status: "success" as const, data };
-  });
+  const today = useLocalToday();
+  const timeOff = useCommandQuery(employeeId + today, () =>
+    upcomingEntries(employeeId, today),
+  );
+  const remaining =
+    (timeOff.data?.[0]?.total ?? 0) - (timeOff.data?.length ?? 0);
   useOtherScreenChanges(timeOff.reload);
   const to = "/availability-pto?employee=" + encodeURIComponent(employeeId);
   return (
@@ -191,14 +160,7 @@ export function EmployeeSchedule({
       <section>
         <header>
           <h3>Upcoming availability &amp; PTO</h3>
-          <Link
-            to={to}
-            onClick={(e) => {
-              if (!onLeave(to)) e.preventDefault();
-            }}
-          >
-            Open Availability &amp; PTO →
-          </Link>
+          <Link to={to}>Open Availability &amp; PTO →</Link>
         </header>
         {timeOff.error ? (
           <LoadError message={timeOff.error} onRetry={timeOff.reload} />
@@ -208,10 +170,14 @@ export function EmployeeSchedule({
           <p className="muted">No upcoming entries.</p>
         ) : (
           <ul>
-            {timeOff.data.slice(0, 4).map((entry) => (
-              <li key={entry.id}>
+            {timeOff.data.map((entry) => (
+              <li
+                key={
+                  (entry.status === null ? "availability:" : "pto:") + entry.id
+                }
+              >
                 <strong>
-                  {"status" in entry
+                  {entry.status !== null
                     ? ptoLabels[entry.status] + " PTO"
                     : availabilityLabels[entry.entry_type]}
                 </strong>{" "}
@@ -222,23 +188,21 @@ export function EmployeeSchedule({
                 · {entryHours(entry)}
               </li>
             ))}
-            {timeOff.data.length > 4 && (
-              <li>+{timeOff.data.length - 4} more</li>
-            )}
+            {remaining > 0 && <li>+{remaining} more</li>}
           </ul>
         )}
       </section>
       {error ? (
         <LoadError message={error} onRetry={onRetry} />
-      ) : loading ? (
-        <p role="status">Loading current schedule…</p>
       ) : schedule ? (
         <AssignedShifts
           schedule={schedule}
           shifts={shifts}
           minutes={minutes}
-          onLeave={onLeave}
+          loading={loading}
         />
+      ) : loading ? (
+        <p role="status">Loading schedule…</p>
       ) : (
         <p className="muted">No current schedule to show.</p>
       )}

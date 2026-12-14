@@ -1,6 +1,11 @@
+import { emitAppEvent } from "../lib/appEvents";
+import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import { useWindowDraft } from "../hooks/useWindowDraft";
 import {
   lazy,
+  memo,
   Suspense,
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -12,27 +17,20 @@ import {
 import { useSearchParams } from "react-router";
 import { Finalization } from "../Finalization";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { useOutsideClick } from "../hooks/useOutsideClick";
+import { useInspectorLayout } from "./useInspectorLayout";
 import { MenuChevron } from "../Popover";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
-import {
-  ScheduleBoard,
-  type BoardIssueDetail,
-  type ReassignmentPreview,
-} from "../ScheduleBoard";
+import { ScheduleBoard, type ReassignmentPreview } from "../ScheduleBoard";
 import {
   ScheduleOutputActions,
   type OutputDialogKind,
 } from "../ScheduleOutput";
-import { employeeLabel } from "../lib/board";
+import { indexAssignments } from "../lib/board";
+import { staffLabels } from "../lib/staffLabels";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import { listEmployees, type Employee } from "../lib/employees";
 import type { GenerationWarning } from "../lib/generation";
-import {
-  readCommandResult,
-  unreachableResult,
-  type CommandResult,
-} from "../lib/ipc";
+import { readCommandResult, type CommandResult } from "../lib/ipc";
 import { displayLocalDate } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import {
@@ -41,25 +39,17 @@ import {
   type Feedback,
 } from "../lib/recordFeedback";
 import {
-  editAssignment,
-  getCandidates,
   getHistory,
-  replayAssignment,
-  swapAssignments,
-  type ActionRequest,
-  type Candidates,
   type EditorAction,
   type EditorOutcome,
-  type Head,
   type HistoryState,
-  type ReplayRequest,
-  type SwapRequest,
 } from "../lib/scheduleEditor";
+import { useAssignmentEdits, type EditCommand } from "./useAssignmentEdits";
+import { useWorkspaceOperation, type IsCurrent } from "./useWorkspaceOperation";
 import {
   archiveSchedule,
   canDeleteSchedule,
   deleteSchedule,
-  getSchedule,
   listAssignments,
   reopenSchedule,
   updateSchedule,
@@ -70,22 +60,40 @@ import {
 } from "../lib/schedules";
 import { useSchedulingPolicy } from "../lib/schedulingPolicy";
 import { AssignmentSheet, Findings, Minimum } from "./AssignmentSheet";
-import { IssuesPanel } from "./IssuesPanel";
+import { IssuesPanel, type IssueView } from "./IssuesPanel";
 import { PlanDetailsDialog } from "./PlanDetailsDialog";
 import { PlanMenu } from "./PlanMenu";
 import { PlanPicker } from "./PlanPicker";
 import { PlanTags } from "./PlanTags";
 import { useCurrentSelection } from "./useCurrentSelection";
-import { validationCodeLabel } from "../lib/validation";
+import { provisionalCoverage, indexAssignmentIssues } from "../lib/validation";
+import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import { useIssues } from "./useIssues";
 
-type Pending =
-  | { kind: "edit"; request: ActionRequest; outcome: EditorOutcome }
-  | { kind: "swap"; request: SwapRequest; outcome: EditorOutcome }
-  | { kind: "replay"; request: ReplayRequest; outcome: EditorOutcome };
+const initialIssueView: IssueView = {
+  tab: "findings",
+  filterKind: "all",
+  code: "",
+  employee: "",
+  page: 0,
+};
+
 type Lifecycle =
   | { kind: "archive" | "reopen" | "details"; schedule: Schedule }
   | { kind: "delete"; schedule: Schedule; preview: ScheduleDeletion };
+
+// Keep note keystrokes and unrelated inspector updates off the board.
+// Event handlers still use the latest committed selection and revisions.
+const Board = memo(ScheduleBoard);
+function useBoardAction<Args extends unknown[]>(
+  action: (...args: Args) => void,
+) {
+  const current = useRef(action);
+  useLayoutEffect(() => {
+    current.current = action;
+  });
+  return useCallback((...args: Args) => current.current(...args), []);
+}
 
 const CallOff = lazy(() =>
   import("./CallOff").then((m) => ({ default: m.CallOff })),
@@ -96,22 +104,6 @@ const RosterChanges = lazy(() =>
 
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
-
-/** Tracks whether viewport is wide enough (>= 1080px) for the Docked Right Inspector. */
-function useDockedViewport(): boolean {
-  const [docked, setDocked] = useState(() =>
-    typeof window !== "undefined"
-      ? window.matchMedia("(min-width: 1080px)").matches
-      : true,
-  );
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1080px)");
-    const listener = (e: MediaQueryListEvent) => setDocked(e.matches);
-    mq.addEventListener("change", listener);
-    return () => mq.removeEventListener("change", listener);
-  }, []);
-  return docked;
-}
 
 /**
  * One open plan: unified Schedule Command Header, full-bleed staffing board,
@@ -127,6 +119,7 @@ export function PlanWorkspace({
   schedules,
   generationWarnings,
   onPlansChanged,
+  onDraftNotesChange,
   onDeleted,
   onGenerate,
   onSwitch,
@@ -143,6 +136,7 @@ export function PlanWorkspace({
   /** Warnings retained from the most recent generation run for this plan. */
   generationWarnings?: readonly GenerationWarning[] | undefined;
   onPlansChanged: () => void;
+  onDraftNotesChange: (scheduleId: string | null) => void;
   /** The plan no longer exists; the workspace moves on to another. */
   onDeleted: (schedule: Schedule) => void;
   onGenerate: () => void;
@@ -163,19 +157,27 @@ export function PlanWorkspace({
     employees: readonly Employee[];
   } | null>(null);
   const [selectedId, setSelectedId] = useState("");
-  const [candidateSnapshot, setCandidateRead] = useState<Candidates | null>(
-    null,
-  );
   const [hoverId, setHoverId] = useState("");
-  const [candidateId, setCandidateId] = useState("");
+  const [choice, setChoice] = useState<{
+    id: string;
+    suggested: boolean;
+  } | null>(null);
   function clearCandidate() {
-    setCandidateId("");
+    setChoice(null);
     setHoverId("");
   }
   // This workspace is keyed by schedule. Stepping away from a shift should
   // preserve its draft without writing it to the schedule.
   const [noteDrafts, setNoteDrafts] = useState(() => new Map<string, string>());
+  const hasDraftNotes = noteDrafts.size > 0;
+  useEffect(() => {
+    onDraftNotesChange(hasDraftNotes ? scheduleId : null);
+    return () => onDraftNotesChange(null);
+  }, [hasDraftNotes, scheduleId, onDraftNotesChange]);
   function updateDraft(id: string, text?: string) {
+    // The dashboard can refresh or change its default while a note is open.
+    // Keep this keyed workspace mounted even if that refresh fails.
+    if (text !== undefined && !hasDraftNotes) pinSchedule();
     setNoteDrafts((previous) => {
       const next = new Map(previous);
       if (text === undefined) next.delete(id);
@@ -183,13 +185,27 @@ export function PlanWorkspace({
       return next;
     });
   }
+  // Undo, redo or a reload can restore exactly what the manager typed.
+  // Retire only drafts that now match the saved text.
+  function reconcileNotes(rows: readonly Pick<Assignment, "id" | "notes">[]) {
+    setNoteDrafts((previous) => {
+      if (!previous.size) return previous;
+      let next = previous;
+      for (const { id, notes } of rows) {
+        if (previous.get(id) !== (notes ?? "")) continue;
+        if (next === previous) next = new Map(previous);
+        next.delete(id);
+      }
+      return next;
+    });
+  }
   const [loading, setLoading] = useState(true);
-  const [candidateLoading, setCandidateLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, run: runOperation } = useWorkspaceOperation(
+    scheduleId,
+    selectedId,
+  );
   const [error, setError] = useState("");
-  const [candidateError, setCandidateError] = useState("");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [pending, setPending] = useState<Pending | null>(null);
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null);
 
   // Inspector mode: null (closed), "shift" (assignment editor), or "issues".
@@ -200,13 +216,15 @@ export function PlanWorkspace({
   const [stepContext, setStepContext] = useState<"open" | "issue" | "shift">(
     "shift",
   );
+  const [issueView, setIssueView] = useState(initialIssueView);
   const [issuesFocus, setIssuesFocus] = useState<string | null>(null);
   const [returnTo, setReturnTo] = useState<string | null>(null);
-  const [showChanges, setShowChanges] = useState(false);
+  const [showChanges, setShowChanges] = useState<"final" | "published" | null>(
+    null,
+  );
   const [output, setOutput] = useState<OutputDialogKind | null>(null);
   const [titleFocus, setTitleFocus] = useState(0);
 
-  const isDocked = useDockedViewport();
   const policy = useSchedulingPolicy();
 
   // `?open=issues` opens Issues each time it appears in the address.
@@ -218,75 +236,67 @@ export function PlanWorkspace({
       setSheetFor(null);
       setReturnTo(null);
       setIssuesFocus(null);
+      setIssueView(initialIssueView);
       setInspectorMode("issues");
     }
   }
 
-  const sheet = useRef<HTMLDialogElement>(null);
-  const inspector = useRef<HTMLElement>(null);
-  const issuesDialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
-  const issuesButton = useRef<HTMLButtonElement>(null);
-  const operation = useRef(0);
-  const mutating = useRef(false);
+  const { pending, cancelPending, editFor, performSwap, replay, confirm } =
+    useAssignmentEdits({
+      schedule: loaded?.schedule,
+      runOperation,
+      setFeedback,
+      onSaved: applyEdit,
+      onAdvance: advanceAfterSave,
+      onOutdated: () => setRefresh((value) => value + 1),
+    });
 
   useOtherScreenChanges(() => {
-    setCandidateRead(null);
     setRefresh((value) => value + 1);
   });
 
-  useLayoutEffect(() => {
-    operation.current += 1;
-    return () => {
-      operation.current += 1;
-    };
-  }, [scheduleId, selectedId]);
-
   useEffect(() => {
     let canceled = false;
+    // History and schedule share one database snapshot. Read the potentially
+    // large assignment list outside the write coordinator at that revision.
+    async function loadEditor() {
+      const { schedule, ...history } = readCommandResult(
+        await getHistory(scheduleId),
+      );
+      if (canceled) return null;
+      const rows = readCommandResult(
+        await listAssignments(scheduleId, undefined, schedule.revision),
+      );
+      return { schedule, history, rows };
+    }
     async function load() {
       setLoading(true);
-      setPending(null);
-      setLifecycle(null);
+      clearCandidate();
+      cancelPending();
+      // A late save on another screen can refresh the board mid-edit.
+      // Keep the draft and its original revision for the normal stale check.
+      setLifecycle((current) => (current?.kind === "details" ? current : null));
       try {
-        const [scheduleRes, employeesRes] = await Promise.all([
-          getSchedule(scheduleId),
+        const [editor, employeesRes] = await Promise.all([
+          loadEditor(),
           listEmployees("active", null, ""),
         ]);
-        const schedule = readCommandResult(scheduleRes);
+        if (canceled || !editor) return;
         const employees = readCommandResult(employeesRes);
-        if (canceled) return;
-        const [assignmentResult, historyResult] = await Promise.all([
-          listAssignments(scheduleId),
-          getHistory(scheduleId),
-        ]);
-        if (canceled) return;
-        const assignments = readCommandResult(assignmentResult);
-        const history = readCommandResult(historyResult);
-        const latest = readCommandResult(await getSchedule(scheduleId));
-        if (latest.revision !== schedule.revision)
-          throw new Error(
-            "This schedule changed while loading. Reload to see the latest version.",
-          );
-        if (!canceled) {
-          const linkedId = linked.current;
-          linked.current = null;
-          setLoaded({
-            refresh,
-            schedule,
-            rows: assignments,
-            history,
-            employees,
-          });
-          setSelectedId((id) =>
-            linkedId && assignments.some((r) => r.id === linkedId)
-              ? linkedId
-              : assignments.some((r) => r.id === id)
-                ? id
-                : "",
-          );
-          setError("");
-        }
+        const { rows: assignments } = editor;
+        const linkedId = linked.current;
+        linked.current = null;
+        reconcileNotes(assignments);
+        setLoaded({ refresh, ...editor, employees });
+        setSelectedId((id) =>
+          linkedId && assignments.some((r) => r.id === linkedId)
+            ? linkedId
+            : id && assignments.some((r) => r.id === id)
+              ? id
+              : "",
+        );
+        setError("");
       } catch (e) {
         if (!canceled) {
           setLoaded(null);
@@ -300,160 +310,94 @@ export function PlanWorkspace({
     return () => {
       canceled = true;
     };
-  }, [scheduleId, refresh]);
+  }, [scheduleId, refresh, cancelPending]);
 
-  const detail = loaded?.schedule.id === scheduleId ? loaded : null;
-  const rowIndex = useMemo(
-    () => (detail ? detail.rows.findIndex((r) => r.id === selectedId) : -1),
-    [detail, selectedId],
+  const detail = useMemo(() => {
+    if (!loaded || loaded.schedule.id !== scheduleId) return null;
+    const labels = staffLabels(loaded.employees, loaded.rows);
+    const rows = labels.assignments(loaded.rows, true);
+    const employees = labels.employees();
+    return {
+      ...loaded,
+      rows,
+      employees,
+      roster: indexAssignments(rows, employees),
+      label: labels.label,
+    };
+  }, [loaded, scheduleId]);
+  const rowIndex = detail?.roster.indexOf(selectedId) ?? -1;
+  const row = detail?.rows[rowIndex];
+
+  useWindowDraft(
+    hasDraftNotes,
+    "shift notes for " + (detail?.schedule.name ?? "this schedule"),
   );
-  const row = rowIndex >= 0 && detail ? detail.rows[rowIndex] : undefined;
-
   const shiftOpen =
     inspectorMode === "shift" && sheetFor !== null && row?.id === sheetFor;
-  const candidateRead =
-    shiftOpen &&
-    candidateSnapshot?.schedule_id === detail?.schedule.id &&
-    candidateSnapshot?.assignment_id === row?.id &&
-    candidateSnapshot?.assignment_revision === row?.revision &&
-    candidateSnapshot?.schedule_revision === detail?.schedule.revision
-      ? candidateSnapshot
-      : null;
+  const candidateRefresh = detail?.refresh === refresh ? refresh : null;
+  const {
+    data: candidates,
+    loading: candidateLoading,
+    error: candidateError,
+  } = useAssignmentCandidates(
+    detail?.schedule,
+    shiftOpen ? row : null,
+    candidateRefresh,
+  );
+  const candidateRead = useMemo(() => {
+    if (!candidates || !detail) return null;
+    return {
+      ...candidates,
+      candidates: candidates.candidates.map((c) => ({
+        ...c,
+        display_name: detail.label(c.employee_id, c.display_name),
+      })),
+    };
+  }, [candidates, detail]);
   const savedNotes = row?.notes ?? "";
   const notes =
     row && detail?.schedule.status === "draft" && !detail.schedule.archived_at
       ? (noteDrafts.get(row.id) ?? savedNotes)
       : savedNotes;
 
-  useEffect(() => {
-    let canceled = false;
-    if (!shiftOpen || !row || !detail || detail.refresh !== refresh) return;
-    const selectedRow = row;
-    const selectedSchedule = detail.schedule;
-    async function load() {
-      setCandidateRead(null);
-      clearCandidate();
-      setCandidateError("");
-      if (
-        selectedSchedule.status !== "draft" ||
-        selectedSchedule.archived_at ||
-        selectedRow.locked
-      ) {
-        setCandidateLoading(false);
-        return;
-      }
-      setCandidateLoading(true);
-      try {
-        const result = readCommandResult(
-          await getCandidates(selectedSchedule.id, selectedRow.id),
-        );
-        if (
-          result.assignment_revision !== selectedRow.revision ||
-          result.schedule_revision !== selectedSchedule.revision
-        )
-          throw new Error(
-            "This schedule changed while checking candidates. Reload the schedule.",
-          );
-        if (!canceled) setCandidateRead(result);
-      } catch (e) {
-        if (!canceled) setCandidateError(errorText(e));
-      } finally {
-        if (!canceled) setCandidateLoading(false);
-      }
-    }
-    void load();
-    return () => {
-      canceled = true;
-    };
-  }, [shiftOpen, row, detail, refresh]);
-
   const issues = useIssues(
     scheduleId,
-    detail !== null,
+    detail?.refresh === refresh,
     detail?.rows.length ?? 0,
   );
 
-  const employeeNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const emp of detail?.employees ?? [])
-      names.set(emp.id, emp.display_name);
-    for (const assignment of detail?.rows ?? [])
-      if (assignment.assigned_employee_id)
-        names.set(assignment.assigned_employee_id, employeeLabel(assignment));
-    return names;
-  }, [detail]);
+  const employeeNames =
+    detail?.roster.employeeNames ?? new Map<string, string>();
 
-  const issueDetails = useMemo(() => {
-    const map = new Map<
-      string,
-      { severity: "error" | "warning"; messages: string[]; labels: string[] }
-    >();
-    for (const f of issues.result?.findings ?? []) {
-      const ids = [f.assignment_id, f.counterpart_assignment_id];
-      for (const id of ids) {
-        if (!id) continue;
-        const existing = map.get(id);
-        const label = validationCodeLabel(f.code);
-        if (!existing) {
-          map.set(id, {
-            severity: f.severity,
-            messages: [f.message],
-            labels: [label],
-          });
-        } else {
-          if (!existing.labels.includes(label)) {
-            if (f.severity === "error") existing.labels.unshift(label);
-            else existing.labels.push(label);
-          }
-          if (f.severity === "error") existing.severity = "error";
-          if (!existing.messages.includes(f.message))
-            existing.messages.push(f.message);
-        }
-      }
-    }
-    return map as ReadonlyMap<string, BoardIssueDetail>;
-  }, [issues.result]);
-
-  const issueMap = useMemo(() => {
-    const map = new Map<string, "error" | "warning">();
-    for (const [id, info] of issueDetails) map.set(id, info.severity);
-    return map;
-  }, [issueDetails]);
-
-  const openShifts = useMemo(
-    () =>
-      detail
-        ? detail.rows.reduce((count, row) => count + Number(row.open_shift), 0)
-        : initialOpenShifts,
-    [detail, initialOpenShifts],
+  const issueDetails = useMemo(
+    () => indexAssignmentIssues(issues.result),
+    [issues.result],
   );
+
+  const openShifts = detail?.roster.openRows.length ?? initialOpenShifts;
 
   // Broadcast live open-shift & error counts so the sidebar Schedule link can show a subtle badge.
   useEffect(() => {
-    window.dispatchEvent(
-      new CustomEvent("shifthappens:schedule-badge", {
-        detail: {
-          openShifts: openShifts ?? 0,
-          errors: issues.result?.error_count ?? 0,
-        },
-      }),
-    );
+    emitAppEvent("schedule-badge", {
+      openShifts: openShifts ?? 0,
+      errors: issues.result?.error_count ?? 0,
+    });
   }, [openShifts, issues.result?.error_count]);
 
   // A different plan can become current while this board is closed.
   useEffect(
     () => () => {
-      window.dispatchEvent(
-        new CustomEvent("shifthappens:schedule-badge", {
-          detail: { openShifts: 0, errors: 0 },
-        }),
-      );
+      emitAppEvent("schedule-badge", { openShifts: 0, errors: 0 });
     },
     [],
   );
 
-  function planChanged() {
+  function pinSchedule() {
     if (!params.has("id")) setParams({ id: scheduleId }, { replace: true });
+  }
+
+  function planChanged() {
+    pinSchedule();
     onPlansChanged();
   }
 
@@ -466,43 +410,38 @@ export function PlanWorkspace({
   );
 
   function reload() {
-    setPending(null);
+    cancelPending();
     setFeedback(null);
+    issues.reset();
     setRefresh((v) => v + 1);
   }
 
-  const stepPool = useMemo(() => {
-    if (!detail) return [];
-    if (stepContext === "open") {
-      const list = detail.rows.filter((r) => r.open_shift);
-      if (list.length > 0 && row && list.some((r) => r.id === row.id))
-        return list;
-    }
-    if (stepContext === "issue") {
-      const list = detail.rows.filter((r) => issueMap.has(r.id));
-      if (list.length > 0 && row && list.some((r) => r.id === row.id))
-        return list;
-    }
-    return detail.rows;
-  }, [detail, stepContext, row, issueMap]);
-
-  const effectiveStepNoun: "open" | "issue" | "shift" =
-    stepContext === "open" &&
-    detail &&
-    stepPool.length > 0 &&
-    stepPool.every((r) => r.open_shift)
+  // Keep a filtered pool only while the selection belongs to it. The
+  // unfiltered board already has the selected row index.
+  const effectiveStepNoun =
+    stepContext === "open" && row?.open_shift
       ? "open"
-      : stepContext === "issue" &&
-          detail &&
-          stepPool.length > 0 &&
-          stepPool.every((r) => issueMap.has(r.id))
+      : stepContext === "issue" && row && issueDetails.has(row.id)
         ? "issue"
         : "shift";
+  const stepPool = useMemo(() => {
+    if (!detail) return [];
+    if (effectiveStepNoun === "open") return detail.roster.openRows;
+    if (effectiveStepNoun === "issue")
+      return detail.rows.filter((r) => issueDetails.has(r.id));
+    return detail.rows;
+  }, [detail, effectiveStepNoun, issueDetails]);
+  const stepIdx = useMemo(
+    () =>
+      stepPool === detail?.rows
+        ? rowIndex
+        : stepPool.findIndex((r) => r.id === selectedId),
+    [stepPool, detail, rowIndex, selectedId],
+  );
 
-  const stepIdx = row ? stepPool.findIndex((r) => r.id === row.id) : -1;
-
+  const canStep = stepPool.length > 1 && stepIdx >= 0;
   function stepShift(delta: number) {
-    if (stepPool.length === 0 || stepIdx < 0) return;
+    if (!canStep) return;
     const nextIdx = (stepIdx + delta + stepPool.length) % stepPool.length;
     const target = stepPool[nextIdx];
     if (target) selectStep(target);
@@ -513,175 +452,68 @@ export function PlanWorkspace({
     setSheetFor(target.id);
     setInspectorMode("shift");
   }
-  function outcome(
-    result: CommandResult<EditorOutcome>,
-    request:
-      | { kind: "edit"; payload: ActionRequest }
-      | { kind: "swap"; payload: SwapRequest }
-      | { kind: "replay"; payload: ReplayRequest },
-  ) {
-    switch (result.status) {
-      case "success":
-      case "no_change":
-        setPending(null);
-        setFeedback({
-          message: [
-            result.status === "success"
-              ? request.kind === "swap"
-                ? "Shifts swapped."
-                : "Saved."
-              : "No changes were needed.",
-            ...(result.status === "success"
-              ? (result.warnings ?? []).map((w) => w.message)
-              : []),
-          ].join(" "),
-          stale: false,
-          failed: false,
-        });
-        if (request.kind === "edit" && request.payload.action.kind === "note")
-          updateDraft(result.data.assignment.id);
-        clearCandidate();
-        setSelectedId(result.data.assignment.id);
-        if (inspectorMode === "shift") setSheetFor(result.data.assignment.id);
-        // The transaction returns every changed slot, the schedule and its
-        // history. Slot dates and ordering are immutable. Keep the weekday
-        // label added by listAssignments and leave concurrent reloads intact.
-        setLoaded((current) => {
-          if (
-            !current ||
-            current.schedule.revision !==
-              request.payload.expected_schedule_revision
-          )
-            return current;
-          const { schedule, history, assignment, secondary_assignment } =
-            result.data;
-          const rows = current.rows.map((item) => {
-            const saved =
-              item.id === assignment.id
-                ? assignment
-                : item.id === secondary_assignment?.id
-                  ? secondary_assignment
-                  : null;
-            return saved
-              ? { ...saved, operational_day_label: item.operational_day_label }
-              : item;
-          });
-          return { ...current, schedule, history, rows };
-        });
-        return;
-      case "canceled":
-      case "requires_overwrite":
-        setPending(null);
-        setFeedback({
-          message:
-            result.status === "canceled"
-              ? "Action canceled."
-              : "Review the selected file before confirming replacement.",
-          stale: false,
-          failed: false,
-        });
-        return;
-      case "requires_confirmation":
-        setPending(
-          request.kind === "edit"
-            ? { kind: "edit", request: request.payload, outcome: result.data }
-            : request.kind === "swap"
-              ? { kind: "swap", request: request.payload, outcome: result.data }
-              : {
-                  kind: "replay",
-                  request: request.payload,
-                  outcome: result.data,
-                },
+  function applyEdit(command: EditCommand, data: EditorOutcome) {
+    if (command.kind === "edit" && command.request.action.kind === "note")
+      updateDraft(data.assignment.id);
+    else if (command.kind === "replay") {
+      const { assignment, secondary_assignment } = data;
+      reconcileNotes(
+        secondary_assignment
+          ? [assignment, secondary_assignment]
+          : [assignment],
+      );
+    }
+    clearCandidate();
+    setSelectedId(data.assignment.id);
+    if (inspectorMode === "shift") setSheetFor(data.assignment.id);
+    // The transaction returns every changed slot, the schedule and its
+    // history. Slot dates and ordering are immutable. Keep the weekday
+    // label added by listAssignments and leave concurrent reloads intact.
+    setLoaded((current) => {
+      if (
+        !current ||
+        current.schedule.revision !== command.request.expected_schedule_revision
+      )
+        return current;
+      const { schedule, history, assignment, secondary_assignment } = data;
+      const rows = current.rows.map((item) => {
+        const saved =
+          item.id === assignment.id
+            ? assignment
+            : item.id === secondary_assignment?.id
+              ? secondary_assignment
+              : null;
+        return saved
+          ? { ...saved, operational_day_label: item.operational_day_label }
+          : item;
+      });
+      return { ...current, schedule, history, rows };
+    });
+  }
+
+  async function advanceAfterSave(isCurrent: IsCurrent) {
+    // A saved edit can resolve other findings, too. Only step to a remaining issue.
+    if (effectiveStepNoun === "issue") {
+      const updated = await issues.run();
+      if (updated && detail && rowIndex >= 0 && isCurrent()) {
+        const remaining = new Set(
+          updated.findings.flatMap((f) => [
+            f.assignment_id,
+            f.counterpart_assignment_id,
+          ]),
         );
-        return;
-      case "stale_revision":
-      case "blocked":
-      case "validation_error":
-      case "failure":
-        setPending(null);
-        setFeedback({
-          message: result.error.message,
-          stale: true,
-          failed: true,
-        });
-        return;
-      default:
-        unreachableResult(result);
-    }
-  }
-
-  async function submitEditOrReplay(
-    request:
-      | { kind: "edit"; payload: ActionRequest }
-      | { kind: "swap"; payload: SwapRequest }
-      | { kind: "replay"; payload: ReplayRequest },
-    advance = false,
-  ) {
-    if (mutating.current) return;
-    mutating.current = true;
-    const serial = operation.current;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const result =
-        request.kind === "edit"
-          ? await editAssignment(request.payload)
-          : request.kind === "swap"
-            ? await swapAssignments(request.payload)
-            : await replayAssignment(request.payload);
-      if (operation.current === serial) {
-        outcome(result, request);
-        if (result.status === "success" && advance) {
-          // A saved edit can resolve other findings, too. Only step to a remaining issue.
-          if (effectiveStepNoun === "issue") {
-            const updated = await issues.run();
-            if (updated && operation.current === serial) {
-              const remaining = new Set(
-                updated.findings.flatMap((f) => [
-                  f.assignment_id,
-                  f.counterpart_assignment_id,
-                ]),
-              );
-              const next = [
-                ...stepPool.slice(stepIdx + 1),
-                ...stepPool.slice(0, stepIdx),
-              ].find((a) => remaining.has(a.id));
-              if (next) selectStep(next);
-            }
-          } else stepShift(1);
+        // Newly flagged shifts aren't in the old filtered pool. Edits
+        // preserve the order and IDs of the full schedule.
+        const rows = detail.rows;
+        for (let offset = 1; offset < rows.length; offset++) {
+          const next = rows[(rowIndex + offset) % rows.length];
+          if (next && remaining.has(next.id)) {
+            selectStep(next);
+            break;
+          }
         }
-      } else if (result.status === "success") setRefresh((v) => v + 1);
-    } catch (e) {
-      if (operation.current === serial) {
-        setPending(null);
-        setFeedback({ message: errorText(e), stale: true, failed: true });
       }
-    } finally {
-      mutating.current = false;
-      setBusy(false);
-    }
-  }
-
-  function editFor(
-    targetRow: Assignment,
-    action: EditorAction,
-    advance = false,
-  ) {
-    if (!detail) return;
-    void submitEditOrReplay(
-      {
-        kind: "edit",
-        payload: {
-          schedule_id: detail.schedule.id,
-          assignment_id: targetRow.id,
-          expected_assignment_revision: targetRow.revision,
-          expected_schedule_revision: detail.schedule.revision,
-          action,
-          acknowledged_warning_ids: null,
-        },
-      },
-      advance,
-    );
+    } else stepShift(1);
   }
 
   function edit(action: EditorAction) {
@@ -689,103 +521,41 @@ export function PlanWorkspace({
     editFor(row, action);
   }
 
-  function performSwap(first: Assignment, second: Assignment) {
-    if (!detail || first.id === second.id) return;
-    void submitEditOrReplay({
-      kind: "swap",
-      payload: {
-        schedule_id: detail.schedule.id,
-        first_assignment_id: first.id,
-        second_assignment_id: second.id,
-        expected_first_assignment_revision: first.revision,
-        expected_second_assignment_revision: second.revision,
-        expected_schedule_revision: detail.schedule.revision,
-        acknowledged_warning_ids: null,
-      },
-    });
-  }
-
-  function replay(head: Head | null) {
-    if (head && detail) {
-      const { action: _action, summary: _summary, ...request } = head;
-      void _action;
-      void _summary;
-      void submitEditOrReplay({
-        kind: "replay",
-        payload: {
-          schedule_id: detail.schedule.id,
-          ...request,
-          acknowledged_warning_ids: null,
-        },
-      });
-    }
-  }
-
-  function confirm() {
-    if (
-      !pending ||
-      pending.request.schedule_id !== detail?.schedule.id ||
-      pending.request.expected_schedule_revision !== detail.schedule.revision
-    )
-      return;
-    const ids = pending.outcome.analysis.warnings.map((w) => w.warning_id);
-    if (pending.kind === "edit") {
-      void submitEditOrReplay({
-        kind: "edit",
-        payload: { ...pending.request, acknowledged_warning_ids: ids },
-      });
-    } else if (pending.kind === "swap") {
-      void submitEditOrReplay({
-        kind: "swap",
-        payload: { ...pending.request, acknowledged_warning_ids: ids },
-      });
-    } else {
-      void submitEditOrReplay({
-        kind: "replay",
-        payload: { ...pending.request, acknowledged_warning_ids: ids },
-      });
-    }
-  }
-
   async function reopen() {
-    if (lifecycle?.kind !== "reopen" || mutating.current) return;
+    if (lifecycle?.kind !== "reopen") return;
     const captured = lifecycle.schedule;
-    const serial = operation.current;
-    mutating.current = true;
-    setBusy(true);
-    try {
-      const result = await reopenSchedule(captured.id, captured.revision);
-      if (operation.current !== serial) return;
-      readCommandResult(result);
-      setLifecycle(null);
-      setRefresh((v) => v + 1);
-      planChanged();
-      setFeedback({
-        message:
-          result.status === "no_change"
-            ? "This schedule is already a draft."
-            : [
-                "Reopened as draft. Undo and redo start empty.",
-                result.status === "success"
-                  ? (result.warnings
-                      ?.map((warning) => warning.message)
-                      .join(" ") ?? "")
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" "),
-        stale: false,
-        failed: false,
-      });
-    } catch (e) {
-      if (operation.current === serial) {
+    await runOperation(async (isCurrent) => {
+      try {
+        const result = await reopenSchedule(captured.id, captured.revision);
+        if (!isCurrent()) return;
+        readCommandResult(result);
         setLifecycle(null);
-        setFeedback({ message: errorText(e), stale: true, failed: true });
+        setRefresh((v) => v + 1);
+        planChanged();
+        setFeedback({
+          message:
+            result.status === "no_change"
+              ? "This schedule is already a draft."
+              : [
+                  "Reopened as draft. Undo and redo start empty.",
+                  result.status === "success"
+                    ? (result.warnings
+                        ?.map((warning) => warning.message)
+                        .join(" ") ?? "")
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" "),
+          stale: false,
+          failed: false,
+        });
+      } catch (e) {
+        if (isCurrent()) {
+          setLifecycle(null);
+          setFeedback({ message: errorText(e), stale: true, failed: true });
+        }
       }
-    } finally {
-      mutating.current = false;
-      setBusy(false);
-    }
+    });
   }
 
   async function mutatePlan<T>(
@@ -793,98 +563,83 @@ export function PlanWorkspace({
     message: string,
     focusTitle: boolean,
   ) {
-    if (mutating.current) return;
-    mutating.current = true;
-    const serial = operation.current;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const result = await run();
-      if (operation.current !== serial) return;
-      mutationFeedback(
-        result,
-        () => {
-          if (lifecycle?.kind === "archive") setNoteDrafts(new Map());
-          setLifecycle(null);
-          setRefresh((v) => v + 1);
-          planChanged();
-          if (focusTitle) setTitleFocus((v) => v + 1);
-        },
-        setFeedback,
-        message,
-      );
-      if (result.status !== "success" && result.status !== "no_change")
-        setLifecycle(null);
-    } catch (e) {
-      if (operation.current === serial) {
-        setLifecycle(null);
-        setFeedback({ message: errorText(e), stale: false, failed: true });
+    await runOperation(async (isCurrent) => {
+      setFeedback(null);
+      try {
+        const result = await run();
+        if (!isCurrent()) return;
+        mutationFeedback(
+          result,
+          () => {
+            if (lifecycle?.kind === "archive") setNoteDrafts(new Map());
+            setLifecycle(null);
+            setRefresh((v) => v + 1);
+            planChanged();
+            if (focusTitle) setTitleFocus((v) => v + 1);
+          },
+          setFeedback,
+          message,
+        );
+        if (lifecycle?.kind !== "details") setLifecycle(null);
+      } catch (e) {
+        if (isCurrent()) {
+          if (lifecycle?.kind !== "details") setLifecycle(null);
+          setFeedback({ message: errorText(e), stale: false, failed: true });
+        }
       }
-    } finally {
-      mutating.current = false;
-      setBusy(false);
-    }
+    });
   }
 
   async function previewDelete(target: Schedule) {
-    if (mutating.current) return;
-    mutating.current = true;
-    const serial = operation.current;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const result = await deleteSchedule(target.id, target.revision, false);
-      if (operation.current !== serial) return;
-      if (result.status === "requires_confirmation")
-        setLifecycle({
-          kind: "delete",
-          schedule: target,
-          preview: result.data,
-        });
-      else
-        setFeedback(
-          "error" in result
-            ? {
-                message: result.error.message,
-                stale: result.status === "stale_revision",
-                failed: true,
-              }
-            : {
-                message: "Reload this schedule before deleting it.",
-                stale: true,
-                failed: true,
-              },
-        );
-    } catch (e) {
-      if (operation.current === serial)
-        setFeedback({ message: errorText(e), stale: false, failed: true });
-    } finally {
-      mutating.current = false;
-      setBusy(false);
-    }
+    await runOperation(async (isCurrent) => {
+      setFeedback(null);
+      try {
+        const result = await deleteSchedule(target.id, target.revision, false);
+        if (!isCurrent()) return;
+        if (result.status === "requires_confirmation")
+          setLifecycle({
+            kind: "delete",
+            schedule: target,
+            preview: result.data,
+          });
+        else
+          setFeedback(
+            "error" in result
+              ? {
+                  message: result.error.message,
+                  stale: result.status === "stale_revision",
+                  failed: true,
+                }
+              : {
+                  message: "Reload this schedule before deleting it.",
+                  stale: true,
+                  failed: true,
+                },
+          );
+      } catch (e) {
+        if (isCurrent())
+          setFeedback({ message: errorText(e), stale: false, failed: true });
+      }
+    });
   }
 
   async function confirmDelete() {
-    if (lifecycle?.kind !== "delete" || mutating.current) return;
+    if (lifecycle?.kind !== "delete") return;
     const target = lifecycle.schedule;
-    mutating.current = true;
-    const serial = operation.current;
-    setBusy(true);
-    try {
-      const result = await deleteSchedule(target.id, target.revision, true);
-      if (operation.current !== serial) return;
-      readCommandResult(result);
-      setLifecycle(null);
-      onDeleted(target);
-    } catch (e) {
-      if (operation.current === serial) {
+    await runOperation(async (isCurrent) => {
+      try {
+        const result = await deleteSchedule(target.id, target.revision, true);
+        if (!isCurrent()) return;
+        readCommandResult(result);
         setLifecycle(null);
-        setFeedback({ message: errorText(e), stale: true, failed: true });
+        onDeleted(target);
+      } catch (e) {
+        if (isCurrent()) {
+          setLifecycle(null);
+          setFeedback({ message: errorText(e), stale: true, failed: true });
+        }
       }
-    } finally {
-      mutating.current = false;
-      setBusy(false);
-    }
+    });
   }
 
   const disabled =
@@ -898,8 +653,11 @@ export function PlanWorkspace({
     detail.schedule.status !== "draft" ||
     detail.schedule.archived_at !== null;
   const candidate = candidateRead?.candidates.find(
-    (e) => e.employee_id === candidateId,
+    (e) =>
+      e.employee_id === choice?.id &&
+      (!choice.suggested || e.status !== "blocked"),
   );
+  const candidateId = candidate?.employee_id ?? "";
   const proposed = hoverId
     ? candidateRead?.candidates.find((e) => e.employee_id === hoverId)
     : candidate;
@@ -927,30 +685,22 @@ export function PlanWorkspace({
   }, [shiftOpen, row, proposed]);
   const issuesOpen = inspectorMode === "issues";
 
-  // Modal fallback ONLY when viewport < 1080px (non-docked)
-  useEffect(() => {
-    const sheetModal = sheet.current;
-    const issuesModal = issuesDialog.current;
-    if (isDocked) {
-      if (sheetModal?.open) sheetModal.close();
-      if (issuesModal?.open) issuesModal.close();
-      return;
-    }
-    if (!shiftOpen && sheetModal?.open) sheetModal.close();
-    if (!issuesOpen && issuesModal?.open) issuesModal.close();
-    if (shiftOpen && sheetModal && !sheetModal.open) sheetModal.showModal();
-    if (issuesOpen && issuesModal && !issuesModal.open) {
-      issuesModal.showModal();
-      const target = issuesFocus
-        ? issuesModal.querySelector<HTMLElement>(
-            `[data-finding-id="${CSS.escape(issuesFocus)}"]`,
-          )
-        : null;
-      (
-        target ?? issuesModal.querySelector<HTMLElement>("#issues-title")
-      )?.focus();
-    }
-  }, [isDocked, shiftOpen, issuesOpen, issuesFocus]);
+  const { isDocked, dockedOpen, sheet, inspector, issuesDialog, issuesButton } =
+    useInspectorLayout({
+      shiftOpen,
+      issuesOpen,
+      issuesFocus,
+      candidateId,
+      returnTo,
+      canDismiss: !busy && (!shiftOpen || notes === savedNotes),
+      onDismiss: () => {
+        // Dismiss the entire dock, even if the shift was opened from Issues.
+        clearCandidate();
+        setReturnTo(null);
+        setSheetFor(null);
+        setInspectorMode(null);
+      },
+    });
 
   useEffect(() => {
     if (titleFocus > 0) title.current?.focus();
@@ -971,25 +721,56 @@ export function PlanWorkspace({
     replay(detail.history.redo);
   }
 
+  function selectInspectorTab(mode: "shift" | "issues") {
+    if (mode === "shift") {
+      if (!row) return;
+      setSheetFor(row.id);
+    } else {
+      clearCandidate();
+      if (returnTo) {
+        setIssuesFocus(returnTo);
+        setReturnTo(null);
+      }
+      if (issues.status === "idle") issues.run();
+    }
+    setInspectorMode(mode);
+  }
+  const onInspectorKey = useTablistKeys(
+    ["shift", "issues"] as const,
+    inspectorMode ?? "issues",
+    selectInspectorTab,
+  );
+
+  const changeIssueView = useCallback((view: IssueView) => {
+    setIssueView(view);
+    setIssuesFocus(null);
+  }, []);
+
   function showIssues() {
     clearCandidate();
     setReturnTo(null);
     setIssuesFocus(null);
+    setIssueView(initialIssueView);
     setInspectorMode((prev) =>
       prev === "issues" && isDocked ? null : "issues",
     );
     if (issues.status === "idle") issues.run();
   }
 
-  function openShift(item: Assignment, fromIssuesKey: string | null = null) {
-    clearCandidate();
+  function openShift(
+    item: Assignment,
+    fromIssuesKey: string | null = null,
+    employeeId?: string,
+  ) {
+    setHoverId("");
+    setChoice(employeeId ? { id: employeeId, suggested: true } : null);
     setReturnTo(fromIssuesKey);
     setStepContext(
       fromIssuesKey
         ? "issue"
         : item.open_shift
           ? "open"
-          : issueMap.has(item.id)
+          : issueDetails.has(item.id)
             ? "issue"
             : "shift",
     );
@@ -998,32 +779,45 @@ export function PlanWorkspace({
     setInspectorMode("shift");
   }
 
-  function openFromIssues(focusKey: string, assignmentId: string) {
-    const target = detail?.rows.find((r) => r.id === assignmentId);
+  function openFromIssues(
+    focusKey: string,
+    assignmentId: string,
+    employeeId?: string,
+  ) {
+    const target = detail?.roster.get(assignmentId);
     if (!target) return;
-    openShift(target, focusKey);
+    openShift(target, focusKey, employeeId);
+    // Keep Next and Assign & next in the open-shifts queue when the
+    // manager explicitly filtered out other kinds of findings.
+    if (
+      target.open_shift &&
+      issueView.tab === "findings" &&
+      (issueView.filterKind === "open_shift" || issueView.code === "open_shift")
+    )
+      setStepContext("open");
   }
 
   function jumpToIssue(kind: "error" | "warning" | "any" | "open") {
     if (!detail) return;
-    const pool = detail.rows.filter((a) =>
+    const matches = (item: Assignment) =>
       kind === "any"
-        ? issueMap.has(a.id) || a.open_shift
+        ? issueDetails.has(item.id) || item.open_shift
         : kind === "open"
-          ? a.open_shift
-          : issueMap.get(a.id) === kind,
-    );
-    const current = shiftOpen ? pool.findIndex((a) => a.id === selectedId) : -1;
-    const target = pool[current + 1] ?? pool[0];
-    if (!target) {
-      showIssues();
+          ? item.open_shift
+          : issueDetails.get(item.id)?.severity === kind;
+    // Continue past the selected shift even after its finding was resolved.
+    const start = rowIndex + 1;
+    for (let i = 0; i < detail.rows.length; i++) {
+      const target = detail.rows[(start + i) % detail.rows.length];
+      if (!target || !matches(target)) continue;
+      openShift(target);
+      if (kind !== "any") setStepContext(kind === "open" ? "open" : "issue");
       return;
     }
-    openShift(target);
-    setStepContext(kind === "open" ? "open" : "issue");
+    showIssues();
   }
   function assignNext() {
-    if (row && candidate?.status === "eligible" && stepPool.length > 1)
+    if (row && candidate?.status === "eligible" && canStep)
       editFor(
         row,
         { kind: "assign", employee_id: candidate.employee_id },
@@ -1065,6 +859,13 @@ export function PlanWorkspace({
       document.querySelector("dialog[open]")
     )
       return;
+    const key = event.key.toLowerCase();
+    if (key === "p" && !event.shiftKey) {
+      event.preventDefault();
+      if (plan && !disabled) setOutput("print");
+      return;
+    }
+    // Keep undo and redo local to the field being edited.
     const target = event.target;
     if (
       target instanceof HTMLElement &&
@@ -1072,11 +873,7 @@ export function PlanWorkspace({
         target.closest("input, textarea, select") !== null)
     )
       return;
-    const key = event.key.toLowerCase();
-    if (key === "p" && !event.shiftKey) {
-      event.preventDefault();
-      if (plan && !disabled) setOutput("print");
-    } else if (key === "z" && !event.shiftKey) {
+    if (key === "z" && !event.shiftKey) {
       event.preventDefault();
       undo();
     } else if (key === "y" || (key === "z" && event.shiftKey)) {
@@ -1091,16 +888,18 @@ export function PlanWorkspace({
   }, []);
 
   const result = issues.result;
+  const issueCount = (result?.error_count ?? 0) + (result?.warning_count ?? 0);
+  const openCount = openShifts ?? 0;
   const issuesLabel =
     issues.status === "checking"
-      ? "Issues: checking"
+      ? "Review issues · Checking"
       : issues.status === "failed"
-        ? "Issues: check failed"
+        ? "Review issues · Check failed"
         : issues.status === "idle"
-          ? "Issues: not checked"
-          : result && result.error_count + result.warning_count === 0
-            ? "Issues: none found"
-            : `Issues: ${plural(result?.error_count ?? 0, "error", "errors")}, ${plural(result?.warning_count ?? 0, "warning", "warnings")}`;
+          ? "Review issues · Not checked"
+          : !result?.complete || result.truncated
+            ? `Review issues · Incomplete check · ${plural(issueCount, "finding", "findings")} returned · ${plural(openCount, "open shift", "open shifts")} on the schedule`
+            : `Review issues · ${plural(issueCount, "finding", "findings")} across the schedule · ${plural(openCount, "open shift", "open shifts")} · ${plural(Math.max(0, result.warning_count - openCount), "rule warning", "rule warnings")} · ${plural(result.error_count, "blocking error", "blocking errors")}`;
 
   function commandBar(finalizeButton: ReactNode) {
     if (!plan) return null;
@@ -1210,32 +1009,23 @@ export function PlanWorkspace({
             title={issuesLabel}
             onClick={showIssues}
           >
-            Issues
+            Review issues
             <span className="ws-issues-status" aria-hidden="true">
               {issues.status === "checking" && "…"}
               {issues.status === "failed" && "failed"}
               {issues.status === "idle" && "check"}
-              {issues.status === "done" &&
-                result &&
-                (result.error_count + result.warning_count === 0 ? (
-                  <span className="ws-issue is-ok">0</span>
-                ) : (
-                  <>
-                    {result.error_count > 0 && (
-                      <span className="ws-issue is-error">
-                        {result.error_count}E
-                      </span>
-                    )}
-                    {result.warning_count > 0 && (
-                      <span className="ws-issue is-warn">
-                        {result.warning_count}
-                      </span>
-                    )}
-                  </>
-                ))}
+              {issues.status === "done" && result && (
+                <span
+                  className={`ws-issue ${result.error_count ? "is-error" : issueCount || !result.complete || result.truncated ? "is-warn" : "is-ok"}`}
+                >
+                  {issueCount}
+                  {(!result.complete || result.truncated) && "+"}
+                </span>
+              )}
             </span>
           </button>
           <ScheduleOutputActions
+            unsavedNotes={noteDrafts.size}
             schedule={plan}
             weekStart={policy.workweekStart}
             disabled={disabled}
@@ -1264,13 +1054,16 @@ export function PlanWorkspace({
             onGenerate={onGenerate}
             onSetCurrent={() => selection.set(scheduleId)}
             onClearCurrent={selection.clear}
-            onChanges={() => setShowChanges(true)}
+            onChanges={setShowChanges}
             onCallOff={() => {
               setFeedback(null);
               setInspectorMode(null);
               setCallOff("");
             }}
-            onDetails={() => setLifecycle({ kind: "details", schedule: plan })}
+            onDetails={() => {
+              setFeedback(null);
+              setLifecycle({ kind: "details", schedule: plan });
+            }}
             onArchive={() => setLifecycle({ kind: "archive", schedule: plan })}
             onDelete={() => void previewDelete(plan)}
           />
@@ -1278,6 +1071,34 @@ export function PlanWorkspace({
       </header>
     );
   }
+
+  const issuesContent = issuesOpen && (
+    <IssuesPanel
+      schedule={detail?.schedule ?? null}
+      roster={detail?.roster}
+      returnFocus={issuesFocus}
+      view={issueView}
+      onViewChange={changeIssueView}
+      docked={isDocked}
+      dialogRef={issuesDialog}
+      result={issues.result}
+      status={issues.status}
+      error={issues.error}
+      checkedAt={issues.checkedAt}
+      employeeNames={employeeNames}
+      onRun={issues.run}
+      onOpenAssignment={openFromIssues}
+      onClose={() => {
+        if (!issuesOpen) return;
+        setInspectorMode(null);
+        if (
+          !isDocked &&
+          (!document.activeElement || document.activeElement === document.body)
+        )
+          issuesButton.current?.focus();
+      }}
+    />
+  );
 
   const shiftContent = shiftOpen && row && detail && (
     <AssignmentSheet
@@ -1293,13 +1114,13 @@ export function PlanWorkspace({
       candidateId={candidateId}
       onCandidateChange={(id) => {
         setHoverId("");
-        setCandidateId(id);
+        setChoice(id ? { id, suggested: false } : null);
       }}
       onPreview={setHoverId}
       candidate={candidate}
       employees={detail.employees}
       policy={policy}
-      onAssignNext={stepPool.length > 1 ? assignNext : undefined}
+      onAssignNext={canStep ? assignNext : undefined}
       notes={notes}
       onNotesChange={(text) =>
         updateDraft(row.id, text === savedNotes ? undefined : text)
@@ -1311,48 +1132,40 @@ export function PlanWorkspace({
       onClose={isDocked ? closeInspector : () => sheet.current?.close()}
       generationWarnings={generationWarnings}
       swapTargets={detail.rows}
+      byPerson={detail.roster.byPerson}
       onSwap={(other) => performSwap(row, other)}
-      onPrevShift={() => stepShift(-1)}
-      onNextShift={() => stepShift(1)}
+      onPrevShift={canStep ? () => stepShift(-1) : undefined}
+      onNextShift={canStep ? () => stepShift(1) : undefined}
       shiftIndexLabel={
         stepIdx >= 0 ? `${stepIdx + 1}/${stepPool.length}` : undefined
       }
       stepNoun={effectiveStepNoun}
     />
   );
-  const dockedOpen = isDocked && (shiftOpen || issuesOpen);
-  useOutsideClick(
-    dockedOpen && !busy && (!shiftOpen || notes === savedNotes),
-    inspector,
-    issuesButton,
-    () => {
-      // Dismiss the entire dock, even if the shift was opened from Issues.
-      clearCandidate();
-      setReturnTo(null);
-      setSheetFor(null);
-      setInspectorMode(null);
-    },
+  const jumpFromBoard = useBoardAction(jumpToIssue);
+  const selectFromBoard = useBoardAction((item: Assignment) => openShift(item));
+  const quickAssign = useBoardAction((item: Assignment, employeeId: string) =>
+    editFor(item, { kind: "assign", employee_id: employeeId }),
   );
-  useEffect(() => {
-    if (!dockedOpen) return;
-    const broadcast = (open: boolean) =>
-      window.dispatchEvent(
-        new CustomEvent("shifthappens:dock-state", { detail: open }),
-      );
-    broadcast(true);
-    return () => {
-      broadcast(false);
-    };
-  }, [dockedOpen]);
-
+  const quickOpen = useBoardAction((item: Assignment) =>
+    editFor(item, { kind: "open" }),
+  );
+  const toggleLock = useBoardAction((item: Assignment) =>
+    editFor(item, { kind: item.locked ? "unlock" : "lock" }),
+  );
+  const swapFromBoard = useBoardAction(performSwap);
   return (
     <>
       {callOff !== null && detail && !detail.schedule.archived_at && (
         <Suspense fallback={<p role="status">Loading replacements…</p>}>
           <CallOff
+            candidateRefresh={candidateRefresh}
             initialShift={callOff}
+            employees={detail.employees}
+            label={detail.label}
             schedule={detail.schedule}
-            rows={detail.rows}
+            initial={detail.roster.get(callOff)}
+            byPerson={detail.roster.byPerson}
             policy={policy}
             busy={disabled}
             feedback={feedback}
@@ -1371,9 +1184,9 @@ export function PlanWorkspace({
       {showChanges && detail && (
         <Suspense fallback={<p role="status">Loading changes…</p>}>
           <RosterChanges
+            source={showChanges}
             schedule={detail.schedule}
-            assignments={detail.rows}
-            onClose={() => setShowChanges(false)}
+            onClose={() => setShowChanges(null)}
           />
         </Suspense>
       )}
@@ -1384,10 +1197,9 @@ export function PlanWorkspace({
           schedules={schedules}
           schedule={detail.schedule}
           disabled={disabled}
-          assignments={detail.rows}
-          employeeNames={employeeNames}
+          roster={detail.roster}
           onOpenAssignment={(id) => {
-            const item = detail.rows.find((a) => a.id === id);
+            const item = detail.roster.get(id);
             if (item) {
               openShift(item);
               setStepContext("issue");
@@ -1396,8 +1208,8 @@ export function PlanWorkspace({
           onOpenPrintPreview={() => setOutput("print")}
           onValidation={issues.seed}
           onChanged={(schedule, historyUnavailable) => {
-            setPending(null);
-            setCandidateRead(null);
+            cancelPending();
+            clearCandidate();
             if (schedule.status === "draft") {
               reload();
               setFeedback({
@@ -1464,43 +1276,34 @@ export function PlanWorkspace({
               </p>
             )}
             {detail.rows.length > 0 ? (
-              <ScheduleBoard
-                scheduleId={detail.schedule.id}
+              <Board
+                schedules={schedules}
+                schedule={detail.schedule}
+                candidateRefresh={candidateRefresh}
                 assignments={detail.rows}
+                hasOpenShifts={detail.roster.openRows.length > 0}
                 activeEmployees={detail.employees}
-                startDate={detail.schedule.start_date}
-                endDate={detail.schedule.end_date}
-                weekStart={policy.workweekStart}
                 policy={policy}
                 selectedId={shiftOpen ? selectedId : ""}
-                focusDate={shiftOpen ? (row?.schedule_date ?? null) : null}
+                focusShift={shiftOpen ? row : undefined}
                 reassignmentPreview={reassignmentPreview}
-                issueMap={issueMap}
-                onJumpToNextIssue={jumpToIssue}
-                issueDetails={issueDetails}
+                onJumpToNextIssue={jumpFromBoard}
+                issueDetails={result ? issueDetails : undefined}
                 coverageNotice={
                   issues.status === "checking"
                     ? "Checking rules… Coverage may change."
-                    : !result?.complete || result.truncated
-                      ? "Coverage is provisional. Open Issues to check for blocked assignments."
+                    : provisionalCoverage(result)
+                      ? "Coverage is provisional. Open Issues to review the rule check."
                       : undefined
                 }
                 readOnly={readOnly}
                 disabled={disabled}
                 label={`${detail.schedule.name} shifts`}
-                onSelect={(item) => openShift(item, null)}
-                onQuickAssign={(assignment, empId) =>
-                  editFor(assignment, { kind: "assign", employee_id: empId })
-                }
-                onQuickOpen={(assignment) =>
-                  editFor(assignment, { kind: "open" })
-                }
-                onQuickLockToggle={(assignment) =>
-                  editFor(assignment, {
-                    kind: assignment.locked ? "unlock" : "lock",
-                  })
-                }
-                onSwapShifts={(a, b) => performSwap(a, b)}
+                onSelect={selectFromBoard}
+                onQuickAssign={quickAssign}
+                onQuickOpen={quickOpen}
+                onQuickLockToggle={toggleLock}
+                onSwapShifts={swapFromBoard}
               />
             ) : (
               <div className="empty">
@@ -1519,32 +1322,22 @@ export function PlanWorkspace({
                 className="tabs dock-tabs"
                 role="tablist"
                 aria-label="Inspector mode"
+                onKeyDown={onInspectorKey}
               >
                 <button
                   type="button"
-                  role="tab"
                   className="tab"
-                  aria-selected={inspectorMode === "shift"}
+                  {...tabProps(inspectorMode === "shift")}
                   disabled={!row}
-                  onClick={() => {
-                    if (row) {
-                      setSheetFor(row.id);
-                      setInspectorMode("shift");
-                    }
-                  }}
+                  onClick={() => selectInspectorTab("shift")}
                 >
                   Shift
                 </button>
                 <button
                   type="button"
-                  role="tab"
                   className="tab"
-                  aria-selected={inspectorMode === "issues"}
-                  onClick={() => {
-                    clearCandidate();
-                    setInspectorMode("issues");
-                    if (issues.status === "idle") issues.run();
-                  }}
+                  {...tabProps(inspectorMode === "issues")}
+                  onClick={() => selectInspectorTab("issues")}
                 >
                   Issues
                   {result && result.findings.length > 0
@@ -1553,19 +1346,7 @@ export function PlanWorkspace({
                 </button>
               </div>
               {shiftContent}
-              {issuesOpen && (
-                <IssuesPanel
-                  docked
-                  result={issues.result}
-                  status={issues.status}
-                  error={issues.error}
-                  checkedAt={issues.checkedAt}
-                  employeeNames={employeeNames}
-                  onRun={issues.run}
-                  onOpenAssignment={openFromIssues}
-                  onClose={() => setInspectorMode(null)}
-                />
-              )}
+              {issuesContent}
             </aside>
           )}
         </div>
@@ -1585,34 +1366,14 @@ export function PlanWorkspace({
         {!isDocked && shiftContent}
       </dialog>
 
-      {!isDocked && (
-        <IssuesPanel
-          dialogRef={issuesDialog}
-          result={issues.result}
-          status={issues.status}
-          error={issues.error}
-          checkedAt={issues.checkedAt}
-          employeeNames={employeeNames}
-          onRun={issues.run}
-          onOpenAssignment={openFromIssues}
-          onClose={() => {
-            if (!issuesOpen) return;
-            setInspectorMode(null);
-            if (
-              !document.activeElement ||
-              document.activeElement === document.body
-            )
-              issuesButton.current?.focus();
-          }}
-        />
-      )}
+      {!isDocked && issuesContent}
 
       {pending && (
         <Confirmation
           title="Review warnings before saving"
           busy={busy}
           onConfirm={confirm}
-          onCancel={() => setPending(null)}
+          onCancel={cancelPending}
           confirmLabel="Confirm and apply"
           busyLabel="Applying…"
         >
@@ -1653,6 +1414,11 @@ export function PlanWorkspace({
           <p>
             {lifecycle.schedule.name} will become an editable draft. Undo and
             redo start empty.
+          </p>
+          <p>
+            Reopening resets the publication date. You can still compare changes
+            with the last roster staff received until you record a new
+            publication.
           </p>
         </Confirmation>
       )}
@@ -1705,6 +1471,9 @@ export function PlanWorkspace({
             {plural(lifecycle.preview.assignment_count, "shift", "shifts")} will
             be permanently deleted. This can’t be undone.
           </p>
+          {hasDraftNotes && (
+            <p>Deleting this draft will discard your unsaved shift notes.</p>
+          )}
           {lifecycle.preview.is_current && (
             <p>
               It’s your current schedule; the current selection will be cleared.
@@ -1715,6 +1484,8 @@ export function PlanWorkspace({
       {lifecycle?.kind === "details" && (
         <PlanDetailsDialog
           schedule={lifecycle.schedule}
+          error={feedback?.failed ? feedback.message : ""}
+          stale={!!feedback?.stale}
           isCurrent={isCurrent}
           busy={busy}
           onClose={() => setLifecycle(null)}

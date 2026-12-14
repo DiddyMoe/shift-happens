@@ -12,7 +12,6 @@ export const managerRoutes = [
     path: "/",
     key: "schedule",
     label: "Schedule",
-    shortLabel: "Schedule",
     group: "workspace",
     detail:
       "Generate drafts, edit shifts on the board, review issues, finalize, print, and export",
@@ -21,16 +20,14 @@ export const managerRoutes = [
     path: "/schedules",
     key: "schedules",
     label: "All schedules",
-    shortLabel: "All schedules",
     group: "workspace",
     detail:
-      "Compare drafts, copy a week, review fairness history and manage saved schedules",
+      "Compare drafts, track publication deadlines, copy a week and review coverage or fairness history",
   },
   {
     path: "/employees",
     key: "employees",
     label: "Employees",
-    shortLabel: "Employees",
     group: "people",
     detail:
       "Staff profiles, hour targets, weekend and holiday rotations, and all restrictions",
@@ -39,7 +36,6 @@ export const managerRoutes = [
     path: "/availability-pto",
     key: "availability_pto",
     label: "Availability & PTO",
-    shortLabel: "Availability & PTO",
     group: "people",
     detail: "When staff can work and their requested or approved time off",
   },
@@ -47,7 +43,6 @@ export const managerRoutes = [
     path: "/shift-templates",
     key: "shift_templates",
     label: "Shift templates",
-    shortLabel: "Shift templates",
     group: "setup",
     detail:
       "Shift hours, paid time, night and recovery flags, and board magnet colors",
@@ -56,7 +51,6 @@ export const managerRoutes = [
     path: "/positions-coverage",
     key: "positions_coverage",
     label: "Positions & coverage",
-    shortLabel: "Positions & coverage",
     group: "setup",
     detail: "Department roles and how many staff each day or holiday needs",
   },
@@ -64,7 +58,6 @@ export const managerRoutes = [
     path: "/holidays",
     key: "holidays",
     label: "Holidays",
-    shortLabel: "Holidays",
     group: "setup",
     detail:
       "Holiday dates, alternating group rotation, and custom holiday staffing",
@@ -73,7 +66,6 @@ export const managerRoutes = [
     path: "/backup",
     key: "backup",
     label: "Backup",
-    shortLabel: "Backup",
     group: "utility",
     detail: "Save a complete verified backup file or restore from one",
   },
@@ -81,7 +73,6 @@ export const managerRoutes = [
     path: "/settings",
     key: "settings",
     label: "Settings",
-    shortLabel: "Settings",
     group: "utility",
     detail:
       "Color themes, workweek and pay-period rules, rest limits, and Welcome Guide",
@@ -90,7 +81,6 @@ export const managerRoutes = [
     path: "/about",
     key: "about",
     label: "About",
-    shortLabel: "About",
     group: "footer",
     detail: "App version, local database health, intended use, and licenses",
   },
@@ -111,19 +101,18 @@ export const routeByKey: Record<ManagerRouteKey, ManagerRoute> =
     managerRoutes.map((route) => [route.key, route]),
   ) as Record<ManagerRouteKey, ManagerRoute>;
 
-export const navGroups: readonly {
-  readonly label: string | null;
-  readonly keys: readonly ManagerRouteKey[];
-}[] = [
-  { label: null, keys: ["schedule", "schedules"] },
-  { label: "People", keys: ["employees", "availability_pto"] },
-  {
-    label: "Setup",
-    keys: ["shift_templates", "positions_coverage", "holidays"],
-  },
-];
+function keysFor(group: ManagerRoute["group"]) {
+  return managerRoutes
+    .filter((route) => route.group === group)
+    .map((route) => route.key);
+}
 
-export const utilityKeys: readonly ManagerRouteKey[] = ["backup", "settings"];
+export const navGroups = [
+  { label: null, keys: keysFor("workspace") },
+  { label: "People", keys: keysFor("people") },
+  { label: "Setup", keys: keysFor("setup") },
+];
+export const utilityKeys = keysFor("utility");
 
 /**
  * Welcome Guide workspace tour cards, explicitly anchored to live routes in
@@ -298,7 +287,9 @@ export const howTo = [
     title: "Compare schedules and review fairness",
     text: [
       "In All schedules, choose Compare drafts for two active drafts covering the same dates. Review shortfalls, weekly overtime and rule findings. Open any changed shift to inspect it.",
-      "Open Fairness history from All schedules or the Fairness view. Choose an end date and select final schedules. Resolve overlapping dates before comparing scheduled hours, nights and weekends.",
+      "Set Publish before start in Settings to show target dates for active drafts. Due soon includes overdue rosters still in progress and targets through seven days from today. Clear the field to turn reminders off.",
+      "Use Coverage history to compare open slots by position and weekday. Expand a gap count to see dates. Record the actual staff publication date for each active final to see lead time. Reopening resets the date and keeps the last staff roster for comparison.",
+      "Open Fairness history from All schedules or the Fairness view. Choose an end date and select final schedules. Resolve overlapping dates before comparing scheduled hours, nights and weekends. Sort by night or weekend share to compare each person’s percentage of scheduled shifts. Expand a count to see dates.",
     ],
   },
   {
@@ -313,6 +304,7 @@ export const howTo = [
     text: [
       "Choose Finalize when you are ready to lock a schedule for sharing. Shift Happens checks your rules automatically and lets you confirm any remaining warnings or open shifts in a single step.",
       "Under Adjacent schedules, choose the previous and next final rosters where available. Review rest, overlaps and split workweeks separately from the draft checks.",
+      "More schedule actions → Changes since publication compares staffing with the last roster staff received. Print the changes before recording a new publication date on a final roster. Only recording publication replaces this comparison.",
       "Reopen as draft saves the previous final assignments. After editing, choose More schedule actions and Changes since last final to print a list of affected people and newly open shifts.",
     ],
   },
@@ -327,6 +319,7 @@ export const howTo = [
   {
     title: "Print or export",
     text: [
+      "The wall grid offers Letter or A4 landscape. Choose Larger text or Fit week to one sheet. Check wrapped names and the estimated print pages. Very long weeks continue on another sheet.",
       "Print opens a paper preview where you can choose a monochrome-safe Breakroom Wall Grid (by staff), a compact summary table, or the full shift detail log. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
       "Staff copy excludes notes and internal IDs. Choose Manager detail for internal records. Check the preview before sharing. Use Excel for names outside the PDF font’s supported Latin scripts.",
     ],
@@ -371,13 +364,26 @@ export const shortcuts = [
     action: "Redo a shift edit or swap (Schedule)",
   },
   { keys: "Ctrl+P", action: "Open Print preview for the active schedule" },
-  { keys: "Arrow keys", action: "Move focus between shifts on the board" },
+  {
+    keys: "Arrow keys",
+    action:
+      "Left and right step through shifts and daily coverage. Up and down stay on one day.",
+  },
+  { keys: "Home / End", action: "Jump to the first or last board control" },
+  {
+    keys: "PgUp / PgDn",
+    action: "Change periods while focused on the schedule grid",
+  },
   {
     keys: "R / S / L / O",
     action: "On a focused shift: Reassign, Swap, Lock/Unlock, or Mark Open",
   },
   { keys: "Escape", action: "Close the open dialog, drawer, or cancel swap" },
-  { keys: "Tab / Shift+Tab", action: "Move focus between controls" },
+  {
+    keys: "Tab / Shift+Tab",
+    action:
+      "Move between controls or enter and leave the board at the last focused shift",
+  },
   { keys: "Alt+Left / Alt+Right", action: "Navigate back or forward" },
 ] as const;
 

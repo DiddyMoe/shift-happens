@@ -3,9 +3,11 @@ pub mod availability_rules;
 pub mod backup;
 pub mod backup_cli;
 mod backup_sqlite;
+mod cli;
 mod commands;
 pub mod coverage;
 pub mod database;
+mod date_coverage;
 mod diagnostics;
 mod editor_analysis;
 mod editor_history;
@@ -29,6 +31,7 @@ pub mod position_restrictions;
 pub mod positions;
 mod restore;
 mod roster_import;
+mod roster_labels;
 mod roster_review;
 pub mod rule_facts;
 pub mod safe_destination;
@@ -41,6 +44,7 @@ pub mod settings;
 pub mod shift_templates;
 pub mod shift_time;
 mod startup;
+mod target_restrictions;
 pub mod template_restrictions;
 pub mod text;
 pub mod validation;
@@ -49,8 +53,42 @@ mod week_copy;
 
 use tauri::Manager;
 
+// The pinned single-instance plugin forwards a second launch and exits 0
+// before setup, even for CLI requests. Look up its Windows message target
+// first so an already running app doesn't look like a successful backup.
+// This check can only reject work. The plugin and directory lock still run.
+#[cfg(windows)]
+fn instance_window_exists(identifier: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let wide = |s: String| s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let class = wide(format!("{identifier}-sic"));
+    let name = wide(format!("{identifier}-siw"));
+    // SAFETY: Both arguments are live, null-terminated UTF-16 strings.
+    unsafe { !FindWindowW(class.as_ptr(), name.as_ptr()).is_null() }
+}
+
+fn cli_busy() -> ! {
+    cli_blocked(&error::AppError::new(
+        error::ErrorCode::DatabaseBusy,
+        "The command did not run. Close Shift Happens or wait for the other command to finish, then retry.",
+    ))
+}
+
+fn cli_blocked(error: &error::AppError) -> ! {
+    eprintln!(
+        "{}",
+        serde_json::json!({ "status": "blocked", "error": error })
+    );
+    std::process::exit(1)
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
+    let cli = cli::local_cli();
+    #[cfg(windows)]
+    if cli.is_some() && instance_window_exists(&context.config().identifier) {
+        cli_busy();
+    }
     diagnostics::use_fallback_directory(&context.config().identifier);
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -72,7 +110,7 @@ pub fn run() {
         }));
     let builder = commands::register(builder)
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             let resolved = database::resolve_database_paths(
                 || {
                     app.path().app_local_data_dir().map_err(|_| {
@@ -96,12 +134,20 @@ pub fn run() {
                 None => {
                     diagnostics::event("second_instance_exited");
                     app.handle().cleanup_before_exit();
+                    if cli.is_some() {
+                        cli_busy();
+                    }
                     std::process::exit(0);
                 }
             });
             // Existing explicit local CLI operations also pass the first-party
             // instance gate; a second launch cannot bypass it with arguments.
-            if commands::run_local_cli() {
+            if let Some(run) = cli {
+                if let Err(error) = &resolved {
+                    app.handle().cleanup_before_exit();
+                    cli_blocked(error);
+                }
+                run();
                 app.handle().cleanup_before_exit();
                 std::process::exit(0);
             }

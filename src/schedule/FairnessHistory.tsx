@@ -1,11 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useDraftSwitch, type DraftSwitch } from "../hooks/useDraftSwitch";
+import { DirtySwitchDialog } from "../RecordControls";
 import { desktopInvoke } from "../lib/ipc";
 import { listEmployees, employmentLabels } from "../lib/employees";
 import { formatHours } from "../lib/duration";
-import { listSchedules, type Schedule } from "../lib/schedules";
-import { isWeekendOperationalDate } from "../lib/schedulingPolicy";
-import { moveDate, planLabel } from "./reviewDates";
+import { staffLabels } from "../lib/staffLabels";
+import { listSchedules, planLabel, type Schedule } from "../lib/schedules";
+import { isWeekendOperationalDate, shiftShare } from "../lib/schedulingPolicy";
+import { moveDate } from "../lib/localDate";
+import { CoverageHistory } from "./CoverageHistory";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 interface DailyWork {
@@ -17,36 +21,92 @@ interface DailyWork {
   nights: number;
   holidays: number;
 }
-type Sort = "name" | "minutes" | "nights" | "weekends" | "holidays";
+type Sort =
+  | "name"
+  | "minutes"
+  | "nights"
+  | "weekends"
+  | "holidays"
+  | "nightShare"
+  | "weekendShare";
+
+function Share({
+  count,
+  total,
+  dates,
+}: {
+  count: number;
+  total: number;
+  dates: string[];
+}) {
+  if (!total) return <>—</>;
+  const metric = (
+    <>
+      {count} of {total} <strong>{shiftShare(count, total)}</strong>
+    </>
+  );
+  return count ? (
+    <details className="fairness-dates">
+      <summary>{metric}</summary>
+      {dates.map((day) => (
+        <div key={day}>{day}</div>
+      ))}
+    </details>
+  ) : (
+    metric
+  );
+}
+
+function dateLabel(date: string, count: number) {
+  return count > 1 ? date + " × " + count : date;
+}
+
 export function FairnessHistory({
   onClose,
   initialEnd,
+  mode,
 }: {
+  mode: "history" | "coverage";
   onClose: () => void;
   initialEnd?: string | undefined;
 }) {
   const plans = useCommandQuery("finals", () => listSchedules("all"));
+  const dates = useDraftSwitch();
+  const [saving, setSaving] = useState(0);
+  const coverage = mode === "coverage";
   const finals = plans.data?.filter((p) => p.status === "final") ?? [];
   return (
-    <ReviewDialog title="Fairness history" onClose={onClose}>
+    <ReviewDialog
+      title={coverage ? "Coverage history" : "Fairness history"}
+      busy={saving > 0}
+      onClose={() => dates.change(onClose)}
+    >
+      {dates.pending && (
+        <DirtySwitchDialog
+          subject="publication dates"
+          onCancel={dates.cancel}
+          onDiscard={dates.discard}
+        />
+      )}
       {plans.loading ? (
         <p role="status">Finding final schedules…</p>
       ) : plans.error ? (
         <p role="alert">{plans.error}</p>
       ) : !finals.length ? (
-        <p>
-          Finalize a schedule to start tracking scheduled hours, weekend and
-          night shifts across rosters.
-        </p>
+        <p>Finalize a schedule to review staffing across rosters.</p>
       ) : (
         <History
+          edits={dates}
+          saving={saving > 0}
+          onBusy={(busy) => setSaving((n) => n + (busy ? 1 : -1))}
+          coverage={coverage}
           plans={finals}
           initialEnd={
             initialEnd ||
-            finals.reduce(
-              (last, p) => (p.end_date > last ? p.end_date : last),
-              "",
-            )
+            (finals.some((p) => !p.archived_at)
+              ? finals.filter((p) => !p.archived_at)
+              : finals
+            ).reduce((last, p) => (p.end_date > last ? p.end_date : last), "")
           }
         />
       )}
@@ -57,10 +117,33 @@ export function FairnessHistory({
 function History({
   plans,
   initialEnd,
+  coverage,
+  edits,
+  saving,
+  onBusy,
 }: {
+  coverage: boolean;
   plans: Schedule[];
   initialEnd: string;
+  edits: DraftSwitch;
+  saving: boolean;
+  onBusy: (busy: boolean) => void;
 }) {
+  // Reloading the report replaces every publication form. Saving one
+  // roster must not clear the guard for other unfinished dates.
+  const dirtyPlans = useRef(new Set<string>());
+  function markDate(id: string, dirty: boolean) {
+    if (dirty) dirtyPlans.current.add(id);
+    else dirtyPlans.current.delete(id);
+    edits.setDirty(dirtyPlans.current.size > 0);
+  }
+  function changeWindow(change: () => void) {
+    edits.change(() => {
+      dirtyPlans.current.clear();
+      edits.setDirty(false);
+      change();
+    });
+  }
   const [end, setEnd] = useState(initialEnd);
   const start = moveDate(end, -55);
   const [sort, setSort] = useState<Sort>("minutes");
@@ -69,9 +152,9 @@ function History({
   const available = plans.filter(
     (p) => start && p.start_date <= end && p.end_date >= start,
   );
-  const selected = available.filter((p) =>
-    chosen ? chosen.has(p.id) : !p.archived_at,
-  );
+  const isSelected = (p: Schedule) =>
+    chosen ? chosen.has(p.id) : !p.archived_at;
+  const selected = available.filter(isSelected);
   const dates = Array.from({ length: 56 }, (_, i) => moveDate(start, i));
   const counts = dates.map(
     (d) => selected.filter((p) => p.start_date <= d && p.end_date >= d).length,
@@ -84,14 +167,20 @@ function History({
   }));
   const request = { schedules, start, end };
   const ready = schedules.length > 0 && dup < 0 && !!start;
-  const work = useCommandQuery(ready ? JSON.stringify(request) : null, () =>
-    desktopInvoke<DailyWork[]>("get_fairness_history", { request }),
+  const work = useCommandQuery(
+    !coverage && ready ? JSON.stringify(request) : null,
+    () => desktopInvoke<DailyWork[]>("get_fairness_history", { request }),
   );
-  const staff = useCommandQuery("staff", () =>
+  const staff = useCommandQuery(coverage ? null : "staff", () =>
     listEmployees("active", null, ""),
   );
-  const rows = useMemo(() => {
-    const employees = new Map(staff.data?.map((e) => [e.id, e]));
+  const staffTotals = useMemo(() => {
+    const historyNames = (work.data ?? []).map((d) => ({
+      assigned_employee_id: d.employee_id,
+      employee_display_name_snapshot: d.name ?? "Former employee",
+    }));
+    const names = staffLabels(staff.data ?? [], historyNames);
+    const employees = new Map(names.employees().map((e) => [e.id, e]));
     const totals = new Map<
       string,
       {
@@ -102,6 +191,8 @@ function History({
         nights: number;
         shifts: number;
         holidays: number;
+        nightDates: string[];
+        weekendDates: string[];
       }
     >();
     function ensure(id: string, name: string) {
@@ -113,38 +204,59 @@ function History({
         nights: 0,
         shifts: 0,
         holidays: 0,
+        nightDates: [],
+        weekendDates: [],
       };
       totals.set(id, row);
       return row;
     }
     for (const e of employees.values()) ensure(e.id, e.display_name);
+    const weekends = new Map<string, boolean>();
     for (const d of work.data ?? []) {
-      const row = ensure(d.employee_id, d.name ?? "Former employee");
+      if (!weekends.has(d.date))
+        weekends.set(d.date, isWeekendOperationalDate(d.date));
+      const row = ensure(
+        d.employee_id,
+        names.label(d.employee_id, d.name ?? "Former employee"),
+      );
       row.minutes += d.minutes;
       row.shifts += d.shifts;
       row.nights += d.nights;
       row.holidays += d.holidays;
-      if (isWeekendOperationalDate(d.date)) row.weekends += d.shifts;
+      if (d.nights) row.nightDates.push(dateLabel(d.date, d.nights));
+      if (weekends.get(d.date)) {
+        row.weekends += d.shifts;
+        row.weekendDates.push(dateLabel(d.date, d.shifts));
+      }
     }
-    return [...totals.values()]
-      .filter((r) => {
-        const emp = employees.get(r.id);
-        return (
-          peer === "all" ||
-          (peer === "night"
-            ? emp?.can_work_night_shift
-            : peer === "weekend"
-              ? emp?.can_work_weekends
-              : emp?.employment_type === peer)
-        );
-      })
-      .map((r) => ({ ...r, group: employees.get(r.id)?.employment_type }))
-      .sort(
-        (a, b) =>
-          (sort === "name" ? 0 : b[sort] - a[sort]) ||
-          a.name.localeCompare(b.name),
-      );
-  }, [staff.data, work.data, sort, peer]);
+    return [...totals.values()].map((r) => ({
+      ...r,
+      employee: employees.get(r.id),
+      nightShare: r.shifts ? r.nights / r.shifts : -1,
+      weekendShare: r.shifts ? r.weekends / r.shifts : -1,
+      nightDates: r.nightDates.sort(),
+      weekendDates: r.weekendDates.sort(),
+    }));
+  }, [staff.data, work.data]);
+  const rows = useMemo(
+    () =>
+      staffTotals
+        .filter(
+          ({ employee }) =>
+            peer === "all" ||
+            (peer === "night"
+              ? employee?.can_work_night_shift
+              : peer === "weekend"
+                ? employee?.can_work_weekends
+                : employee?.employment_type === peer),
+        )
+        .sort(
+          (a, b) =>
+            (sort === "name" ? 0 : b[sort] - a[sort]) ||
+            a.name.localeCompare(b.name),
+        ),
+    [staffTotals, sort, peer],
+  );
   const error = staff.error || work.error;
   return (
     <>
@@ -154,52 +266,63 @@ function History({
           <input
             type="date"
             value={end}
+            disabled={saving}
             onChange={(e) => {
-              setEnd(e.target.value);
-              setChosen(null);
+              const value = e.target.value;
+              changeWindow(() => {
+                setEnd(value);
+                setChosen(null);
+              });
             }}
           />
           From {start || "—"}
         </label>
-        <label>
-          Compare staff
-          <select value={peer} onChange={(e) => setPeer(e.target.value)}>
-            <option value="all">All staff</option>
-            <option value="night">Can work nights</option>
-            <option value="weekend">Can work weekends</option>
-            {Object.entries(employmentLabels).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Sort by
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as Sort)}
-          >
-            <option value="minutes">Scheduled hours</option>
-            <option value="nights">Nights</option>
-            <option value="weekends">Weekends</option>
-            <option value="holidays">Holidays</option>
-            <option value="name">Name</option>
-          </select>
-        </label>
+        {!coverage && (
+          <>
+            {" "}
+            <label>
+              Compare staff
+              <select value={peer} onChange={(e) => setPeer(e.target.value)}>
+                <option value="all">All staff</option>
+                <option value="night">Can work nights</option>
+                <option value="weekend">Can work weekends</option>
+                {Object.entries(employmentLabels).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Sort by
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value as Sort)}
+              >
+                <option value="minutes">Scheduled hours</option>
+                <option value="nights">Nights</option>
+                <option value="weekends">Weekends</option>
+                <option value="nightShare">Night share (%)</option>
+                <option value="weekendShare">Weekend share (%)</option>
+                <option value="holidays">Holidays</option>
+                <option value="name">Name</option>
+              </select>
+            </label>
+          </>
+        )}
       </div>
-      <fieldset className="review-sources">
+      <fieldset className="review-sources" disabled={saving}>
         <legend>Final rosters · {selected.length} selected</legend>
         {available.map((p) => (
           <label key={p.id}>
             <input
               type="checkbox"
-              checked={selected.includes(p)}
+              checked={isSelected(p)}
               onChange={(e) => {
                 const ids = new Set(selected.map((s) => s.id));
                 if (e.target.checked) ids.add(p.id);
                 else ids.delete(p.id);
-                setChosen(ids);
+                changeWindow(() => setChosen(ids));
               }}
             />
             {planLabel(p)} · {new Date(p.updated_at).toLocaleString()}
@@ -210,7 +333,7 @@ function History({
         )}
       </fieldset>
       {available.length > 0 && !selected.length && (
-        <p>Select a final roster to see scheduled hours and shift counts.</p>
+        <p>Select a final roster to view history.</p>
       )}
       {dup >= 0 && (
         <p className="notice notice-warn" role="alert">
@@ -224,12 +347,22 @@ function History({
           <p>{gaps.join(", ")}</p>
         </details>
       )}
+      {ready && coverage && (
+        <CoverageHistory
+          plans={selected}
+          start={start}
+          end={end}
+          onDirty={markDate}
+          onBusy={onBusy}
+        />
+      )}
       {error && (
         <p className="notice notice-error" role="alert">
           {error}
         </p>
       )}
       {ready &&
+        !coverage &&
         !error &&
         (staff.loading || work.loading ? (
           <p role="status">Loading daily totals…</p>
@@ -241,7 +374,8 @@ function History({
                 Scheduled paid hours only. Each assigned shift counts once on
                 its operational date. Weekend means Saturday or Sunday. Filters
                 use current staff settings. Active staff with no assignments are
-                included.
+                included. Percentages use each person’s scheduled shifts. Expand
+                a count for dates. A weekend night counts in both columns.
               </p>
               <strong>
                 {rows.length} staff ·{" "}
@@ -250,7 +384,7 @@ function History({
                 {rows.reduce((n, r) => n + r.weekends, 0)} weekend shifts
               </strong>
               <ReviewTable
-                key={sort + peer + end}
+                key={JSON.stringify([sort, peer, request])}
                 headers={[
                   "Employee",
                   "Group",
@@ -264,11 +398,27 @@ function History({
                 render={(r) => (
                   <>
                     <td>{r.name}</td>
-                    <td>{r.group ? employmentLabels[r.group] : "Inactive"}</td>
+                    <td>
+                      {r.employee
+                        ? employmentLabels[r.employee.employment_type]
+                        : "Inactive"}
+                    </td>
                     <td>{formatHours(r.minutes)}</td>
                     <td>{r.shifts}</td>
-                    <td>{r.nights}</td>
-                    <td>{r.weekends}</td>
+                    <td>
+                      <Share
+                        count={r.nights}
+                        total={r.shifts}
+                        dates={r.nightDates}
+                      />
+                    </td>
+                    <td>
+                      <Share
+                        count={r.weekends}
+                        total={r.shifts}
+                        dates={r.weekendDates}
+                      />
+                    </td>
                     <td>{r.holidays}</td>
                   </>
                 )}

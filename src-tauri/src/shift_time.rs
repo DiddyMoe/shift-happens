@@ -29,8 +29,13 @@ fn invalid() -> AppError {
 /// Template duration only. Operational coverage supplies its own explicit offsets.
 /// All paid-time consumers reuse this calculation; no DST/UTC conversion occurs.
 pub fn calculate_shift_time(start: &str, end: &str) -> AppResult<ShiftTimeCalculation> {
-    let start = LocalTime::parse(start)?;
-    let end = LocalTime::parse(end)?;
+    calculate_parsed(LocalTime::parse(start)?, LocalTime::parse(end)?)
+}
+
+pub(crate) fn calculate_parsed(
+    start: LocalTime,
+    end: LocalTime,
+) -> AppResult<ShiftTimeCalculation> {
     if start == end {
         return Err(invalid());
     }

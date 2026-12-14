@@ -37,20 +37,24 @@ export function trapDialogFocus(event: KeyboardEvent<HTMLDialogElement>) {
   if (event.key !== "Tab" || event.defaultPrevented) return;
   const dialog = event.currentTarget;
   const active = document.activeElement ?? dialog;
-  const controls = [...dialog.querySelectorAll<HTMLElement>(CANDIDATES)].filter(
-    (control) => tabbable(control, dialog),
-  );
+  if (active.closest("dialog") !== dialog) return;
+  const controls = [...dialog.querySelectorAll<HTMLElement>(CANDIDATES)];
+  if (event.shiftKey) controls.reverse();
   const direction = event.shiftKey
     ? Node.DOCUMENT_POSITION_PRECEDING
     : Node.DOCUMENT_POSITION_FOLLOWING;
   if (
     controls.some(
-      (control) => active.compareDocumentPosition(control) & direction,
+      // Visibility checks can require layout. Stop at the first usable
+      // control in the direction of travel, even on long review lists.
+      (control) =>
+        active.compareDocumentPosition(control) & direction &&
+        tabbable(control, dialog),
     )
   )
     return;
   event.preventDefault();
-  const target = event.shiftKey ? controls.at(-1) : controls[0];
+  const target = controls.find((control) => tabbable(control, dialog));
   if (target) target.focus();
   else dialog.focus();
 }

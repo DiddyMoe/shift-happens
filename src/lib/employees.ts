@@ -1,3 +1,4 @@
+import { revisionRequest, type RecordMetadata } from "./records";
 import { desktopInvoke, type Weekday } from "./ipc";
 
 export type EmploymentType = "full_time" | "part_time" | "prn";
@@ -34,13 +35,7 @@ export interface EmployeeData {
   weekend_rotation_anchor_date: string | null;
   notes: string | null;
 }
-export interface Employee extends EmployeeData {
-  readonly id: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
-}
+export interface Employee extends EmployeeData, RecordMetadata {}
 export type EmploymentDefaults = Pick<
   EmployeeData,
   | "minimum_paid_minutes"
@@ -64,13 +59,8 @@ export interface RestrictionData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface EmployeeRestriction extends RestrictionData {
-  readonly id: string;
+export interface EmployeeRestriction extends RestrictionData, RecordMetadata {
   readonly employee_id: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
 }
 export const employmentLabels: Record<EmploymentType, string> = {
   full_time: "Full-time",
@@ -208,11 +198,11 @@ export function createEmployee(d: EmployeeData) {
 }
 export const updateEmployee = (e: Employee, employee: EmployeeData) =>
   desktopInvoke<Employee>("update_employee", {
-    request: { id: e.id, expected_revision: e.revision, employee },
+    request: { ...revisionRequest(e), employee },
   });
 export const archiveEmployee = (e: Employee) =>
   desktopInvoke<Employee>("archive_employee", {
-    request: { id: e.id, expected_revision: e.revision },
+    request: revisionRequest(e),
   });
 /** The preview (`requires_confirmation`, nothing changed) and the committed
  * deletion (`success`) share this shape; the counts are deleted with them. */
@@ -228,15 +218,15 @@ export interface EmployeeDeletion {
  * (archive instead), and drafts are named so they can be taken off them. */
 export const deleteEmployee = (e: Employee, confirmed: boolean) =>
   desktopInvoke<EmployeeDeletion>("delete_employee", {
-    request: { id: e.id, expected_revision: e.revision, confirmed },
+    request: { ...revisionRequest(e), confirmed },
   });
 export const previewEmploymentDefaults = (e: Employee) =>
   desktopInvoke<ResetPreview>("preview_employment_defaults", {
-    request: { id: e.id, expected_revision: e.revision },
+    request: revisionRequest(e),
   });
 export const resetEmploymentDefaults = (preview: ResetPreview) =>
   desktopInvoke<Employee>("reset_employment_defaults", {
-    request: { id: preview.id, expected_revision: preview.revision },
+    request: revisionRequest(preview),
   });
 export const listRestrictions = (employeeId: string, filter: RecordFilter) =>
   desktopInvoke<readonly EmployeeRestriction[]>("list_employee_restrictions", {
@@ -254,9 +244,9 @@ export const updateRestriction = (
   restriction: RestrictionData,
 ) =>
   desktopInvoke<EmployeeRestriction>("update_employee_restriction", {
-    request: { id: r.id, expected_revision: r.revision, restriction },
+    request: { ...revisionRequest(r), restriction },
   });
 export const archiveRestriction = (r: EmployeeRestriction) =>
   desktopInvoke<EmployeeRestriction>("archive_employee_restriction", {
-    request: { id: r.id, expected_revision: r.revision },
+    request: revisionRequest(r),
   });

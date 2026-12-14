@@ -1,3 +1,4 @@
+import { onAppEvent } from "./lib/appEvents";
 import type { SchedulingPolicy } from "./lib/schedulingPolicy";
 import { displayLocalDate } from "./lib/localDate";
 import { displayLocalDateTime } from "./lib/localDateTime";
@@ -11,11 +12,16 @@ import {
   type ReactNode,
 } from "react";
 import { trapDialogFocus } from "./lib/dialogFocus";
-import { positionLabel, isOpen, boardShiftClock } from "./lib/board";
+import {
+  positionLabel,
+  type AssignmentIndex,
+  boardShiftClock,
+} from "./lib/board";
 import { readCommandResult, unreachableResult } from "./lib/ipc";
 import { errorText } from "./lib/recordFeedback";
-import type { Assignment, Schedule } from "./lib/schedules";
-import { factEntries } from "./lib/findings";
+import type { Schedule } from "./lib/schedules";
+import { useFindingPages } from "./schedule/useFindingPages";
+import { FindingDetails } from "./schedule/FindingDetails";
 import {
   finalizeSchedule,
   validateSchedule,
@@ -33,7 +39,7 @@ const BoundaryReview = lazy(() =>
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
-function assignmentFor(f: Finding, rows: ReadonlyMap<string, Assignment>) {
+function assignmentFor(f: Finding, rows: AssignmentIndex) {
   return (
     rows.get(f.assignment_id ?? "") ??
     rows.get(f.counterpart_assignment_id ?? "")
@@ -48,76 +54,77 @@ function Findings({
   busy,
 }: {
   findings: readonly Finding[];
-  rows: ReadonlyMap<string, Assignment>;
+  rows: AssignmentIndex;
   names: ReadonlyMap<string, string>;
   jump: (id: string) => void;
   busy: boolean;
 }) {
+  const [selection, setSelection] = useState({ findings, page: 0 });
+  const pages = useFindingPages(
+    findings,
+    selection.findings === findings ? selection.page : 0,
+    (page) => setSelection({ findings, page }),
+    findings[0]?.severity === "error" ? "errors" : "warnings",
+    busy,
+  );
   return (
-    <ul className="finding-list">
-      {findings.map((f) => {
-        const row = assignmentFor(f, rows);
-        const date = f.operational_date ?? row?.schedule_date;
-        const facts = factEntries(f.context);
-        const name = names.get(
-          f.employee_id ?? row?.assigned_employee_id ?? "",
-        );
-        const label = (
-          <span>
-            <strong>
-              {f.severity === "error" ? "!" : "▲"}{" "}
-              {f.code === "open_shift" ? "Open shift" : f.message}
-            </strong>
-            <small>
-              {[
-                date && displayLocalDate(date),
-                row && positionLabel(row),
-                name,
-                row
-                  ? boardShiftClock(row)
-                  : f.actual_datetime &&
-                    displayLocalDateTime(f.actual_datetime),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </small>
-          </span>
-        );
-        return (
-          <li
-            key={f.id}
-            className={f.severity === "error" ? "is-error" : "is-warning-item"}
-          >
-            {row ? (
-              <button
-                type="button"
-                className="review-jump"
-                disabled={busy}
-                onClick={() => jump(row.id)}
-              >
-                {label}
-                <span aria-hidden="true">›</span>
-              </button>
-            ) : (
-              label
-            )}
-            {facts.length > 0 && (
-              <details>
-                <summary>Rule details</summary>
-                <dl className="facts">
-                  {facts.map(([key, text]) => (
-                    <div key={key}>
-                      <dt>{key}</dt>
-                      <dd>{text}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {pages.top}
+      <ul className="finding-list">
+        {pages.visible.map((f) => {
+          const row = assignmentFor(f, rows);
+          const date = f.operational_date ?? row?.schedule_date;
+          const name = names.get(
+            f.employee_id ?? row?.assigned_employee_id ?? "",
+          );
+          const label = (
+            <span>
+              <strong>
+                {f.severity === "error" ? "!" : "▲"}{" "}
+                {f.code === "open_shift" ? "Open shift" : f.message}
+              </strong>
+              <small>
+                {[
+                  date && displayLocalDate(date),
+                  row && positionLabel(row),
+                  name,
+                  row
+                    ? boardShiftClock(row)
+                    : f.actual_datetime &&
+                      displayLocalDateTime(f.actual_datetime),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+            </span>
+          );
+          return (
+            <li
+              key={f.id}
+              className={
+                f.severity === "error" ? "is-error" : "is-warning-item"
+              }
+            >
+              {row ? (
+                <button
+                  type="button"
+                  className="review-jump"
+                  disabled={busy}
+                  onClick={() => jump(row.id)}
+                >
+                  {label}
+                  <span aria-hidden="true">›</span>
+                </button>
+              ) : (
+                label
+              )}
+              <FindingDetails finding={f} />
+            </li>
+          );
+        })}
+      </ul>
+      {pages.bottom}
+    </>
   );
 }
 
@@ -133,8 +140,7 @@ export function Finalization({
   unsavedNotes,
   disabled = false,
   onChanged,
-  assignments,
-  employeeNames,
+  roster,
   onOpenAssignment,
   onOpenPrintPreview,
   onValidation,
@@ -146,8 +152,7 @@ export function Finalization({
   unsavedNotes: ReadonlyMap<string, string>;
   disabled?: boolean;
   onChanged: (schedule: Schedule, historyUnavailable?: boolean) => void;
-  assignments: readonly Assignment[];
-  employeeNames: ReadonlyMap<string, string>;
+  roster: AssignmentIndex;
   onOpenAssignment: (id: string) => void;
   onOpenPrintPreview: () => void;
   /** Receives the validation result that finalization checked. */
@@ -198,9 +203,23 @@ export function Finalization({
     setFailed(false);
     setAcknowledged(false);
     setDiscardNotes(false);
+    // The board remains editable during this read. A saved change also
+    // invalidates useIssues, so don't seed it again with the older result.
+    let changed = false;
+    const invalidate = () => {
+      changed = true;
+    };
+    const unsubscribe = onAppEvent("data-changed", invalidate);
     try {
       const validation = readCommandResult(await validateSchedule(captured.id));
       if (sequence.current !== serial) return;
+      if (changed) {
+        setFailed(true);
+        setMessage(
+          "The schedule or its rules changed during the check. Select Finalize again to review the latest changes.",
+        );
+        return;
+      }
       onValidation?.(validation);
       setReview({ schedule: captured, validation, outcome: null });
     } catch (error) {
@@ -209,6 +228,7 @@ export function Finalization({
         setMessage(errorText(error));
       }
     } finally {
+      unsubscribe();
       inFlight.current = false;
       if (sequence.current === serial) setChecking(false);
     }
@@ -356,19 +376,24 @@ export function Finalization({
 
   const reviewValidation =
     review?.outcome?.validation ?? review?.validation ?? null;
-  const reviewWarnings =
-    reviewValidation?.findings.filter((f) => f.severity === "warning") ?? [];
-  const errors =
-    reviewValidation?.findings.filter((f) => f.severity === "error") ?? [];
-  const openCount =
-    review?.outcome?.open_shift_count ??
-    (review ? assignments.filter(isOpen).length : 0);
-  const reviewing = !!review;
-  const rows = useMemo(
-    () => new Map(reviewing ? assignments.map((a) => [a.id, a] as const) : []),
-    [reviewing, assignments],
-  );
-  const firstBlocker = errors.map((f) => assignmentFor(f, rows)).find(Boolean);
+  const { errors, reviewWarnings, ruleWarnings } = useMemo(() => {
+    const errors: Finding[] = [];
+    const reviewWarnings: Finding[] = [];
+    let ruleWarnings = 0;
+    for (const finding of reviewValidation?.findings ?? []) {
+      if (finding.severity === "error") errors.push(finding);
+      else {
+        reviewWarnings.push(finding);
+        if (finding.code !== "open_shift") ruleWarnings++;
+      }
+    }
+    return { errors, reviewWarnings, ruleWarnings };
+  }, [reviewValidation]);
+  const { rows: assignments, employeeNames } = roster;
+  const openCount = review?.outcome?.open_shift_count ?? roster.openRows.length;
+  const firstBlocker = errors
+    .map((f) => assignmentFor(f, roster))
+    .find(Boolean);
   const incomplete = !reviewValidation?.complete || reviewValidation.truncated;
   const warningCount = reviewValidation?.warning_count ?? 0;
   const errorCount = reviewValidation?.error_count ?? 0;
@@ -376,7 +401,7 @@ export function Finalization({
     setReview(null);
     onOpenAssignment(id);
   };
-  const listProps = { rows, names: employeeNames, jump, busy };
+  const listProps = { rows: roster, names: employeeNames, jump, busy };
   return (
     <div className="finalization-panel">
       {children(finalizeButton || null)}
@@ -477,12 +502,7 @@ export function Finalization({
                 </div>
                 <div>
                   <dt>Rule warnings</dt>
-                  <dd className="tag">
-                    {
-                      reviewWarnings.filter((f) => f.code !== "open_shift")
-                        .length
-                    }
-                  </dd>
+                  <dd className="tag">{ruleWarnings}</dd>
                 </div>
               </dl>
               {incomplete && (

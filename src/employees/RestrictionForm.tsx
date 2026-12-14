@@ -1,3 +1,5 @@
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useId, useRef, useState } from "react";
 import {
   activeStatusLabels,
@@ -13,7 +15,7 @@ import {
   toNativeTimeInput,
 } from "../lib/localTime";
 import { useRevealOnMount } from "../lib/reveal";
-import { notesPlaceholder, weekdayLabels } from "./format";
+import { weekdayLabels } from "../lib/calendar";
 import { LabelSelect } from "./LabelSelect";
 
 function nativeTime(value: string | null) {
@@ -23,17 +25,19 @@ function nativeTime(value: string | null) {
 }
 
 export function RestrictionForm({
+  edits,
   initial,
   busy,
   onSave,
   onCancel,
 }: {
+  edits: DraftSwitch;
   initial: RestrictionData;
   busy: boolean;
   onSave: (data: RestrictionData) => void;
   onCancel: () => void;
 }) {
-  const [data, setData] = useState(initial);
+  const [data, setData] = useGuardedDraft(initial, edits);
   const [timeError, setTimeError] = useState("");
   const endHelpId = useId();
   const root = useRef<HTMLFormElement>(null);
@@ -136,7 +140,7 @@ export function RestrictionForm({
             <textarea
               rows={2}
               maxLength={8000}
-              placeholder={notesPlaceholder}
+              placeholder={NOTES_PLACEHOLDER}
               value={data.notes ?? ""}
               onChange={(e) =>
                 setData((d) => ({ ...d, notes: e.target.value || null }))
@@ -158,7 +162,7 @@ export function RestrictionForm({
           type="button"
           className="btn btn-quiet"
           disabled={busy}
-          onClick={onCancel}
+          onClick={() => edits.change(onCancel)}
         >
           Cancel
         </button>

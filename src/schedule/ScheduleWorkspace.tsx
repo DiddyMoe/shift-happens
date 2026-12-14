@@ -1,7 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
-import { LoadError, RecordFeedback } from "../RecordControls";
+import { Link, useBlocker, useNavigate, useSearchParams } from "react-router";
+import {
+  DirtySwitchDialog,
+  LoadError,
+  RecordFeedback,
+} from "../RecordControls";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { pendingDrafts } from "../hooks/useWindowDraft";
 import type { GenerationResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
 import { errorText, type Feedback } from "../lib/recordFeedback";
@@ -34,6 +39,7 @@ export function ScheduleWorkspace() {
   const requestedId = params.get("id");
   const openRequest = params.get("open");
   const [refresh, setRefresh] = useState(0);
+  const [setupRefresh, setSetupRefresh] = useState(0);
   const [loaded, setLoaded] = useState<{
     dashboard: DashboardData;
     schedules: readonly Schedule[];
@@ -58,7 +64,11 @@ export function ScheduleWorkspace() {
   // Where focus goes once the next plan (or the empty state) is on screen.
   const pendingFocus = useRef<"switch" | "removed" | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
-  useOtherScreenChanges(() => setRefresh((value) => value + 1));
+  // Plan edits and current-schedule changes don't affect setup readiness.
+  useOtherScreenChanges(() => {
+    setRefresh((value) => value + 1);
+    setSetupRefresh((value) => value + 1);
+  });
   useEffect(() => {
     let canceled = false;
     async function load() {
@@ -98,6 +108,27 @@ export function ScheduleWorkspace() {
   const dashboard = loaded?.dashboard;
   const current = dashboard?.current ?? null;
   const resolvedId = requestedId ?? dashboard?.shown?.schedule.id ?? null;
+  const [notesFor, setNotesFor] = useState<string | null>(null);
+  const hasUnsavedNotes = notesFor !== null && notesFor === resolvedId;
+  // Generation and deletion already confirm the loss of notes in their dialogs.
+  const confirmedExit = useRef(false);
+  const blocker = useBlocker(({ nextLocation }) => {
+    if (confirmedExit.current) return false;
+    if (!pendingDrafts()) return false;
+    if (nextLocation.pathname !== "/") return true;
+    const nextId =
+      new URLSearchParams(nextLocation.search).get("id") ??
+      dashboard?.shown?.schedule.id;
+    return nextId !== resolvedId;
+  });
+  async function leaveAfterConfirmation(path: string, replace = false) {
+    confirmedExit.current = true;
+    try {
+      await navigate(path, { replace });
+    } finally {
+      confirmedExit.current = false;
+    }
+  }
   // One-time address requests are removed once the plan they apply to (or
   // the empty state) is on screen, which has read them by then.
   const settled = requestedId !== null || loaded !== null || error !== "";
@@ -138,7 +169,9 @@ export function ScheduleWorkspace() {
     setGenerated(result.schedule);
     setLastGenerationResult(result);
     setRefresh((v) => v + 1);
-    void navigate(`/?id=${encodeURIComponent(result.schedule.id)}`);
+    void leaveAfterConfirmation(
+      `/?id=${encodeURIComponent(result.schedule.id)}`,
+    );
   }
   function deleted(schedule: Schedule) {
     setNotice({
@@ -151,7 +184,7 @@ export function ScheduleWorkspace() {
     pendingFocus.current = "removed";
     setLoaded(null);
     setRefresh((v) => v + 1);
-    void navigate("/", { replace: true });
+    void leaveAfterConfirmation("/", true);
   }
   function closeGenerate(next: "draft" | "issues" | null) {
     afterGenerate.current = next;
@@ -190,7 +223,7 @@ export function ScheduleWorkspace() {
         <LoadError message={error} onRetry={() => setRefresh((v) => v + 1)} />
       )}
       {loaded && resolvedId && (
-        <SetupChecklist variant="banner" refresh={refresh} />
+        <SetupChecklist variant="banner" refresh={setupRefresh} />
       )}
       {resolvedId ? (
         <PlanWorkspace
@@ -217,6 +250,7 @@ export function ScheduleWorkspace() {
               ? lastGenerationResult.warnings
               : undefined
           }
+          onDraftNotesChange={setNotesFor}
           onPlansChanged={() => setRefresh((v) => v + 1)}
           onDeleted={deleted}
           onGenerate={() => setGenerating(true)}
@@ -259,7 +293,7 @@ export function ScheduleWorkspace() {
           )}
           {loaded && (
             <>
-              <SetupChecklist variant="full" refresh={refresh} />
+              <SetupChecklist variant="full" refresh={setupRefresh} />
               {loaded.archivedCount > 0 && (
                 <p className="ws-archived-note">
                   <Link to="/schedules?show=archived">
@@ -275,9 +309,23 @@ export function ScheduleWorkspace() {
           )}
         </>
       )}
+      {blocker.state === "blocked" && (
+        <DirtySwitchDialog
+          subject={pendingDrafts()}
+          onCancel={blocker.reset}
+          onDiscard={() => {
+            setGenerating(false);
+            blocker.proceed();
+          }}
+        />
+      )}
       {generating && (
         <Suspense fallback={<p role="status">Loading schedule generator…</p>}>
-          <GenerateDialog onCreated={created} onClose={closeGenerate} />
+          <GenerateDialog
+            hasUnsavedNotes={hasUnsavedNotes}
+            onCreated={created}
+            onClose={closeGenerate}
+          />
         </Suspense>
       )}
       <p ref={live} className="visually-hidden" aria-live="polite" />

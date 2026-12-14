@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useId, useRef, useState } from "react";
+import { memo, useMemo, useEffect, useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { LabelSelect } from "../employees/LabelSelect";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
@@ -19,6 +19,7 @@ import {
   type Entry,
   type EntryData,
   type EntryDraft,
+  type Occurrence,
   type EntryFilters,
   type PtoStatus,
 } from "../lib/availabilityPto";
@@ -31,6 +32,7 @@ import {
   LoadError,
   RecordFeedback,
 } from "../RecordControls";
+import { entryHours } from "./intervalPreview";
 import { EntryForm } from "./EntryForm";
 
 const typeFilterLabels = { "": "All types", ...availabilityLabels };
@@ -49,24 +51,49 @@ const effectTags: Record<AvailabilityType | PtoStatus, string> = {
   canceled: "tag tag-muted",
 };
 
-export function EntryPanel({
+const pageSize = 50;
+
+export const EntryPanel = memo(function EntryPanel({
   kind,
+  newType,
+  setNewType,
   employees,
+  defaultEmployeeId,
   filters,
+  dateRangeInvalid,
 }: {
   kind: "availability" | "pto";
+  newType: AvailabilityType;
+  setNewType: (value: AvailabilityType) => void;
   employees: readonly Employee[];
   filters: EntryFilters;
+  dateRangeInvalid: boolean;
+  defaultEmployeeId: string;
 }) {
   const [type, setType] = useState<AvailabilityType | "">("");
   const [status, setStatus] = useState<PtoStatus | "">("");
+  const filterKey = JSON.stringify({ kind, filters, type, status });
+  const [page, setPage] = useState({ filterKey, offset: 0 });
+  if (page.filterKey !== filterKey) setPage({ filterKey, offset: 0 });
+  const { offset } = page;
+  // One extra record tells us whether Next is available without a count query.
+  const pageRequest = { offset, limit: pageSize + 1 };
   const entries = useCommandQuery<readonly Entry[]>(
-    JSON.stringify({ kind, filters, type, status }),
+    dateRangeInvalid ? null : JSON.stringify([filterKey, offset]),
     () =>
       kind === "availability"
-        ? listAvailability(filters, type || null)
-        : listPto(filters, status || null),
+        ? listAvailability(filters, type || null, pageRequest)
+        : listPto(filters, status || null, pageRequest),
   );
+  // Archiving or editing the last matching row can empty the current page.
+  if (
+    offset &&
+    !entries.stale &&
+    !entries.loading &&
+    !entries.error &&
+    entries.data?.length === 0
+  )
+    setPage({ filterKey, offset: Math.max(0, offset - pageSize) });
   useOtherScreenChanges(entries.reload);
   const [draft, setDraft] = useState<{
     row: Entry | null;
@@ -101,11 +128,8 @@ export function EntryPanel({
   const employeeName = (id: string) => names.get(id) ?? "Employee unavailable";
 
   function choose(row: Entry | null) {
-    const employee =
-      employees.find((e) => e.id === filters.employee_id) ??
-      employees.find((e) => !e.archived_at && e.active_status === "active");
     const data: EntryData = {
-      employee_id: employee?.id ?? "",
+      employee_id: defaultEmployeeId,
       start_date: filters.start_date ?? "",
       end_date: filters.end_date ?? filters.start_date ?? "",
       is_full_day: true,
@@ -119,7 +143,7 @@ export function EntryPanel({
       data: row
         ? entryData(row)
         : kind === "availability"
-          ? { ...data, entry_type: "available" }
+          ? { ...data, entry_type: newType }
           : { ...data, status: "requested" },
     });
     setFormKey((k) => k + 1);
@@ -134,14 +158,20 @@ export function EntryPanel({
     setFeedback(null);
     focusAfterRender(() => heading.current);
   }
-  function save(data: EntryDraft, dates?: readonly string[]) {
+  function save(
+    data: EntryDraft,
+    dates?: readonly string[],
+    following?: readonly Occurrence[],
+  ) {
     const row = draft?.row ?? null;
-    void run(() => saveEntry(row, data, dates), {
-      success: dates
-        ? `Saved availability for ${dates.length} ${dates.length === 1 ? "date" : "dates"}.`
-        : `${title} entry saved.`,
+    void run(() => saveEntry(row, data, dates, following), {
+      success: following
+        ? `Updated availability for ${following.length} ${following.length === 1 ? "date" : "dates"}.`
+        : dates
+          ? `Saved availability for ${dates.length} ${dates.length === 1 ? "date" : "dates"}.`
+          : `${title} entry saved.`,
       onSuccess: (saved) => {
-        if (dates) {
+        if (dates || following) {
           close();
           entries.reload();
           return;
@@ -183,7 +213,8 @@ export function EntryPanel({
   }
 
   const showEmployee = filters.employee_id === null;
-  const rows = entries.data;
+  const rows = entries.data?.slice(0, pageSize) ?? null;
+  const hasNext = (entries.data?.length ?? 0) > pageSize;
   return (
     <section className="avail-panel" aria-labelledby={titleId}>
       <h2 id={titleId} ref={heading} tabIndex={-1} className="visually-hidden">
@@ -208,8 +239,7 @@ export function EntryPanel({
             </p>
             <p>
               Unavailable, hard blocks, and approved PTO always override
-              available and preferred times. Date filters match an entry&rsquo;s
-              first and last dates; overnight times can run into the next day.
+              available and preferred times.
             </p>
           </>
         ) : (
@@ -221,11 +251,15 @@ export function EntryPanel({
             PTO status.
           </p>
         )}
+        <p>
+          Date filters include overnight entries that continue into the first
+          morning. Entries ending exactly at midnight belong to the prior day.
+        </p>
       </HowItWorks>
       <div className="toolbar">
         {kind === "availability" ? (
           <LabelSelect
-            label="Availability type"
+            label="Filter by type"
             labels={typeFilterLabels}
             value={type}
             disabled={busy}
@@ -240,14 +274,24 @@ export function EntryPanel({
             onChange={setStatus}
           />
         )}
+        {kind === "availability" && (
+          <LabelSelect
+            label="New entry type"
+            labels={availabilityLabels}
+            value={newType}
+            onChange={setNewType}
+            disabled={busy}
+          />
+        )}
         <div className="toolbar-end">
           <button
             className="btn btn-primary"
             type="button"
-            disabled={busy || employees.length === 0}
+            disabled={busy || dateRangeInvalid || employees.length === 0}
             onClick={() => choose(null)}
           >
-            Add {noun} entry
+            Add {kind === "availability" ? availabilityLabels[newType] : "PTO"}{" "}
+            entry
           </button>
         </div>
       </div>
@@ -256,13 +300,40 @@ export function EntryPanel({
           feedback={feedback}
           busy={busy}
           onReload={() => {
-            void reload();
+            setFeedback(null);
+            entries.reload();
           }}
+          reloadLabel="Reload entries"
         />
       )}
-      {entries.error ? (
+      {rows && !entries.stale && !entries.error && (offset > 0 || hasNext) && (
+        <div className="toolbar">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || entries.loading || !offset}
+            onClick={() => setPage({ filterKey, offset: offset - pageSize })}
+          >
+            Previous
+          </button>
+          <span role="status">
+            {rows.length === 1
+              ? `Entry ${offset + 1}`
+              : `Entries ${offset + 1}–${offset + rows.length}`}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || entries.loading || !hasNext}
+            onClick={() => setPage({ filterKey, offset: offset + pageSize })}
+          >
+            Next
+          </button>
+        </div>
+      )}
+      {dateRangeInvalid ? null : entries.error ? (
         <LoadError message={entries.error} onRetry={entries.reload} />
-      ) : rows === null ? (
+      ) : rows === null || entries.stale ? (
         <p className="status-line" role="status">
           Loading {noun} entries…
         </p>
@@ -274,11 +345,9 @@ export function EntryPanel({
           <p>No {noun} entries match these filters.</p>
         </div>
       ) : (
-        // Rows for another employee or filter stay visible until these load,
-        // but can't be opened from the keyboard under the new heading.
         <div
+          key={offset}
           className={`table-wrap${entries.loading ? " is-refreshing" : ""}`}
-          inert={entries.stale}
           aria-busy={entries.loading}
         >
           <table className="data-table avail-table">
@@ -454,12 +523,13 @@ export function EntryPanel({
         >
           <p>
             The entry for {employeeName(confirmation.employee_id)},{" "}
-            {confirmation.start_date} through {confirmation.end_date}, will stop
-            affecting schedules. Archiving can&rsquo;t be undone. Past schedules
-            keep their copy.
+            {confirmation.start_date} through {confirmation.end_date} (
+            {entryHours(confirmation)}), will stop affecting schedules.
+            Archiving can&rsquo;t be undone. Past schedules keep their copy.
+            {draft && " Any unsaved edits will be discarded."}
           </p>
         </Confirmation>
       )}
     </section>
   );
-}
+});

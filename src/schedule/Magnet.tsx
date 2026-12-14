@@ -1,0 +1,398 @@
+import {
+  memo,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { shortWeekdays } from "../lib/calendar";
+import {
+  initials,
+  boardShiftClock,
+  shortPositionCode,
+  employeeLabel,
+  isOpen,
+  positionLabel,
+  shiftClock,
+} from "../lib/board";
+import { formatHours } from "../lib/duration";
+import { localWeekday, parseLocalDate } from "../lib/localDate";
+import { magnetStyle } from "../lib/magnetColor";
+import type { Assignment } from "../lib/schedules";
+import type { BoardView, BoardHorizon } from "./useBoardPreferences";
+
+function LockIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 12 12" aria-hidden="true">
+      <rect x="2" y="5.2" width="8" height="5.8" rx="1.2" fill="currentColor" />
+      <path
+        d="M3.9 5.2V3.9a2.1 2.1 0 0 1 4.2 0v1.3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+    </svg>
+  );
+}
+
+function NoteIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 12 12" aria-hidden="true">
+      <rect
+        x="1.8"
+        y="1.8"
+        width="8.4"
+        height="8.4"
+        rx="1.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M3.6 4.5h4.8M3.6 6.8h3.4"
+        stroke="currentColor"
+        strokeWidth="1.15"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+// Mount only the active card's details. A full board can contain hundreds of shifts.
+function ShiftDetails({
+  id,
+  children,
+  dismiss,
+}: {
+  id: string;
+  children: React.ReactNode;
+  dismiss: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const card = ref.current;
+    const wrap = card?.parentElement;
+    if (!card || !wrap) return;
+    function position() {
+      if (!card || !wrap) return;
+      const rect = wrap.getBoundingClientRect();
+      const left = Math.min(
+        window.innerWidth - card.offsetWidth - 8,
+        rect.left,
+      );
+      const above = rect.top - card.offsetHeight - 6;
+      const below = rect.bottom + 6;
+      card.style.left = Math.max(8, left) + "px";
+      card.style.top =
+        Math.max(
+          8,
+          above >= 8
+            ? above
+            : Math.min(below, window.innerHeight - card.offsetHeight - 8),
+        ) + "px";
+    }
+    position();
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismiss();
+      }
+    }
+    window.addEventListener("keydown", escape, true);
+    window.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    return () => {
+      window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+    };
+  }, [dismiss]);
+  return (
+    <div ref={ref} id={id} role="tooltip" className="magnet-hover-card">
+      {children}
+    </div>
+  );
+}
+
+export const Magnet = memo(function Magnet({
+  assignment,
+  view,
+  selected,
+  disabled,
+  horizon = "1w",
+  dense = false,
+  isPreview = false,
+  isMoving = false,
+  draggable = false,
+  isDragging = false,
+  isSwapSource = false,
+  issueSeverity,
+  issueMessages,
+  onSelect,
+  onDragStart,
+  onDragEnd,
+  onDropOnCard,
+  onKeyDown,
+}: {
+  assignment: Assignment;
+  view: BoardView;
+  selected: boolean;
+  disabled?: boolean | undefined;
+  horizon?: BoardHorizon;
+  dense?: boolean;
+  isPreview?: boolean;
+  isMoving?: boolean;
+  draggable?: boolean | undefined;
+  isDragging?: boolean | undefined;
+  isSwapSource?: boolean | undefined;
+  issueSeverity?: "error" | "warning" | undefined;
+  issueMessages?: readonly string[] | undefined;
+  onSelect?: ((assignment: Assignment) => void) | undefined;
+  onDragStart?: ((assignment: Assignment) => void) | undefined;
+  onDragEnd?: (() => void) | undefined;
+  onDropOnCard?: ((target: Assignment) => void) | undefined;
+  onKeyDown?:
+    | ((e: ReactKeyboardEvent<HTMLButtonElement>, a: Assignment) => void)
+    | undefined;
+}) {
+  const [showDetails, setShowDetails] = useState(false);
+  const tooltipId = useId();
+  const open = !isPreview && isOpen(assignment);
+  const noteText = assignment.notes?.trim() ?? "";
+  const hasNote = Boolean(noteText);
+  const crossesMidnight =
+    assignment.coverage_end_offset_snapshot >
+    assignment.coverage_start_offset_snapshot;
+  const isNight = assignment.shift_night_snapshot || crossesMidnight;
+  const canDragCard = draggable && !disabled && !assignment.locked;
+  const position = positionLabel(assignment);
+  const showPosition = view === "employees" || open;
+  const title = showPosition ? position : employeeLabel(assignment);
+  const description = [
+    position,
+    assignment.shift_name_snapshot,
+    assignment.shift_name_snapshot.includes(shiftClock(assignment))
+      ? null
+      : shiftClock(assignment),
+    assignment.coverage_start_offset_snapshot === 1 ? "starts next day" : null,
+    crossesMidnight ? "overnight" : isNight ? "night shift" : null,
+    `${shortWeekdays[weekdayOf(assignment.schedule_date)] ?? ""} ${assignment.schedule_date}`,
+    open ? "open shift" : employeeLabel(assignment),
+    assignment.locked ? "locked" : null,
+    hasNote ? "has note" : null,
+    issueSeverity === "error"
+      ? "has blocking error"
+      : issueSeverity === "warning"
+        ? "has rule warning"
+        : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  let label = title;
+  if (showPosition) {
+    // Keep short manager-defined labels intact before abbreviating longer names.
+    if (horizon === "4w" && position.length > 3)
+      label = shortPositionCode(assignment);
+    else if (position === "Midnight / Night Shift")
+      label = horizon === "1w" ? "Midnight" : "Night";
+    else if (horizon === "2w" && position.length > 5)
+      label = shortPositionCode(assignment);
+  } else if (horizon !== "1w") label = initials(title);
+  const shiftName = showDetails
+    ? assignment.shift_name_snapshot.replace(shiftClock(assignment), "").trim()
+    : "";
+  const clippedNote =
+    noteText.length > 110 ? `${noteText.slice(0, 107)}…` : noteText;
+
+  const content = (
+    <>
+      <span className="magnet-tab" aria-hidden="true" />
+      {canDragCard && (
+        <span className="magnet-grip" aria-hidden="true">
+          ⋮⋮
+        </span>
+      )}
+      <span className="magnet-title">
+        <span>{label}</span>
+        <span className="magnet-badges" aria-hidden="true">
+          {isPreview && !issueSeverity && (
+            <span className="preview-check">✓</span>
+          )}
+          {issueSeverity === "error" && (
+            <span
+              className="magnet-issue-badge is-error"
+              title="Blocking error"
+            >
+              !
+            </span>
+          )}
+          {issueSeverity === "warning" && (
+            <span
+              className="magnet-issue-badge is-warning"
+              title="Rule warning"
+            >
+              ▲
+            </span>
+          )}
+          {hasNote && <NoteIcon />}
+          {assignment.locked && <LockIcon />}
+        </span>
+      </span>
+      <span className="magnet-time">
+        <span>{boardShiftClock(assignment, dense)}</span>
+        {isNight && (
+          <span className="magnet-overnight" title="Overnight / night shift">
+            ☾
+          </span>
+        )}
+      </span>
+    </>
+  );
+  const className = [
+    "magnet",
+    label.length > 2 && "is-long-code",
+    isPreview && "is-preview",
+    isMoving && "is-preview-moving",
+    open ? "is-open" : "",
+    issueSeverity && `has-${issueSeverity}`,
+    canDragCard ? "is-draggable" : "",
+    isDragging ? "is-dragging" : "",
+    isSwapSource ? "is-swap-target" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const style = open ? undefined : magnetStyle(assignment.shift_color_snapshot);
+  if (!onSelect)
+    return (
+      <span
+        className={className}
+        style={style}
+        title={
+          isPreview
+            ? "Preview — click Assign in the inspector to apply"
+            : description
+        }
+      >
+        {content}
+      </span>
+    );
+  const buttonEl = (
+    <button
+      type="button"
+      className={className}
+      style={style}
+      data-assignment-id={assignment.id}
+      data-board-key={onKeyDown ? "shift-" + assignment.id : undefined}
+      tabIndex={onKeyDown ? -1 : undefined}
+      aria-pressed={selected}
+      aria-label={description}
+      aria-describedby={showDetails ? tooltipId : undefined}
+      onFocus={(event) => {
+        if (event.currentTarget.matches(":focus-visible")) setShowDetails(true);
+      }}
+      onBlur={() => setShowDetails(false)}
+      disabled={disabled}
+      draggable={canDragCard}
+      onDragStart={(e) => {
+        if (!canDragCard) {
+          e.preventDefault();
+          return;
+        }
+        setShowDetails(false);
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData(
+          "application/x-shifthappens-shift",
+          assignment.id,
+        );
+        onDragStart?.(assignment);
+      }}
+      onDragEnd={() => onDragEnd?.()}
+      onDragOver={(e) => {
+        // A card is a swap target. Never fall through to the cell's
+        // single-shift reassignment when a swap isn't possible.
+        e.stopPropagation();
+        if (!onDropOnCard || disabled || assignment.locked) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!onDropOnCard || disabled || assignment.locked) return;
+        onDropOnCard(assignment);
+      }}
+      onKeyDown={onKeyDown ? (e) => onKeyDown(e, assignment) : undefined}
+      onClick={() => {
+        setShowDetails(false);
+        onSelect(assignment);
+      }}
+    >
+      {content}
+    </button>
+  );
+
+  return (
+    <div
+      className="magnet-wrap"
+      onMouseEnter={(event) => {
+        if (!event.buttons) setShowDetails(true);
+      }}
+      onMouseLeave={() => setShowDetails(false)}
+    >
+      {buttonEl}
+      {showDetails && !isDragging && (
+        <ShiftDetails id={tooltipId} dismiss={() => setShowDetails(false)}>
+          <div className="magnet-hover-head">
+            <strong>
+              {position} · {open ? "Open shift" : employeeLabel(assignment)}
+            </strong>
+            <span className="display">
+              {formatHours(assignment.shift_paid_minutes_snapshot)}
+            </span>
+          </div>
+          {shiftName && shiftName !== position && <p>{shiftName}</p>}
+          {assignment.position_display_snapshot &&
+            assignment.position_name_snapshot !== position && (
+              <p>{assignment.position_name_snapshot}</p>
+            )}
+          <p className="magnet-hover-date">
+            {assignment.schedule_date} · {boardShiftClock(assignment)}
+          </p>
+          {assignment.locked && <p>Locked</p>}
+          {issueSeverity && issueMessages && issueMessages.length > 0 && (
+            <div
+              className={`magnet-hover-issue ${issueSeverity === "error" ? "is-error" : "is-warn"}`}
+            >
+              {issueMessages.slice(0, 2).map((msg, i) => (
+                <p key={i}>{msg}</p>
+              ))}
+              {issueMessages.length > 2 && (
+                <p className="magnet-hover-hint">
+                  +{issueMessages.length - 2} more{" "}
+                  {issueMessages.length - 2 === 1 ? "issue" : "issues"}
+                </p>
+              )}
+            </div>
+          )}
+          {hasNote && <p className="magnet-hover-note">“{clippedNote}”</p>}
+          <p className="magnet-hover-hint">
+            {!draggable
+              ? "Click to view shift"
+              : assignment.locked
+                ? "Locked · press L to unlock"
+                : open
+                  ? "Click to assign · drag onto staff row"
+                  : "Click to edit · drag to reassign or swap"}
+          </p>
+        </ShiftDetails>
+      )}
+    </div>
+  );
+});
+
+function weekdayOf(date: string): number {
+  const parsed = parseLocalDate(date);
+  return parsed.ok ? localWeekday(parsed.value) : -1;
+}

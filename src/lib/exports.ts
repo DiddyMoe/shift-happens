@@ -21,6 +21,8 @@ export interface ExportRow {
   readonly details: readonly DetailField[];
 }
 export interface ExportSnapshot {
+  readonly compact_manager: boolean;
+  readonly pdf_pages: { roster: number; appendix: number } | null;
   readonly assignment_count: number;
   readonly staff_copy: boolean;
   readonly schedule_id: string;
@@ -93,15 +95,17 @@ export const previewExport = (
   schedule_id: string,
   preview_format: ExportFormat,
   staff_copy: boolean,
+  compact_manager: boolean,
 ) =>
   desktopInvoke<ExportSnapshot>("build_print_dto", {
-    request: { schedule_id, preview_format, staff_copy },
+    request: { schedule_id, preview_format, staff_copy, compact_manager },
   });
 export const exportSchedule = (
   scheduleId: string,
   format: ExportFormat,
   destinationPath: string | null,
   staffCopy: boolean,
+  compactManager: boolean,
   expectedRevision: number,
   overwriteToken: string | null = null,
 ) =>
@@ -111,6 +115,7 @@ export const exportSchedule = (
       request: {
         schedule_id: scheduleId,
         staff_copy: staffCopy,
+        compact_manager: compactManager,
         expected_revision: expectedRevision,
         destination_path: destinationPath,
         overwrite_token: overwriteToken,
@@ -142,3 +147,8 @@ export const chooseExportDestination = (
       },
     ],
   });
+
+export function formatLocalTimestamp(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
+}

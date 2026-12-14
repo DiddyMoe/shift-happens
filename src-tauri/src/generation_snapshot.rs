@@ -3,7 +3,7 @@ use crate::{
     error::{AppError, AppResult, ErrorCode},
     local_values::LocalDate,
     settings::{REGISTRY, SettingValue},
-    text::normalize_required_text,
+    text::trimmed_required_text,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -74,11 +74,11 @@ impl GenerationSettingsSnapshot {
         }
         for (date, coverage) in &self.selected_coverage_by_date {
             LocalDate::parse(date).map_err(|_| invalid())?;
-            if normalize_required_text(&coverage.id).map_err(|_| invalid())? != coverage.id {
+            if trimmed_required_text(&coverage.id).map_err(|_| invalid())? != coverage.id {
                 return Err(invalid());
             }
             if let Some(seed) = &coverage.seed_key
-                && normalize_required_text(seed).map_err(|_| invalid())? != *seed
+                && trimmed_required_text(seed).map_err(|_| invalid())? != seed
             {
                 return Err(invalid());
             }

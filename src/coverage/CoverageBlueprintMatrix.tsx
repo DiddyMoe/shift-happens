@@ -1,5 +1,13 @@
+import { mondayFirst as WEEKDAYS } from "../lib/calendar";
+import type { Weekday } from "../lib/ipc";
+import { useDialogDraft } from "../hooks/useWindowDraft";
 import { useMemo, useRef, useState } from "react";
-import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
+import {
+  Confirmation,
+  DirtySwitchDialog,
+  LoadError,
+  RecordFeedback,
+} from "../RecordControls";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import { trapDialogFocus } from "../lib/dialogFocus";
@@ -11,6 +19,7 @@ import {
   createCoverageItem,
   dayLabels,
   isActive,
+  isOvernightShift,
   listCoverageItems,
   copyMondayCoverage,
   updateCoverageItem,
@@ -21,29 +30,24 @@ import {
   type Position,
 } from "../lib/positionsCoverage";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
-import { readCommandResult } from "../lib/ipc";
 
-const WEEKDAYS: readonly Exclude<DayType, "holiday_custom">[] = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-];
-const SHORT_DAY: Record<Exclude<DayType, "holiday_custom">, string> = {
-  monday: "Mon",
-  tuesday: "Tue",
-  wednesday: "Wed",
-  thursday: "Thu",
-  friday: "Fri",
-  saturday: "Sat",
-  sunday: "Sun",
-};
-
-const isOvernightShift = (shift: ShiftTemplate) =>
-  shift.end_time < shift.start_time;
+function useMatrixDay(template: CoverageTemplate | undefined, version: number) {
+  const query = useCommandQuery(
+    template ? JSON.stringify([template.id, version]) : null,
+    () => listCoverageItems(template!.id, "active"),
+  );
+  const items = template && !query.stale ? query.data : null;
+  const byPosition = useMemo(() => {
+    const groups = new Map<string, CoverageItem[]>();
+    for (const item of items ?? []) {
+      const group = groups.get(item.shift_position_id);
+      if (group) group.push(item);
+      else groups.set(item.shift_position_id, [item]);
+    }
+    return groups;
+  }, [items]);
+  return { ...query, items, byPosition };
+}
 
 /**
  * 7-Day Weekly Coverage Blueprint Matrix:
@@ -65,15 +69,18 @@ export function CoverageBlueprintMatrix({
   sourceRefresh: number;
   refreshSources: () => void;
 }) {
-  const [localRefresh, setLocalRefresh] = useState(0);
   const [copyConfirm, setCopyConfirm] = useState(false);
+  const [removal, setRemoval] = useState<{
+    day: Weekday;
+    item: CoverageItem;
+  } | null>(null);
   const [addModal, setAddModal] = useState<{
     day: Exclude<DayType, "holiday_custom">;
     templateId: string;
     positionId: string;
   } | null>(null);
   const [newShiftId, setNewShiftId] = useState("");
-  const [newCount, setNewCount] = useState(1);
+  const [newCount, setNewCount] = useState("1");
   const [newOffsetMode, setNewOffsetMode] = useState<"0,0" | "0,1" | "1,1">(
     "0,0",
   );
@@ -107,55 +114,35 @@ export function CoverageBlueprintMatrix({
     return map;
   }, [templates]);
 
-  const templateIdsKey = WEEKDAYS.map(
-    (d) => `${d}:${defaultByDay.get(d)?.id ?? ""}`,
-  ).join(",");
+  // Each day owns its read. Changing one headcount shouldn't reload six
+  // unrelated templates. Bulk operations still refresh the whole matrix.
+  const queries = {
+    monday: useMatrixDay(defaultByDay.get("monday"), sourceRefresh),
+    tuesday: useMatrixDay(defaultByDay.get("tuesday"), sourceRefresh),
+    wednesday: useMatrixDay(defaultByDay.get("wednesday"), sourceRefresh),
+    thursday: useMatrixDay(defaultByDay.get("thursday"), sourceRefresh),
+    friday: useMatrixDay(defaultByDay.get("friday"), sourceRefresh),
+    saturday: useMatrixDay(defaultByDay.get("saturday"), sourceRefresh),
+    sunday: useMatrixDay(defaultByDay.get("sunday"), sourceRefresh),
+  };
+  const loadError = WEEKDAYS.map((day) => queries[day].error).find(Boolean);
+  const busy =
+    mutation.busy ||
+    WEEKDAYS.some((day) => queries[day].loading) ||
+    Boolean(loadError);
 
-  const itemsQuery = useCommandQuery(
-    `matrix:${sourceRefresh}:${localRefresh}:${templateIdsKey}`,
-    async () => {
-      const entries = await Promise.all(
-        WEEKDAYS.map(async (day) => {
-          const tpl = defaultByDay.get(day);
-          if (!tpl) return [day, [] as readonly CoverageItem[]] as const;
-          const res = await listCoverageItems(tpl.id, "active");
-          return [day, readCommandResult(res)] as const;
-        }),
-      );
-      return {
-        status: "success" as const,
-        data: new Map<
-          Exclude<DayType, "holiday_custom">,
-          readonly CoverageItem[]
-        >(entries),
-      };
-    },
-  );
-
-  const dayItems = itemsQuery.data;
-  const busy = mutation.busy || itemsQuery.loading || Boolean(itemsQuery.error);
-  const byPosition = useMemo(() => {
-    const cells = new Map<string, CoverageItem[]>();
-    for (const [day, items] of dayItems ?? []) {
-      for (const item of items) {
-        const key = day + item.shift_position_id;
-        const list = cells.get(key) ?? [];
-        list.push(item);
-        cells.set(key, list);
-      }
-    }
-    return cells;
-  }, [dayItems]);
-
-  function bump() {
-    setLocalRefresh((v) => v + 1);
+  function reloadCoverage() {
+    setFeedback(null);
+    refreshSources();
   }
 
   function stepCount(
+    day: Weekday,
     item: CoverageItem,
     delta: number,
     dayActiveCount: number,
   ) {
+    if (busy) return;
     const next = item.required_count + delta;
     if (next > 100) return;
     if (next <= 0) {
@@ -168,10 +155,7 @@ export function CoverageBlueprintMatrix({
         });
         return;
       }
-      void run(() => archiveCoverageItem(item), {
-        success: "Removed shift from daily coverage.",
-        onSuccess: bump,
-      });
+      setRemoval({ day, item });
       return;
     }
     void run(
@@ -182,9 +166,21 @@ export function CoverageBlueprintMatrix({
         }),
       {
         success: `Updated headcount to ${next}.`,
-        onSuccess: bump,
+        onSuccess: queries[day].reload,
       },
     );
+  }
+
+  function removeShift(day: Weekday, item: CoverageItem) {
+    if (busy) return;
+    void run(() => archiveCoverageItem(item), {
+      success: "Removed shift from daily coverage.",
+      onSuccess: () => {
+        setRemoval(null);
+        queries[day].reload();
+      },
+      onFailure: () => setRemoval(null),
+    });
   }
 
   async function reorderPosition(index: number, direction: -1 | 1) {
@@ -208,7 +204,7 @@ export function CoverageBlueprintMatrix({
     if (!tpl) return;
     const firstShift = activeShifts[0];
     setNewShiftId(firstShift?.id ?? "");
-    setNewCount(1);
+    setNewCount("1");
     setNewOffsetMode(
       firstShift && isOvernightShift(firstShift) ? "0,1" : "0,0",
     );
@@ -227,9 +223,15 @@ export function CoverageBlueprintMatrix({
   }
 
   function submitAddShift() {
-    if (!addModal || !newShiftId) return;
+    if (
+      busy ||
+      !addModal ||
+      !selectedAddShift ||
+      !addPosition ||
+      templateChanged
+    )
+      return;
     const [startOff, endOff] = newOffsetMode.split(",").map(Number);
-    const pos = activePositions.find((p) => p.id === addModal.positionId);
     void run(
       () =>
         createCoverageItem({
@@ -237,8 +239,8 @@ export function CoverageBlueprintMatrix({
           shift_position_id: addModal.positionId,
           shift_template_id: newShiftId,
           display_label: null,
-          sort_order: pos?.sort_order ?? 10,
-          required_count: Math.max(1, Math.min(100, newCount)),
+          sort_order: addPosition.sort_order,
+          required_count: Number(newCount),
           actual_start_day_offset: startOff ?? 0,
           actual_end_day_offset: endOff ?? 0,
           active_status: "active",
@@ -248,21 +250,21 @@ export function CoverageBlueprintMatrix({
         success: "Added shift to coverage.",
         onSuccess: () => {
           closeAddModal();
-          bump();
+          queries[addModal.day].reload();
         },
       },
     );
   }
 
   async function copyMonToTueFri() {
-    if (!dayItems) return;
+    if (busy) return;
     const days: {
       template: CoverageTemplate;
       items: readonly CoverageItem[];
     }[] = [];
     for (const day of WEEKDAYS.slice(0, 5)) {
       const template = defaultByDay.get(day);
-      const items = dayItems.get(day);
+      const items = queries[day].items;
       if (!template || !items?.length) {
         setCopyConfirm(false);
         setFeedback({
@@ -279,29 +281,53 @@ export function CoverageBlueprintMatrix({
         `Copied Monday coverage to Tue–Fri (${added} added, ${updated} updated).`,
       onSuccess: () => {
         setCopyConfirm(false);
-        bump();
+        for (const day of WEEKDAYS.slice(1, 5)) queries[day].reload();
       },
       onFailure: () => setCopyConfirm(false),
     });
   }
 
+  const templateChanged =
+    addModal && defaultByDay.get(addModal.day)?.id !== addModal.templateId;
   const selectedAddShift = activeShifts.find((s) => s.id === newShiftId);
+  const addPosition =
+    addModal && activePositions.find((p) => p.id === addModal.positionId);
+  const firstShift = activeShifts[0];
+  const { requestClose, confirmation } = useDialogDraft(
+    !!addModal &&
+      (newShiftId !== (firstShift?.id ?? "") ||
+        newCount !== "1" ||
+        newOffsetMode !==
+          (firstShift && isOvernightShift(firstShift) ? "0,1" : "0,0")),
+    "the new coverage shift",
+    closeAddModal,
+  );
   const selectedIsOvernight = selectedAddShift
     ? isOvernightShift(selectedAddShift)
     : false;
+  const saved =
+    !addModal && feedback && !feedback.failed && !feedback.stale
+      ? feedback.message
+      : "";
 
   return (
     <div className="cov-matrix-wrap">
       <div className="cov-matrix-bar">
-        <p className="field-help" style={{ margin: 0 }}>
-          Showing each weekday&rsquo;s active default coverage template. Adjust
-          headcounts inline or click <strong>+</strong> to assign a shift to a
-          day.
-        </p>
+        <div className="cov-matrix-status">
+          <p
+            className="field-help"
+            style={{ visibility: saved ? "hidden" : "visible" }}
+          >
+            Showing each weekday&rsquo;s active default coverage template.
+            Adjust headcounts inline or click <strong>+ Add</strong> to assign a
+            shift to a day.
+          </p>
+          <span role="status">{saved}</span>
+        </div>
         <button
           type="button"
           className="btn btn-sm"
-          disabled={busy || !dayItems || !defaultByDay.has("monday")}
+          disabled={busy || !defaultByDay.has("monday")}
           onClick={() => setCopyConfirm(true)}
         >
           Copy Mon → Tue–Fri
@@ -311,15 +337,14 @@ export function CoverageBlueprintMatrix({
       {!addModal && (
         <RecordFeedback
           feedback={feedback}
+          errorsOnly
           busy={mutation.busy}
-          onReload={refreshSources}
+          onReload={reloadCoverage}
           reloadLabel="Reload coverage"
         />
       )}
 
-      {itemsQuery.error && (
-        <LoadError message={itemsQuery.error} onRetry={itemsQuery.reload} />
-      )}
+      {loadError && <LoadError message={loadError} onRetry={refreshSources} />}
 
       <div
         className="cov-matrix-scroll"
@@ -347,7 +372,9 @@ export function CoverageBlueprintMatrix({
                     scope="col"
                     className={isWknd ? "is-weekend" : undefined}
                   >
-                    <span className="cov-day-short">{SHORT_DAY[day]}</span>
+                    <span className="cov-day-short">
+                      {dayLabels[day].slice(0, 3)}
+                    </span>
                     <span className="cov-day-tpl" title={tpl?.name}>
                       {tpl ? tpl.name : "No default"}
                     </span>
@@ -398,8 +425,8 @@ export function CoverageBlueprintMatrix({
                   </div>
                 </th>
                 {WEEKDAYS.map((day) => {
-                  const list = dayItems?.get(day) ?? [];
-                  const cellItems = byPosition.get(day + pos.id) ?? [];
+                  const list = queries[day].items ?? [];
+                  const cellItems = queries[day].byPosition.get(pos.id) ?? [];
                   const dayTotalActive = list.length;
                   const isWknd = day === "saturday" || day === "sunday";
                   const hasTpl = defaultByDay.has(day);
@@ -453,11 +480,12 @@ export function CoverageBlueprintMatrix({
                                 <button
                                   type="button"
                                   className="cov-step-btn"
-                                  disabled={busy || isLastInDay}
+                                  disabled={isLastInDay}
+                                  aria-disabled={busy || isLastInDay}
                                   aria-label={
                                     item.required_count === 1
-                                      ? `Remove ${shift?.name ?? "shift"} from ${dayLabels[day]}`
-                                      : `Decrease count for ${shift?.name ?? "shift"} on ${dayLabels[day]}`
+                                      ? `Remove ${pos.name} · ${shift?.name ?? "shift"} from ${dayLabels[day]}`
+                                      : `Decrease count for ${pos.name} · ${shift?.name ?? "shift"} on ${dayLabels[day]}`
                                   }
                                   title={
                                     isLastInDay
@@ -467,7 +495,7 @@ export function CoverageBlueprintMatrix({
                                         : "Decrease required staff"
                                   }
                                   onClick={() =>
-                                    stepCount(item, -1, dayTotalActive)
+                                    stepCount(day, item, -1, dayTotalActive)
                                   }
                                 >
                                   −
@@ -478,11 +506,14 @@ export function CoverageBlueprintMatrix({
                                 <button
                                   type="button"
                                   className="cov-step-btn"
-                                  disabled={busy || item.required_count >= 100}
-                                  aria-label={`Increase count for ${shift?.name ?? "shift"} on ${dayLabels[day]}`}
+                                  disabled={item.required_count >= 100}
+                                  aria-disabled={
+                                    busy || item.required_count >= 100
+                                  }
+                                  aria-label={`Increase count for ${pos.name} · ${shift?.name ?? "shift"} on ${dayLabels[day]}`}
                                   title="Increase required staff"
                                   onClick={() =>
-                                    stepCount(item, 1, dayTotalActive)
+                                    stepCount(day, item, 1, dayTotalActive)
                                   }
                                 >
                                   +
@@ -513,7 +544,17 @@ export function CoverageBlueprintMatrix({
             <tr>
               <th scope="row">Daily totals</th>
               {WEEKDAYS.map((day) => {
-                const list = dayItems?.get(day) ?? [];
+                const { items: list, error, loading } = queries[day];
+                if (loading || error || !list)
+                  return (
+                    <td key={day} className="cov-foot-cell">
+                      {loading
+                        ? "Loading…"
+                        : error
+                          ? "Unavailable"
+                          : "No default"}
+                    </td>
+                  );
                 let slots = 0;
                 let paidMins = 0;
                 for (const item of list) {
@@ -542,7 +583,7 @@ export function CoverageBlueprintMatrix({
         onKeyDown={trapDialogFocus}
         onCancel={(e) => {
           e.preventDefault();
-          if (!busy) closeAddModal();
+          if (!mutation.busy) requestClose();
         }}
       >
         {addModal && (
@@ -552,30 +593,40 @@ export function CoverageBlueprintMatrix({
               submitAddShift();
             }}
           >
-            <div className="dialog-header">
-              <h2 id="cov-add-title">Add shift · {dayLabels[addModal.day]}</h2>
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                disabled={busy}
-                onClick={closeAddModal}
-              >
-                Close
-              </button>
-            </div>
-            <div className="dialog-body">
+            <h2 id="cov-add-title">
+              Add shift · {dayLabels[addModal.day]}
+              {addPosition &&
+                ` · ${addPosition.display_label ?? addPosition.name}`}
+            </h2>
+            <div className="stack">
               {feedback && (
                 <RecordFeedback
                   feedback={feedback}
                   busy={busy}
-                  onReload={refreshSources}
+                  onReload={reloadCoverage}
+                  reloadLabel="Reload coverage"
                 />
+              )}
+              {loadError && (
+                <LoadError message={loadError} onRetry={refreshSources} />
+              )}
+              {templateChanged && (
+                <p role="alert">
+                  The default template changed. Close and reopen this day.
+                </p>
+              )}
+              {!addPosition && (
+                <p role="alert">
+                  This position is no longer active. Reopen the matrix to choose
+                  another.
+                </p>
               )}
               <div className="fields">
                 <label className="span-all">
                   Shift template
                   <select
                     required
+                    disabled={mutation.busy}
                     value={newShiftId}
                     onChange={(e) => {
                       const id = e.target.value;
@@ -601,15 +652,15 @@ export function CoverageBlueprintMatrix({
                     required
                     min={1}
                     max={100}
+                    disabled={mutation.busy}
                     value={newCount}
-                    onChange={(e) =>
-                      setNewCount(Math.max(1, e.target.valueAsNumber || 1))
-                    }
+                    onChange={(e) => setNewCount(e.target.value)}
                   />
                 </label>
-                <label>
+                <label className="span-all">
                   Day timing
                   <select
+                    disabled={mutation.busy}
                     value={newOffsetMode}
                     onChange={(e) =>
                       setNewOffsetMode(e.target.value as "0,0" | "0,1" | "1,1")
@@ -633,36 +684,66 @@ export function CoverageBlueprintMatrix({
                 </label>
               </div>
             </div>
-            <div className="dialog-footer">
+            <div className="dialog-actions">
               <button
                 type="button"
                 className="btn btn-quiet"
-                disabled={busy}
-                onClick={closeAddModal}
+                disabled={mutation.busy}
+                onClick={requestClose}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={busy || !newShiftId}
+                disabled={
+                  busy || !selectedAddShift || !addPosition || !!templateChanged
+                }
               >
-                {busy ? "Adding…" : "Add to coverage"}
+                {mutation.busy ? "Adding…" : "Add to coverage"}
               </button>
             </div>
           </form>
         )}
       </dialog>
 
+      {confirmation && <DirtySwitchDialog {...confirmation} />}
+      {removal && (
+        <Confirmation
+          title={`Remove shift from ${dayLabels[removal.day]} coverage?`}
+          confirmLabel="Remove shift"
+          busyLabel="Removing…"
+          danger
+          busy={mutation.busy}
+          confirmDisabled={busy}
+          onConfirm={() => removeShift(removal.day, removal.item)}
+          onCancel={() => setRemoval(null)}
+        >
+          <p>
+            This permanently archives{" "}
+            {shiftById.get(removal.item.shift_template_id)?.name ??
+              "this shift"}{" "}
+            for{" "}
+            {positions.find((p) => p.id === removal.item.shift_position_id)
+              ?.name ?? "this position"}{" "}
+            on every {dayLabels[removal.day]}. Existing schedules stay
+            unchanged. Date exceptions that use this shift will need review.
+          </p>
+        </Confirmation>
+      )}
       {copyConfirm && (
         <Confirmation
           title="Copy Monday coverage to Tuesday–Friday?"
           confirmLabel="Copy Mon → Tue–Fri"
           busyLabel="Copying…"
-          busy={busy}
+          busy={mutation.busy}
+          confirmDisabled={busy}
           onConfirm={() => void copyMonToTueFri()}
           onCancel={() => setCopyConfirm(false)}
         >
+          {loadError && (
+            <LoadError message={loadError} onRetry={refreshSources} />
+          )}
           <p>
             Every active shift from Monday&rsquo;s default template will be
             added to Tuesday, Wednesday, Thursday, and Friday (or have its

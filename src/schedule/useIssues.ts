@@ -1,3 +1,4 @@
+import { onAppEvent } from "../lib/appEvents";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
@@ -11,8 +12,8 @@ export type IssuesStatus = "idle" | "checking" | "done" | "failed";
 /**
  * The plan's validation findings under current rules. Checking never changes
  * saved data. The result is checked once the plan loads and again shortly
- * after any saved change, except for very large plans, which are checked only
- * when asked.
+ * after a change that can affect findings. Very large plans are checked
+ * only when asked.
  */
 export function useIssues(
   scheduleId: string,
@@ -26,12 +27,15 @@ export function useIssues(
   const request = useRef(0);
   const timer = useRef(0);
   const auto = rowCount <= AUTO_CHECK_LIMIT;
-  async function run() {
-    window.clearTimeout(timer.current);
-    const serial = ++request.current;
+  function run() {
     setRunning(true);
     setError("");
     setResult(null);
+    return check();
+  }
+  async function check() {
+    window.clearTimeout(timer.current);
+    const serial = ++request.current;
     try {
       const value = readCommandResult(await validateSchedule(scheduleId));
       if (request.current === serial) {
@@ -48,29 +52,37 @@ export function useIssues(
   const rerun = useEffectEvent(() => {
     if (auto) void run();
   });
+  function clear() {
+    request.current += 1;
+    window.clearTimeout(timer.current);
+    setRunning(false);
+    setResult(null);
+    setCheckedAt(null);
+    setError("");
+  }
   // A saved change anywhere can change findings: the shown result is dropped
   // at once and checked again after changes settle.
   useEffect(() => {
-    function invalidate() {
-      request.current += 1;
-      setRunning(false);
-      setResult(null);
-      window.clearTimeout(timer.current);
+    const unsubscribe = onAppEvent("data-changed", ({ keepFindings }) => {
+      if (keepFindings) return;
+      clear();
       timer.current = window.setTimeout(rerun, 500);
-    }
-    window.addEventListener("shifthappens:data-changed", invalidate);
+    });
     return () => {
-      window.removeEventListener("shifthappens:data-changed", invalidate);
+      unsubscribe();
       window.clearTimeout(timer.current);
       request.current += 1;
     };
   }, []);
-  // Only the first load of the plan starts a check on its own.
+  // Ordinary saves are debounced above. An explicit reload after a stale
+  // revision must check the newly loaded rows even without a local save.
   const checkedOnce = useRef(false);
   const firstCheck = useEffectEvent(() => {
     if (checkedOnce.current) return;
     checkedOnce.current = true;
-    if (auto) void run();
+    // Until the first result arrives, ready automatic plans already show
+    // "checking". Only explicit reruns need to clear previous findings.
+    if (auto) void check();
   });
   useEffect(() => {
     if (ready) firstCheck();
@@ -92,6 +104,10 @@ export function useIssues(
     error,
     auto,
     run,
+    reset() {
+      checkedOnce.current = false;
+      clear();
+    },
     /** Shows a result that was checked elsewhere, for example by Finalize. */
     seed(value: ValidationResult) {
       if (value.schedule_id !== scheduleId) return;

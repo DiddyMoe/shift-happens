@@ -132,7 +132,14 @@ impl LocalDate {
         )
     }
 
+    pub fn midnight(self) -> LocalDateTime {
+        LocalDateTime(self.0.midnight())
+    }
+
     pub fn add_days(self, days: i64) -> AppResult<Self> {
+        if days == 0 {
+            return Ok(self);
+        }
         // Bound before constructing Duration so even i64::MIN/MAX is safe.
         let min = Date::from_calendar_date(1, Month::January, 1)
             .map_err(|_| invalid(ErrorCode::OutOfRange))?;
@@ -176,7 +183,9 @@ impl LocalTime {
         i64::from(self.0.hour()) * 60 + i64::from(self.0.minute())
     }
     pub fn parse(value: &str) -> AppResult<Self> {
-        let b = value.as_bytes();
+        Self::parse_bytes(value.as_bytes())
+    }
+    fn parse_bytes(b: &[u8]) -> AppResult<Self> {
         if b.len() != 4 || !digits(b) {
             return Err(invalid(ErrorCode::InvalidTime));
         }
@@ -205,7 +214,7 @@ impl LocalDateTime {
             return Err(invalid(ErrorCode::InvalidDatetime));
         }
         let date = LocalDate::parse(&value[..10])?;
-        let clock = LocalTime::parse(&format!("{}{}", &value[11..13], &value[14..16]))?;
+        let clock = LocalTime::parse_bytes(&[b[11], b[12], b[14], b[15]])?;
         let time = Time::from_hms(clock.0.hour(), clock.0.minute(), number(&b[17..]) as u8)
             .map_err(|_| invalid(ErrorCode::InvalidDatetime))?;
         Ok(Self(PrimitiveDateTime::new(date.0, time)))
@@ -313,6 +322,7 @@ impl Weekday {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct LocalDateRange {
     pub start: LocalDate,
     pub end_exclusive: LocalDate,

@@ -77,9 +77,9 @@ export function formatLocalDateTime(datetime: LocalDateTime): string {
 /** Display a wire-format civil value without timezone conversion. */
 export function displayLocalDateTime(value: string): string {
   const parsed = parseLocalDateTime(value);
-  return parsed.ok
-    ? formatLocalDateTime(parsed.value)
-    : "Invalid local datetime";
+  if (!parsed.ok) return "Invalid local datetime";
+  // Shift times have minute precision. Preserve any nonzero seconds in findings.
+  return (parsed.value.second ? value : value.slice(0, 16)).replace("T", " ");
 }
 
 export function compareLocalDateTimes(

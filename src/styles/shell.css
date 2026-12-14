@@ -992,8 +992,11 @@
   }
   .brand-name {
     font-size: 16.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .page {
+  .page:not(.page-workspace) {
     padding: 22px 20px 32px;
   }
   .shell-notices {

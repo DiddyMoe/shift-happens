@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { DateCoverage } from "./DateCoverage";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   Confirmation,
@@ -30,7 +32,10 @@ import { CoverageBlueprintMatrix } from "./CoverageBlueprintMatrix";
 import { CoverageItemsTable } from "./CoverageItemsTable";
 import { CoverageTemplateForm } from "./CoverageTemplateForm";
 
+import type { DraftSwitch } from "../hooks/useDraftSwitch";
+
 type Sources = {
+  edits: DraftSwitch;
   positions: readonly Position[];
   templates: readonly CoverageTemplate[];
   shifts: readonly ShiftTemplate[];
@@ -38,8 +43,15 @@ type Sources = {
   refreshSources: () => void;
 };
 export function CoverageTemplates(props: Sources) {
-  const [viewMode, setViewMode] = useState<"matrix" | "templates">("matrix");
+  const [params] = useSearchParams();
+  const date = params.get("date");
+  const [viewMode, setViewMode] = useState<"matrix" | "templates" | "date">(
+    date ? "date" : "matrix",
+  );
   const [day, setDay] = useState<DayType>("monday");
+  function chooseView(next: typeof viewMode) {
+    if (next !== viewMode) props.edits.change(() => setViewMode(next));
+  }
   return (
     <section className="section" aria-labelledby="coverage-title">
       <header className="section-header">
@@ -53,7 +65,9 @@ export function CoverageTemplates(props: Sources) {
               Each weekday uses its default template. Edit headcounts directly
               in the weekly matrix, or switch to{" "}
               <strong>Templates &amp; holidays</strong> to manage alternative
-              day templates and holiday custom templates.
+              day templates and holiday custom templates. Use{" "}
+              <strong>By date</strong> to change headcounts for a single
+              operational date.
             </p>
             <p>
               An item&rsquo;s timing places its shift on the operational day or
@@ -65,14 +79,21 @@ export function CoverageTemplates(props: Sources) {
           <button
             type="button"
             aria-pressed={viewMode === "matrix"}
-            onClick={() => setViewMode("matrix")}
+            onClick={() => chooseView("matrix")}
           >
             Weekly matrix
           </button>
           <button
             type="button"
+            aria-pressed={viewMode === "date"}
+            onClick={() => chooseView("date")}
+          >
+            By date
+          </button>
+          <button
+            type="button"
             aria-pressed={viewMode === "templates"}
-            onClick={() => setViewMode("templates")}
+            onClick={() => chooseView("templates")}
           >
             Templates &amp; holidays
           </button>
@@ -80,6 +101,8 @@ export function CoverageTemplates(props: Sources) {
       </header>
       {viewMode === "matrix" ? (
         <CoverageBlueprintMatrix {...props} />
+      ) : viewMode === "date" ? (
+        <DateCoverage key={date} initialDate={date} edits={props.edits} />
       ) : (
         <>
           <div className="pc-day-row">
@@ -99,14 +122,16 @@ export function CoverageTemplates(props: Sources) {
                     d === "holiday_custom" ? "pc-day-holiday" : undefined
                   }
                   aria-pressed={d === day}
-                  onClick={() => setDay(d)}
+                  onClick={() => {
+                    if (day !== d) props.edits.change(() => setDay(d));
+                  }}
                 >
                   {dayLabels[d]}
                 </button>
               ))}
             </div>
           </div>
-          <DayCoverage day={day} {...props} />
+          <DayCoverage day={day} setDay={setDay} {...props} />
         </>
       )}
     </section>
@@ -114,15 +139,18 @@ export function CoverageTemplates(props: Sources) {
 }
 
 function DayCoverage({
+  edits,
   day,
+  setDay,
   positions,
   templates,
   shifts,
   sourceRefresh,
   refreshSources,
-}: Sources & { day: DayType }) {
+}: Sources & { day: DayType; setDay: (day: DayType) => void }) {
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [selectedId, setSelectedId] = useState("");
+  const [justSaved, setJustSaved] = useState<CoverageTemplate | null>(null);
   const [draft, setDraft] = useState<{
     row: CoverageTemplate | null;
     data: CoverageTemplateData;
@@ -154,10 +182,34 @@ function DayCoverage({
     setFeedback(null);
     setConfirmation(null);
   }
-  const visible = templates.filter(
+  // Include the committed row immediately. Falling back to the default
+  // while the list reloads would direct edits to a different template.
+  if (
+    justSaved &&
+    templates.some(
+      (t) => t.id === justSaved.id && t.revision >= justSaved.revision,
+    )
+  ) {
+    setJustSaved(null);
+  }
+  const available = justSaved
+    ? [
+        ...templates
+          .filter((t) => t.id !== justSaved.id)
+          .map((t) =>
+            justSaved.is_default &&
+            t.is_default &&
+            t.day_type === justSaved.day_type
+              ? { ...t, is_default: false }
+              : t,
+          ),
+        justSaved,
+      ]
+    : templates;
+  const visible = available.filter(
     (t) => t.day_type === day && matchesFilter(t, filter),
   );
-  const current = templates.find(
+  const current = available.find(
     (t) => t.day_type === day && t.is_default && isActive(t),
   );
   // A chosen template that is no longer listed (for example just archived)
@@ -168,11 +220,17 @@ function DayCoverage({
     visible[0];
   const weekday = day !== "holiday_custom";
   function openDraft(row: CoverageTemplate | null, data: CoverageTemplateData) {
-    setDraft({ row, data });
-    setEpoch((v) => v + 1);
-    setFeedback(null);
+    edits.change(() => {
+      setDraft({ row, data });
+      setEpoch((v) => v + 1);
+      setFeedback(null);
+    });
   }
   function saved(row: CoverageTemplate) {
+    setJustSaved(row);
+    setSeenDay(row.day_type);
+    setDay(row.day_type);
+    if (!row.archived_at && !matchesFilter(row, filter)) setFilter("current");
     setSelectedId(row.id);
     setDraft(null);
     setEpoch((v) => v + 1);
@@ -235,12 +293,15 @@ function DayCoverage({
           label="Template status"
           value={filter}
           disabled={busy}
-          onChange={(v) => {
-            setFilter(v);
-            setSelectedId("");
-            setDraft(null);
-            setFeedback(null);
-          }}
+          onChange={(v) =>
+            edits.change(() => {
+              setFilter(v);
+              setEpoch((v) => v + 1);
+              setSelectedId("");
+              setDraft(null);
+              setFeedback(null);
+            })
+          }
         />
         <label className="grow">
           Template
@@ -249,9 +310,13 @@ function DayCoverage({
             value={selected?.id ?? ""}
             disabled={busy}
             onChange={(e) => {
-              setSelectedId(e.target.value);
-              setDraft(null);
-              setFeedback(null);
+              const id = e.target.value;
+              edits.change(() => {
+                setSelectedId(id);
+                setEpoch((v) => v + 1);
+                setDraft(null);
+                setFeedback(null);
+              });
             }}
           >
             <option value="">Choose a template</option>
@@ -296,6 +361,7 @@ function DayCoverage({
       <div className="rule-top">
         {draft ? (
           <CoverageTemplateForm
+            edits={edits}
             key={epoch}
             headingRef={detailHeading}
             row={draft.row}
@@ -304,10 +370,12 @@ function DayCoverage({
             onSave={(data) => {
               void save(data);
             }}
-            onCancel={() => {
-              setDraft(null);
-              focusHeading();
-            }}
+            onCancel={() =>
+              edits.change(() => {
+                setDraft(null);
+                focusHeading();
+              })
+            }
           />
         ) : selected ? (
           <div>
@@ -340,7 +408,9 @@ function DayCoverage({
                     <button
                       type="button"
                       className="btn"
-                      disabled={busy || !isActive(selected) || !current}
+                      disabled={
+                        busy || edits.dirty || !isActive(selected) || !current
+                      }
                       onClick={() => {
                         if (current)
                           setConfirmation({
@@ -356,7 +426,7 @@ function DayCoverage({
                   <button
                     type="button"
                     className="btn btn-danger"
-                    disabled={busy}
+                    disabled={busy || edits.dirty}
                     onClick={() =>
                       setConfirmation({ kind: "archive", row: selected })
                     }
@@ -379,12 +449,13 @@ function DayCoverage({
             </p>
           </div>
         )}
-        {selected && (
+        {selected && !draft && (
           <CoverageItemsTable
+            edits={edits}
             reloadToken={epoch}
             template={selected}
             positions={positions}
-            templates={templates}
+            templates={available}
             shifts={shifts}
             sourceRefresh={sourceRefresh}
             refreshSources={refreshSources}

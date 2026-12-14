@@ -21,7 +21,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +51,7 @@ pub struct Decision {
     start: String,
     end: String,
     employee: Option<String>,
+    copy_as: Option<String>,
     copied: bool,
     reasons: Vec<Reason>,
 }
@@ -106,10 +107,17 @@ async fn prepare(
             rows.len(),
         ));
     }
+    let labels = crate::roster_labels::Labels::read(
+        tx,
+        &source.id,
+        crate::roster_labels::Source::Assignments,
+    )
+    .await?;
     let inputs = generation_inputs::preflight(tx, start, end, None)
         .await
         .map_err(generation_inputs::generation_error)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let inputs = inputs.expand()?;
         let mut facts = MaterialFacts::new("create_week_copy", "preview");
         facts.text(&serde_json::to_string(&request).map_err(|_| arithmetic_error())?);
         facts.text(&inputs.snapshot.canonical_json()?);
@@ -141,6 +149,7 @@ async fn prepare(
             .collect();
         let mut decisions = Vec::with_capacity(inputs.slots.len());
         let mut selected = Vec::with_capacity(inputs.slots.len());
+        let mut copied_staff = BTreeSet::new();
         for (index, slot) in inputs.slots.iter().enumerate() {
             let s = slot.slot.structure();
             facts.text(&serde_json::to_string(s).map_err(|_| arithmetic_error())?);
@@ -155,6 +164,9 @@ async fn prepare(
             if let Some(prev) = previous {
                 let p = prev.structure;
                 label = prev.editable.employee_display_name_snapshot;
+                if let (Some(id), Some(name)) = (&prev.editable.assigned_employee_id, &mut label) {
+                    labels.apply(id, name);
+                }
                 if p.shift_template_id != s.shift_template_id
                     || p.shift_position_id != s.shift_position_id
                     || p.shift_start_snapshot != s.shift_start_snapshot
@@ -165,7 +177,6 @@ async fn prepare(
                     reasons.push("coverage_changed".into());
                 } else if let Some(id) = prev.editable.assigned_employee_id {
                     if let Some(&i) = staff.get(id.as_str()) {
-                        label = Some(inputs.employees[i].data.display_name.clone());
                         match generation::evaluate(
                             &inputs.rules,
                             &workload[i],
@@ -193,8 +204,8 @@ async fn prepare(
                                 }
                                 workload[i].select(slot, index)?;
                                 facts.text(&id);
-                                employee =
-                                    Some(GeneratedEmployee::from_employee(&inputs.employees[i])?);
+                                copied_staff.insert(i);
+                                employee = Some(i);
                             }
                         }
                     } else {
@@ -215,23 +226,46 @@ async fn prepare(
                 start: s.actual_start_datetime.clone(),
                 end: s.actual_end_datetime.clone(),
                 employee: label,
+                copy_as: None,
                 copied: employee.is_some(),
                 reasons,
             };
-            facts.text(&serde_json::to_string(&decision).map_err(|_| arithmetic_error())?);
             decisions.push(decision);
             selected.push(employee);
         }
-        let assignments = inputs
+        // A profile may have been renamed since the source was saved. Number
+        // duplicate names using only the people actually copied, as the new
+        // roster will. Bind the displayed change to the confirmation token.
+        let destination =
+            crate::roster_labels::Labels::from_names(copied_staff.into_iter().map(|i| {
+                let e = &inputs.employees[i];
+                (e.id.clone(), e.data.display_name.clone())
+            }));
+        let mut assignments = Vec::with_capacity(selected.len());
+        for ((slot, index), decision) in inputs
             .rules
             .slots
             .into_iter()
             .zip(selected)
-            .map(|(slot, employee)| PlannedAssignment {
+            .zip(&mut decisions)
+        {
+            let employee = if let Some(i) = index {
+                let e = &inputs.rules.employees[i];
+                let mut display = e.data.display_name.clone();
+                destination.apply(&e.id, &mut display);
+                if decision.employee.as_ref() != Some(&display) {
+                    decision.copy_as = Some(display);
+                }
+                Some(GeneratedEmployee::from_employee(e)?)
+            } else {
+                None
+            };
+            facts.text(&serde_json::to_string(decision).map_err(|_| arithmetic_error())?);
+            assignments.push(PlannedAssignment {
                 slot: slot.slot,
                 employee,
-            })
-            .collect();
+            });
+        }
         Ok((
             Preview {
                 token: facts.finish(),

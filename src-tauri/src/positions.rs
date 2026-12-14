@@ -2,15 +2,15 @@ use crate::{
     employees::{
         ActiveStatus, IdRequest, RecordFilter, RevisionRequest, advance_source_metadata,
         check_revision, mutation_result, normalize_optional_label, normalize_optional_notes,
-        record_filter_values, require_not_archived, validate_sort_order, verify_metadata,
+        push_record_filter, require_not_archived, validate_sort_order, verify_metadata,
     },
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{MetadataClock, clock_timestamp},
     shift_templates::{DependencySource, require_can_deactivate_source},
-    text::{compare_text_with_ids, normalize_required_text, stable_text_order_key},
+    text::{normalize_required_text, stable_text_order_key},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
 #[serde(deny_unknown_fields)]
@@ -123,18 +123,16 @@ pub async fn list_positions(
     pool: &SqlitePool,
     request: ListPositionsRequest,
 ) -> AppResult<Vec<Position>> {
-    let (archive, active) = record_filter_values(request.filter);
-    let mut rows = sqlx::query_as::<_, Position>("SELECT * FROM shift_positions WHERE (?1 IS NULL OR (archived_at IS NOT NULL)=?1) AND (?2 IS NULL OR active_status=?2) ORDER BY sort_order,name_order_key,id")
-        .bind(archive).bind(active).fetch_all(pool).await?;
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM shift_positions WHERE 1");
+    push_record_filter(&mut query, request.filter);
+    let rows = query
+        .push(" ORDER BY sort_order,name_order_key,id")
+        .build_query_as::<Position>()
+        .fetch_all(pool)
+        .await?;
     for row in &rows {
         verify_position(row)?;
     }
-    rows.sort_by(|a, b| {
-        a.data
-            .sort_order
-            .cmp(&b.data.sort_order)
-            .then_with(|| compare_text_with_ids(&a.data.name, &a.id, &b.data.name, &b.id))
-    });
     Ok(rows)
 }
 async fn write_position(
@@ -311,14 +309,13 @@ pub async fn seed_positions(
     clock: &dyn MetadataClock,
 ) -> AppResult<()> {
     let timestamp = clock_timestamp(clock)?;
+    let retained = crate::database::seed_ids(
+        tx,
+        "SELECT seed_key,id FROM shift_positions WHERE seed_key IS NOT NULL",
+    )
+    .await?;
     for (index, (key, name)) in POSITION_SEEDS.iter().enumerate() {
-        if let Some(row) =
-            sqlx::query_as::<_, Position>("SELECT * FROM shift_positions WHERE seed_key=?")
-                .bind(key)
-                .fetch_optional(&mut **tx)
-                .await?
-        {
-            verify_position(&row)?;
+        if retained.contains_key(*key) {
             continue;
         }
         let row = Position {
@@ -340,7 +337,7 @@ pub async fn seed_positions(
     }
     Ok(())
 }
-pub async fn validate_positions(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()> {
+pub async fn validate_positions(tx: &mut Transaction<'_, Sqlite>) -> AppResult<Vec<Position>> {
     let rows = sqlx::query_as::<_, Position>(
         "SELECT * FROM shift_positions ORDER BY sort_order,name_order_key,id",
     )
@@ -349,5 +346,5 @@ pub async fn validate_positions(tx: &mut Transaction<'_, Sqlite>) -> AppResult<(
     for row in &rows {
         verify_position(row)?;
     }
-    Ok(())
+    Ok(rows)
 }

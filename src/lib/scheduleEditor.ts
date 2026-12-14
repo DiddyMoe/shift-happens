@@ -121,12 +121,35 @@ export const getCandidates = (scheduleId: string, assignmentId: string) =>
     request: { schedule_id: scheduleId, assignment_id: assignmentId },
   });
 export const getHistory = (scheduleId: string) =>
-  desktopInvoke<HistoryState>("get_editor_history", {
-    request: { schedule_id: scheduleId },
-  });
+  desktopInvoke<HistoryState & { readonly schedule: Schedule }>(
+    "get_editor_history",
+    {
+      request: { schedule_id: scheduleId },
+    },
+  );
+// Notes and locks do not affect staffing or rule inputs. After replay the
+// entry just applied is at the head of the opposite stack.
+function keepsFindings({ action, replay, history }: EditorOutcome) {
+  let kind: EditorActionKind | undefined = action?.kind;
+  if (replay) {
+    const head = replay.direction === "undo" ? history.redo : history.undo;
+    if (head?.entry_id !== replay.entry_id) return false;
+    kind = head.action;
+  }
+  return kind === "note" || kind === "lock" || kind === "unlock";
+}
+
 export const editAssignment = (request: ActionRequest) =>
-  desktopInvoke<EditorOutcome>("edit_schedule_assignment", { request });
+  desktopInvoke<EditorOutcome>(
+    "edit_schedule_assignment",
+    { request },
+    keepsFindings,
+  );
 export const swapAssignments = (request: SwapRequest) =>
   desktopInvoke<EditorOutcome>("swap_schedule_assignments", { request });
 export const replayAssignment = (request: ReplayRequest) =>
-  desktopInvoke<EditorOutcome>("replay_schedule_assignment", { request });
+  desktopInvoke<EditorOutcome>(
+    "replay_schedule_assignment",
+    { request },
+    keepsFindings,
+  );

@@ -1,3 +1,4 @@
+import { type RecordMetadata } from "./records";
 import { desktopInvoke } from "./ipc";
 import type { DayType } from "./positionsCoverage";
 import type { TimeOfDay } from "./employees";
@@ -6,21 +7,28 @@ import type { CoverageBehavior, HolidaySet } from "./holidays";
 export type ScheduleStatus = "draft" | "final";
 export type ScheduleFilter =
   "non_archived" | "draft" | "final" | "archived" | "current" | "all";
-export interface Schedule {
-  readonly id: string;
+export interface Schedule extends RecordMetadata {
   readonly name: string;
   readonly start_date: string;
   readonly end_date: string;
   readonly status: ScheduleStatus;
   readonly notes: string | null;
-  readonly generation_settings_snapshot: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
   /** Set by finalization and kept after reopening. */
   readonly finalized_once: boolean;
+  readonly published_on: string | null;
 }
+
+export function planLabel(plan: Schedule) {
+  return (
+    plan.name +
+    " · " +
+    plan.start_date +
+    " – " +
+    plan.end_date +
+    (plan.archived_at ? " · Archived" : "")
+  );
+}
+
 export type CurrentSchedule =
   | { readonly kind: "none"; readonly setting_revision: number }
   | {
@@ -77,6 +85,9 @@ export interface Assignment {
   readonly employee_first_name_snapshot: string | null;
   readonly employee_last_name_snapshot: string | null;
   readonly employee_display_name_snapshot: string | null;
+  /** Manager-facing disambiguation only. Never saved as a snapshot. */
+  readonly roster_label?: string;
+  readonly staff_copy_label?: string;
   readonly locked: boolean;
   readonly open_shift: boolean;
   readonly manually_edited: boolean;
@@ -90,9 +101,21 @@ export const listSchedules = (filter: ScheduleFilter = "non_archived") =>
   desktopInvoke<readonly Schedule[]>("list_schedules", { request: { filter } });
 export const getSchedule = (id: string) =>
   desktopInvoke<Schedule>("get_schedule", { request: { id } });
-export const listAssignments = (id: string) =>
+export const listAssignments = (
+  id: string,
+  carry_in_date?: string,
+  expected_revision?: number,
+) =>
   desktopInvoke<readonly Assignment[]>("list_schedule_assignments", {
-    request: { id },
+    request: { id, carry_in_date, expected_revision },
+  });
+export const listEmployeeAssignments = (plan: Schedule, employeeId: string) =>
+  desktopInvoke<readonly Assignment[]>("list_schedule_assignments", {
+    request: {
+      id: plan.id,
+      employee_id: employeeId,
+      expected_revision: plan.revision,
+    },
   });
 export const getCurrentSchedule = () =>
   desktopInvoke<CurrentSchedule>("get_current_schedule");
@@ -159,10 +182,17 @@ export interface ScheduleSummary {
   readonly open_shift_count: number;
 }
 export interface DashboardData {
+  readonly employee_minutes: Readonly<Record<string, number>> | null;
   readonly current: CurrentSchedule;
   readonly shown: ScheduleSummary | null;
   readonly recent: readonly ScheduleSummary[];
   readonly older: readonly Schedule[];
 }
-export const getScheduleDashboard = (includeOlder = false) =>
-  desktopInvoke<DashboardData>("get_schedule_dashboard", { includeOlder });
+export const getScheduleDashboard = (
+  includeOlder = false,
+  includeEmployeeMinutes = false,
+) =>
+  desktopInvoke<DashboardData>("get_schedule_dashboard", {
+    includeOlder,
+    includeEmployeeMinutes,
+  });

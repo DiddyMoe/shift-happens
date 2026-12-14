@@ -5,7 +5,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { managerRoutes } from "./lib/appManifest";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import { THEMES, type ThemePreference } from "./lib/themes";
@@ -42,6 +42,9 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const scheduleId =
+    pathname === "/" ? new URLSearchParams(search).get("id") : null;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [wasOpen, setWasOpen] = useState(open);
@@ -69,6 +72,11 @@ export function CommandPalette({
       onClose();
       void navigate(path);
     };
+    const scheduleAction = (open: string) =>
+      go(
+        "/?" +
+          new URLSearchParams(scheduleId ? { id: scheduleId, open } : { open }),
+      );
     const quickActions: CommandItem[] = [
       {
         id: "action-generate",
@@ -76,7 +84,7 @@ export function CommandPalette({
         label: "Generate a draft schedule…",
         detail: "Open Generate on Schedule",
         keywords: "new draft schedule create build",
-        run: go("/?open=generate"),
+        run: scheduleAction("generate"),
       },
       {
         id: "action-issues",
@@ -84,7 +92,7 @@ export function CommandPalette({
         label: "Review schedule issues",
         detail: "Open rule checks on the active schedule",
         keywords: "validation errors warnings check",
-        run: go("/?open=issues"),
+        run: scheduleAction("issues"),
       },
       {
         id: "action-welcome",
@@ -151,6 +159,7 @@ export function CommandPalette({
     onOpenWelcome,
     onSelectTheme,
     onToggleSidebar,
+    scheduleId,
   ]);
 
   const filtered = useMemo(() => {
@@ -175,9 +184,13 @@ export function CommandPalette({
       `[data-cmdk-index="${safeIndex}"]`,
     );
     activeEl?.scrollIntoView({ block: "nearest" });
-  }, [open, safeIndex]);
+  }, [open, safeIndex, query]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.target !== inputRef.current || event.nativeEvent.isComposing) {
+      trapDialogFocus(event);
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActiveIndex((i) =>
@@ -270,6 +283,7 @@ export function CommandPalette({
                       data-cmdk-index={index}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={index === safeIndex}
                       className={`cmdk-item${index === safeIndex ? " is-active" : ""}`}
                       onMouseEnter={() => setActiveIndex(index)}

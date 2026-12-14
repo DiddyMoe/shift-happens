@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { HashRouter } from "react-router";
 import { App } from "./App";
 import { Backup, RestoreSection } from "./Backup";
 import { readCommandResult } from "./lib/ipc";
@@ -124,12 +123,7 @@ export function StartupGate() {
       active = false;
     };
   }, [attempt]);
-  if (report?.ready)
-    return (
-      <HashRouter>
-        <App startup={report} />
-      </HashRouter>
-    );
+  if (report?.ready) return <App startup={report} />;
   if (report?.needs_creation)
     return <CreateDatabase report={report} onCreated={setReport} />;
   if (!report && !error && !showLoading) return null;

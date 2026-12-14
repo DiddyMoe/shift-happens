@@ -29,6 +29,9 @@ pub struct Schedule {
     pub end_date: String,
     pub status: ScheduleStatus,
     pub notes: Option<String>,
+    // Keep the validated generation inputs in storage. The desktop views
+    // only need the schedule metadata, including on each assignment edit.
+    #[serde(skip_serializing)]
     pub generation_settings_snapshot: String,
     pub created_at: String,
     pub updated_at: String,
@@ -37,6 +40,7 @@ pub struct Schedule {
     /// Set by finalization and kept after reopening, and read as set for any plan
     /// older than this database's migration 9. Once-final plans are records.
     pub finalized_once: bool,
+    pub published_on: Option<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -103,6 +107,9 @@ fn corrupt() -> AppError {
     )
 }
 pub fn verify_schedule(row: &Schedule) -> AppResult<()> {
+    if let Some(date) = &row.published_on {
+        LocalDate::parse(date)?;
+    }
     if normalize_required_text(&row.id)? != row.id
         || normalize_required_text(&row.name)? != row.name
         || normalize_optional_notes(row.notes.clone())? != row.notes
@@ -150,7 +157,9 @@ macro_rules! select_schedules {
             "generation_settings_snapshot, created_at, updated_at, archived_at, revision, ",
             "(finalized_once = 1 OR coalesce(julianday(created_at) < (SELECT ",
             "julianday(installed_on) FROM _sqlx_migrations WHERE version = 9), 1)) ",
-            "AS finalized_once FROM schedules ",
+            "AS finalized_once, CASE WHEN status='final' THEN ",
+            "(SELECT published_on FROM roster_publication WHERE schedule_id=schedules.id) ",
+            "END AS published_on FROM schedules ",
             $tail
         )
     };
@@ -165,6 +174,29 @@ pub async fn read_schedule(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppRes
         .ok_or_else(|| AppError::new(ErrorCode::NotFound, "The schedule could not be found."))?;
     verify_schedule(&row).map_err(|_| corrupt())?;
     Ok(row)
+}
+/// Load each selected schedule once. The history reports check the original
+/// selection order, including duplicate selections and stale revisions.
+pub(crate) async fn read_history_schedules(
+    tx: &mut Transaction<'_, Sqlite>,
+    selections: &[RevisionRequest],
+) -> AppResult<std::collections::BTreeMap<String, Schedule>> {
+    for selection in selections {
+        normalize_required_text(&selection.id)?;
+    }
+    let ids = crate::generation_inputs::json_ids(selections.iter().map(|s| s.id.as_str()))?;
+    let rows = sqlx::query_as::<_, Schedule>(select_schedules!(
+        "WHERE id IN (SELECT value FROM json_each(?))"
+    ))
+    .bind(ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut by_id = std::collections::BTreeMap::new();
+    for row in rows {
+        verify_schedule(&row).map_err(|_| corrupt())?;
+        by_id.insert(row.id.clone(), row);
+    }
+    Ok(by_id)
 }
 pub async fn get_schedule(pool: &SqlitePool, request: IdRequest) -> AppResult<Schedule> {
     let mut tx = pool.begin().await?;
@@ -228,26 +260,25 @@ async fn list_in_transaction(
     tx: &mut Transaction<'_, Sqlite>,
     filter: ScheduleFilter,
 ) -> AppResult<Vec<Schedule>> {
-    let current_id = if matches!(filter, ScheduleFilter::Current) {
-        current_setting(tx).await?.0
-    } else {
-        None
+    // Direct predicates let SQLite use schedules_visibility_order or the primary key.
+    let sql = match filter {
+        ScheduleFilter::NonArchived => select_schedules!("WHERE archived_at IS NULL"),
+        ScheduleFilter::Draft => select_schedules!("WHERE archived_at IS NULL AND status='draft'"),
+        ScheduleFilter::Final => select_schedules!("WHERE archived_at IS NULL AND status='final'"),
+        ScheduleFilter::Archived => select_schedules!("WHERE archived_at IS NOT NULL"),
+        ScheduleFilter::Current => select_schedules!("WHERE archived_at IS NULL AND id=?"),
+        ScheduleFilter::All => select_schedules!(""),
     };
-    let (archive, status, only_current) = match filter {
-        ScheduleFilter::NonArchived => (Some(false), None, false),
-        ScheduleFilter::Draft => (Some(false), Some(ScheduleStatus::Draft), false),
-        ScheduleFilter::Final => (Some(false), Some(ScheduleStatus::Final), false),
-        ScheduleFilter::Archived => (Some(true), None, false),
-        ScheduleFilter::Current => (Some(false), None, true),
-        ScheduleFilter::All => (None, None, false),
-    };
+    let mut query = sqlx::query_as::<_, Schedule>(sql);
+    if matches!(filter, ScheduleFilter::Current) {
+        query = query.bind(current_setting(tx).await?.0);
+    }
     // No SQL order: the sort below is total (ties end at the unique id), and every
     // row is verified whatever its position, with the same error for any row.
-    let mut rows = sqlx::query_as::<_, Schedule>(select_schedules!("WHERE (?1 IS NULL OR (archived_at IS NOT NULL)=?1) AND (?2 IS NULL OR status=?2) AND (?3=0 OR id=?4)"))
-        .bind(archive).bind(status).bind(only_current).bind(current_id).fetch_all(&mut **tx).await?;
+    let rows = query.fetch_all(&mut **tx).await?;
     // Parse once, before sorting. Older RFC3339 precisions do not sort as text.
     let mut keyed = Vec::with_capacity(rows.len());
-    for row in rows.drain(..) {
+    for row in rows {
         verify_schedule(&row).map_err(|_| corrupt())?;
         keyed.push((parse_metadata_instant(&row.updated_at)?, row));
     }
@@ -272,6 +303,7 @@ pub struct ScheduleDashboard {
     pub shown: Option<ScheduleSummary>,
     pub recent: Vec<ScheduleSummary>,
     pub older: Vec<Schedule>,
+    pub employee_minutes: Option<std::collections::BTreeMap<String, i64>>,
 }
 /// Open-shift counts for these schedules in one grouped read. A schedule with no
 /// open shift has no group and counts zero, as its own `count(*)` would.
@@ -303,10 +335,29 @@ fn summary(counts: &[(String, i64)], schedule: Schedule) -> ScheduleSummary {
     }
 }
 /// A single read-only view; fallback never repairs the explicit current setting.
-pub async fn dashboard(pool: &SqlitePool, include_older: bool) -> AppResult<ScheduleDashboard> {
+pub async fn dashboard(
+    pool: &SqlitePool,
+    include_older: bool,
+    include_employee_minutes: bool,
+) -> AppResult<ScheduleDashboard> {
     let mut tx = pool.begin().await?;
-    let current = read_current(&mut tx).await?;
+    let (selected, setting_revision) = current_setting(&mut tx).await?;
     let mut rows = list_in_transaction(&mut tx, ScheduleFilter::NonArchived).await?;
+    // The picker has already loaded and verified every active schedule in
+    // this transaction. Resolve the pointer before trimming the recent list.
+    let current = match selected {
+        None => CurrentSchedule::None { setting_revision },
+        Some(schedule_id) => match rows.iter().find(|row| row.id == schedule_id) {
+            Some(row) => CurrentSchedule::Current {
+                setting_revision,
+                schedule: Box::new(row.clone()),
+            },
+            None => CurrentSchedule::StaleSetting {
+                setting_revision,
+                schedule_id,
+            },
+        },
+    };
     // The workspace picker needs the remaining schedules in the same read
     // view. Employee details only need the dashboard summaries.
     let older = if include_older && rows.len() > 5 {
@@ -327,12 +378,28 @@ pub async fn dashboard(pool: &SqlitePool, include_older: bool) -> AppResult<Sche
         .map(|schedule| summary(&counts, schedule))
         .collect();
     let shown = shown.or_else(|| recent.first().cloned());
+    // The employee list needs totals for the same revision as the heading,
+    // without transferring every slot, snapshot and note to the webview.
+    let employee_minutes = if include_employee_minutes && let Some(plan) = &shown {
+        let totals = sqlx::query_as::<_, (String, i64)>(
+            "SELECT assigned_employee_id, sum(shift_paid_minutes_snapshot)
+             FROM schedule_assignments WHERE schedule_id=? AND open_shift=0
+             AND assigned_employee_id IS NOT NULL GROUP BY assigned_employee_id",
+        )
+        .bind(&plan.schedule.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        Some(totals.into_iter().collect())
+    } else {
+        None
+    };
     tx.rollback().await?;
     Ok(ScheduleDashboard {
         current,
         shown,
         recent,
         older,
+        employee_minutes,
     })
 }
 
@@ -540,6 +607,8 @@ pub async fn reopen_schedule(
             .execute(&mut *tx)
             .await?;
             row.status = ScheduleStatus::Draft;
+            // Match clear_publication_on_reopen in the returned schedule too.
+            row.published_on = None;
             advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             save_lifecycle(&mut tx, &row, request.expected_revision).await?;
             tx.commit().await?;

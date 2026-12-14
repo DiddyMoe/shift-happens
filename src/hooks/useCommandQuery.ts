@@ -1,16 +1,33 @@
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+} from "react";
 import { readCommandResult, type CommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 
-/**
- * Loads one read command for `key` (null skips loading). A new key or a
- * reload() runs it again; the previous data stays visible until the new
- * result arrives, so reloading never flashes an empty screen. A failed load
- * keeps that data too, beside the error, so a screen can keep open edits.
- */
+/** Decode a single desktop result before exposing it to a screen. */
 export function useCommandQuery<T>(
   key: string | null,
   load: () => Promise<CommandResult<T>>,
+  delayMs = 0,
+) {
+  return useAsyncQuery(key, () => load().then(readCommandResult), delayMs);
+}
+
+/**
+ * Loads data for `key` (null skips loading). A new key or a
+ * reload() runs it again; the previous data stays visible until the new
+ * result arrives, so reloading never flashes an empty screen. A failed load
+ * keeps that data too, beside the error, so a screen can keep open edits.
+ * A delayed read marks the old result stale immediately, even during the delay.
+ */
+export function useAsyncQuery<T>(
+  key: string | null,
+  load: () => Promise<T>,
+  delayMs = 0,
 ) {
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState<{
@@ -30,9 +47,8 @@ export function useCommandQuery<T>(
   useEffect(() => {
     if (token === null) return;
     let canceled = false;
-    read()
-      .then(readCommandResult)
-      .then(
+    const start = () =>
+      read().then(
         (data) => {
           if (!canceled) setResult({ token, dataKey: key, data, error: "" });
         },
@@ -46,10 +62,14 @@ export function useCommandQuery<T>(
             }));
         },
       );
+    const timer = delayMs > 0 ? window.setTimeout(start, delayMs) : undefined;
+    if (timer === undefined) void start();
     return () => {
+      window.clearTimeout(timer);
       canceled = true;
     };
-  }, [key, token]);
+  }, [key, token, delayMs]);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
   const settled = result !== null && result.token === token;
   return {
     data: result?.data ?? null,
@@ -57,6 +77,6 @@ export function useCommandQuery<T>(
     loading: token !== null && !settled,
     /** True while `data` belongs to an earlier key, such as another filter. */
     stale: result !== null && result.data !== null && result.dataKey !== key,
-    reload: () => setVersion((v) => v + 1),
+    reload,
   };
 }

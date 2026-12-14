@@ -1,9 +1,8 @@
 //! Bounded, note-free source reads and complete structural preflight.
 use crate::{
     availability_pto::{AvailabilityEntry, PtoEntry},
-    availability_rules::AvailabilityPtoIndex,
     coverage::{self, CoverageItem, CoverageTemplate},
-    employee_restrictions::{EmployeeRestriction, RestrictionIndex},
+    employee_restrictions::EmployeeRestriction,
     employees::{self, Employee, RulePeriod},
     error::{AppError, AppResult, ErrorCode},
     generation_snapshot::{
@@ -19,6 +18,7 @@ use crate::{
     position_restrictions::PositionRestriction,
     positions::Position,
     schedule_assignments::ValidatedCoverageSlot,
+    scheduling_rules::{RuleIndexes, RuleSources},
     settings::{self, SettingValue, SettingView},
     shift_templates::ShiftTemplate,
     template_restrictions::TemplateRestriction,
@@ -134,6 +134,11 @@ const HOLIDAY_COLUMNS: &str = "id,seed_key,name,holiday_set,date_kind,month,day_
 pub(crate) const RESTRICTION_COLUMNS: &str = "id,employee_id,restriction_kind,time_of_day,weekday,start_time,end_time,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
 pub(crate) const AVAILABILITY_COLUMNS: &str = "id,employee_id,start_date,end_date,is_full_day,start_time,end_time,entry_type,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
 pub(crate) const PTO_COLUMNS: &str = "id,employee_id,start_date,end_date,is_full_day,start_time,end_time,status,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
+// Include inactive staff still on the roster. Open shifts have no employee
+// by schema constraint. The explicit predicate lets SQLite read the IDs
+// directly from the schedule_assigned_staff partial index.
+pub(crate) const SCHEDULE_EMPLOYEE_FILTER: &str = "(active_status='active' AND archived_at IS NULL)
+    OR id IN (SELECT assigned_employee_id FROM schedule_assignments WHERE schedule_id=?1 AND open_shift=0)";
 // Malformed active hard-rule rows must reach the authoritative shape validators;
 // a lexical range/kind filter cannot silently make them appear irrelevant.
 pub(crate) const RESTRICTION_FILTER: &str = "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND (restriction_kind='time_of_day_block' OR weekday IN (SELECT value FROM json_each(?3)) OR restriction_kind IS NULL OR restriction_kind NOT IN ('time_of_day_block','recurring_day_time_block') OR weekday IS NULL OR weekday NOT IN ('sunday','monday','tuesday','wednesday','thursday','friday','saturday'))";
@@ -170,9 +175,19 @@ pub(crate) fn verify_employee_row(employee: &Employee, row: &SqliteRow) -> AppRe
 pub(crate) fn json_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> AppResult<String> {
     serde_json::to_string(&ids.into_iter().collect::<BTreeSet<_>>()).map_err(|_| arithmetic_error())
 }
+
+// Seven consecutive dates cover every weekday, even for a multi-month
+// schedule or an unusually wide envelope of actual assignment dates.
+pub(crate) fn restriction_weekdays(first: LocalDate, last: LocalDate) -> AppResult<String> {
+    let mut weekdays = Vec::with_capacity(7);
+    for offset in 0..=last.days_since(first).min(6) {
+        weekdays.push(first.add_days(offset)?.weekday().as_str());
+    }
+    json_ids(weekdays)
+}
 /// All callers pass repository-owned SQL fragments, never manager text. Count
 /// each physical row once before materializing it in the same transaction view.
-pub(crate) async fn load_counted<T>(
+async fn load_counted<T>(
     tx: &mut Transaction<'_, Sqlite>,
     budget: &mut SourceRowBudget,
     sql_reads: &mut i64,
@@ -182,7 +197,7 @@ pub(crate) async fn load_counted<T>(
 where
     T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
 {
-    *sql_reads = add(*sql_reads, 2)?;
+    *sql_reads = add(*sql_reads, 1)?;
     let (table, columns, filter) = source;
     let (first, last, ids) = window;
     let mut count_query = QueryBuilder::<Sqlite>::new(
@@ -208,6 +223,11 @@ where
         ));
     }
     budget.reserve(count)?;
+    // The count and fetch share a transaction and identical filters.
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    *sql_reads = add(*sql_reads, 1)?;
     let mut query = QueryBuilder::<Sqlite>::new("SELECT ");
     query
         .push(columns)
@@ -264,7 +284,98 @@ pub struct PartialMinimumPeriod {
     pub employee_count: i64,
 }
 #[derive(Serialize)]
+pub struct CapacityGap {
+    at: String,
+    required: i64,
+    coverage_dates: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct DailyShortfall {
+    date: String,
+    open: usize,
+}
+
+#[derive(Serialize)]
+pub struct Capacity {
+    paid_minutes: i64,
+    peak: i64,
+    gaps: Vec<CapacityGap>,
+    daily_shortfalls: Vec<DailyShortfall>,
+}
+
+// Sweep actual intervals, grouping all changes at the same instant. A shift
+// ending at 07:00 frees a person for a 07:00 start. Keep the operational
+// dates contributing to each peak so overnight shifts link to the right day.
+fn capacity(lines: &[PlannedSlot], staff: usize) -> AppResult<Capacity> {
+    let mut events = BTreeMap::<LocalDateTime, BTreeMap<LocalDate, i64>>::new();
+    let mut paid_minutes = 0;
+    let mut daily_shortfalls = Vec::new();
+    // Each line represents all of its openings. Generation assigns a person
+    // at most once per operational date, even for non-overlapping shifts.
+    for day in lines.chunk_by(|a, b| a.date == b.date) {
+        let date = day[0].date;
+        let mut demand = 0;
+        for slot in day {
+            let count = slot.slot.structure().coverage_required_count_snapshot;
+            demand += count as usize;
+            let paid = slot.slot.structure().shift_paid_minutes_snapshot;
+            paid_minutes = add(
+                paid_minutes,
+                paid.checked_mul(count).ok_or_else(arithmetic_error)?,
+            )?;
+            let start = slot.interval.start();
+            let end = slot.interval.end();
+            *events.entry(start).or_default().entry(date).or_default() += count;
+            *events.entry(end).or_default().entry(date).or_default() -= count;
+            if start.date() != end.date() {
+                events.entry(end.date().midnight()).or_default();
+            }
+        }
+        if demand > staff {
+            daily_shortfalls.push(DailyShortfall {
+                date: date.format(),
+                open: demand - staff,
+            });
+        }
+    }
+    let mut active = BTreeMap::<LocalDate, i64>::new();
+    let mut peak = 0;
+    let mut daily = BTreeMap::<LocalDate, CapacityGap>::new();
+    for (at, changes) in events {
+        for (date, delta) in changes {
+            *active.entry(date).or_default() += delta;
+        }
+        active.retain(|_, count| *count > 0);
+        let required: i64 = active.values().sum();
+        peak = peak.max(required);
+        if required > staff as i64
+            && daily
+                .get(&at.date())
+                .is_none_or(|gap| gap.required < required)
+        {
+            daily.insert(
+                at.date(),
+                CapacityGap {
+                    at: at.format(),
+                    required,
+                    coverage_dates: active.keys().map(|date| date.format()).collect(),
+                },
+            );
+        }
+    }
+    Ok(Capacity {
+        paid_minutes,
+        peak,
+        gaps: daily.into_values().collect(),
+        daily_shortfalls,
+    })
+}
+
+#[derive(Serialize)]
 pub struct GenerationReadiness {
+    pub adjusted_dates: Vec<String>,
+    pub capacity: Capacity,
     pub active_employee_count: usize,
     pub planned_slot_count: usize,
     pub candidate_evaluation_count: usize,
@@ -273,14 +384,98 @@ pub struct GenerationReadiness {
     pub two_week_anchor_date: Option<String>,
     pub partial_minimum_periods: Vec<PartialMinimumPeriod>,
 }
+pub(crate) const TEMPLATE_BLOCK_COLUMNS: &str = "id,employee_id,shift_template_id,restriction_type,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
+pub(crate) const POSITION_BLOCK_COLUMNS: &str = "id,employee_id,shift_position_id,restriction_type,active_status,NULL AS notes,created_at,updated_at,archived_at,revision";
+
+/// JSON arrays bound to SQLite's json_each. Callers select the relevant roster
+/// and slots, then read the same five kinds of evidence in the same order.
+pub(crate) struct RuleSourceIds<'a> {
+    pub employees: &'a str,
+    pub templates: &'a str,
+    pub positions: &'a str,
+}
+
+pub(crate) async fn load_rule_sources(
+    tx: &mut Transaction<'_, Sqlite>,
+    budget: &mut SourceRowBudget,
+    sql_reads: &mut i64,
+    actual_first: LocalDate,
+    actual_last: LocalDate,
+    ids: RuleSourceIds<'_>,
+) -> AppResult<RuleSources> {
+    let source_first = actual_first.format();
+    let source_last = actual_last.format();
+    let restriction_days = restriction_weekdays(actual_first, actual_last)?;
+    let restrictions: Vec<EmployeeRestriction> = load_counted(
+        tx,
+        budget,
+        sql_reads,
+        (
+            "employee_restrictions",
+            RESTRICTION_COLUMNS,
+            RESTRICTION_FILTER,
+        ),
+        (&source_first, &source_last, &restriction_days),
+    )
+    .await?;
+    let availability: Vec<AvailabilityEntry> = load_counted(
+        tx,
+        budget,
+        sql_reads,
+        (
+            "availability_entries",
+            AVAILABILITY_COLUMNS,
+            AVAILABILITY_FILTER,
+        ),
+        (&source_first, &source_last, ids.employees),
+    )
+    .await?;
+    let pto: Vec<PtoEntry> = load_counted(
+        tx,
+        budget,
+        sql_reads,
+        ("pto_entries", PTO_COLUMNS, PTO_FILTER),
+        (&source_first, &source_last, ids.employees),
+    )
+    .await?;
+    let template_restrictions: Vec<TemplateRestriction> = load_counted(
+        tx,
+        budget,
+        sql_reads,
+        (
+            "employee_shift_template_restrictions",
+            TEMPLATE_BLOCK_COLUMNS,
+            TEMPLATE_BLOCK_FILTER,
+        ),
+        (&source_first, &source_last, ids.templates),
+    )
+    .await?;
+    let position_restrictions: Vec<PositionRestriction> = load_counted(
+        tx,
+        budget,
+        sql_reads,
+        (
+            "employee_position_restrictions",
+            POSITION_BLOCK_COLUMNS,
+            POSITION_BLOCK_FILTER,
+        ),
+        (&source_first, &source_last, ids.positions),
+    )
+    .await?;
+    Ok(RuleSources {
+        restrictions,
+        availability,
+        pto,
+        template_blocks: template_restrictions,
+        position_blocks: position_restrictions,
+    })
+}
+
 pub(crate) struct RuleInputs {
     pub employees: Vec<Employee>,
     pub slots: Vec<PlannedSlot>,
     pub policy: Policy,
-    pub restrictions: RestrictionIndex,
-    pub availability: AvailabilityPtoIndex,
-    pub template_blocks: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    pub position_blocks: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    pub indexes: RuleIndexes,
 }
 pub(crate) struct Inputs {
     pub rules: RuleInputs,
@@ -297,12 +492,76 @@ impl std::ops::Deref for Inputs {
     }
 }
 
+// The readiness screen needs validated lines and full counts, but no individual
+// openings. Keep compact inputs private until a generator or week copy expands
+// them on its worker thread.
+pub(crate) struct Preflight(Inputs);
+
+impl Preflight {
+    pub(crate) fn into_readiness(self) -> GenerationReadiness {
+        self.0.readiness
+    }
+
+    pub(crate) fn expand(self) -> AppResult<Inputs> {
+        let mut inputs = self.0;
+        let slots = &mut inputs.rules.slots;
+        let count = inputs.readiness.planned_slot_count;
+        if slots.len() != count {
+            // Append each opening's successor in place. Each line starts at
+            // index one and stops at its validated (possibly adjusted) count.
+            slots.reserve_exact(count - slots.len());
+            let mut i = 0;
+            while i < slots.len() {
+                let line = &slots[i];
+                if let Some(slot) = line.slot.next_slot() {
+                    slots.push(PlannedSlot { slot, ..*line });
+                }
+                i += 1;
+            }
+            if slots.len() != count {
+                return Err(arithmetic_error());
+            }
+        }
+        slots.sort_unstable_by(|a, b| {
+            let a = a.slot.structure();
+            let b = b.slot.structure();
+            (
+                &a.schedule_date,
+                a.coverage_template_seed_key_snapshot
+                    .as_deref()
+                    .unwrap_or(&a.coverage_template_id),
+                a.coverage_sort_order_snapshot,
+                a.coverage_item_seed_key_snapshot
+                    .as_deref()
+                    .unwrap_or(&a.coverage_item_id),
+                a.coverage_slot_index_snapshot,
+                &a.actual_start_datetime,
+                &a.coverage_item_id,
+            )
+                .cmp(&(
+                    &b.schedule_date,
+                    b.coverage_template_seed_key_snapshot
+                        .as_deref()
+                        .unwrap_or(&b.coverage_template_id),
+                    b.coverage_sort_order_snapshot,
+                    b.coverage_item_seed_key_snapshot
+                        .as_deref()
+                        .unwrap_or(&b.coverage_item_id),
+                    b.coverage_slot_index_snapshot,
+                    &b.actual_start_datetime,
+                    &b.coverage_item_id,
+                ))
+        });
+        Ok(inputs)
+    }
+}
+
 pub(crate) async fn preflight(
     tx: &mut Transaction<'_, Sqlite>,
     start: LocalDate,
     end: LocalDate,
     expected_current: Option<i64>,
-) -> AppResult<Inputs> {
+) -> AppResult<Preflight> {
     let settings = settings::read_in_transaction(tx).await?;
     // `read_in_transaction` reads every registry key with one SELECT.
     let mut sql_reads: i64 = 1;
@@ -353,12 +612,10 @@ pub(crate) async fn preflight(
     }
     // No date or source expansion occurs before the mandatory anchor check.
     let mut dates = Vec::new();
-    let mut weekdays = BTreeSet::new();
     let mut months = BTreeSet::new();
     let mut date = start;
     loop {
         dates.push(date);
-        weekdays.insert(date.weekday().as_str());
         months.insert(
             date.format()[5..7]
                 .parse::<i64>()
@@ -383,32 +640,35 @@ pub(crate) async fn preflight(
     let holiday_rows: BTreeMap<_, _> = holidays.iter().map(|h| (h.id.as_str(), h)).collect();
     let mut coverage_ids = BTreeSet::new();
     let mut defaults = BTreeMap::new();
-    // At most seven bounded selection reads; alternative templates are never chosen.
+    // Custom holidays don't require a normal default for their weekday.
+    let weekdays: BTreeSet<_> = dates
+        .iter()
+        .filter(|d| {
+            holidays_by_date
+                .get(d.format().as_str())
+                .and_then(|id| holiday_rows.get(id))
+                .is_none_or(|h| h.data.coverage_behavior == CoverageBehavior::Normal)
+        })
+        .map(|d| d.weekday().as_str())
+        .collect();
+    sql_reads = add(sql_reads, 1)?;
+    let choices = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT day_type, min(id), count(*) FROM coverage_templates
+         WHERE is_default=1 AND active_status='active' AND archived_at IS NULL
+         AND day_type <> 'holiday_custom' GROUP BY day_type",
+    )
+    .fetch_all(&mut **tx)
+    .await?;
     for weekday in weekdays {
-        let needed = dates
-            .iter()
-            .filter(|d| d.weekday().as_str() == weekday)
-            .any(|d| {
-                holidays_by_date
-                    .get(d.format().as_str())
-                    .and_then(|id| holiday_rows.get(id))
-                    .is_none_or(|h| h.data.coverage_behavior == CoverageBehavior::Normal)
-            });
-        if !needed {
-            continue;
-        }
-        sql_reads = add(sql_reads, 1)?;
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM coverage_templates WHERE day_type=? AND is_default=1 AND active_status='active' AND archived_at IS NULL").bind(weekday).fetch_one(&mut **tx).await?;
-        if count == 0 {
+        let Some((_, id, count)) = choices.iter().find(|(day, _, _)| day == weekday) else {
             return Err(fatal(
                 ErrorCode::CoverageMissing,
                 "Select one active normal default for this weekday in Positions and Coverage.",
                 None,
                 Some(weekday),
             ));
-        }
-
-        if count != 1 {
+        };
+        if *count != 1 {
             return Err(fatal(
                 ErrorCode::CoverageAmbiguous,
                 "More than one normal default is selected for a weekday. Resolve coverage selection before generation.",
@@ -416,10 +676,8 @@ pub(crate) async fn preflight(
                 Some(weekday),
             ));
         }
-        sql_reads = add(sql_reads, 1)?;
-        let id: String = sqlx::query_scalar("SELECT id FROM coverage_templates WHERE day_type=? AND is_default=1 AND active_status='active' AND archived_at IS NULL").bind(weekday).fetch_one(&mut **tx).await?;
         defaults.insert(weekday, id.clone());
-        coverage_ids.insert(id);
+        coverage_ids.insert(id.clone());
     }
     for holiday in &resolved {
         if holiday.coverage_behavior == CoverageBehavior::Custom {
@@ -448,7 +706,21 @@ pub(crate) async fn preflight(
     let mut selections = Vec::new();
     let mut selected = BTreeMap::new();
     let mut planned_count = 0i64;
-    let mut template_counts = BTreeMap::new();
+    // One bounded aggregate for all selected templates. Invalid counts never
+    // enter the sum, and an absent group represents empty coverage.
+    sql_reads = add(sql_reads, 1)?;
+    let template_counts: BTreeMap<_, _> = sqlx::query_as::<_, (String, Option<i64>)>(
+        "WITH items AS (
+            SELECT coverage_template_id, CASE WHEN typeof(required_count)='integer'
+                   AND required_count BETWEEN 1 AND 100 THEN required_count END AS valid_count
+            FROM coverage_template_items
+            WHERE coverage_template_id IN (SELECT value FROM json_each(?))
+              AND active_status='active' AND archived_at IS NULL
+         )
+         SELECT coverage_template_id, CASE WHEN count(*)=count(valid_count) THEN sum(valid_count) END
+         FROM items
+         GROUP BY coverage_template_id",
+    ).bind(&ids).fetch_all(&mut **tx).await?.into_iter().collect();
     for id in &coverage_ids {
         let template = templates.get(id).ok_or_else(|| {
             fatal(
@@ -469,9 +741,7 @@ pub(crate) async fn preflight(
                 Some(id),
             ));
         }
-        sql_reads = add(sql_reads, 2)?;
-        let bad: i64 = sqlx::query_scalar("SELECT count(*) FROM coverage_template_items WHERE coverage_template_id=? AND active_status='active' AND archived_at IS NULL AND (typeof(required_count)<>'integer' OR required_count NOT BETWEEN 1 AND 100)").bind(id).fetch_one(&mut **tx).await?;
-        if bad != 0 {
+        if template_counts.get(id) == Some(&None) {
             return Err(fatal(
                 ErrorCode::InvalidRequiredCount,
                 "Repair invalid required counts in the selected coverage.",
@@ -479,9 +749,11 @@ pub(crate) async fn preflight(
                 Some(id),
             ));
         }
-        let count: i64 = sqlx::query_scalar("SELECT coalesce(sum(required_count),0) FROM coverage_template_items WHERE coverage_template_id=? AND active_status='active' AND archived_at IS NULL").bind(id).fetch_one(&mut **tx).await?;
-        template_counts.insert(id.clone(), count);
     }
+    let mut adjustments = crate::date_coverage::range(tx, &first, &last, &mut budget).await?;
+    sql_reads = add(sql_reads, 1)?;
+    let adjusted_dates = adjustments.keys().cloned().collect();
+    let mut overrides = BTreeMap::<LocalDate, BTreeMap<String, i64>>::new();
     for date in dates {
         let date_text = date.format();
         let holiday = holidays_by_date
@@ -498,11 +770,30 @@ pub(crate) async fn preflight(
                 .get(date.weekday().as_str())
                 .ok_or_else(arithmetic_error)?,
         };
-        let count = *template_counts.get(id).ok_or_else(arithmetic_error)?;
+        let mut count = template_counts.get(id).copied().flatten().unwrap_or(0);
+        if let Some(changes) = adjustments.remove(&date_text) {
+            let counts = overrides.entry(date).or_default();
+            for change in changes {
+                if !change.applies(id, holiday.map(|h| h.id.as_str())) {
+                    return Err(fatal(
+                        ErrorCode::CoverageSourceInvalid,
+                        "The template, shift or holiday for a date exception changed. Review that date and clear outdated counts before generating.",
+                        Some(date),
+                        Some(id),
+                    ));
+                }
+                count = add(count, change.required_count - change.base_count)?;
+                counts.insert(change.item_id, change.required_count);
+            }
+        }
         if count == 0 {
             return Err(fatal(
                 ErrorCode::CoverageEmpty,
-                "Add active items to the selected coverage template before generation.",
+                if overrides.contains_key(&date) {
+                    "This date's exception leaves no staffed shifts. Increase a count or restore the default coverage for this date."
+                } else {
+                    "Add active items to the selected coverage template before generation."
+                },
                 Some(date),
                 Some(id),
             ));
@@ -575,13 +866,15 @@ pub(crate) async fn preflight(
     .await?;
     let employee_ids = json_ids(employees.iter().map(|e| e.id.as_str()))?;
     let shift_rows: BTreeMap<_, _> = shifts.iter().map(|s| (s.id.as_str(), s)).collect();
-    let mut items_by_template: BTreeMap<&str, Vec<&CoverageItem>> = BTreeMap::new();
-    for item in &items {
+    let mut items_by_template: BTreeMap<String, Vec<CoverageItem>> = BTreeMap::new();
+    for item in items {
+        coverage::verify_item(&item)?;
         items_by_template
-            .entry(&item.data.coverage_template_id)
+            .entry(item.data.coverage_template_id.clone())
             .or_default()
             .push(item);
     }
+    let mut line_count = 0;
     let mut actual_first = None;
     let mut actual_last = None;
     for (date, id, _) in &selections {
@@ -589,7 +882,10 @@ pub(crate) async fn preflight(
             .get(id.as_str())
             .ok_or_else(arithmetic_error)?
         {
-            coverage::verify_item(item)?;
+            if overrides.get(date).and_then(|counts| counts.get(&item.id)) == Some(&0) {
+                continue;
+            }
+            line_count += 1;
             let shift = shift_rows
                 .get(item.data.shift_template_id.as_str())
                 .ok_or_else(|| {
@@ -600,14 +896,15 @@ pub(crate) async fn preflight(
                         Some(&item.id),
                     )
                 })?;
-            let actual = coverage::coverage_interval(
+            let (interval, _) = coverage::shift_interval(
                 *date,
-                &shift.data,
+                &shift.data.start_time,
+                &shift.data.end_time,
                 item.data.actual_start_day_offset,
                 item.data.actual_end_day_offset,
             )?;
-            let start = LocalDateTime::parse(&actual.actual_start)?;
-            let end = LocalDateTime::parse(&actual.actual_end)?;
+            let start = interval.start();
+            let end = interval.end();
             actual_first = Some(actual_first.map_or(start, |old: LocalDateTime| old.min(start)));
             actual_last = Some(actual_last.map_or(end, |old: LocalDateTime| old.max(end)));
         }
@@ -617,52 +914,19 @@ pub(crate) async fn preflight(
         .date()
         .subtract_days(1)?;
     let actual_last = actual_last.ok_or_else(arithmetic_error)?.date();
-    let source_first = actual_first.format();
-    let source_last = actual_last.format();
-    let mut relevant_weekdays = BTreeSet::new();
-    let mut source_date = actual_first;
-    loop {
-        relevant_weekdays.insert(source_date.weekday().as_str());
-        if source_date == actual_last {
-            break;
-        }
-        source_date = source_date.add_days(1)?;
-    }
-    let restriction_days = json_ids(relevant_weekdays)?;
-    let restrictions: Vec<EmployeeRestriction> = load_counted(
+    let rule_sources = load_rule_sources(
         tx,
         &mut budget,
         &mut sql_reads,
-        (
-            "employee_restrictions",
-            RESTRICTION_COLUMNS,
-            RESTRICTION_FILTER,
-        ),
-        (&source_first, &source_last, &restriction_days),
+        actual_first,
+        actual_last,
+        RuleSourceIds {
+            employees: &employee_ids,
+            templates: &shift_ids,
+            positions: &position_ids,
+        },
     )
     .await?;
-    let availability: Vec<AvailabilityEntry> = load_counted(
-        tx,
-        &mut budget,
-        &mut sql_reads,
-        (
-            "availability_entries",
-            AVAILABILITY_COLUMNS,
-            AVAILABILITY_FILTER,
-        ),
-        (&source_first, &source_last, &employee_ids),
-    )
-    .await?;
-    let pto: Vec<PtoEntry> = load_counted(
-        tx,
-        &mut budget,
-        &mut sql_reads,
-        ("pto_entries", PTO_COLUMNS, PTO_FILTER),
-        (&source_first, &source_last, &employee_ids),
-    )
-    .await?;
-    let template_restrictions: Vec<TemplateRestriction> = load_counted(tx, &mut budget, &mut sql_reads, ("employee_shift_template_restrictions", "id,employee_id,shift_template_id,restriction_type,active_status,NULL AS notes,created_at,updated_at,archived_at,revision", TEMPLATE_BLOCK_FILTER), (&first, &last, &shift_ids)).await?;
-    let position_restrictions: Vec<PositionRestriction> = load_counted(tx, &mut budget, &mut sql_reads, ("employee_position_restrictions", "id,employee_id,shift_position_id,restriction_type,active_status,NULL AS notes,created_at,updated_at,archived_at,revision", POSITION_BLOCK_FILTER), (&first, &last, &position_ids)).await?;
     let captured = settings
         .into_iter()
         .filter(|s| crate::generation_snapshot::SNAPSHOT_SETTINGS.contains(&s.key))
@@ -690,14 +954,9 @@ pub(crate) async fn preflight(
         let positions: BTreeMap<_, _> = positions.into_iter().map(|p| (p.id.clone(), p)).collect();
         let shifts: BTreeMap<_, _> = shifts.into_iter().map(|s| (s.id.clone(), s)).collect();
         let holidays: BTreeMap<_, _> = holidays.into_iter().map(|h| (h.id.clone(), h)).collect();
-        let mut item_map: BTreeMap<&str, Vec<&CoverageItem>> = BTreeMap::new();
-        for item in &items {
-            item_map
-                .entry(&item.data.coverage_template_id)
-                .or_default()
-                .push(item);
-        }
-        let mut slots = Vec::with_capacity(planned_count as usize);
+        let mut slots = Vec::with_capacity(line_count);
+        let mut openings = 0;
+        let mut windows = Vec::with_capacity(line_count);
         let mut identities = BTreeSet::new();
         for (date, id, holiday_id) in selections {
             let template = templates.get(&id).ok_or_else(arithmetic_error)?;
@@ -719,7 +978,17 @@ pub(crate) async fn preflight(
             } else {
                 None
             };
-            for item in item_map.get(id.as_str()).ok_or_else(arithmetic_error)? {
+            for item in items_by_template.get(&id).ok_or_else(arithmetic_error)? {
+                let mut adjusted;
+                let item = match overrides.get(&date).and_then(|counts| counts.get(&item.id)) {
+                    Some(0) => continue,
+                    Some(&count) => {
+                        adjusted = item.clone();
+                        adjusted.data.required_count = count;
+                        &adjusted
+                    }
+                    None => item,
+                };
                 let position = positions.get(&item.data.shift_position_id).ok_or_else(|| {
                     fatal(
                         ErrorCode::CoverageSourceInvalid,
@@ -736,103 +1005,43 @@ pub(crate) async fn preflight(
                         Some(&item.id),
                     )
                 })?;
-                for index in 1..=item.data.required_count {
-                    let slot = ValidatedCoverageSlot::from_sources(
-                        date, item, template, position, shift, holiday, index,
-                    )
-                    .map_err(|mut error| {
-                        error.context.id = Some(item.id.clone());
-                        error.context.key = Some(date.format());
-                        error
-                    })?;
-                    let s = slot.structure();
-                    if !identities.insert((date, item.id.clone(), index)) {
-                        return Err(fatal(
-                            ErrorCode::DuplicatePlannedSlot,
-                            "A duplicate structural slot was found; nothing was created.",
-                            Some(date),
-                            Some(&item.id),
-                        ));
-                    }
-                    let interval = LocalInterval::new(
-                        LocalDateTime::parse(&s.actual_start_datetime)?,
-                        LocalDateTime::parse(&s.actual_end_datetime)?,
-                    )?;
-                    slots.push(PlannedSlot {
-                        slot,
-                        date,
-                        interval,
-                        week: LocalDateRange {
-                            start: week.start,
-                            end_exclusive: week.end_exclusive,
-                        },
-                        two_week: two_week.as_ref().map(|p| LocalDateRange {
-                            start: p.start,
-                            end_exclusive: p.end_exclusive,
-                        }),
-                        holiday_group,
-                    });
+                let (line, interval) = ValidatedCoverageSlot::from_sources(
+                    date, item, template, position, shift, holiday,
+                )
+                .map_err(|mut error| {
+                    error.context.id = Some(item.id.clone());
+                    error.context.key = Some(date.format());
+                    error
+                })?;
+                // Each line expands to exactly 1..=required_count, so a repeated
+                // line is the only way to produce a duplicate planned slot.
+                if !identities.insert((date, item.id.clone())) {
+                    return Err(fatal(
+                        ErrorCode::DuplicatePlannedSlot,
+                        "A duplicate structural slot was found; nothing was created.",
+                        Some(date),
+                        Some(&item.id),
+                    ));
                 }
+                // The restriction and PTO indexes need the union of windows,
+                // so include each line only once regardless of headcount.
+                windows.push(interval);
+                openings = add(openings, line.structure().coverage_required_count_snapshot)?;
+                slots.push(PlannedSlot {
+                    slot: line,
+                    date,
+                    interval,
+                    week,
+                    two_week,
+                    holiday_group,
+                });
             }
         }
-        if slots.len() != planned_count as usize {
+        if openings != planned_count {
             return Err(arithmetic_error());
         }
-        slots.sort_unstable_by(|a, b| {
-            let a = a.slot.structure();
-            let b = b.slot.structure();
-            (
-                &a.schedule_date,
-                a.coverage_template_seed_key_snapshot
-                    .as_deref()
-                    .unwrap_or(&a.coverage_template_id),
-                a.coverage_sort_order_snapshot,
-                a.coverage_item_seed_key_snapshot
-                    .as_deref()
-                    .unwrap_or(&a.coverage_item_id),
-                a.coverage_slot_index_snapshot,
-                &a.actual_start_datetime,
-                &a.coverage_item_id,
-            )
-                .cmp(&(
-                    &b.schedule_date,
-                    b.coverage_template_seed_key_snapshot
-                        .as_deref()
-                        .unwrap_or(&b.coverage_template_id),
-                    b.coverage_sort_order_snapshot,
-                    b.coverage_item_seed_key_snapshot
-                        .as_deref()
-                        .unwrap_or(&b.coverage_item_id),
-                    b.coverage_slot_index_snapshot,
-                    &b.actual_start_datetime,
-                    &b.coverage_item_id,
-                ))
-        });
-        let windows: Vec<_> = slots.iter().map(|s| s.interval).collect();
         let mut expanded = ExpandedIntervalBudget::default();
-        let restrictions = RestrictionIndex::build(&restrictions, &windows, &mut expanded)?;
-        let availability =
-            AvailabilityPtoIndex::build(&availability, &pto, &windows, &mut expanded)?;
-        let mut template_blocks: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
-        for r in template_restrictions {
-            crate::template_restrictions::verify_restriction(&r)?;
-            template_blocks
-                .entry(r.employee_id)
-                .or_default()
-                .entry(r.data.shift_template_id)
-                .or_default()
-                .push(r.id);
-        }
-        let mut position_blocks: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
-        for r in position_restrictions {
-            crate::position_restrictions::verify_restriction(&r)?;
-            position_blocks
-                .entry(r.employee_id)
-                .or_default()
-                .entry(r.data.shift_position_id)
-                .or_default()
-                .push(r.id);
-        }
+        let indexes = rule_sources.into_indexes(&windows, &mut expanded)?;
         // Period boundaries are shared across staff. Only the first and last
         // operational dates can belong to an incomplete period.
         let mut partial_minimum_periods = Vec::new();
@@ -861,8 +1070,10 @@ pub(crate) async fn preflight(
             }
         }
         let readiness = GenerationReadiness {
+            adjusted_dates,
+            capacity: capacity(&slots, employees.len())?,
             active_employee_count: employees.len(),
-            planned_slot_count: slots.len(),
+            planned_slot_count: planned_count as usize,
             candidate_evaluation_count: evaluations as usize,
             current_setting_revision: current_revision,
             two_week_anchor_required: anchor_required,
@@ -870,22 +1081,19 @@ pub(crate) async fn preflight(
             partial_minimum_periods,
         };
         snapshot.validate()?;
-        Ok(Inputs {
+        Ok(Preflight(Inputs {
             rules: RuleInputs {
                 employees,
                 slots,
                 policy,
-                restrictions,
-                availability,
-                template_blocks,
-                position_blocks,
+                indexes,
             },
             snapshot,
             readiness,
             source_count,
             sql_read_count: sql_reads,
             expanded_count: expanded.count,
-        })
+        }))
     })
     .await
     .map_err(|_| arithmetic_error())?

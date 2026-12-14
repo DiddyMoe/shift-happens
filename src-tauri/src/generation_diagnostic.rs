@@ -1,12 +1,11 @@
 //! Explicit local diagnostic: one real generation call, no fixtures or assertions.
 use crate::{
     database::{DatabasePaths, inspect_migration_state, open_normal_pool},
-    error::{AppError, AppResult, CommandResult, ErrorCode},
+    error::{AppError, AppResult, ErrorCode},
     generation::{GenerateScheduleRequest, generate_schedule},
     metadata::SystemMetadataClock,
 };
 use serde::Serialize;
-use std::path::PathBuf;
 
 #[derive(Serialize)]
 struct Summary {
@@ -31,23 +30,10 @@ async fn run(
             "Supply one complete GenerateScheduleRequest JSON argument.",
         )
     })?;
-    let main = PathBuf::from(database);
-    if !main.is_absolute() {
-        return Err(AppError::new(
-            ErrorCode::InvalidText,
-            "Specify an absolute path to an existing development database.",
-        ));
-    }
-    let directory = main
-        .parent()
-        .ok_or_else(|| {
-            AppError::new(
-                ErrorCode::InvalidText,
-                "The database needs a parent directory.",
-            )
-        })?
-        .to_path_buf();
-    let paths = DatabasePaths { directory, main };
+    let paths = DatabasePaths::diagnostic_path(
+        database,
+        "Specify an absolute path to an existing development database.",
+    )?;
     let pool = if initialize_development {
         if paths.directory.file_name().and_then(|n| n.to_str()) != Some("development") {
             return Err(AppError::new(
@@ -103,16 +89,5 @@ pub fn execute(mut args: impl Iterator<Item = String>) {
             "Usage: ShiftHappens --generation-diagnostic [--initialize-development] ABSOLUTE_DATABASE_PATH REQUEST_JSON. This creates a complete draft in that database.",
         )),
     };
-    let failed = result.is_err();
-    // Summary only: never print names, notes, assignment contents, or PTO details.
-    match serde_json::to_string(&CommandResult::from(result)) {
-        Ok(output) => println!("{output}"),
-        Err(_) => {
-            eprintln!("The diagnostic response could not be formatted.");
-            std::process::exit(1);
-        }
-    }
-    if failed {
-        std::process::exit(1);
-    }
+    crate::cli::print_summary(result, "The diagnostic response could not be formatted.");
 }

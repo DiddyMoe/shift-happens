@@ -13,6 +13,14 @@
   .roster-review > h3 {
     margin: 0;
   }
+  .boundary-runs {
+    margin-top: 8px;
+    max-height: 30dvh;
+    overflow-y: auto;
+  }
+  .boundary-runs .tag {
+    margin-left: 6px;
+  }
   .roster-review li + li {
     margin-top: 8px;
   }
@@ -39,9 +47,16 @@
     max-height: 180px;
     overflow-y: auto;
   }
-  .impact-list li {
+  .impact-list {
+    max-height: min(40dvh, 360px);
+    padding-right: 6px;
+  }
+  .impact-list > li {
     display: grid;
-    gap: 3px;
+    gap: 6px;
+    justify-items: start;
+    border-top: 1px solid var(--rule);
+    padding-block: 8px;
   }
   .impact-list small {
     color: var(--ink-2);
@@ -66,9 +81,6 @@
   .timeline-table tbody td:focus-visible {
     outline: 3px solid var(--highlight);
     outline-offset: -3px;
-  }
-  .timeline-wrap {
-    scroll-padding: 96px 8px 8px 145px;
   }
   .dialog.roster-import {
     width: min(900px, 94vw);

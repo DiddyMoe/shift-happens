@@ -5,6 +5,7 @@
   }
   .dialog.plan-review[open] {
     display: grid;
+    align-content: start;
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     font-size: 14px;
@@ -76,7 +77,19 @@
   }
   .plan-review .data-table th {
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
+  }
+  .fairness-dates {
+    min-width: 132px;
+    font-variant-numeric: tabular-nums;
+  }
+  .fairness-dates summary {
+    white-space: nowrap;
+  }
+  .fairness-dates div {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--ink-2);
   }
   .review-results .cand-rest {
     margin: 0;
@@ -113,5 +126,47 @@
   .export-sample details {
     max-height: 18dvh;
     overflow: auto;
+  }
+}
+
+@layer components {
+  .all-deadline {
+    margin-top: 4px;
+  }
+  .publication-controls {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+  }
+  .publication-controls p {
+    margin: 0 0 8px;
+  }
+  .publication-history {
+    display: grid;
+    gap: 8px;
+  }
+  .publication-history h3 {
+    margin: 0;
+  }
+  .publication-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(135px, auto);
+    gap: 10px;
+    align-items: center;
+    border-top: 1px solid var(--rule);
+    padding-block: 10px;
+    overflow-wrap: anywhere;
+  }
+  .publication-row input[type="date"] {
+    width: auto;
+  }
+  .publication-row p {
+    grid-column: 1/-1;
+  }
+  @media (max-width: 760px) {
+    .publication-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 }

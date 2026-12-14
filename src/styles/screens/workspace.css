@@ -516,6 +516,7 @@
   .popover {
     position: fixed;
     inset: auto;
+    height: auto;
     min-width: 220px;
     max-width: calc(100vw - 16px);
     max-height: min(70dvh, 520px);
@@ -529,8 +530,12 @@
     box-shadow: var(--overlay-shadow);
   }
   .menu:popover-open {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 1px;
+  }
+  .menu:popover-open > * {
+    flex-shrink: 0;
   }
   .menu-item {
     display: flex;
@@ -653,8 +658,11 @@
   .iss-has-warnings dd {
     color: var(--warn);
   }
+  .iss-tabs .tab {
+    padding-inline: 7px;
+  }
   .iss-tabs {
-    padding: 0 18px;
+    padding: 0 9px;
     margin-bottom: 0;
   }
   .iss-filter-block {
@@ -889,6 +897,128 @@
     }
     .review-queue {
       max-height: 34vh;
+    }
+  }
+}
+
+@layer components {
+  .minimum-match {
+    display: grid;
+    width: 100%;
+    margin-top: 6px;
+    background: var(--board-2);
+    color: var(--ink);
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    padding: 8px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .minimum-match span {
+    color: var(--ink-2);
+  }
+  .minimum-match:hover {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+  }
+}
+
+@layer components {
+  /* Preserve the board's scrollable space when a dock or short window
+     leaves little room for a second row of toolbar buttons. */
+  .compact-tools .board-toolbar {
+    gap: 5px 10px;
+    margin-block: 6px;
+  }
+  .page-workspace .finalization-panel:has(.ws-command-header) {
+    margin-bottom: 0;
+  }
+  .compact-tools .week-pager {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .compact-tools .week-label {
+    font-size: 13px;
+  }
+  .compact-tools .week-select {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 12px;
+  }
+  .board-view-select {
+    width: auto;
+    min-height: 28px;
+    padding: 3px 22px 3px 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .page-workspace .compact-tools .board-controls {
+    gap: 4px;
+  }
+  .page-workspace .compact-tools .board-filter-input {
+    width: 115px;
+  }
+  .compact-tools .board-controls .pill {
+    padding-inline: 7px;
+  }
+  .compact-tools .board-legend {
+    margin-top: 5px;
+    padding: 5px 8px;
+    overflow-x: auto;
+  }
+  .compact-tools .board-legend-items {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .compact-tools .board-legend-keys {
+    display: none;
+  }
+  .board-view-menu:popover-open {
+    width: min(300px, calc(100vw - 16px));
+    max-height: min(360px, 55vh);
+    overflow: auto;
+  }
+  .board-view-menu .board-key-guide summary {
+    cursor: pointer;
+  }
+  .board-table .staff-row-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
+  }
+  @media (max-height: 700px), (max-width: 960px) {
+    .page.page-workspace {
+      padding: 8px;
+    }
+    .page-workspace .ws-command-header {
+      gap: 5px 10px;
+      padding-bottom: 6px;
+    }
+    .page-workspace .ws-title-row {
+      gap: 4px 8px;
+    }
+    .page-workspace .ws-title-picker {
+      font-size: 14px;
+    }
+    .page-workspace .ws-cmd-actions {
+      gap: 4px;
+    }
+    .ws-cmd-actions [aria-keyshortcuts] > span:not([aria-hidden]) {
+      display: none;
+    }
+    .page-workspace .setup-banner {
+      padding: 1px 6px;
+      margin-bottom: 5px;
+    }
+    .page-workspace .ws-dock-shell:has(.board-wrap) {
+      min-height: 270px;
+    }
+    .page-workspace .board-wrap {
+      min-height: 202px;
+    }
+    .page-workspace .board-coverage-notice {
+      margin-block: 2px;
     }
   }
 }

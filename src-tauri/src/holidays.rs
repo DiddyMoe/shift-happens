@@ -189,14 +189,22 @@ pub async fn require_custom_coverage(
     Ok(())
 }
 async fn validate_reference(tx: &mut Transaction<'_, Sqlite>, row: &Holiday) -> AppResult<()> {
-    verify_holiday(row)?;
-    if let Some(id) = &row.data.custom_coverage_template_id {
-        require_custom_coverage(
-            tx,
-            id,
-            row.data.active_status == ActiveStatus::Active && row.archived_at.is_none(),
-        )
-        .await?;
+    validate_references(tx, std::slice::from_ref(row)).await
+}
+
+async fn validate_references(tx: &mut Transaction<'_, Sqlite>, rows: &[Holiday]) -> AppResult<()> {
+    // A shared template is stable for this read. An inactive holiday checks
+    // existence only, so it must not bypass a subsequent active check.
+    let mut checked = BTreeSet::new();
+    for row in rows {
+        verify_holiday(row)?;
+        if let Some(id) = &row.data.custom_coverage_template_id {
+            let current =
+                row.data.active_status == ActiveStatus::Active && row.archived_at.is_none();
+            if checked.insert((id, current)) {
+                require_custom_coverage(tx, id, current).await?;
+            }
+        }
     }
     Ok(())
 }
@@ -316,9 +324,7 @@ pub async fn list_holidays(
             rows.len(),
         ));
     }
-    for row in &rows {
-        validate_reference(&mut tx, row).await?;
-    }
+    validate_references(&mut tx, &rows).await?;
     tx.rollback().await?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut entries = rows
@@ -694,9 +700,7 @@ pub async fn load_active_holidays(
             rows.len(),
         ));
     }
-    for row in &rows {
-        validate_reference(tx, row).await?;
-    }
+    validate_references(tx, &rows).await?;
     Ok(rows)
 }
 pub fn resolve_active_holidays(
@@ -947,6 +951,11 @@ pub async fn seed_holidays(
     clock: &dyn MetadataClock,
 ) -> AppResult<()> {
     let timestamp = clock_timestamp(clock)?;
+    let retained = crate::database::seed_ids(
+        tx,
+        "SELECT seed_key,id FROM holidays WHERE seed_key IS NOT NULL",
+    )
+    .await?;
     for seed in HOLIDAY_SEEDS {
         let HolidaySeed {
             key,
@@ -959,18 +968,7 @@ pub async fn seed_holidays(
             SeedRule::Nth(m, w, n) => (DateKind::NthWeekday, m, None, Some(w), Some(n)),
             SeedRule::Last(m, w) => (DateKind::LastWeekday, m, None, Some(w), None),
         };
-        let retained =
-            sqlx::query_as::<_, Holiday>("SELECT * FROM holidays WHERE seed_key=? ORDER BY id")
-                .bind(key)
-                .fetch_all(&mut **tx)
-                .await?;
-        if retained.len() > 1 {
-            return Err(configuration_error());
-        }
-        if let Some(row) = retained.first() {
-            validate_reference(tx, row)
-                .await
-                .map_err(|_| configuration_error())?;
+        if retained.contains_key(key) {
             continue;
         }
         let row = Holiday {
@@ -1003,11 +1001,11 @@ pub async fn validate_holidays(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()
     let rows = sqlx::query_as::<_, Holiday>("SELECT * FROM holidays ORDER BY name_order_key,id")
         .fetch_all(&mut **tx)
         .await?;
+    validate_references(tx, &rows)
+        .await
+        .map_err(|_| configuration_error())?;
     let mut keys = BTreeSet::new();
     for row in &rows {
-        validate_reference(tx, row)
-            .await
-            .map_err(|_| configuration_error())?;
         if let Some(key) = &row.seed_key
             && !keys.insert(key)
         {

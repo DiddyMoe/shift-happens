@@ -25,13 +25,16 @@ export function minutesToHoursInput(minutes: number | null): string {
 
 /**
  * Whole minutes from an hours input, or null when the text isn't a
- * non-negative duration. Accepts decimal hours ("7.5") and hours:minutes
+ * non-negative duration. Accepts decimal hours ("7.5", "7,5") and hours:minutes
  * ("7:30"). Two decimal places round-trip every whole minute exactly.
  */
 export function parseHoursInput(text: string): number | null {
   const value = text.trim();
   const clock = /^(\d{1,4}):([0-5]\d)$/.exec(value);
   if (clock) return Number(clock[1]) * MINUTES_PER_HOUR + Number(clock[2]);
+  // Decimal keyboards may supply a comma. Reject ambiguous grouping ("1,000").
+  if (/^\d{0,4},\d{1,2}$/.test(value))
+    return Math.round(Number(value.replace(",", ".")) * MINUTES_PER_HOUR);
   if (!/^(\d{1,4}(\.\d*)?|\.\d+)$/.test(value)) return null;
   return Math.round(Number(value) * MINUTES_PER_HOUR);
 }

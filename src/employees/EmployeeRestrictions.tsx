@@ -1,14 +1,11 @@
+import type { DraftSwitch } from "../hooks/useDraftSwitch";
 import { useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
-import {
-  EmployeeRestrictionSection,
-  type RestrictionTarget,
-  type RestrictionValues,
-} from "../components/RestrictionsPanel";
+import { EmployeeRestrictionSection } from "../components/RestrictionsPanel";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useRecordMutation } from "../hooks/useRecordMutation";
-import { useTablistKeys } from "../hooks/useTablistKeys";
+import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import {
   archiveRestriction,
   createRestriction,
@@ -21,30 +18,17 @@ import {
   type RestrictionData,
 } from "../lib/employees";
 import {
-  archivePositionRestriction,
-  createPositionRestriction,
-  listPositionRestrictions,
-  listPositions,
-  updatePositionRestriction,
-  type Position,
-  type PositionRestriction,
-} from "../lib/positionsCoverage";
-import {
-  archiveTemplateRestriction,
-  createTemplateRestriction,
-  listShiftTemplates,
-  listTemplateRestrictions,
-  updateTemplateRestriction,
-  type ShiftTemplate,
-  type TemplateRestriction,
-} from "../lib/shiftTemplates";
+  templateRestrictions,
+  positionRestrictions,
+} from "../components/restrictionTargets";
 import {
   Confirmation,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
 } from "../RecordControls";
-import { endsNextDay, restrictionDescription, weekdayLabels } from "./format";
+import { weekdayLabels } from "../lib/calendar";
+import { endsNextDay, restrictionDescription } from "./format";
 import { RestrictionForm } from "./RestrictionForm";
 
 const newRestriction: RestrictionData = {
@@ -57,51 +41,13 @@ const newRestriction: RestrictionData = {
   notes: null,
 };
 
-const templateTarget: RestrictionTarget<ShiftTemplate, TemplateRestriction> = {
-  noun: "shift template",
+const templateTarget = {
+  ...templateRestrictions,
   sectionId: "emp-shift-template-restrictions",
-  listTargets: () => listShiftTemplates("all"),
-  list: listTemplateRestrictions,
-  create: (employeeId, v: RestrictionValues) =>
-    createTemplateRestriction(employeeId, {
-      shift_template_id: v.targetId,
-      restriction_type: "cannot_work",
-      active_status: v.active_status,
-      notes: v.notes,
-    }),
-  update: (row, v: RestrictionValues) =>
-    updateTemplateRestriction(row, {
-      shift_template_id: v.targetId,
-      restriction_type: "cannot_work",
-      active_status: v.active_status,
-      notes: v.notes,
-    }),
-  archive: archiveTemplateRestriction,
-  targetOf: (row) => row.shift_template_id,
-  swatch: (t) => t.color_hex,
 };
-
-const positionTarget: RestrictionTarget<Position, PositionRestriction> = {
-  noun: "position",
+const positionTarget = {
+  ...positionRestrictions,
   sectionId: "emp-position-restrictions",
-  listTargets: () => listPositions("all"),
-  list: listPositionRestrictions,
-  create: (employeeId, v: RestrictionValues) =>
-    createPositionRestriction(employeeId, {
-      shift_position_id: v.targetId,
-      restriction_type: "cannot_work",
-      active_status: v.active_status,
-      notes: v.notes,
-    }),
-  update: (row, v: RestrictionValues) =>
-    updatePositionRestriction(row, {
-      shift_position_id: v.targetId,
-      restriction_type: "cannot_work",
-      active_status: v.active_status,
-      notes: v.notes,
-    }),
-  archive: archivePositionRestriction,
-  targetOf: (row) => row.shift_position_id,
 };
 
 /** The restriction in words, with the clock range in the display face. */
@@ -130,7 +76,13 @@ const SUB_TABS: readonly SubTab[] = ["times", "templates", "positions"];
  * Unified Restrictions Hub for a single employee: manages Times & shift types,
  * Shift template blocks, and Position blocks in one place with live counts.
  */
-export function EmployeeRestrictions({ employee }: { employee: Employee }) {
+export function EmployeeRestrictions({
+  employee,
+  edits,
+}: {
+  employee: Employee;
+  edits: DraftSwitch;
+}) {
   const [subTab, setSubTab] = useState<SubTab>("times");
   const [filter, setFilter] = useState<RecordFilter>("current");
 
@@ -139,13 +91,17 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
     `${employee.id}:${employee.revision}:${filter}`,
     () => listRestrictions(employee.id, filter),
   );
+  const timeCounts = useCommandQuery(
+    `time-cnt:${employee.id}:${employee.revision}`,
+    () => listRestrictions(employee.id, "current"),
+  );
   const tplCounts = useCommandQuery(
     `tpl-cnt:${employee.id}:${employee.revision}`,
-    () => listTemplateRestrictions(employee.id, "current"),
+    () => templateTarget.list(employee.id, "current"),
   );
   const posCounts = useCommandQuery(
     `pos-cnt:${employee.id}:${employee.revision}`,
-    () => listPositionRestrictions(employee.id, "current"),
+    () => positionTarget.list(employee.id, "current"),
   );
 
   const [draft, setDraft] = useState<{
@@ -159,7 +115,14 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
   const focusAfterRender = useFocusAfterRender();
   const focusHeading = (onlyIfLost = false) =>
     focusAfterRender(() => heading.current, onlyIfLost);
-  const onSubTabKey = useTablistKeys(SUB_TABS, subTab, setSubTab);
+  function switchTab(next: SubTab) {
+    if (subTab !== next && !busy)
+      edits.change(() => {
+        setDraft(null);
+        setSubTab(next);
+      });
+  }
+  const onSubTabKey = useTablistKeys(SUB_TABS, subTab, switchTab);
 
   const archived = employee.archived_at !== null;
   const [seenArchived, setSeenArchived] = useState(archived);
@@ -171,10 +134,12 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
   }
 
   function edit(restriction: EmployeeRestriction | null) {
-    setFeedback(null);
-    setDraft({
-      restriction,
-      data: restriction ? restrictionData(restriction) : newRestriction,
+    edits.change(() => {
+      setFeedback(null);
+      setDraft({
+        restriction,
+        data: restriction ? restrictionData(restriction) : newRestriction,
+      });
     });
   }
   function save(data: RestrictionData) {
@@ -189,6 +154,7 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
         onSuccess: () => {
           setDraft(null);
           rows.reload();
+          timeCounts.reload();
           focusHeading(true);
         },
       },
@@ -201,6 +167,7 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
         setArchive(null);
         setDraft(null);
         rows.reload();
+        timeCounts.reload();
         focusHeading();
       },
       onFailure: () => setArchive(null),
@@ -221,36 +188,36 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
       >
         <button
           type="button"
-          role="tab"
           className="pill"
-          aria-selected={subTab === "times"}
-          aria-pressed={subTab === "times"}
-          onClick={() => setSubTab("times")}
+          {...tabProps(subTab === "times")}
+          onClick={() => switchTab("times")}
         >
           Times &amp; shift types
-          {rows.data ? ` (${rows.data.length})` : ""}
+          {timeCounts.data && !timeCounts.error
+            ? ` (${timeCounts.data.length})`
+            : ""}
         </button>
         <button
           type="button"
-          role="tab"
           className="pill"
-          aria-selected={subTab === "templates"}
-          aria-pressed={subTab === "templates"}
-          onClick={() => setSubTab("templates")}
+          {...tabProps(subTab === "templates")}
+          onClick={() => switchTab("templates")}
         >
           Shift templates
-          {tplCounts.data ? ` (${tplCounts.data.length})` : ""}
+          {tplCounts.data && !tplCounts.error
+            ? ` (${tplCounts.data.length})`
+            : ""}
         </button>
         <button
           type="button"
-          role="tab"
           className="pill"
-          aria-selected={subTab === "positions"}
-          aria-pressed={subTab === "positions"}
-          onClick={() => setSubTab("positions")}
+          {...tabProps(subTab === "positions")}
+          onClick={() => switchTab("positions")}
         >
           Positions
-          {posCounts.data ? ` (${posCounts.data.length})` : ""}
+          {posCounts.data && !posCounts.error
+            ? ` (${posCounts.data.length})`
+            : ""}
         </button>
       </div>
 
@@ -266,7 +233,7 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
               <button
                 className="btn"
                 type="button"
-                disabled={busy || archived}
+                disabled={busy || archived || draft?.restriction === null}
                 onClick={() => edit(null)}
               >
                 Add time restriction
@@ -280,12 +247,13 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
               setDraft(null);
               setFeedback(null);
               rows.reload();
+              timeCounts.reload();
             }}
             reloadLabel="Reload restrictions and discard edits"
           />
           {rows.error ? (
             <LoadError message={rows.error} onRetry={rows.reload} />
-          ) : rows.data === null ? (
+          ) : rows.data === null || rows.stale ? (
             <p role="status" className="status-line">
               Loading restrictions…
             </p>
@@ -311,7 +279,7 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
                       <button
                         className="btn btn-sm"
                         type="button"
-                        disabled={busy}
+                        disabled={busy || draft?.restriction?.id === r.id}
                         onClick={() => edit(r)}
                       >
                         Edit
@@ -324,7 +292,12 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
                         className="btn btn-sm btn-danger"
                         type="button"
                         disabled={busy}
-                        onClick={() => setArchive(r)}
+                        onClick={() =>
+                          edits.change(() => {
+                            setDraft(null);
+                            setArchive(r);
+                          })
+                        }
                       >
                         Archive
                         <span className="visually-hidden">
@@ -341,6 +314,7 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
           {draft && (
             <RestrictionForm
               key={`${draft.restriction?.id ?? "new"}:${draft.restriction?.revision ?? 0}`}
+              edits={edits}
               initial={draft.data}
               busy={busy}
               onSave={save}
@@ -373,6 +347,8 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
 
       {subTab === "templates" && (
         <EmployeeRestrictionSection
+          edits={edits}
+          onChanged={tplCounts.reload}
           target={templateTarget}
           employee={employee}
         />
@@ -380,6 +356,8 @@ export function EmployeeRestrictions({ employee }: { employee: Employee }) {
 
       {subTab === "positions" && (
         <EmployeeRestrictionSection
+          edits={edits}
+          onChanged={posCounts.reload}
           target={positionTarget}
           employee={employee}
         />

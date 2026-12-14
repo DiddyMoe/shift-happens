@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { readCommandResult } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
+import { staffLabels } from "../lib/staffLabels";
 import {
   employeeLabel,
   positionLabel,
@@ -11,23 +12,28 @@ import {
 } from "../lib/board";
 import { computeCoverageSegments } from "../lib/handoffTimeline";
 import {
-  computeFairnessSummary,
+  draftWorkload,
   useSchedulingPolicy,
   wallClockMinutes,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 import {
   getSchedule,
+  planLabel,
   listAssignments,
   type Assignment,
   type Schedule,
 } from "../lib/schedules";
-import { validateSchedule, type ValidationResult } from "../lib/validation";
-import { planLabel } from "./reviewDates";
+import {
+  blockingAssignments,
+  provisionalCoverage,
+  validateSchedule,
+  type ValidationResult,
+} from "../lib/validation";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
-function useDraft(plan: Schedule | undefined) {
-  const query = useCommandQuery(
+function useDraft(plan: Schedule | undefined, policy: SchedulingPolicy) {
+  const query = useAsyncQuery(
     plan ? plan.id + ":" + plan.revision : null,
     async () => {
       if (!plan) throw new Error("Choose a draft.");
@@ -42,63 +48,48 @@ function useDraft(plan: Schedule | undefined) {
         latest.archived_at
       )
         throw new Error("A draft changed. Reopen the comparison.");
-      return { status: "success" as const, data: { rows, validation, plan } };
+      return { rows, validation };
     },
   );
-  return {
-    ...query,
-    data:
-      !plan || query.loading || query.error || query.stale ? null : query.data,
-  };
+  const data =
+    !plan || query.loading || query.error || query.stale ? null : query.data;
+  const summary = useMemo(
+    () => data && summarize(data, policy),
+    [data, policy],
+  );
+  return { ...query, data, summary };
 }
 
 function summarize(
   {
     rows,
     validation,
-    plan,
   }: {
     rows: readonly Assignment[];
     validation: ValidationResult;
-    plan: Schedule;
   },
   policy: SchedulingPolicy,
 ) {
-  const blocked = new Map<string, { severity: "error" }>();
-  for (const issue of validation.findings)
-    if (issue.severity === "error") {
-      if (issue.assignment_id)
-        blocked.set(issue.assignment_id, { severity: "error" });
-      if (issue.counterpart_assignment_id)
-        blocked.set(issue.counterpart_assignment_id, { severity: "error" });
-    }
-  const intervals = rows.map((assignment) => ({
-    assignment,
-    start: wallClockMinutes(assignment.actual_start_datetime),
-    end: wallClockMinutes(assignment.actual_end_datetime),
-  }));
-  const valid = intervals.flatMap(({ start, end, assignment }) =>
-    start !== null && end !== null && end > start
-      ? [{ start, end, assignment }]
-      : [],
-  );
+  const blocked = blockingAssignments(validation);
+  const valid = [];
+  for (const assignment of rows) {
+    const start = wallClockMinutes(assignment.actual_start_datetime);
+    const end = wallClockMinutes(assignment.actual_end_datetime);
+    if (start !== null && end !== null && end > start)
+      valid.push({ start, end, assignment });
+  }
   const minutes = computeCoverageSegments(valid, blocked).reduce(
     (n, s) => n + (s.end - s.start) * (s.required - s.validCovered),
     0,
   );
   const complete = validation.complete && !validation.truncated;
-  const summary = computeFairnessSummary(
-    rows,
-    [],
-    policy,
-    plan.start_date,
-    plan.end_date,
-  );
+  const summary = draftWorkload(rows, policy);
   return [
     valid.length === rows.length
-      ? formatHours(minutes) + (complete ? "" : " provisional")
+      ? formatHours(minutes) +
+        (provisionalCoverage(validation) ? " provisional" : "")
       : "Unavailable",
-    String(summary.totalSlots - summary.filledSlots),
+    String(summary.openSlots),
     String(validation.error_count) + (complete ? "" : " (partial)"),
     String(validation.warning_count) + (complete ? "" : " (partial)"),
     formatHours(summary.totalOvertimeMinutes),
@@ -112,6 +103,32 @@ function slotKey(a: Assignment) {
     a.coverage_slot_index_snapshot,
   ]);
 }
+function holidayChanged(a: Assignment, b: Assignment) {
+  return (
+    a.holiday_name_snapshot !== b.holiday_name_snapshot ||
+    a.holiday_set_snapshot !== b.holiday_set_snapshot ||
+    a.holiday_coverage_behavior_snapshot !==
+      b.holiday_coverage_behavior_snapshot
+  );
+}
+
+function holidayLabel(a: Assignment) {
+  if (!a.holiday_name_snapshot) return "No holiday";
+  const set = a.holiday_set_snapshot;
+  const rotation =
+    set && set !== "none" ? "Set " + set.toUpperCase() : "No set";
+  return `${a.holiday_name_snapshot} · ${rotation} · ${a.holiday_coverage_behavior_snapshot === "custom" ? "Custom" : "Normal"} coverage`;
+}
+
+// Staff exports prefer the captured label and fall back to the shift name.
+function printedShift(a: Assignment) {
+  return a.shift_display_snapshot ?? a.shift_name_snapshot;
+}
+
+function printedEmployee(a: Assignment) {
+  return a.staff_copy_label ?? a.employee_display_name_snapshot;
+}
+
 function changedRows(
   left: readonly Assignment[],
   right: readonly Assignment[],
@@ -129,8 +146,19 @@ function changedRows(
     if (
       !b ||
       a.assigned_employee_id !== b.assigned_employee_id ||
+      employeeLabel(a) !== employeeLabel(b) ||
+      printedEmployee(a) !== printedEmployee(b) ||
       a.shift_position_id !== b.shift_position_id ||
+      positionLabel(a) !== positionLabel(b) ||
+      holidayChanged(a, b) ||
       a.shift_template_id !== b.shift_template_id ||
+      a.shift_name_snapshot !== b.shift_name_snapshot ||
+      printedShift(a) !== printedShift(b) ||
+      a.coverage_item_display_snapshot !== b.coverage_item_display_snapshot ||
+      a.shift_category_snapshot !== b.shift_category_snapshot ||
+      a.shift_night_snapshot !== b.shift_night_snapshot ||
+      a.shift_recovery_snapshot !== b.shift_recovery_snapshot ||
+      a.assignment_source !== b.assignment_source ||
       a.actual_start_datetime !== b.actual_start_datetime ||
       a.actual_end_datetime !== b.actual_end_datetime ||
       a.shift_paid_minutes_snapshot !== b.shift_paid_minutes_snapshot ||
@@ -143,8 +171,47 @@ function changedRows(
   return result.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-function shift(a: Assignment | undefined) {
+function shift(a: Assignment | undefined, other: Assignment | undefined) {
   if (!a) return "No slot";
+  // Identical clocks can come from different templates. Manual assignments
+  // also change how rest rules apply even when the person stays the same.
+  const details: string[] = [];
+  if (other) {
+    const name = printedEmployee(a);
+    if (
+      name &&
+      name !== printedEmployee(other) &&
+      (a.assigned_employee_id === other.assigned_employee_id ||
+        name !== employeeLabel(a))
+    )
+      details.push(`Staff copy shows “${name}”`);
+    if (printedShift(a) !== printedShift(other)) details.push(printedShift(a));
+    else if (
+      a.shift_template_id !== other.shift_template_id ||
+      a.shift_name_snapshot !== other.shift_name_snapshot
+    )
+      details.push(a.shift_name_snapshot);
+    if (
+      a.coverage_item_display_snapshot !== other.coverage_item_display_snapshot
+    )
+      details.push(a.coverage_item_display_snapshot ?? "No coverage label");
+    if (a.shift_category_snapshot !== other.shift_category_snapshot)
+      details.push(`Category ${a.shift_category_snapshot}`);
+    if (a.shift_night_snapshot !== other.shift_night_snapshot)
+      details.push(
+        a.shift_night_snapshot ? "Counts as night" : "Doesn’t count as night",
+      );
+    if (a.shift_recovery_snapshot !== other.shift_recovery_snapshot)
+      details.push(
+        a.shift_recovery_snapshot
+          ? "Recovery required"
+          : "No recovery requirement",
+      );
+    if (a.assignment_source !== other.assignment_source)
+      details.push(a.assignment_source === "manual" ? "Manual" : "Generated");
+  }
+  if (other ? holidayChanged(a, other) : a.holiday_name_snapshot)
+    details.push(holidayLabel(a));
   return (
     <Link
       to={
@@ -155,6 +222,7 @@ function shift(a: Assignment | undefined) {
       {isOpen(a) ? "Open shift" : employeeLabel(a)} · {positionLabel(a)} ·{" "}
       {boardShiftClock(a)} · {formatHours(a.shift_paid_minutes_snapshot)}
       {a.locked ? " · Locked" : ""}
+      {details.length > 0 && " · " + details.join(" · ")}
     </Link>
   );
 }
@@ -181,19 +249,18 @@ export function CompareDrafts({
     (p) => a && range(a) === range(p) && p.id !== a.id,
   );
   const b = others.find((p) => p.id === second) ?? others[0];
-  const left = useDraft(a);
-  const right = useDraft(b);
-  const comparison = useMemo(
-    () =>
-      left.data && right.data
-        ? {
-            a: summarize(left.data, policy),
-            b: summarize(right.data, policy),
-            changes: changedRows(left.data.rows, right.data.rows),
-          }
-        : null,
-    [left.data, right.data, policy],
-  );
+  const left = useDraft(a, policy);
+  const right = useDraft(b, policy);
+  const summaryA = left.summary;
+  const summaryB = right.summary;
+  const changes = useMemo(() => {
+    if (!left.data || !right.data) return null;
+    const labels = staffLabels([], left.data.rows, right.data.rows);
+    return changedRows(
+      labels.assignments(left.data.rows, true),
+      labels.assignments(right.data.rows, true),
+    );
+  }, [left.data, right.data]);
   const choice = (
     value: Schedule,
     list: Schedule[],
@@ -237,7 +304,7 @@ export function CompareDrafts({
               {left.error || right.error}
             </p>
           )}
-          {comparison && (
+          {changes && summaryA && summaryB && (
             <>
               <table className="data-table">
                 <thead>
@@ -262,8 +329,8 @@ export function CompareDrafts({
                   ].map((label, i) => (
                     <tr key={label}>
                       <th scope="row">{label}</th>
-                      <td>{comparison.a[i]}</td>
-                      <td>{comparison.b[i]}</td>
+                      <td>{summaryA[i]}</td>
+                      <td>{summaryB[i]}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -273,17 +340,20 @@ export function CompareDrafts({
                 times, including blocked slots and double bookings. Overtime
                 uses paid minutes within these dates.
               </p>
-              <h3>{comparison.changes.length} changed slots</h3>
-              {comparison.changes.length > 0 && (
+              <h3>
+                {changes.length} changed{" "}
+                {changes.length === 1 ? "slot" : "slots"}
+              </h3>
+              {changes.length > 0 && (
                 <ReviewTable
                   key={a.id + b.id}
-                  rows={comparison.changes}
+                  rows={changes}
                   headers={["Date", "Draft A", "Draft B"]}
                   render={(r) => (
                     <>
                       <td>{r.date}</td>
-                      <td>{shift(r.left)}</td>
-                      <td>{shift(r.right)}</td>
+                      <td>{shift(r.left, r.right)}</td>
+                      <td>{shift(r.right, r.left)}</td>
                     </>
                   )}
                 />

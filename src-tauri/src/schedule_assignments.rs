@@ -4,19 +4,19 @@
 use crate::{
     coverage::{self, DayType},
     employees::{
-        self, ActiveStatus, IdRequest, TimeOfDay, advance_source_metadata, check_revision,
-        normalize_optional_label, normalize_optional_notes, validate_sort_order, verify_metadata,
+        self, ActiveStatus, TimeOfDay, advance_source_metadata, check_revision,
+        normalize_optional_notes, validate_sort_order, verify_metadata,
     },
     error::{AppError, AppResult, ErrorCode},
     generation_snapshot::{ASSIGNMENT_LIMIT, GenerationSettingsSnapshot},
     holidays::{self, CoverageBehavior, HolidaySet},
-    local_values::{LocalDate, LocalDateTime, LocalInterval},
+    local_values::{LocalDate, LocalInterval},
     metadata::{MetadataClock, clock_timestamp},
     positions,
     schedules::{self, Schedule},
-    shift_templates::{self, ShiftTemplateData},
-    shift_time::{calculate_shift_time, normalize_color},
-    text::normalize_required_text,
+    shift_templates,
+    shift_time::normalize_color,
+    text::{normalize_required_text, trimmed_required_text},
 };
 use serde::Serialize;
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
@@ -114,33 +114,25 @@ fn stored_invalid() -> AppError {
     )
 }
 fn exact_text(value: &str) -> AppResult<()> {
-    if normalize_required_text(value)? != value {
+    if trimmed_required_text(value)? != value {
         return Err(invalid());
     }
     Ok(())
 }
 fn exact_optional(value: &Option<String>) -> AppResult<()> {
-    if normalize_optional_label(value.clone())? != *value {
-        return Err(invalid());
+    if let Some(value) = value {
+        if value.trim().is_empty() {
+            return Err(invalid());
+        }
+        exact_text(value)?;
     }
     Ok(())
 }
 impl AssignmentStructure {
-    fn snapped_shift(&self) -> ShiftTemplateData {
-        ShiftTemplateData {
-            name: self.shift_name_snapshot.clone(),
-            display_label: self.shift_display_snapshot.clone(),
-            start_time: self.shift_start_snapshot.clone(),
-            end_time: self.shift_end_snapshot.clone(),
-            time_of_day: self.shift_category_snapshot,
-            color_hex: self.shift_color_snapshot.clone(),
-            requires_recovery_after_shift: self.shift_recovery_snapshot,
-            is_night_shift: self.shift_night_snapshot,
-            active_status: ActiveStatus::Active,
-            notes: None,
-        }
-    }
     pub fn verify(&self, schedule: &Schedule) -> AppResult<()> {
+        self.verified_times(schedule).map(|_| ())
+    }
+    fn verified_times(&self, schedule: &Schedule) -> AppResult<(LocalDate, LocalInterval)> {
         let date = LocalDate::parse(&self.schedule_date)?;
         if date < LocalDate::parse(&schedule.start_date)?
             || date > LocalDate::parse(&schedule.end_date)?
@@ -178,25 +170,20 @@ impl AssignmentStructure {
         if normalize_color(self.shift_color_snapshot.clone())? != self.shift_color_snapshot {
             return Err(invalid());
         }
-        let interval = coverage::coverage_interval(
+        let (interval, calculated) = coverage::shift_interval(
             date,
-            &self.snapped_shift(),
+            &self.shift_start_snapshot,
+            &self.shift_end_snapshot,
             self.coverage_start_offset_snapshot,
             self.coverage_end_offset_snapshot,
         )?;
-        let calculated =
-            calculate_shift_time(&self.shift_start_snapshot, &self.shift_end_snapshot)?;
-        if interval.actual_start != self.actual_start_datetime
-            || interval.actual_end != self.actual_end_datetime
+        if interval.start().format() != self.actual_start_datetime
+            || interval.end().format() != self.actual_end_datetime
             || calculated.unpaid_lunch_minutes != self.shift_lunch_minutes_snapshot
             || calculated.paid_minutes != self.shift_paid_minutes_snapshot
         {
             return Err(invalid());
         }
-        LocalInterval::new(
-            LocalDateTime::parse(&self.actual_start_datetime)?,
-            LocalDateTime::parse(&self.actual_end_datetime)?,
-        )?;
         match &self.holiday_id {
             None if self.holiday_seed_key_snapshot.is_none()
                 && self.holiday_name_snapshot.is_none()
@@ -217,7 +204,7 @@ impl AssignmentStructure {
         {
             return Err(invalid());
         }
-        Ok(())
+        Ok((date, interval))
     }
 }
 impl AssignmentEditable {
@@ -244,13 +231,20 @@ impl AssignmentEditable {
     }
 }
 pub fn verify_assignment(row: &Assignment, schedule: &Schedule) -> AppResult<()> {
+    verified_assignment_times(row, schedule).map(|_| ())
+}
+fn verified_assignment_times(
+    row: &Assignment,
+    schedule: &Schedule,
+) -> AppResult<(LocalDate, LocalInterval)> {
     exact_text(&row.id)?;
     if row.schedule_id != schedule.id {
         return Err(invalid());
     }
-    row.structure.verify(schedule)?;
+    let times = row.structure.verified_times(schedule)?;
     row.editable.verify()?;
-    verify_metadata(&row.created_at, &row.updated_at, &None, row.revision)
+    verify_metadata(&row.created_at, &row.updated_at, &None, row.revision)?;
+    Ok(times)
 }
 async fn verify_retained_links(
     tx: &mut Transaction<'_, Sqlite>,
@@ -293,12 +287,24 @@ pub async fn read_assignment(
         .map_err(|_| stored_invalid())?;
     Ok(row)
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssignmentListRequest {
+    id: String,
+    carry_in_date: Option<String>,
+    employee_id: Option<String>,
+    expected_revision: Option<i64>,
+}
+
 pub async fn list_assignments(
     pool: &SqlitePool,
-    request: IdRequest,
+    request: AssignmentListRequest,
 ) -> AppResult<Vec<AssignmentView>> {
     let mut tx = pool.begin().await?;
     let schedule = schedules::read_schedule(&mut tx, &request.id).await?;
+    if let Some(expected) = request.expected_revision {
+        check_revision(&schedule.id, schedule.revision, expected)?;
+    }
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM schedule_assignments WHERE schedule_id=?")
             .bind(&schedule.id)
@@ -311,15 +317,50 @@ pub async fn list_assignments(
             count as usize,
         ));
     }
-    let rows=sqlx::query_as::<_,Assignment>("SELECT * FROM schedule_assignments WHERE schedule_id=? ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id")
-        .bind(&schedule.id).fetch_all(&mut *tx).await?;
+    let rows = if let Some(employee) = request.employee_id {
+        if request.carry_in_date.is_some() {
+            return Err(invalid());
+        }
+        exact_text(&employee)?;
+        sqlx::query_as::<_, Assignment>(
+            "SELECT * FROM schedule_assignments
+             WHERE schedule_id=? AND assigned_employee_id=? AND open_shift=0
+             ORDER BY actual_start_datetime, schedule_date, coverage_sort_order_snapshot,
+                      coverage_slot_index_snapshot, id",
+        )
+        .bind(&schedule.id)
+        .bind(employee)
+        .fetch_all(&mut *tx)
+        .await?
+    } else if let Some(date) = request.carry_in_date {
+        // Coverage offsets are at most one day. Include unfilled positions
+        // and shifts starting after midnight, excluding exact midnight ends.
+        if LocalDate::parse(&date)?.subtract_days(1)?.format() != schedule.end_date
+            || schedule.status != schedules::ScheduleStatus::Final
+            || schedule.archived_at.is_some()
+        {
+            return Err(AppError::new(
+                ErrorCode::StaleRevision,
+                "Choose an adjacent final schedule.",
+            ));
+        }
+        sqlx::query_as::<_,Assignment>(
+            "SELECT * FROM schedule_assignments
+             WHERE schedule_id=? AND schedule_date=? AND actual_end_datetime>?
+             ORDER BY coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id")
+            .bind(&schedule.id).bind(&schedule.end_date).bind(format!("{date}T00:00:00"))
+            .fetch_all(&mut *tx).await?
+    } else {
+        sqlx::query_as::<_,Assignment>(
+            "SELECT * FROM schedule_assignments WHERE schedule_id=?
+             ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id")
+            .bind(&schedule.id).fetch_all(&mut *tx).await?
+    };
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
-        verify_assignment(&row, &schedule).map_err(|_| stored_invalid())?;
+        let (date, _) = verified_assignment_times(&row, &schedule).map_err(|_| stored_invalid())?;
         views.push(AssignmentView {
-            operational_day_label: LocalDate::parse(&row.structure.schedule_date)?
-                .weekday()
-                .english_label(),
+            operational_day_label: date.weekday().english_label(),
             assignment: row,
         });
     }
@@ -336,15 +377,22 @@ pub struct ValidatedCoverageSlot {
 impl ValidatedCoverageSlot {
     /// Retained structural snapshots are authoritative after generation. Current
     /// source activity, clocks and labels cannot rewrite an existing slot.
-    pub(crate) fn from_assignment(row: &Assignment, schedule: &Schedule) -> AppResult<Self> {
-        verify_assignment(row, schedule)?;
-        Ok(Self {
-            structure: row.structure.clone(),
-            coverage_revision: 0,
-        })
+    pub(crate) fn from_assignment(
+        row: &Assignment,
+        schedule: &Schedule,
+    ) -> AppResult<(Self, LocalDate, LocalInterval)> {
+        let (date, interval) = verified_assignment_times(row, schedule)?;
+        Ok((
+            Self {
+                structure: row.structure.clone(),
+                coverage_revision: 0,
+            },
+            date,
+            interval,
+        ))
     }
-    /// In-memory creation from the same transaction's bounded source snapshot.
-    /// Reuses the canonical source validators; no per-slot database reads.
+    /// Validate one dated coverage line. Its headcount shares all structural
+    /// facts except the one-based slot index.
     pub(crate) fn from_sources(
         operational_date: LocalDate,
         item: &coverage::CoverageItem,
@@ -352,8 +400,7 @@ impl ValidatedCoverageSlot {
         position: &positions::Position,
         shift: &shift_templates::ShiftTemplate,
         holiday: Option<&holidays::Holiday>,
-        slot_index: i64,
-    ) -> AppResult<Self> {
+    ) -> AppResult<(Self, LocalInterval)> {
         coverage::verify_item(item)?;
         coverage::verify_template(coverage)?;
         positions::verify_position(position)?;
@@ -371,7 +418,6 @@ impl ValidatedCoverageSlot {
         if item.data.coverage_template_id != coverage.id
             || item.data.shift_position_id != position.id
             || item.data.shift_template_id != shift.id
-            || !(1..=item.data.required_count).contains(&slot_index)
         {
             return Err(invalid());
         }
@@ -396,16 +442,17 @@ impl ValidatedCoverageSlot {
         {
             return Err(invalid());
         }
-        let actual = coverage::coverage_interval(
+        let (interval, _) = coverage::shift_interval(
             operational_date,
-            &shift.data,
+            &shift.data.start_time,
+            &shift.data.end_time,
             item.data.actual_start_day_offset,
             item.data.actual_end_day_offset,
         )?;
         let structure = AssignmentStructure {
             schedule_date: operational_date.format(),
-            actual_start_datetime: actual.actual_start,
-            actual_end_datetime: actual.actual_end,
+            actual_start_datetime: interval.start().format(),
+            actual_end_datetime: interval.end().format(),
             coverage_template_id: coverage.id.clone(),
             coverage_item_id: item.id.clone(),
             shift_position_id: position.id.clone(),
@@ -417,7 +464,7 @@ impl ValidatedCoverageSlot {
             coverage_item_display_snapshot: item.data.display_label.clone(),
             coverage_sort_order_snapshot: item.data.sort_order,
             coverage_required_count_snapshot: item.data.required_count,
-            coverage_slot_index_snapshot: slot_index,
+            coverage_slot_index_snapshot: 1,
             coverage_start_offset_snapshot: item.data.actual_start_day_offset,
             coverage_end_offset_snapshot: item.data.actual_end_day_offset,
             position_seed_key_snapshot: position.seed_key.clone(),
@@ -440,9 +487,23 @@ impl ValidatedCoverageSlot {
             holiday_set_snapshot: holiday.as_ref().map(|h| h.data.holiday_set),
             holiday_coverage_behavior_snapshot: holiday.as_ref().map(|h| h.data.coverage_behavior),
         };
-        Ok(Self {
-            structure,
-            coverage_revision: coverage.revision,
+        Ok((
+            Self {
+                structure,
+                coverage_revision: coverage.revision,
+            },
+            interval,
+        ))
+    }
+    pub(crate) fn next_slot(&self) -> Option<Self> {
+        let s = &self.structure;
+        (s.coverage_slot_index_snapshot < s.coverage_required_count_snapshot).then(|| {
+            let mut structure = s.clone();
+            structure.coverage_slot_index_snapshot += 1;
+            Self {
+                structure,
+                coverage_revision: self.coverage_revision,
+            }
         })
     }
     pub fn structure(&self) -> &AssignmentStructure {
@@ -498,15 +559,7 @@ impl EditableAssignmentState {
         &self.state
     }
 }
-pub struct InitialScheduleContext {
-    schedule: Schedule,
-}
 pub(crate) enum AssignmentWriteIntent<'a> {
-    Create {
-        context: &'a InitialScheduleContext,
-        slot: &'a ValidatedCoverageSlot,
-        employee: Option<GeneratedEmployee>,
-    },
     Edit {
         schedule_id: &'a str,
         assignment_id: &'a str,
@@ -554,54 +607,14 @@ async fn employee_state(
     }
     Ok(())
 }
-/// The only assignment-write owner. It never begins/commits a transaction or
-/// takes the coordinator. Structural columns occur in INSERT only.
+/// Edits and replay use the caller's transaction and coordinator. Structural
+/// columns are written only when storing a complete generated plan.
 pub(crate) async fn write_assignment(
     tx: &mut Transaction<'_, Sqlite>,
     clock: &dyn MetadataClock,
     intent: AssignmentWriteIntent<'_>,
 ) -> AppResult<(Assignment, bool)> {
     match intent {
-        AssignmentWriteIntent::Create {
-            context,
-            slot,
-            employee,
-        } => {
-            schedules::require_draft(&context.schedule)?;
-            if context.schedule.revision != 1 {
-                return Err(invalid());
-            }
-            let mut state = AssignmentEditable {
-                assigned_employee_id: None,
-                employee_first_name_snapshot: None,
-                employee_last_name_snapshot: None,
-                employee_display_name_snapshot: None,
-                locked: false,
-                open_shift: true,
-                manually_edited: false,
-                assignment_source: AssignmentSource::Generated,
-                notes: None,
-            };
-            if let Some(employee) = employee {
-                state.assigned_employee_id = Some(employee.id);
-                state.employee_first_name_snapshot = Some(employee.first_name);
-                state.employee_last_name_snapshot = Some(employee.last_name);
-                state.employee_display_name_snapshot = Some(employee.display_name);
-                state.open_shift = false;
-            }
-            let row = Assignment {
-                id: uuid::Uuid::new_v4().to_string(),
-                schedule_id: context.schedule.id.clone(),
-                structure: slot.structure.clone(),
-                editable: state,
-                created_at: context.schedule.created_at.clone(),
-                updated_at: context.schedule.created_at.clone(),
-                revision: 1,
-            };
-            verify_assignment(&row, &context.schedule)?;
-            insert_assignment(tx, &row).await?;
-            Ok((row, true))
-        }
         AssignmentWriteIntent::Edit {
             schedule_id,
             assignment_id,
@@ -901,59 +914,103 @@ async fn persist_pair_edit(
     Ok(())
 }
 
-async fn insert_assignment(tx: &mut Transaction<'_, Sqlite>, row: &Assignment) -> AppResult<()> {
-    sqlx::query("INSERT INTO schedule_assignments (id,schedule_id,schedule_date,actual_start_datetime,actual_end_datetime,coverage_template_id,coverage_item_id,shift_position_id,shift_template_id,coverage_template_seed_key_snapshot,coverage_template_name_snapshot,coverage_day_type_snapshot,coverage_item_seed_key_snapshot,coverage_item_display_snapshot,coverage_sort_order_snapshot,coverage_required_count_snapshot,coverage_slot_index_snapshot,coverage_start_offset_snapshot,coverage_end_offset_snapshot,position_seed_key_snapshot,position_name_snapshot,position_display_snapshot,shift_seed_key_snapshot,shift_name_snapshot,shift_display_snapshot,shift_start_snapshot,shift_end_snapshot,shift_category_snapshot,shift_color_snapshot,shift_lunch_minutes_snapshot,shift_paid_minutes_snapshot,shift_recovery_snapshot,shift_night_snapshot,holiday_id,holiday_seed_key_snapshot,holiday_name_snapshot,holiday_set_snapshot,holiday_coverage_behavior_snapshot,assigned_employee_id,employee_first_name_snapshot,employee_last_name_snapshot,employee_display_name_snapshot,locked,open_shift,manually_edited,assignment_source,notes,created_at,updated_at,revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .bind(&row.id)
-        .bind(&row.schedule_id)
-        .bind(&row.structure.schedule_date)
-        .bind(&row.structure.actual_start_datetime)
-        .bind(&row.structure.actual_end_datetime)
-        .bind(&row.structure.coverage_template_id)
-        .bind(&row.structure.coverage_item_id)
-        .bind(&row.structure.shift_position_id)
-        .bind(&row.structure.shift_template_id)
-        .bind(&row.structure.coverage_template_seed_key_snapshot)
-        .bind(&row.structure.coverage_template_name_snapshot)
-        .bind(row.structure.coverage_day_type_snapshot)
-        .bind(&row.structure.coverage_item_seed_key_snapshot)
-        .bind(&row.structure.coverage_item_display_snapshot)
-        .bind(row.structure.coverage_sort_order_snapshot)
-        .bind(row.structure.coverage_required_count_snapshot)
-        .bind(row.structure.coverage_slot_index_snapshot)
-        .bind(row.structure.coverage_start_offset_snapshot)
-        .bind(row.structure.coverage_end_offset_snapshot)
-        .bind(&row.structure.position_seed_key_snapshot)
-        .bind(&row.structure.position_name_snapshot)
-        .bind(&row.structure.position_display_snapshot)
-        .bind(&row.structure.shift_seed_key_snapshot)
-        .bind(&row.structure.shift_name_snapshot)
-        .bind(&row.structure.shift_display_snapshot)
-        .bind(&row.structure.shift_start_snapshot)
-        .bind(&row.structure.shift_end_snapshot)
-        .bind(row.structure.shift_category_snapshot)
-        .bind(&row.structure.shift_color_snapshot)
-        .bind(row.structure.shift_lunch_minutes_snapshot)
-        .bind(row.structure.shift_paid_minutes_snapshot)
-        .bind(row.structure.shift_recovery_snapshot)
-        .bind(row.structure.shift_night_snapshot)
-        .bind(&row.structure.holiday_id)
-        .bind(&row.structure.holiday_seed_key_snapshot)
-        .bind(&row.structure.holiday_name_snapshot)
-        .bind(row.structure.holiday_set_snapshot)
-        .bind(row.structure.holiday_coverage_behavior_snapshot)
-        .bind(&row.editable.assigned_employee_id)
-        .bind(&row.editable.employee_first_name_snapshot)
-        .bind(&row.editable.employee_last_name_snapshot)
-        .bind(&row.editable.employee_display_name_snapshot)
-        .bind(row.editable.locked)
-        .bind(row.editable.open_shift)
-        .bind(row.editable.manually_edited)
-        .bind(row.editable.assignment_source)
-        .bind(&row.editable.notes)
-        .bind(&row.created_at)
-        .bind(&row.updated_at)
-        .bind(row.revision)
-        .execute(&mut **tx).await?;
+fn generated_row(schedule: &Schedule, assignment: PlannedAssignment) -> AppResult<Assignment> {
+    let PlannedAssignment { slot, employee } = assignment;
+    let mut state = AssignmentEditable {
+        assigned_employee_id: None,
+        employee_first_name_snapshot: None,
+        employee_last_name_snapshot: None,
+        employee_display_name_snapshot: None,
+        locked: false,
+        open_shift: true,
+        manually_edited: false,
+        assignment_source: AssignmentSource::Generated,
+        notes: None,
+    };
+    if let Some(employee) = employee {
+        state.assigned_employee_id = Some(employee.id);
+        state.employee_first_name_snapshot = Some(employee.first_name);
+        state.employee_last_name_snapshot = Some(employee.last_name);
+        state.employee_display_name_snapshot = Some(employee.display_name);
+        state.open_shift = false;
+    }
+    let row = Assignment {
+        id: uuid::Uuid::new_v4().to_string(),
+        schedule_id: schedule.id.clone(),
+        structure: slot.structure,
+        editable: state,
+        created_at: schedule.created_at.clone(),
+        updated_at: schedule.created_at.clone(),
+        revision: 1,
+    };
+    verify_assignment(&row, schedule)?;
+    Ok(row)
+}
+
+// 50 parameters per assignment. Keep even a full batch below 999 binds,
+// while avoiding a round trip to the SQLite worker for every shift.
+const INSERT_BATCH: usize = 16;
+async fn insert_assignments(
+    tx: &mut Transaction<'_, Sqlite>,
+    rows: &[Assignment],
+) -> AppResult<()> {
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new(
+        "INSERT INTO schedule_assignments (id,schedule_id,schedule_date,actual_start_datetime,actual_end_datetime,coverage_template_id,coverage_item_id,shift_position_id,shift_template_id,coverage_template_seed_key_snapshot,coverage_template_name_snapshot,coverage_day_type_snapshot,coverage_item_seed_key_snapshot,coverage_item_display_snapshot,coverage_sort_order_snapshot,coverage_required_count_snapshot,coverage_slot_index_snapshot,coverage_start_offset_snapshot,coverage_end_offset_snapshot,position_seed_key_snapshot,position_name_snapshot,position_display_snapshot,shift_seed_key_snapshot,shift_name_snapshot,shift_display_snapshot,shift_start_snapshot,shift_end_snapshot,shift_category_snapshot,shift_color_snapshot,shift_lunch_minutes_snapshot,shift_paid_minutes_snapshot,shift_recovery_snapshot,shift_night_snapshot,holiday_id,holiday_seed_key_snapshot,holiday_name_snapshot,holiday_set_snapshot,holiday_coverage_behavior_snapshot,assigned_employee_id,employee_first_name_snapshot,employee_last_name_snapshot,employee_display_name_snapshot,locked,open_shift,manually_edited,assignment_source,notes,created_at,updated_at,revision) ",
+    );
+    query.push_values(rows, |mut values, row| {
+        values
+            .push_bind(&row.id)
+            .push_bind(&row.schedule_id)
+            .push_bind(&row.structure.schedule_date)
+            .push_bind(&row.structure.actual_start_datetime)
+            .push_bind(&row.structure.actual_end_datetime)
+            .push_bind(&row.structure.coverage_template_id)
+            .push_bind(&row.structure.coverage_item_id)
+            .push_bind(&row.structure.shift_position_id)
+            .push_bind(&row.structure.shift_template_id)
+            .push_bind(&row.structure.coverage_template_seed_key_snapshot)
+            .push_bind(&row.structure.coverage_template_name_snapshot)
+            .push_bind(row.structure.coverage_day_type_snapshot)
+            .push_bind(&row.structure.coverage_item_seed_key_snapshot)
+            .push_bind(&row.structure.coverage_item_display_snapshot)
+            .push_bind(row.structure.coverage_sort_order_snapshot)
+            .push_bind(row.structure.coverage_required_count_snapshot)
+            .push_bind(row.structure.coverage_slot_index_snapshot)
+            .push_bind(row.structure.coverage_start_offset_snapshot)
+            .push_bind(row.structure.coverage_end_offset_snapshot)
+            .push_bind(&row.structure.position_seed_key_snapshot)
+            .push_bind(&row.structure.position_name_snapshot)
+            .push_bind(&row.structure.position_display_snapshot)
+            .push_bind(&row.structure.shift_seed_key_snapshot)
+            .push_bind(&row.structure.shift_name_snapshot)
+            .push_bind(&row.structure.shift_display_snapshot)
+            .push_bind(&row.structure.shift_start_snapshot)
+            .push_bind(&row.structure.shift_end_snapshot)
+            .push_bind(row.structure.shift_category_snapshot)
+            .push_bind(&row.structure.shift_color_snapshot)
+            .push_bind(row.structure.shift_lunch_minutes_snapshot)
+            .push_bind(row.structure.shift_paid_minutes_snapshot)
+            .push_bind(row.structure.shift_recovery_snapshot)
+            .push_bind(row.structure.shift_night_snapshot)
+            .push_bind(&row.structure.holiday_id)
+            .push_bind(&row.structure.holiday_seed_key_snapshot)
+            .push_bind(&row.structure.holiday_name_snapshot)
+            .push_bind(row.structure.holiday_set_snapshot)
+            .push_bind(row.structure.holiday_coverage_behavior_snapshot)
+            .push_bind(&row.editable.assigned_employee_id)
+            .push_bind(&row.editable.employee_first_name_snapshot)
+            .push_bind(&row.editable.employee_last_name_snapshot)
+            .push_bind(&row.editable.employee_display_name_snapshot)
+            .push_bind(row.editable.locked)
+            .push_bind(row.editable.open_shift)
+            .push_bind(row.editable.manually_edited)
+            .push_bind(row.editable.assignment_source)
+            .push_bind(&row.editable.notes)
+            .push_bind(&row.created_at)
+            .push_bind(&row.updated_at)
+            .push_bind(row.revision);
+    });
+    query.build().execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -1006,20 +1063,12 @@ pub async fn store_generated_plan(
         archived_at: None,
         revision: 1,
         finalized_once: false,
+        published_on: None,
     };
-    let mut identities = BTreeSet::new();
     let mut dates = BTreeSet::new();
-    let mut groups = std::collections::BTreeMap::<(String, String), (i64, BTreeSet<i64>)>::new();
+    let mut groups = std::collections::BTreeMap::<(&str, &str), (i64, BTreeSet<i64>)>::new();
     for assignment in &plan.assignments {
         let s = &assignment.slot.structure;
-        s.verify(&schedule)?;
-        if !identities.insert((
-            s.schedule_date.clone(),
-            s.coverage_item_id.clone(),
-            s.coverage_slot_index_snapshot,
-        )) {
-            return Err(invalid());
-        }
         let selected = plan
             .snapshot
             .selected_coverage_by_date
@@ -1031,14 +1080,15 @@ pub async fn store_generated_plan(
         {
             return Err(invalid());
         }
-        dates.insert(s.schedule_date.clone());
+        dates.insert(s.schedule_date.as_str());
         let group = groups
-            .entry((s.schedule_date.clone(), s.coverage_item_id.clone()))
+            .entry((&s.schedule_date, &s.coverage_item_id))
             .or_insert((s.coverage_required_count_snapshot, BTreeSet::new()));
-        if group.0 != s.coverage_required_count_snapshot {
+        if group.0 != s.coverage_required_count_snapshot
+            || !group.1.insert(s.coverage_slot_index_snapshot)
+        {
             return Err(invalid());
         }
-        group.1.insert(s.coverage_slot_index_snapshot);
     }
     if dates.len() as i64 != end.days_since(start) + 1
         || plan.snapshot.selected_coverage_by_date.len() != dates.len()
@@ -1051,26 +1101,26 @@ pub async fn store_generated_plan(
     sqlx::query("INSERT INTO schedules (id,name,start_date,end_date,status,notes,generation_settings_snapshot,created_at,updated_at,revision) VALUES (?,?,?,?,'draft',?,?,?,?,1)")
         .bind(&schedule.id).bind(&schedule.name).bind(&schedule.start_date).bind(&schedule.end_date).bind(&schedule.notes)
         .bind(&schedule.generation_settings_snapshot).bind(&schedule.created_at).bind(&schedule.updated_at).execute(&mut **tx).await?;
-    let context = InitialScheduleContext { schedule };
+    // generated_row validates every complete row before its batch is written.
+    // A failure in any batch rolls back the schedule with the caller's transaction.
+    let mut batch = Vec::with_capacity(INSERT_BATCH);
     for assignment in plan.assignments {
-        write_assignment(
-            tx,
-            clock,
-            AssignmentWriteIntent::Create {
-                context: &context,
-                slot: &assignment.slot,
-                employee: assignment.employee,
-            },
-        )
-        .await?;
+        batch.push(generated_row(&schedule, assignment)?);
+        if batch.len() == INSERT_BATCH {
+            insert_assignments(tx, &batch).await?;
+            batch.clear();
+        }
+    }
+    if !batch.is_empty() {
+        insert_assignments(tx, &batch).await?;
     }
     let count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM schedule_assignments WHERE schedule_id=?")
-            .bind(&context.schedule.id)
+            .bind(&schedule.id)
             .fetch_one(&mut **tx)
             .await?;
     if count != i64::from(plan.snapshot.expected_assignment_count) {
         return Err(invalid());
     }
-    Ok(context.schedule)
+    Ok(schedule)
 }

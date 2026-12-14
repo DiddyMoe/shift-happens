@@ -1,12 +1,5 @@
+import { onAppEvent } from "../lib/appEvents";
 import { useEffect, useEffectEvent } from "react";
-
-interface OperationDetail {
-  readonly command: string;
-  readonly origin: string;
-  /** performance.now() when the change was sent. */
-  readonly started: number;
-  readonly status: string;
-}
 
 /** Calls `onChange` when a change started on another screen is saved, so this
  * screen can reload what it shows. Changes made here are handled locally; one
@@ -16,19 +9,16 @@ export function useOtherScreenChanges(onChange: () => void) {
   const changed = useEffectEvent(onChange);
   useEffect(() => {
     const opened = performance.now();
-    function completed(event: Event) {
-      const { command, origin, started, status } = (
-        event as CustomEvent<OperationDetail>
-      ).detail;
-      if (
-        !command.startsWith("export_") &&
-        status === "success" &&
-        (origin !== window.location.hash || started < opened)
-      )
-        changed();
-    }
-    window.addEventListener("shifthappens:operation", completed);
-    return () =>
-      window.removeEventListener("shifthappens:operation", completed);
+    return onAppEvent(
+      "operation",
+      ({ changesRecords, origin, started, status }) => {
+        if (
+          changesRecords &&
+          status === "success" &&
+          (origin !== window.location.hash || started < opened)
+        )
+          changed();
+      },
+    );
   }, []);
 }

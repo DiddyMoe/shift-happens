@@ -5,6 +5,10 @@ pub const NAME_SCALAR_LIMIT: usize = 120;
 pub const NOTES_SCALAR_LIMIT: usize = 4_000;
 
 pub fn normalize_required_text(value: &str) -> AppResult<String> {
+    trimmed_required_text(value).map(str::to_owned)
+}
+
+pub(crate) fn trimmed_required_text(value: &str) -> AppResult<&str> {
     let value = value.trim();
     if value.is_empty()
         || value.chars().count() > NAME_SCALAR_LIMIT
@@ -17,7 +21,7 @@ pub fn normalize_required_text(value: &str) -> AppResult<String> {
             "Enter 1–120 characters without line breaks or controls.",
         ));
     }
-    Ok(value.to_owned())
+    Ok(value)
 }
 
 pub fn normalize_notes(value: &str) -> AppResult<String> {

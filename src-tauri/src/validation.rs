@@ -8,8 +8,7 @@ pub use crate::validation_snapshot::{
     ValidationSnapshot, load_validation_snapshot, validate_schedule,
 };
 use crate::{
-    availability_rules::{AvailabilityPtoIndex, RuleCode},
-    employee_restrictions::RestrictionIndex,
+    availability_rules::RuleCode,
     employees::{Employee, EmploymentType, RulePeriod, TimeOfDay},
     error::{AppResult, DIAGNOSTIC_SOURCE_ID_LIMIT},
     generation::ExclusionReason,
@@ -231,14 +230,15 @@ impl Output {
             context.get("slot_identity")
         ]))
         .map_err(|_| crate::generation_inputs::arithmetic_error())?;
-        if self.seen.contains(&key) {
+        if !self.seen.insert(key) {
             return Ok(true);
         }
-        if self.findings.len() >= self.limit - 1 {
+        if self.findings.len() >= self.limit {
+            // Replace the last detail with a notice only on a real overflow.
+            self.findings.pop();
             self.truncated = true;
             return Ok(false);
         }
-        self.seen.insert(key);
         let mut facts = MaterialFacts::new("validate_schedule", code.as_str());
         facts.text(&self.schedule);
         for value in [
@@ -784,11 +784,11 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
     // Failed source rows live only in source_problems; each selected physical
     // source is counted once, including sources used for legacy fallback.
     let source_count = [
-        snapshot.restrictions.len(),
-        snapshot.availability.len(),
-        snapshot.pto.len(),
-        snapshot.template_blocks.len(),
-        snapshot.position_blocks.len(),
+        snapshot.rule_sources.restrictions.len(),
+        snapshot.rule_sources.availability.len(),
+        snapshot.rule_sources.pto.len(),
+        snapshot.rule_sources.template_blocks.len(),
+        snapshot.rule_sources.position_blocks.len(),
         snapshot.source_problems.len(),
     ]
     .into_iter()
@@ -823,26 +823,32 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             return out.finish();
         }
     }
-    let audit = header
-        .s("generation_settings_snapshot")
-        .and_then(|v| serde_json::from_str::<Value>(v).ok());
-    let known = audit
-        .as_ref()
-        .and_then(|v| v.get("version"))
-        .and_then(Value::as_u64)
-        == Some(1);
-    let expected = if known {
-        audit
-            .as_ref()
-            .and_then(|v| v.get("expected_assignment_count"))
-            .and_then(Value::as_u64)
-            .filter(|n| *n >= 1 && *n <= ASSIGNMENT_LIMIT as u64)
-    } else {
-        None
-    };
-    let audit_bad = header
-        .s("generation_settings_snapshot")
-        .is_none_or(|s| GenerationSettingsSnapshot::parse(s).is_err());
+    let audit = header.s("generation_settings_snapshot");
+    let (known, expected, audit_bad) =
+        match audit.and_then(|s| GenerationSettingsSnapshot::parse(s).ok()) {
+            Some(valid) => (
+                true,
+                Some(u64::from(valid.expected_assignment_count)),
+                false,
+            ),
+            None => {
+                // Damaged metadata can still contain usable count evidence.
+                // Only this path needs a second, permissive JSON parse.
+                let raw = audit.and_then(|s| serde_json::from_str::<Value>(s).ok());
+                let known = raw
+                    .as_ref()
+                    .and_then(|v| v.get("version"))
+                    .and_then(Value::as_u64)
+                    == Some(1);
+                let expected = raw
+                    .as_ref()
+                    .filter(|_| known)
+                    .and_then(|v| v.get("expected_assignment_count"))
+                    .and_then(Value::as_u64)
+                    .filter(|n| (1..=ASSIGNMENT_LIMIT as u64).contains(n));
+                (known, expected, true)
+            }
+        };
     let mut rows: Vec<_> = std::mem::take(&mut snapshot.rows)
         .into_iter()
         .map(|r| check(r, &snapshot, start, end))
@@ -860,43 +866,13 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
         limit: snapshot.limits.expanded_intervals,
         count: 0,
     };
-    let indexes = (|| -> AppResult<Option<RuleIndexes>> {
-        if windows.is_empty() {
-            return Ok(None);
-        }
-        let restrictions =
-            RestrictionIndex::build(&snapshot.restrictions, &windows, &mut expanded)?;
-        let availability = AvailabilityPtoIndex::build(
-            &snapshot.availability,
-            &snapshot.pto,
-            &windows,
-            &mut expanded,
-        )?;
-        let mut template_blocks = BTreeMap::<String, BTreeMap<String, Vec<String>>>::new();
-        for r in &snapshot.template_blocks {
-            template_blocks
-                .entry(r.employee_id.clone())
-                .or_default()
-                .entry(r.data.shift_template_id.clone())
-                .or_default()
-                .push(r.id.clone());
-        }
-        let mut position_blocks = BTreeMap::<String, BTreeMap<String, Vec<String>>>::new();
-        for r in &snapshot.position_blocks {
-            position_blocks
-                .entry(r.employee_id.clone())
-                .or_default()
-                .entry(r.data.shift_position_id.clone())
-                .or_default()
-                .push(r.id.clone());
-        }
-        Ok(Some(RuleIndexes {
-            restrictions,
-            availability,
-            template_blocks,
-            position_blocks,
-        }))
-    })();
+    let indexes = if windows.is_empty() {
+        Ok(None)
+    } else {
+        std::mem::take(&mut snapshot.rule_sources)
+            .into_indexes(&windows, &mut expanded)
+            .map(Some)
+    };
     let mut index_failed = false;
     let indexes = match indexes {
         Ok(v) => v,
@@ -915,21 +891,12 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
     let mut tainted = BTreeMap::<String, BTreeSet<String>>::new();
     let mut unknown_membership = false;
     let mut by_employee = BTreeMap::<String, Vec<usize>>::new();
-    let mut groups = BTreeMap::<(String, String), Vec<usize>>::new();
-    let mut duplicate = BTreeMap::<(String, String, i64), Vec<usize>>::new();
+    let mut slots = Vec::with_capacity(rows.len());
     let mut valid_dates = BTreeSet::new();
     for (i, row) in rows.iter().enumerate() {
         if let (Some(date), Some(item)) = (row.date, row.raw.s("coverage_item_id")) {
-            groups
-                .entry((date.format(), item.to_owned()))
-                .or_default()
-                .push(i);
-            if let Some(index) = row.raw.n("coverage_slot_index_snapshot") {
-                duplicate
-                    .entry((date.format(), item.to_owned(), index))
-                    .or_default()
-                    .push(i);
-            }
+            let index = row.raw.n("coverage_slot_index_snapshot");
+            slots.push(((date, item), index, i));
             if row.structural {
                 valid_dates.insert(date);
             }
@@ -1004,13 +971,22 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             }
         }
     }
-    for (identity, ids) in duplicate.iter().filter(|(_, v)| v.len() > 1) {
-        let row = &rows[ids[0]];
-        let full: Vec<_> = ids.iter().map(|i| rows[*i].raw.id()).collect();
+    // One ordering serves duplicate detection and coverage counts. The row
+    // index breaks ties in assignment-ID order for stable finding identities.
+    slots.sort_unstable();
+    for group in slots.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+        let ((date, item), Some(index), _) = group[0] else {
+            continue;
+        };
+        if group.len() < 2 {
+            continue;
+        }
+        let identity = (date.format(), item, index);
+        let full: Vec<_> = group.iter().map(|&(_, _, i)| rows[i].raw.id()).collect();
         if !out.emit(
             C::DuplicateScheduleSlot,
             Target {
-                date: row.date.map(LocalDate::format),
+                date: Some(date.format()),
                 ..Target::default()
             },
             json!({"slot_identity":identity,"assignment_ids":limited_ids(full.iter().copied())}),
@@ -1036,32 +1012,20 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
         date = date.add_days(1)?;
     }
     let mut bad_groups = Vec::new();
-    for ((date, item), ids) in &groups {
-        let counts: BTreeSet<_> = ids
-            .iter()
-            .map(|i| rows[*i].raw.n("coverage_required_count_snapshot"))
-            .collect();
-        let indices: BTreeSet<_> = ids
-            .iter()
-            .filter_map(|i| rows[*i].raw.n("coverage_slot_index_snapshot"))
-            .collect();
-        let expected = counts
-            .iter()
-            .next()
-            .copied()
-            .flatten()
-            .filter(|n| (1..=100).contains(n));
-        let correct = counts.len() == 1
-            && expected.is_some_and(|n| {
-                indices.len() == n as usize
-                    && indices.first() == Some(&1)
-                    && indices.last() == Some(&n)
-                    && ids.len() == n as usize
+    for group in slots.chunk_by(|a, b| a.0 == b.0) {
+        let required = |i: usize| rows[i].raw.n("coverage_required_count_snapshot");
+        let correct = group.len() <= 100
+            && group.iter().enumerate().all(|(pos, &(_, index, i))| {
+                index == Some(pos as i64 + 1) && required(i) == Some(group.len() as i64)
             });
         if !correct {
-            bad_groups.push(json!({"schedule_date":date,"coverage_item_id":item,"required_counts":limited(counts),"observed_indices":limited(indices),"observed_rows":ids.len()}));
+            let (date, item) = group[0].0;
+            let counts: BTreeSet<_> = group.iter().map(|&(_, _, i)| required(i)).collect();
+            let indices: BTreeSet<_> = group.iter().filter_map(|slot| slot.1).collect();
+            bad_groups.push(json!({"schedule_date":date.format(),"coverage_item_id":item,"required_counts":limited(counts),"observed_indices":limited(indices),"observed_rows":group.len()}));
         }
     }
+    drop(slots);
     let count_bad = known && expected.is_none_or(|n| n as usize != rows.len());
     let incomplete_slots = count_bad || !missing_dates.is_empty() || !bad_groups.is_empty();
     if incomplete_slots {
@@ -1156,13 +1120,9 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
         reasons.dedup();
         if !out.emit(C::HardRuleDataIncomplete,Target::employee(id),json!({"missing_or_invalid_facts":reasons,"source_ids":limited_ids(hard_problems.get(id).into_iter().flatten().map(|p|p.id.as_str())),"policy_revisions":revisions(&snapshot,&["two_week_period_anchor_date"])}),|f|{for p in hard_problems.get(id).into_iter().flatten(){f.text(&p.id);f.text(p.kind);f.text(&p.material.to_string());}Ok(())})?{return out.finish();}
     }
-    let mut evaluations = BTreeMap::<
-        usize,
-        (
-            Vec<ExclusionReason>,
-            crate::availability_rules::AvailabilityAssessment,
-        ),
-    >::new();
+    // Both passes use the same sorted rows. Keep skipped rows empty so a
+    // soft finding always uses the evaluation from its own assignment.
+    let mut evaluations = vec![None; rows.len()];
     if let (Some(policy), Some(indexes)) = (&policy, &indexes) {
         for (i, row) in rows.iter().enumerate() {
             let Some(employee) = row
@@ -1179,7 +1139,7 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             let Some(rules) = rules else {
                 continue;
             };
-            match scheduling_rules::evaluate_slot(rules, employee, indexes.refs()) {
+            match scheduling_rules::evaluate_slot(rules, employee, indexes) {
                 Ok(result) => {
                     for reason in &result.0 {
                         let code = rule_code(*reason);
@@ -1193,7 +1153,7 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                             return out.finish();
                         }
                     }
-                    evaluations.insert(i, result);
+                    evaluations[i] = Some(result);
                 }
                 Err(_) => {
                     if !out.plain(
@@ -1208,8 +1168,34 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
         }
     }
     let mut periods =
-        BTreeMap::<(String, &'static str, LocalDate), (LocalDate, i64, i64, bool)>::new();
+        BTreeMap::<(&str, &'static str, LocalDate), (LocalDate, i64, i64, bool)>::new();
     if let Some(policy) = &policy {
+        // Workweeks and pay periods are shared by the whole schedule. Keep
+        // the valid prefix even if the final period exceeds the date bounds.
+        let calendar = |kind| {
+            let mut ranges = Vec::new();
+            let mut date = start;
+            while date <= end {
+                let Ok(range) = policy.period(date, kind) else {
+                    return (ranges, false);
+                };
+                date = range.end_exclusive;
+                ranges.push(range);
+            }
+            (ranges, true)
+        };
+        let weeks = calendar(RulePeriod::Week);
+        let fortnights = policy.anchor.map(|_| calendar(RulePeriod::TwoWeek));
+        let calendars_for = |e: &Employee| {
+            let two_week = e.data.minimum_period == RulePeriod::TwoWeek
+                || e.data.maximum_period == RulePeriod::TwoWeek;
+            std::iter::once((RulePeriod::Week, "week", &weeks)).chain(
+                fortnights
+                    .as_ref()
+                    .filter(|_| two_week)
+                    .map(|bounds| (RulePeriod::TwoWeek, "two_week", bounds)),
+            )
+        };
         for (id, e) in &snapshot.employees {
             if tainted.contains_key(id)
                 || snapshot.employee_bad.contains_key(id)
@@ -1217,43 +1203,29 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             {
                 continue;
             }
-            let two_week = e.data.minimum_period == RulePeriod::TwoWeek
-                || e.data.maximum_period == RulePeriod::TwoWeek;
-            for kind in [RulePeriod::Week, RulePeriod::TwoWeek] {
-                if kind == RulePeriod::TwoWeek && (!two_week || policy.anchor.is_none()) {
+            for (kind, label, (ranges, bounded)) in calendars_for(e) {
+                if !bounded
+                    && !out.plain(
+                        C::HardRuleDataIncomplete,
+                        Target::employee(id),
+                        json!({"missing_fact":"bounded_work_period","period":label}),
+                    )?
+                {
+                    return out.finish();
+                }
+                // Only a minimum can produce a finding for zero shifts.
+                // Leave maximum and overtime totals to the assignment pass.
+                if incomplete_slots
+                    || e.data.minimum_period != kind
+                    || snapshot.employee_states.get(id) != Some(&true)
+                {
                     continue;
                 }
-                let label = if kind == RulePeriod::Week {
-                    "week"
-                } else {
-                    "two_week"
-                };
-                let mut date = start;
-                loop {
-                    match policy.period(date, kind) {
-                        Ok(p) => {
-                            periods.entry((id.clone(), label, p.start)).or_insert((
-                                p.end_exclusive,
-                                0,
-                                0,
-                                p.start >= start && p.end_exclusive.days_since(end) <= 1,
-                            ));
-                        }
-                        Err(_) => {
-                            if !out.plain(
-                                C::HardRuleDataIncomplete,
-                                Target::employee(id),
-                                json!({"missing_fact":"bounded_work_period","period":label}),
-                            )? {
-                                return out.finish();
-                            }
-                            break;
-                        }
+                for p in ranges {
+                    if p.start >= start && p.end_exclusive.days_since(end) <= 1 {
+                        periods
+                            .insert((id.as_str(), label, p.start), (p.end_exclusive, 0, 0, true));
                     }
-                    if date == end {
-                        break;
-                    }
-                    date = date.add_days(1)?;
                 }
             }
         }
@@ -1264,16 +1236,21 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
             if !row.membership || tainted.contains_key(id) || unknown_membership {
                 continue;
             }
-            for (kind, label) in [
-                (RulePeriod::Week, "week"),
-                (RulePeriod::TwoWeek, "two_week"),
-            ] {
-                if kind == RulePeriod::TwoWeek && policy.anchor.is_none() {
-                    continue;
-                }
-                if let Ok(p) = policy.period(date, kind)
-                    && let Some(total) = periods.get_mut(&(id.clone(), label, p.start))
-                {
+            let Some(e) = snapshot.employees.get(id) else {
+                continue;
+            };
+            if snapshot.employee_bad.contains_key(id) {
+                continue;
+            }
+            for (_, label, (ranges, _)) in calendars_for(e) {
+                let index = ranges.partition_point(|p| p.end_exclusive <= date);
+                if let Some(p) = ranges.get(index).filter(|p| date >= p.start) {
+                    let total = periods.entry((id.as_str(), label, p.start)).or_insert((
+                        p.end_exclusive,
+                        0,
+                        0,
+                        p.start >= start && p.end_exclusive.days_since(end) <= 1,
+                    ));
                     if let (Some(minutes), Some(count)) =
                         (total.1.checked_add(paid), total.2.checked_add(1))
                     {
@@ -1312,23 +1289,26 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
         order.sort_unstable_by_key(|i| {
             (
                 rows[*i].start,
+                // Check the gap before a simultaneous double against the
+                // generated shift, even when the manual shift ends earlier.
+                rows[*i].raw.s("assignment_source") == Some("manual"),
                 rows[*i].interval.map(|v| v.end()),
                 rows[*i].raw.id(),
             )
         });
-        let mut active = BTreeMap::<String, usize>::new();
-        let mut expires = BTreeSet::<(LocalDateTime, String, usize)>::new();
+        let mut active = BTreeMap::<&str, usize>::new();
+        let mut expires = BTreeSet::<(LocalDateTime, &str, usize)>::new();
         for &i in &order {
             let row = &rows[i];
             let Some(interval) = row.interval.filter(|_| row.membership) else {
                 continue;
             };
-            while let Some((end, id, j)) = expires.first().cloned() {
+            while let Some((end, id, _)) = expires.first().copied() {
                 if end > interval.start() {
                     break;
                 }
-                expires.remove(&(end, id.clone(), j));
-                active.remove(&id);
+                expires.pop_first();
+                active.remove(id);
             }
             for &j in active.values() {
                 if overlaps.len() > out.limit {
@@ -1338,8 +1318,8 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                     overlaps.push((j, i));
                 }
             }
-            active.insert(row.raw.id().to_owned(), i);
-            expires.insert((interval.end(), row.raw.id().to_owned(), i));
+            active.insert(row.raw.id(), i);
+            expires.insert((interval.end(), row.raw.id(), i));
         }
         chronological.insert(id.clone(), order);
     }
@@ -1395,7 +1375,7 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
         if let (Some(policy), Some(indexes), Some((reasons, assessment)), Some(employee)) = (
             &policy,
             &indexes,
-            evaluations.get(&i),
+            evaluations[i].as_ref(),
             row.employee
                 .as_ref()
                 .and_then(|id| snapshot.employees.get(id)),
@@ -1450,6 +1430,7 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
     }
     if let Some(policy) = &policy {
         for ((id, kind, first), total) in &periods {
+            let id = *id;
             let e = &snapshot.employees[id];
             if tainted.contains_key(id) {
                 continue;
@@ -1551,9 +1532,19 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                     latest = None;
                     continue;
                 };
+                // Manual cover is exempt. It must neither trigger a rest
+                // warning nor hide a short gap between generated shifts.
+                if b.raw.s("assignment_source") == Some("manual") {
+                    continue;
+                }
                 let prior = latest;
                 latest = match prior.and_then(|p| rows[p].interval.map(|ai| (p, ai))) {
-                    Some((p, ai)) if ai.end() >= bi.end() => Some(p),
+                    Some((p, ai))
+                        if ai.end() > bi.end()
+                            || (ai.end() == bi.end() && rows[p].recovery >= b.recovery) =>
+                    {
+                        Some(p)
+                    }
                     _ => Some(next),
                 };
                 let Some(a) = prior.map(|p| &rows[p]) else {
@@ -1562,14 +1553,6 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                 let (Some(ai), Some(recovery)) = (a.interval, a.recovery) else {
                     continue;
                 };
-                // A shift the manager assigned after generation (covering a
-                // call-off, for example) isn't held to rest or recovery.
-                if [a, b]
-                    .iter()
-                    .any(|r| r.raw.s("assignment_source") == Some("manual"))
-                {
-                    continue;
-                }
                 let (gap, deficit, violates, also_minimum_rest) =
                     scheduling_rules::rest_fact(ai, bi, recovery, policy)?;
                 if !violates {
@@ -1742,9 +1725,8 @@ fn emit_rule(
 pub fn execute_cli(mut args: impl Iterator<Item = String>) {
     use crate::{
         database::DatabasePaths,
-        error::{AppError, CommandResult, ErrorCode},
+        error::{AppError, ErrorCode},
     };
-    use std::path::PathBuf;
     #[derive(Serialize)]
     struct Summary {
         schedule_id: String,
@@ -1757,23 +1739,11 @@ pub fn execute_cli(mut args: impl Iterator<Item = String>) {
     }
     let result = match args.next().zip(args.next()) {
         Some((database, id)) if args.next().is_none() => tauri::async_runtime::block_on(async {
-            let main = PathBuf::from(database);
-            if !main.is_absolute() {
-                return Err(AppError::new(
-                    ErrorCode::InvalidText,
-                    "Specify an absolute path to an existing database.",
-                ));
-            }
-            let directory = main
-                .parent()
-                .ok_or_else(|| {
-                    AppError::new(
-                        ErrorCode::InvalidText,
-                        "The database needs a parent directory.",
-                    )
-                })?
-                .to_path_buf();
-            let value = validate_schedule(&DatabasePaths { directory, main }, &id).await?;
+            let paths = DatabasePaths::diagnostic_path(
+                database,
+                "Specify an absolute path to an existing database.",
+            )?;
+            let value = validate_schedule(&paths, &id).await?;
             let mut code_counts = BTreeMap::new();
             for finding in &value.findings {
                 *code_counts.entry(finding.code).or_default() += 1;
@@ -1793,17 +1763,7 @@ pub fn execute_cli(mut args: impl Iterator<Item = String>) {
             "Usage: ShiftHappens --validate-schedule ABSOLUTE_DATABASE_PATH SCHEDULE_ID. This reads saved data without changing it.",
         )),
     };
-    let failed = result.is_err();
-    match serde_json::to_string(&CommandResult::from(result)) {
-        Ok(value) => println!("{value}"),
-        Err(_) => {
-            eprintln!("The validation summary could not be formatted.");
-            std::process::exit(1);
-        }
-    }
-    if failed {
-        std::process::exit(1);
-    }
+    crate::cli::print_summary(result, "The validation summary could not be formatted.");
 }
 
 fn source_authoritative(

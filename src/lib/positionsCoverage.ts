@@ -1,3 +1,9 @@
+import {
+  revisionRequest,
+  type RecordMetadata,
+  type SeededRecord,
+} from "./records";
+import { mondayFirst, weekdayLabels, weekdayNames } from "./calendar";
 import { desktopInvoke, type Weekday } from "./ipc";
 import type { ActiveStatus, RecordFilter } from "./employees";
 import type { ShiftTemplate } from "./shiftTemplates";
@@ -9,34 +15,14 @@ import {
 } from "./localDate";
 
 export type DayType = Weekday | "holiday_custom";
-export const dayTypes: readonly DayType[] = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-  "holiday_custom",
-];
+export const isOvernightShift = (shift: ShiftTemplate) =>
+  shift.end_time < shift.start_time;
+
+export const dayTypes: readonly DayType[] = [...mondayFirst, "holiday_custom"];
 export const dayLabels: Record<DayType, string> = {
-  monday: "Monday",
-  tuesday: "Tuesday",
-  wednesday: "Wednesday",
-  thursday: "Thursday",
-  friday: "Friday",
-  saturday: "Saturday",
-  sunday: "Sunday",
+  ...weekdayLabels,
   holiday_custom: "Holiday custom",
 };
-interface SourceRecord {
-  readonly id: string;
-  readonly seed_key: string | null;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
-}
 export interface PositionData {
   name: string;
   display_label: string | null;
@@ -44,7 +30,7 @@ export interface PositionData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface Position extends PositionData, SourceRecord {}
+export interface Position extends PositionData, SeededRecord {}
 export const positionData = (row: Position): PositionData => ({
   name: row.name,
   display_label: row.display_label,
@@ -58,7 +44,7 @@ export interface CoverageTemplateData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface CoverageTemplate extends CoverageTemplateData, SourceRecord {
+export interface CoverageTemplate extends CoverageTemplateData, SeededRecord {
   readonly is_default: boolean;
 }
 export const coverageTemplateData = (
@@ -81,7 +67,7 @@ export interface CoverageItemData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface CoverageItem extends CoverageItemData, SourceRecord {}
+export interface CoverageItem extends CoverageItemData, SeededRecord {}
 export const coverageItemData = (row: CoverageItem): CoverageItemData => ({
   coverage_template_id: row.coverage_template_id,
   shift_position_id: row.shift_position_id,
@@ -113,18 +99,19 @@ export const createPosition = (position: PositionData) =>
   desktopInvoke<Position>("create_shift_position", { request: { position } });
 export const updatePosition = (row: Position, position: PositionData) =>
   desktopInvoke<Position>("update_shift_position", {
-    request: { id: row.id, expected_revision: row.revision, position },
+    request: { ...revisionRequest(row), position },
   });
 export const archivePosition = (row: Position) =>
   desktopInvoke<Position>("archive_shift_position", {
-    request: { id: row.id, expected_revision: row.revision },
+    request: revisionRequest(row),
   });
 export const listCoverageTemplates = (
   filter: RecordFilter = "all",
   day_type: DayType | null = null,
+  require_active_item = false,
 ) =>
   desktopInvoke<readonly CoverageTemplate[]>("list_coverage_templates", {
-    request: { filter, day_type },
+    request: { filter, day_type, require_active_item },
   });
 export const createCoverageTemplate = (template: CoverageTemplateData) =>
   desktopInvoke<CoverageTemplate>("create_coverage_template", {
@@ -135,11 +122,11 @@ export const updateCoverageTemplate = (
   template: CoverageTemplateData,
 ) =>
   desktopInvoke<CoverageTemplate>("update_coverage_template", {
-    request: { id: row.id, expected_revision: row.revision, template },
+    request: { ...revisionRequest(row), template },
   });
 export const archiveCoverageTemplate = (row: CoverageTemplate) =>
   desktopInvoke<CoverageTemplate>("archive_coverage_template", {
-    request: { id: row.id, expected_revision: row.revision },
+    request: revisionRequest(row),
   });
 export const setDefaultCoverageTemplate = (
   row: CoverageTemplate,
@@ -147,8 +134,7 @@ export const setDefaultCoverageTemplate = (
 ) =>
   desktopInvoke<CoverageTemplate>("set_default_coverage_template", {
     request: {
-      id: row.id,
-      expected_revision: row.revision,
+      ...revisionRequest(row),
       day_type: row.day_type,
       previous_default_id: previous.id,
       previous_default_revision: previous.revision,
@@ -161,13 +147,9 @@ export const listCoverageItems = (
   desktopInvoke<readonly CoverageItem[]>("list_coverage_items", {
     request: { coverage_template_id, filter },
   });
-const revision = ({ id, revision }: SourceRecord) => ({
-  id,
-  expected_revision: revision,
-});
 export const swapPositionOrder = (first: Position, second: Position) =>
   desktopInvoke<null>("swap_position_order", {
-    request: [revision(first), revision(second)],
+    request: [revisionRequest(first), revisionRequest(second)],
   });
 
 export const copyMondayCoverage = (
@@ -178,8 +160,8 @@ export const copyMondayCoverage = (
 ) =>
   desktopInvoke<{ added: number; updated: number }>("copy_monday_coverage", {
     request: days.map(({ template, items }) => ({
-      template: revision(template),
-      items: items.map(revision),
+      template: revisionRequest(template),
+      items: items.map(revisionRequest),
     })),
   });
 
@@ -187,11 +169,11 @@ export const createCoverageItem = (item: CoverageItemData) =>
   desktopInvoke<CoverageItem>("create_coverage_item", { request: { item } });
 export const updateCoverageItem = (row: CoverageItem, item: CoverageItemData) =>
   desktopInvoke<CoverageItem>("update_coverage_item", {
-    request: { id: row.id, expected_revision: row.revision, item },
+    request: { ...revisionRequest(row), item },
   });
 export const archiveCoverageItem = (row: CoverageItem) =>
   desktopInvoke<CoverageItem>("archive_coverage_item", {
-    request: { id: row.id, expected_revision: row.revision },
+    request: revisionRequest(row),
   });
 export const previewCoverageInterval = (
   shift_template_id: string,
@@ -260,17 +242,8 @@ export function actualPreview(
   const start = addLocalDays(date.value, item.actual_start_day_offset),
     end = addLocalDays(date.value, item.actual_end_day_offset);
   if (!start.ok || !end.ok) return "Date out of range";
-  const weekdayLabels = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-  ] as const;
-  const startLabel = weekdayLabels[localWeekday(start.value)],
-    endLabel = weekdayLabels[localWeekday(end.value)];
+  const startLabel = weekdayNames[localWeekday(start.value)],
+    endLabel = weekdayNames[localWeekday(end.value)];
   return startLabel === endLabel
     ? `${startLabel} ${shift.start_time}–${shift.end_time}`
     : `${startLabel} ${shift.start_time} → ${endLabel} ${shift.end_time}`;
@@ -281,13 +254,9 @@ export interface PositionRestrictionData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface PositionRestriction extends PositionRestrictionData {
-  readonly id: string;
+export interface PositionRestriction
+  extends PositionRestrictionData, RecordMetadata {
   readonly employee_id: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
 }
 export const listPositionRestrictions = (
   employee_id: string,
@@ -309,9 +278,9 @@ export const updatePositionRestriction = (
   restriction: PositionRestrictionData,
 ) =>
   desktopInvoke<PositionRestriction>("update_employee_position_restriction", {
-    request: { id: row.id, expected_revision: row.revision, restriction },
+    request: { ...revisionRequest(row), restriction },
   });
 export const archivePositionRestriction = (row: PositionRestriction) =>
   desktopInvoke<PositionRestriction>("archive_employee_position_restriction", {
-    request: { id: row.id, expected_revision: row.revision },
+    request: revisionRequest(row),
   });

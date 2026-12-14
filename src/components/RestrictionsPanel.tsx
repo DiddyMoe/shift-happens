@@ -1,4 +1,8 @@
-import { useRef, useState } from "react";
+import { capitalize } from "../lib/text";
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
+import { useMemo, useRef, useState } from "react";
+import { staffLabels } from "../lib/staffLabels";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -17,7 +21,6 @@ import {
   type Employee,
   type RecordFilter,
 } from "../lib/employees";
-import { notesPlaceholder } from "../employees/format";
 import type { CommandResult } from "../lib/ipc";
 import { colorStyle } from "../lib/magnetColor";
 import { isActive, statusSuffix } from "../lib/positionsCoverage";
@@ -73,9 +76,6 @@ export interface RestrictionTarget<
 
 type Mutation = ReturnType<typeof useRecordMutation>;
 
-const capitalize = (text: string) =>
-  text.charAt(0).toUpperCase() + text.slice(1);
-
 /**
  * Cannot-work restrictions for one employee at a time. The employee comes
  * from the `?employee=` search parameter, so other screens can link here.
@@ -85,9 +85,11 @@ export function RestrictionsPanel<
   R extends RestrictionRecord,
 >({
   target,
+  edits,
   sourceRefresh,
 }: {
   target: RestrictionTarget<T, R>;
+  edits: DraftSwitch;
   /** Changes when the targets were edited on this screen, to reload them. */
   sourceRefresh: number;
 }) {
@@ -107,7 +109,11 @@ export function RestrictionsPanel<
   useOtherScreenChanges(reload);
   const mutation = useRecordMutation();
   const error = employees.error || targets.error;
-  const employee = employees.data?.find((e) => e.id === employeeId);
+  const staff = useMemo(
+    () => staffLabels(employees.data ?? []).employees(),
+    [employees.data],
+  );
+  const employee = staff.find((e) => e.id === employeeId);
   const titleId = `${target.sectionId}-title`;
   return (
     <section
@@ -139,7 +145,7 @@ export function RestrictionsPanel<
             {employeeId && employees.data && !employee && (
               <option value={employeeId}>Employee not found</option>
             )}
-            {employees.data?.map((e) => (
+            {staff.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.display_name}
                 {statusSuffix(e)}
@@ -177,6 +183,7 @@ export function RestrictionsPanel<
           target={target}
           employee={employee}
           targets={targets.data}
+          edits={edits}
           mutation={mutation}
         />
       )}
@@ -194,10 +201,14 @@ export function EmployeeRestrictionSection<
 >({
   target,
   employee,
+  edits,
+  onChanged,
   sourceRefresh = 0,
 }: {
   target: RestrictionTarget<T, R>;
   employee: Employee;
+  edits: DraftSwitch;
+  onChanged: () => void;
   sourceRefresh?: number | undefined;
 }) {
   const targets = useCommandQuery(
@@ -224,6 +235,8 @@ export function EmployeeRestrictionSection<
       targets={targets.data}
       mutation={mutation}
       embedded
+      edits={edits}
+      onChanged={onChanged}
     />
   );
 }
@@ -236,12 +249,16 @@ function RestrictionManager<
   employee,
   targets,
   mutation,
+  edits,
+  onChanged,
   embedded = false,
 }: {
   target: RestrictionTarget<T, R>;
   employee: Employee;
   targets: readonly T[];
   mutation: Mutation;
+  edits: DraftSwitch;
+  onChanged?: () => void;
   embedded?: boolean | undefined;
 }) {
   const { busy, feedback, setFeedback, run } = mutation;
@@ -265,7 +282,8 @@ function RestrictionManager<
   const focusHeading = () => focusAfterRender(() => heading.current);
   const employeeActive = isActive(employee);
   const activeTargets = targets.filter(isActive);
-  const findTarget = (id: string) => targets.find((t) => t.id === id);
+  const byId = new Map(targets.map((t) => [t.id, t]));
+  const findTarget = (id: string) => byId.get(id);
   const targetName = (id: string) =>
     findTarget(id)?.name ?? `Unavailable ${target.noun}`;
   function inEffect(row: R) {
@@ -276,13 +294,16 @@ function RestrictionManager<
     return "Yes";
   }
   function open(row: R | null, values: RestrictionValues) {
-    setDraft({ row, values });
-    setOpened((v) => v + 1);
-    setFeedback(null);
+    edits.change(() => {
+      setDraft({ row, values });
+      setOpened((v) => v + 1);
+      setFeedback(null);
+    });
   }
   function changed() {
     setDraft(null);
     setVersion((v) => v + 1);
+    onChanged?.();
   }
   async function save(values: RestrictionValues) {
     const row = draft?.row ?? null;
@@ -307,11 +328,13 @@ function RestrictionManager<
   const Noun = capitalize(target.noun);
   return (
     <div className="restrictions">
-      {!embedded && (
-        <h3 ref={heading} tabIndex={-1} className="restrictions-title">
-          Restrictions for {employee.display_name}
-        </h3>
-      )}
+      <h3
+        ref={heading}
+        tabIndex={-1}
+        className={embedded ? "visually-hidden" : "restrictions-title"}
+      >
+        Restrictions for {employee.display_name}
+      </h3>
       {!employeeActive && (
         <div className="notice notice-warn">
           <p>
@@ -371,7 +394,7 @@ function RestrictionManager<
       />
       {rows.error ? (
         <LoadError message={rows.error} onRetry={rows.reload} />
-      ) : rows.data === null ? (
+      ) : rows.data === null || rows.stale ? (
         <p className="status-line" role="status">
           Loading restrictions…
         </p>
@@ -454,7 +477,12 @@ function RestrictionManager<
                             className="btn btn-sm btn-danger"
                             type="button"
                             disabled={busy}
-                            onClick={() => setArchive(r)}
+                            onClick={() =>
+                              edits.change(() => {
+                                setDraft(null);
+                                setArchive(r);
+                              })
+                            }
                           >
                             Archive
                             <span className="visually-hidden">
@@ -477,6 +505,7 @@ function RestrictionManager<
           key={opened}
           label={Noun}
           isNew={draft.row === null}
+          edits={edits}
           initial={draft.values}
           targets={targets}
           employeeActive={employeeActive}
@@ -516,6 +545,7 @@ function RestrictionManager<
 function RestrictionForm<T extends RestrictionTargetRecord>({
   label,
   isNew,
+  edits,
   initial,
   targets,
   employeeActive,
@@ -526,6 +556,7 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
   /** Names the target field: "Shift template". */
   label: string;
   isNew: boolean;
+  edits: DraftSwitch;
   initial: RestrictionValues;
   targets: readonly T[];
   employeeActive: boolean;
@@ -533,7 +564,7 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
   onSave: (values: RestrictionValues) => void;
   onCancel: () => void;
 }) {
-  const [values, setValues] = useState(initial);
+  const [values, setValues] = useGuardedDraft(initial, edits);
   // The saved and the chosen target stay listed even when no longer active,
   // so the list always shows what Save sends.
   const options = targets.filter(
@@ -592,7 +623,7 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
             <textarea
               rows={3}
               maxLength={8000}
-              placeholder={notesPlaceholder}
+              placeholder={NOTES_PLACEHOLDER}
               value={values.notes ?? ""}
               onChange={(e) =>
                 setValues((v) => ({ ...v, notes: e.target.value || null }))
@@ -609,7 +640,7 @@ function RestrictionForm<T extends RestrictionTargetRecord>({
           className="btn btn-quiet"
           type="button"
           disabled={busy}
-          onClick={onCancel}
+          onClick={() => edits.change(onCancel)}
         >
           Cancel
         </button>

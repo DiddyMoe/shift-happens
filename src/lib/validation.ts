@@ -126,6 +126,21 @@ export interface ValidationResult {
     readonly message: string;
   }[];
 }
+// A complete check can still have an employee- or schedule-wide error.
+// Coverage calculations only subtract errors mapped to individual shifts.
+export function provisionalCoverage(result: ValidationResult | null) {
+  return (
+    !result?.complete ||
+    result.truncated ||
+    result.findings.some(
+      (finding) =>
+        finding.severity === "error" &&
+        !finding.assignment_id &&
+        !finding.counterpart_assignment_id,
+    )
+  );
+}
+
 export const validateSchedule = (id: string) =>
   desktopInvoke<ValidationResult>("validate_schedule", { request: { id } });
 
@@ -146,3 +161,67 @@ export const finalizeSchedule = (
       acknowledged_warning_ids: acknowledgedWarningIds,
     },
   });
+
+export interface AssignmentIssue {
+  readonly openOnly: boolean;
+  readonly severity: Severity;
+  readonly labels: readonly string[];
+  readonly messages: readonly string[];
+}
+
+// An overlap or rest violation applies to both shifts in the pair.
+export function blockingAssignments(report: ValidationResult) {
+  const blocked = new Map<string, { severity: "error" }>();
+  for (const finding of report.findings) {
+    if (finding.severity !== "error") continue;
+    for (const id of [
+      finding.assignment_id,
+      finding.counterpart_assignment_id,
+    ]) {
+      if (id) blocked.set(id, { severity: "error" });
+    }
+  }
+  return blocked;
+}
+
+export function indexAssignmentIssues(
+  report: ValidationResult | null,
+): ReadonlyMap<string, AssignmentIssue> {
+  const issues = new Map<
+    string,
+    {
+      severity: Severity;
+      openOnly: boolean;
+      labels: string[];
+      messages: string[];
+    }
+  >();
+  for (const finding of report?.findings ?? []) {
+    const label = validationCodeLabel(finding.code);
+    for (const id of [
+      finding.assignment_id,
+      finding.counterpart_assignment_id,
+    ]) {
+      if (!id) continue;
+      const issue = issues.get(id);
+      if (!issue) {
+        issues.set(id, {
+          severity: finding.severity,
+          openOnly: finding.code === "open_shift",
+          labels: [label],
+          messages: [finding.message],
+        });
+        continue;
+      }
+      if (finding.code !== "open_shift") issue.openOnly = false;
+      if (finding.severity === "error") issue.severity = "error";
+      if (!issue.labels.includes(label)) {
+        if (finding.severity === "error") issue.labels.unshift(label);
+        else issue.labels.push(label);
+      }
+      if (!issue.messages.includes(finding.message))
+        issue.messages.push(finding.message);
+    }
+  }
+  return issues;
+}

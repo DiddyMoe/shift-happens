@@ -3,11 +3,12 @@ import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   Confirmation,
   DirtySwitchDialog,
+  DirtyPageGuard,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
 } from "../RecordControls";
-import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import type { RecordFilter } from "../lib/employees";
@@ -26,6 +27,7 @@ import {
   type HolidayData,
   type HolidaySet,
 } from "../lib/holidays";
+import { readCommandResult } from "../lib/ipc";
 import { matchesFilter } from "../lib/positionsCoverage";
 import { CollisionList } from "./CollisionList";
 import { HolidayForm } from "./HolidayForm";
@@ -66,20 +68,25 @@ export function Holidays() {
   const [search, setSearch] = useState("");
   // Reads cover the whole year and reload only when the year changes or a
   // holiday is saved; the filters and search above apply on screen.
-  const [version, setVersion] = useState(0);
-  const yearKey = validYear ? `${year}#${version}` : null;
-  const holidays = useCommandQuery(yearKey, () => listHolidays(year));
-  const collisions = useCommandQuery(yearKey, () =>
-    readHolidayCollisions({ kind: "year", year }),
-  );
-  const rotation = useCommandQuery(validYear ? String(year) : null, () =>
-    previewHolidayRotation(year),
-  );
+  const yearInfo = useAsyncQuery(validYear ? String(year) : null, async () => {
+    const [holidays, collisions, rotation] = await Promise.all([
+      listHolidays(year),
+      readHolidayCollisions({ kind: "year", year }),
+      previewHolidayRotation(year),
+    ]);
+    return {
+      holidays: readCommandResult(holidays),
+      collisions: readCommandResult(collisions),
+      rotation: readCommandResult(rotation),
+    };
+  });
+  // Keep a same-year reload in place, but never label last year's results
+  // with the newly selected year while any of its reads are pending.
+  const current = yearInfo.stale ? null : yearInfo.data;
   // The custom coverage a holiday can choose; it doesn't depend on the year.
   const coverage = useCommandQuery("coverage", listHolidayCoverageTemplates);
   useOtherScreenChanges(() => {
-    setVersion((v) => v + 1);
-    rotation.reload();
+    yearInfo.reload();
     coverage.reload();
   });
   const [draft, setDraft] = useState<{
@@ -122,7 +129,8 @@ export function Holidays() {
     focusOn("list");
   }
   function choose(row: Holiday | null) {
-    if (row && draft?.row?.id === row.id && !isDirty) return;
+    if (row && draft?.row?.id === row.id && row.revision <= draft.row.revision)
+      return;
     if (isDirty) {
       setPendingSwitch({ kind: "row", row });
       return;
@@ -139,7 +147,7 @@ export function Holidays() {
   function saved(row: Holiday) {
     const next = afterSaveRef.current;
     afterSaveRef.current = null;
-    setVersion((v) => v + 1);
+    yearInfo.reload();
     if (next) {
       if (next.kind === "close") closeImmediate();
       else chooseImmediate(next.row);
@@ -149,7 +157,7 @@ export function Holidays() {
   }
   function archived() {
     setDraft(null);
-    setVersion((v) => v + 1);
+    yearInfo.reload();
   }
   async function save(data: HolidayData) {
     const row = draft?.row ?? null;
@@ -184,10 +192,9 @@ export function Holidays() {
     focusOn("detail");
   }
 
-  const loadError = holidays.error || collisions.error || rotation.error;
-  const refreshing = holidays.loading || collisions.loading || rotation.loading;
+  const { error: loadError, loading: refreshing } = yearInfo;
   const term = search.trim().toLowerCase();
-  const visible = (holidays.data ?? []).filter(
+  const visible = (current?.holidays ?? []).filter(
     (row) =>
       matchesFilter(row, filter) &&
       (setChoice === "all" || row.holiday_set === setChoice) &&
@@ -196,6 +203,7 @@ export function Holidays() {
   );
   return (
     <section className="page" aria-labelledby="page-title">
+      <DirtyPageGuard dirty={isDirty} subject="this holiday" />
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Holidays</h1>
@@ -208,7 +216,7 @@ export function Holidays() {
           <button
             className="btn btn-primary"
             type="button"
-            disabled={busy || !validYear || !holidays.data || !!loadError}
+            disabled={busy || !validYear || !current || !!loadError}
             onClick={() => choose(null)}
           >
             Add holiday
@@ -338,14 +346,8 @@ export function Holidays() {
           <p>Use a whole year from 1 through 9999.</p>
         </div>
       ) : loadError ? (
-        <LoadError
-          message={loadError}
-          onRetry={() => {
-            setVersion((v) => v + 1);
-            rotation.reload();
-          }}
-        />
-      ) : !holidays.data || !collisions.data || !rotation.data ? (
+        <LoadError message={loadError} onRetry={yearInfo.reload} />
+      ) : !current ? (
         <p className="status-line" role="status">
           Loading holidays…
         </p>
@@ -355,15 +357,15 @@ export function Holidays() {
           aria-busy={refreshing}
         >
           <div className="hol-year">
-            <RotationPreview rotation={rotation.data} />
-            <CollisionList year={year} collisions={collisions.data} />
+            <RotationPreview rotation={current.rotation} />
+            <CollisionList year={year} collisions={current.collisions} />
           </div>
           <div className="split">
             <HolidayList
               rows={visible}
               selectedId={draft?.row?.id ?? null}
               dirty={isDirty}
-              busy={busy}
+              busy={busy || refreshing}
               headingRef={listHeading}
               onChoose={choose}
             />

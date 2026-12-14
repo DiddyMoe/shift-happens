@@ -1,0 +1,424 @@
+import { useState } from "react";
+import { Link } from "react-router";
+import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
+import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useLocalToday } from "../hooks/useLocalToday";
+import { useRecordMutation } from "../hooks/useRecordMutation";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { desktopInvoke } from "../lib/ipc";
+import { formatHours } from "../lib/duration";
+import {
+  addLocalDays,
+  formatLocalDate,
+  parseLocalDate,
+} from "../lib/localDate";
+import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
+
+interface Day {
+  date: string;
+  template: string;
+  holiday: string | null;
+  custom: boolean;
+  stale_changes: Record<string, number>;
+  saved_dates: string[];
+  version: string;
+  changes: Record<string, number>;
+  lines: {
+    id: string;
+    position: string;
+    shift: string;
+    start_time: string;
+    end_time: string;
+    start_offset: number;
+    end_offset: number;
+    paid_minutes: number;
+    base_count: number;
+  }[];
+}
+
+export function DateCoverage({
+  initialDate,
+  edits,
+}: {
+  initialDate: string | null;
+  edits: DraftSwitch;
+}) {
+  const today = useLocalToday();
+  const [date, setDate] = useState(
+    initialDate && parseLocalDate(initialDate).ok ? initialDate : today,
+  );
+  const parsed = parseLocalDate(date);
+  const query = useCommandQuery(parsed.ok ? date : null, () =>
+    desktopInvoke<Day>("get_date_coverage", { date }),
+  );
+  const mutation = useRecordMutation();
+  useOtherScreenChanges(() => {
+    if (!edits.dirty) query.reload();
+  });
+  const day = parsed.ok && !query.stale && !query.error ? query.data : null;
+  function choose(next: string) {
+    if (next === date) return;
+    edits.change(() => {
+      mutation.setFeedback(null);
+      setDate(next);
+    });
+  }
+  function adjacent(delta: number) {
+    if (!parsed.ok) return "";
+    const moved = addLocalDays(parsed.value, delta);
+    return moved.ok ? formatLocalDate(moved.value) : "";
+  }
+  const previous = adjacent(-1),
+    next = adjacent(1);
+  function save(changes: Record<string, number>) {
+    if (!day) return;
+    void mutation.run(
+      () =>
+        desktopInvoke<null>("update_date_coverage", {
+          request: { date, version: day.version, changes },
+        }),
+      {
+        success: Object.keys(changes).length
+          ? "Coverage saved for " + date + "."
+          : "Default restored for " + date + ".",
+        onSuccess: query.reload,
+      },
+    );
+  }
+  return (
+    <div className="stack">
+      <div className="toolbar">
+        <label>
+          Operational date
+          <input
+            type="date"
+            min="0001-01-01"
+            max="9999-12-31"
+            value={date}
+            disabled={mutation.busy}
+            onChange={(e) => choose(e.target.value)}
+          />
+        </label>
+        <div className="cluster">
+          <button
+            className="btn"
+            disabled={!previous || mutation.busy}
+            onClick={() => choose(previous)}
+          >
+            Previous day
+          </button>
+          <button
+            className="btn"
+            disabled={!next || mutation.busy}
+            onClick={() => choose(next)}
+          >
+            Next day
+          </button>
+          <button
+            className="btn"
+            disabled={date === today || mutation.busy}
+            onClick={() => choose(today)}
+          >
+            Today
+          </button>
+        </div>
+        {!!query.data?.saved_dates.length && (
+          <label>
+            Saved exceptions
+            <select
+              value={query.data.saved_dates.includes(date) ? date : ""}
+              disabled={mutation.busy}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option disabled value="">
+                Choose a date
+              </option>
+              {query.data.saved_dates.map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      <RecordFeedback
+        feedback={mutation.feedback}
+        busy={mutation.busy}
+        onReload={() => {
+          mutation.setFeedback(null);
+          query.reload();
+        }}
+      />
+      {query.error && (
+        <>
+          <LoadError message={query.error} onRetry={query.reload} />
+          <Link to="/holidays">Review holidays</Link>
+        </>
+      )}
+      {!parsed.ok ? (
+        <p>Choose a date to see its coverage.</p>
+      ) : query.loading ? (
+        <p role="status">Resolving coverage…</p>
+      ) : (
+        day && (
+          <DayEditor
+            key={day.date + day.version}
+            day={day}
+            edits={edits}
+            busy={mutation.busy}
+            save={save}
+            clearFeedback={() => mutation.setFeedback(null)}
+          />
+        )
+      )}
+    </div>
+  );
+}
+
+function DayEditor({
+  day,
+  edits,
+  busy,
+  save,
+  clearFeedback,
+}: {
+  day: Day;
+  edits: DraftSwitch;
+  busy: boolean;
+  save: (changes: Record<string, number>) => void;
+  clearFeedback: () => void;
+}) {
+  const initial = day.lines.map((line) =>
+    String(day.changes[line.id] ?? line.base_count),
+  );
+  const [values, setValues] = useGuardedDraft(initial, edits);
+  const [confirm, setConfirm] = useState<"reset" | "outdated" | null>(null);
+  const [changesOnly, setChangesOnly] = useState(false);
+  // A multi-digit edit can temporarily equal the default (e.g. 1 → 12).
+  const [editing, setEditing] = useState<number | null>(null);
+  const outdated = Object.keys(day.stale_changes).length;
+  const stale = outdated > 0;
+  const saved = Object.keys(day.changes).length + outdated;
+  let missing = outdated;
+  const changes: Record<string, number> = {};
+  let total = 0,
+    minutes = 0;
+  const valid = values.every((v) => /^\d{1,3}$/.test(v) && Number(v) <= 100);
+  const items = [];
+  for (const [i, line] of day.lines.entries()) {
+    const count = Number(values[i]);
+    total += count;
+    minutes += count * line.paid_minutes;
+    const changed = count !== line.base_count || !values[i];
+    if (Object.hasOwn(day.stale_changes, line.id)) missing--;
+    if (changed) changes[line.id] = count;
+    items.push({ line, i, changed });
+  }
+  function edit(index: number, value: string) {
+    clearFeedback();
+    setValues((old) => old.map((v, i) => (i === index ? value : v)));
+  }
+  const count = Object.keys(changes).length;
+  return (
+    <section className="stack" aria-label="Coverage for one date">
+      <div className="cluster">
+        <h3 className="pc-title">{day.template}</h3>
+        <span className="tag">
+          {day.custom ? "Custom holiday coverage" : "Weekday default"}
+        </span>
+        {day.holiday && <strong>{day.holiday}</strong>}
+        {saved > 0 && <span className="tag tag-warn">Date exception</span>}
+      </div>
+      <p className="field-help">
+        Only new drafts and week copies use these counts. Existing rosters and
+        recurring templates stay unchanged. Enter 0 to omit a shift on this
+        date.
+      </p>
+      {stale && (
+        <p className="notice notice-warn" role="alert">
+          The shift, template or holiday changed. The table previews coverage
+          after clearing {outdated} outdated{" "}
+          {outdated === 1 ? "count" : "counts"}.
+          {missing > 0 &&
+            ` ${missing} ${missing === 1 ? "shift is" : "shifts are"} no longer on this template.`}{" "}
+          Review these changes before generating a draft.
+        </p>
+      )}
+      <div className="cluster">
+        <strong aria-live="polite">
+          {valid
+            ? `${total} required ${total === 1 ? "shift" : "shifts"} · ${formatHours(minutes)} paid`
+            : "Enter whole numbers from 0 to 100."}
+        </strong>
+        {!stale && (
+          <label className="choice-line">
+            <input
+              type="checkbox"
+              checked={changesOnly}
+              onChange={(e) => setChangesOnly(e.target.checked)}
+            />
+            Show only changes ({count})
+          </label>
+        )}
+      </div>
+      {day.lines.length === 0 ? (
+        <p>Add shifts to this template before editing by date.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Position</th>
+                <th scope="col">Shift</th>
+                <th scope="col">Default</th>
+                <th scope="col">{day.date}</th>
+                <th scope="col">{stale ? "Previously saved" : "Change"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map(({ line, i, changed }) =>
+                changesOnly && !changed && editing !== i ? null : (
+                  <tr key={line.id}>
+                    <th scope="row">{line.position}</th>
+                    <td>
+                      {line.shift}
+                      <div className="fine-print">
+                        {line.start_time}–{line.end_time}
+                        {line.start_offset
+                          ? " · Starts next day"
+                          : line.end_offset
+                            ? " · Ends next day"
+                            : ""}
+                      </div>
+                    </td>
+                    <td>{line.base_count}</td>
+                    <td>
+                      <input
+                        className="date-headcount"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={1}
+                        required
+                        aria-label={
+                          line.position +
+                          " " +
+                          line.shift +
+                          " required staff on " +
+                          day.date
+                        }
+                        disabled={busy || stale}
+                        value={values[i]}
+                        onFocus={() => setEditing(i)}
+                        onBlur={() => setEditing(null)}
+                        onChange={(e) => edit(i, e.target.value)}
+                      />
+                    </td>
+                    <td>
+                      {stale ? (
+                        day.stale_changes[line.id] !== undefined ? (
+                          `${day.stale_changes[line.id]} (outdated)`
+                        ) : (
+                          (day.changes[line.id] ?? "—")
+                        )
+                      ) : changed ? (
+                        <button
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={() => edit(i, String(line.base_count))}
+                        >
+                          Reset to {line.base_count}
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ),
+              )}
+            </tbody>
+          </table>
+          {changesOnly && !count && editing === null && (
+            <p className="status-line">No changes from the default.</p>
+          )}
+        </div>
+      )}
+      {valid && !total && day.lines.length > 0 && (
+        <p role="alert">Keep at least one required shift on this date.</p>
+      )}
+      <div className="cluster">
+        {stale ? (
+          count > 0 && (
+            <button
+              className="btn btn-primary"
+              disabled={busy || !total}
+              onClick={() => setConfirm("outdated")}
+            >
+              Clear outdated counts only…
+            </button>
+          )
+        ) : (
+          <button
+            className="btn btn-primary"
+            disabled={busy || !edits.dirty || !valid || !total}
+            onClick={() => save(changes)}
+          >
+            Save for {day.date}
+          </button>
+        )}
+        {edits.dirty && (
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              setValues(initial);
+              clearFeedback();
+            }}
+          >
+            Discard edits
+          </button>
+        )}
+        {!!saved && (
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => setConfirm("reset")}
+          >
+            Restore default…
+          </button>
+        )}
+      </div>
+      {confirm && (
+        <Confirmation
+          title={
+            confirm === "outdated"
+              ? "Clear outdated counts?"
+              : "Restore default coverage?"
+          }
+          busy={busy}
+          onCancel={() => setConfirm(null)}
+          confirmLabel={
+            confirm === "outdated" ? "Clear outdated counts" : "Restore default"
+          }
+          onConfirm={() => {
+            setConfirm(null);
+            save(confirm === "outdated" ? day.changes : {});
+          }}
+        >
+          {confirm === "outdated" ? (
+            <p>
+              Use the preview for {day.date}? This clears {outdated} outdated
+              {outdated === 1 ? " count" : " counts"} and keeps {count}{" "}
+              unchanged
+              {count === 1 ? " exception" : " exceptions"}.
+            </p>
+          ) : (
+            <p>
+              Clear all saved changes and pending edits for {day.date} and use{" "}
+              {day.template} again?
+            </p>
+          )}
+        </Confirmation>
+      )}
+    </section>
+  );
+}

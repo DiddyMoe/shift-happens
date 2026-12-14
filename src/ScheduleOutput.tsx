@@ -45,7 +45,7 @@ export function OutputDialog({
   );
 }
 
-export type OutputDialogKind = "export" | "print";
+export type OutputDialogKind = "export" | "print" | "manager-pdf";
 
 /** Export and Print for one explicit schedule. Export saves an Excel or PDF
  * file; Print opens a read-only preview that prints through the OS dialog.
@@ -59,6 +59,7 @@ export function ScheduleOutputActions({
   onOpenChange,
   primary,
   compact = false,
+  unsavedNotes,
 }: {
   schedule: Schedule;
   weekStart: Weekday;
@@ -69,6 +70,7 @@ export function ScheduleOutputActions({
   primary?: "print" | undefined;
   /** Combines Print and Export into one dropdown menu when not primary. */
   compact?: boolean | undefined;
+  unsavedNotes: number;
 }) {
   const [ownOpen, setOwnOpen] = useState<OutputDialogKind | null>(null);
   const open = onOpenChange ? (controlledOpen ?? null) : ownOpen;
@@ -133,8 +135,10 @@ export function ScheduleOutputActions({
         </>
       )}
       <Suspense fallback={<span role="status">Preparing document…</span>}>
-        {open === "export" && (
+        {(open === "export" || open === "manager-pdf") && (
           <ExportDialog
+            managerPdf={open === "manager-pdf"}
+            unsavedNotes={unsavedNotes}
             key={schedule.id}
             schedule={schedule}
             onClose={() => setOpen(null)}
@@ -142,6 +146,8 @@ export function ScheduleOutputActions({
         )}
         {open === "print" && (
           <PrintDialog
+            onManagerPdf={() => setOpen("manager-pdf")}
+            unsavedNotes={unsavedNotes}
             key={schedule.id}
             weekStart={weekStart}
             schedule={schedule}

@@ -45,6 +45,17 @@
   }
 
   /* Readiness checklist */
+  .gen-gap {
+    margin-block: 8px;
+    padding: 8px 10px;
+    border-left: 3px solid var(--warn);
+    background: var(--warn-soft);
+    font-size: 13px;
+  }
+  .gen-gap-list {
+    max-height: 25dvh;
+    overflow-y: auto;
+  }
   .gen-readiness {
     display: grid;
     gap: 10px;

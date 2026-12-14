@@ -84,6 +84,17 @@
     justify-content: space-between;
     gap: 10px 14px;
   }
+  .timeline-type label {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .timeline-type select {
+    width: auto;
+    min-height: 30px;
+    padding-block: 3px;
+  }
   .timeline-toolbar-group {
     display: flex;
     flex-wrap: wrap;
@@ -147,7 +158,10 @@
     font-size: 13px;
   }
   .timeline-wrap {
+    --timeline-staff-width: 164px;
     overflow: auto;
+    max-height: 70dvh;
+    scroll-padding: 96px 8px 8px var(--timeline-staff-width);
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
     background: var(--board);
@@ -155,7 +169,7 @@
   }
   .timeline-table {
     width: 100%;
-    min-width: min(980px, max(810px, 100%));
+    min-width: calc(var(--timeline-staff-width) + var(--day-count) * 50px);
     border-collapse: separate;
     border-spacing: 0;
     table-layout: fixed;
@@ -165,12 +179,14 @@
     height: clamp(32px, calc((100dvh - 360px) / var(--staff-count)), 54px);
   }
   .timeline-table col.timeline-staff-col {
-    width: 164px;
+    width: var(--timeline-staff-width);
   }
-  .timeline-table thead th {
+  .timeline-table thead {
     position: sticky;
     top: 0;
     z-index: 3;
+  }
+  .timeline-table thead th {
     padding: 6px 4px;
     border-right: 1px solid var(--rule);
     border-bottom: 1px solid var(--rule-strong);
@@ -178,6 +194,7 @@
     text-align: center;
   }
   .timeline-table thead th.timeline-corner {
+    position: sticky;
     left: 0;
     z-index: 4;
     text-align: left;
@@ -244,7 +261,7 @@
     white-space: nowrap;
   }
   .timeline-table tbody td {
-    padding: 3px;
+    padding: 3px 2px;
     border-right: 1px solid var(--rule);
     border-bottom: 1px solid var(--rule);
     vertical-align: middle;
@@ -260,12 +277,13 @@
   }
   .timeline-cell-stack {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
   .timeline-pill {
     display: block;
     width: 100%;
-    padding: 2px 4px;
+    padding: 2px 1px;
     border: 1px solid transparent;
     border-radius: 4px;
     font-size: 11px;

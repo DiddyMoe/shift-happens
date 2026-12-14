@@ -1,0 +1,276 @@
+@layer components {
+  .handoff {
+    --lane-height: clamp(46px, 6.4dvh, 76px);
+    display: grid;
+    gap: 12px;
+    grid-template-columns: 108px minmax(0, 1fr);
+    align-items: start;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .handoff-days {
+    display: grid;
+    gap: 5px;
+  }
+  .handoff-days button {
+    display: grid;
+    align-content: center;
+    gap: 4px;
+    min-height: 55px;
+    padding: 6px 9px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--board-2);
+    text-align: left;
+  }
+  .handoff-days button[aria-pressed="true"] {
+    background: var(--highlight-soft);
+    border-color: var(--highlight);
+    box-shadow: inset 3px 0 var(--highlight);
+  }
+  .handoff-days span {
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .handoff-days b {
+    margin-left: 3px;
+    color: var(--warn);
+  }
+  .handoff-days .is-error,
+  .handoff-main header em {
+    color: var(--danger);
+    font-style: normal;
+  }
+  .handoff-main header b {
+    color: var(--ok);
+  }
+  .handoff-main header,
+  .handoff-issues {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-block: 6px 10px;
+  }
+  .handoff-main header {
+    justify-content: space-between;
+  }
+  .handoff-main header h3 {
+    font-size: 14px;
+  }
+  .handoff-main {
+    min-width: 0;
+  }
+  .handoff-scroll {
+    overflow: auto;
+    border: 1px solid var(--rule-strong);
+    border-radius: 9px;
+  }
+  .handoff-grid {
+    min-width: 640px;
+  }
+  .handoff-line {
+    display: grid;
+    grid-template-columns: 112px 1fr;
+    border-bottom: 1px solid var(--rule);
+  }
+  .handoff-line:last-child {
+    border: 0;
+  }
+  .handoff-line > strong {
+    display: flex;
+    align-items: center;
+    padding: 5px 9px;
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .handoff-line > div {
+    position: relative;
+    overflow: hidden;
+  }
+  .handoff-plot svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .handoff-ratio {
+    position: absolute;
+    transform: translateX(-50%);
+    padding: 2px 5px;
+    border-radius: 5px;
+    background: var(--board);
+    color: var(--ok);
+    border: 1px solid currentColor;
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .handoff-ratio:disabled {
+    opacity: 1;
+  }
+  .handoff-ratio.is-gap {
+    color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .handoff-axis {
+    height: 43px;
+  }
+  .handoff-axis span {
+    position: absolute;
+    top: 0;
+    text-align: center;
+    background: var(--info-soft);
+    border-right: 1px solid var(--rule-strong);
+    line-height: 22px;
+    font-weight: 650;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .handoff-axis small {
+    position: absolute;
+    bottom: 2px;
+    font-size: 11px;
+    color: var(--ink-2);
+    padding-left: 2px;
+  }
+  .handoff-midnight,
+  .handoff-lane i {
+    position: absolute;
+    inset-block: 0;
+    pointer-events: none;
+    border-left: 1px solid var(--rule);
+  }
+  .handoff-midnight {
+    z-index: 1;
+    border-left: 1px dashed var(--ink-2);
+  }
+  .handoff-bar {
+    position: absolute;
+    padding: 2px 6px;
+    height: calc(var(--lane-height) - 6px);
+    display: grid;
+    align-content: center;
+    gap: 1px;
+    text-align: left;
+    font-size: 12px;
+    border-radius: 6px;
+    border: 1px solid var(--magnet-edge);
+    background: var(--magnet, var(--magnet-default));
+    color: var(--magnet-ink);
+  }
+  .handoff-bar > * {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .handoff-bar small {
+    font-size: 11px;
+  }
+  .handoff-bar.warning,
+  .handoff-bar.is-open {
+    background: var(--warn-soft);
+    border: 1px dashed var(--warn);
+    color: var(--ink);
+  }
+  .handoff-bar.is-open {
+    background: repeating-linear-gradient(
+      45deg,
+      var(--warn-soft) 0 5px,
+      var(--board) 5px 9px
+    );
+  }
+  .handoff-bar.error {
+    background: var(--danger-soft);
+    border: 2px solid var(--danger);
+    color: var(--ink);
+  }
+  .handoff-bar:is(:hover, :focus-visible, [aria-pressed="true"]),
+  .handoff-ratio:enabled:hover {
+    outline: 2px solid var(--ink);
+    outline-offset: -2px;
+  }
+  .handoff-issues .pill {
+    white-space: normal;
+    text-align: left;
+  }
+  :root[data-theme^="high-contrast"]
+    .handoff-bar:not(.warning, .error, .is-open) {
+    background: var(--board);
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+  @media (max-width: 1100px) {
+    .handoff {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .handoff-days {
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+    }
+    .handoff-days button {
+      padding-inline: 4px;
+      text-align: center;
+    }
+  }
+  .ws-dock-shell.has-dock .handoff {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-dock-shell.has-dock .handoff-days {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .ws-dock-shell.has-dock .handoff-days button {
+    padding-inline: 3px;
+    text-align: center;
+  }
+}
+
+@layer components {
+  .handoff-mode {
+    margin-bottom: 10px;
+  }
+  .duty-cursor {
+    width: 100%;
+    accent-color: var(--highlight);
+    cursor: ew-resize;
+    padding: 0;
+  }
+  .duty-hours {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .duty-list {
+    display: grid;
+    gap: 5px;
+  }
+  .duty-shift {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    padding: 10px;
+    background: var(--board-2);
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    color: var(--ink);
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+  }
+  .duty-shift > span:first-child {
+    flex: 1 1 175px;
+    overflow-wrap: anywhere;
+  }
+  .duty-shift > span:nth-child(2) {
+    color: var(--ink-2);
+  }
+  .duty-shift:is(:enabled:hover, [aria-pressed="true"]) {
+    background: var(--highlight-soft);
+    border-color: var(--highlight);
+  }
+  .duty-shift:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+}

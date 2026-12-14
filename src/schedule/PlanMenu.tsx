@@ -27,7 +27,7 @@ export function PlanMenu({
   onSetCurrent: () => void;
   onClearCurrent: () => void;
   onDetails: () => void;
-  onChanges: () => void;
+  onChanges: (source: "final" | "published") => void;
   onCallOff: () => void;
   onArchive: () => void;
   onDelete: () => void;
@@ -71,8 +71,16 @@ export function PlanMenu({
         (isCurrent
           ? item("Clear current", onClearCurrent)
           : item("Set as current", onSetCurrent))}
-      {schedule.finalized_once &&
-        item("Changes since last final…", onChanges, { dialog: true })}
+      {schedule.finalized_once && (
+        <>
+          {item("Changes since publication…", () => onChanges("published"), {
+            dialog: true,
+          })}
+          {item("Changes since last final…", () => onChanges("final"), {
+            dialog: true,
+          })}
+        </>
+      )}
       {draft
         ? item("Rename and notes…", onDetails, { dialog: true })
         : item("Schedule details…", onDetails, { dialog: true })}

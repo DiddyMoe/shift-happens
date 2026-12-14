@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-published-changes"
+description = "Enables the get_published_changes command without any pre-configured scope."
+commands.allow = ["get_published_changes"]
+
+[[permission]]
+identifier = "deny-get-published-changes"
+description = "Denies the get_published_changes command without any pre-configured scope."
+commands.deny = ["get_published_changes"]

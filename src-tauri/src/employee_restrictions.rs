@@ -430,6 +430,55 @@ impl RestrictionIndex {
             windows: merged,
         })
     }
+    fn matching(
+        &self,
+        employee_id: &str,
+        category: TimeOfDay,
+        candidate: LocalInterval,
+    ) -> AppResult<impl Iterator<Item = &str>> {
+        let first = candidate.start().date().subtract_days(1)?;
+        let last = candidate.end().date();
+        let index = self.windows.partition_point(|&(_, end)| end < last);
+        if self
+            .windows
+            .get(index)
+            .is_none_or(|&(start, _)| start > first)
+        {
+            return Err(AppError::new(
+                ErrorCode::ConfigurationInvalid,
+                "The candidate is outside the restriction snapshot's expanded windows.",
+            ));
+        }
+        Ok(self
+            .employees
+            .get(employee_id)
+            .into_iter()
+            .flat_map(move |employee| {
+                let categories = employee
+                    .categories
+                    .iter()
+                    .filter_map(move |(id, blocked)| (*blocked == category).then_some(id.as_str()));
+                let occurrences = &employee.occurrences;
+                let begin = occurrences.partition_point(|o| o.interval.start().date() < first);
+                let times = occurrences[begin..]
+                    .iter()
+                    .take_while(move |o| o.interval.start() < candidate.end())
+                    .filter_map(move |o| o.interval.overlaps(candidate).then_some(o.id.as_str()));
+                categories.chain(times)
+            }))
+    }
+    /// Candidate ranking needs only the first hit, without collecting source IDs.
+    pub(crate) fn blocks(
+        &self,
+        employee_id: &str,
+        category: TimeOfDay,
+        candidate: LocalInterval,
+    ) -> AppResult<bool> {
+        Ok(self
+            .matching(employee_id, category, candidate)?
+            .next()
+            .is_some())
+    }
     /// Complete, bounded source IDs. Callers construct their diagnostic provenance from this result.
     pub fn evaluate<'a>(
         &'a self,
@@ -437,35 +486,7 @@ impl RestrictionIndex {
         category: TimeOfDay,
         candidate: LocalInterval,
     ) -> AppResult<Vec<&'a str>> {
-        let first = candidate.start().date().subtract_days(1)?;
-        let last = candidate.end().date();
-        if !self.windows.iter().any(|&(a, b)| a <= first && last <= b) {
-            return Err(AppError::new(
-                ErrorCode::ConfigurationInvalid,
-                "The candidate is outside the restriction snapshot's expanded windows.",
-            ));
-        }
-        let Some(employee) = self.employees.get(employee_id) else {
-            return Ok(Vec::new());
-        };
-        let mut matches = BTreeSet::new();
-        for (id, blocked) in &employee.categories {
-            if *blocked == category {
-                matches.insert(id.as_str());
-            }
-        }
-        let first_start = LocalDateTime::from_date_time(first, LocalTime::parse("0000")?, 0)?;
-        let begin = employee
-            .occurrences
-            .partition_point(|o| o.interval.start() < first_start);
-        let end = employee
-            .occurrences
-            .partition_point(|o| o.interval.start() < candidate.end());
-        for occurrence in &employee.occurrences[begin..end] {
-            if occurrence.interval.overlaps(candidate) {
-                matches.insert(occurrence.id.as_str());
-            }
-        }
+        let matches: BTreeSet<_> = self.matching(employee_id, category, candidate)?.collect();
         Ok(matches.into_iter().collect())
     }
 }

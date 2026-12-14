@@ -9,15 +9,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  Link,
-  Navigate,
-  NavLink,
-  Route,
-  Routes,
-  useLocation,
-} from "react-router";
-import { Popover } from "./Popover";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router";
+import { Sidebar } from "./Sidebar";
+import { onAppEvent } from "./lib/appEvents";
+import { readPreference, writePreference } from "./lib/preferences";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import { errorText } from "./lib/recordFeedback";
 import { HelpContent, HelpQuickReference } from "./HelpContent";
@@ -25,7 +20,6 @@ import { applyTheme, rememberTheme, rememberedTheme } from "./lib/theme";
 import {
   getThemeDefinition,
   isThemePreference,
-  THEMES,
   type ThemePreference,
 } from "./lib/themes";
 import { Backup } from "./Backup";
@@ -41,19 +35,20 @@ import {
 import {
   legacyRoutes,
   managerRoutes,
-  navGroups,
-  utilityKeys,
   type ManagerRoute,
-  type ManagerRouteKey,
-} from "./routes";
+} from "./lib/appManifest";
 import type { StartupReport } from "./lib/startup";
+
+const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
 
 // Keep the schedule and startup recovery path immediately available.
 const AllSchedules = lazy(() =>
   import("./AllSchedules").then((module) => ({ default: module.AllSchedules })),
 );
 const Holidays = lazy(() =>
-  import("./Holidays").then((module) => ({ default: module.Holidays })),
+  import("./holidays/HolidaysPage").then((module) => ({
+    default: module.Holidays,
+  })),
 );
 const Settings = lazy(() =>
   import("./Settings").then((module) => ({ default: module.Settings })),
@@ -62,12 +57,14 @@ const About = lazy(() =>
   import("./About").then((module) => ({ default: module.About })),
 );
 const AvailabilityPto = lazy(() =>
-  import("./AvailabilityPto").then((module) => ({
+  import("./availability/AvailabilityPtoPage").then((module) => ({
     default: module.AvailabilityPto,
   })),
 );
 const Employees = lazy(() =>
-  import("./Employees").then((module) => ({ default: module.Employees })),
+  import("./employees/EmployeesPage").then((module) => ({
+    default: module.Employees,
+  })),
 );
 const PositionsCoverage = lazy(() =>
   import("./PositionsCoverage").then((module) => ({
@@ -75,28 +72,10 @@ const PositionsCoverage = lazy(() =>
   })),
 );
 const ShiftTemplates = lazy(() =>
-  import("./ShiftTemplates").then((module) => ({
+  import("./shift-templates/ShiftTemplatesPage").then((module) => ({
     default: module.ShiftTemplates,
   })),
 );
-
-const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
-
-function readCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(SIDEBAR_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-function saveCollapsed(collapsed: boolean) {
-  try {
-    window.localStorage.setItem(SIDEBAR_KEY, String(collapsed));
-  } catch {
-    // Convenience preference only.
-  }
-}
 
 function NotFoundPage() {
   return (
@@ -130,358 +109,6 @@ function LegacyRedirect({ path }: { path: (typeof legacyRoutes)[number] }) {
   if (path === "/generate-schedule") next.set("open", "generate");
   const query = next.toString();
   return <Navigate replace to={query ? `/?${query}` : "/"} />;
-}
-
-function NavIcon({ routeKey }: { routeKey: ManagerRouteKey }) {
-  switch (routeKey) {
-    case "schedule":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <rect
-            x="2"
-            y="3"
-            width="12"
-            height="11"
-            rx="1.8"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <path
-            d="M5 1.8v2.4M11 1.8v2.4M2 6.5h12"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case "schedules":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M2.5 4.2h11M2.5 8h11M2.5 11.8h7.5"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case "employees":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <circle
-            cx="6"
-            cy="5.4"
-            r="2.3"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <path
-            d="M2.2 13.2c.4-2.1 1.9-3.4 3.8-3.4s3.4 1.3 3.8 3.4M10.8 4.4a2 2 0 0 1 0 3.7M11.6 10c1.3.3 2.2 1.3 2.5 3.1"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case "availability_pto":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <circle
-            cx="8"
-            cy="8"
-            r="6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <path
-            d="M8 4.6V8l2.5 1.6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case "shift_templates":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <rect
-            x="2"
-            y="2.5"
-            width="5.2"
-            height="4.8"
-            rx="1"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <rect
-            x="8.8"
-            y="2.5"
-            width="5.2"
-            height="4.8"
-            rx="1"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <rect
-            x="2"
-            y="9"
-            width="12"
-            height="4.5"
-            rx="1"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-        </svg>
-      );
-    case "positions_coverage":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M3 3h10v10H3zM3 7h10M7.5 7v6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-    case "holidays":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M8 1.8l1.7 3.7 4 .5-3 2.8.8 4L8 10.9 4.5 12.8l.8-4-3-2.8 4-.5z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.25"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-    case "backup":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M3 3h8l2 2v8H3z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M5.5 3v3.5h5V3M5.5 13V9.5h5V13"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.2"
-          />
-        </svg>
-      );
-    case "settings":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <circle
-            cx="8"
-            cy="8"
-            r="2.3"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <path
-            d="M8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-        </svg>
-      );
-    case "about":
-      return (
-        <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-          <circle
-            cx="8"
-            cy="8"
-            r="6.2"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <path
-            d="M8 7.2v3.6"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
-          <circle cx="8" cy="5.1" r="0.8" fill="currentColor" />
-        </svg>
-      );
-  }
-}
-
-function NavItems({
-  keys,
-  collapsed,
-  scheduleBadge,
-}: {
-  keys: readonly ManagerRouteKey[];
-  collapsed: boolean;
-  scheduleBadge?: { openShifts: number; errors: number } | undefined;
-}) {
-  return keys.map((key) => {
-    const route = managerRoutes.find((item) => item.key === key);
-    const badgeCount =
-      route?.key === "schedule" && scheduleBadge
-        ? scheduleBadge.errors > 0
-          ? scheduleBadge.errors
-          : scheduleBadge.openShifts
-        : 0;
-    const badgeTone =
-      route?.key === "schedule" && scheduleBadge && scheduleBadge.errors > 0
-        ? "is-error"
-        : "is-warn";
-    return (
-      route && (
-        <li key={route.key}>
-          <NavLink
-            to={route.path}
-            end
-            title={collapsed ? route.label : undefined}
-            aria-label={collapsed ? route.label : undefined}
-            className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
-          >
-            <NavIcon routeKey={route.key} />
-            {!collapsed && <span className="nav-label">{route.label}</span>}
-            {!collapsed && badgeCount > 0 && (
-              <span
-                className={`nav-badge ${badgeTone}`}
-                title={
-                  scheduleBadge && scheduleBadge.errors > 0
-                    ? `${scheduleBadge.errors} blocking errors`
-                    : `${scheduleBadge?.openShifts ?? 0} open shifts`
-                }
-              >
-                {badgeCount}
-              </span>
-            )}
-            {collapsed && badgeCount > 0 && (
-              <span
-                className={`nav-badge-dot ${badgeTone}`}
-                aria-hidden="true"
-              />
-            )}
-          </NavLink>
-        </li>
-      )
-    );
-  });
-}
-
-function HelpIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-      <circle
-        cx="8"
-        cy="8"
-        r="6.2"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-      />
-      <path
-        d="M6.2 6.3a1.9 1.9 0 0 1 3.7.4c0 1.3-1.9 1.6-1.9 2.8"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
-      <circle cx="8" cy="11.7" r="0.8" fill="currentColor" />
-    </svg>
-  );
-}
-
-function WelcomeIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M8 2l1.3 3.2L12.5 6.5l-3.2 1.3L8 11l-1.3-3.2L3.5 6.5l3.2-1.3zM12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-function PaletteIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="M8 2a6 6 0 1 0 0 12h1.2a1.4 1.4 0 0 0 1-2.4 1.3 1.3 0 0 1 1-2.2h1.3A2.5 2.5 0 0 0 14 7.1 6 6 0 0 0 8 2z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.25"
-      />
-      <circle cx="5.5" cy="6.5" r="0.8" fill="currentColor" />
-      <circle cx="8" cy="4.8" r="0.8" fill="currentColor" />
-      <circle cx="10.7" cy="6.4" r="0.8" fill="currentColor" />
-      <circle cx="5.6" cy="9.7" r="0.8" fill="currentColor" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-      <circle
-        cx="7"
-        cy="7"
-        r="4.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.35"
-      />
-      <path
-        d="M10.4 10.4L13.8 13.8"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-function RailToggleIcon({ collapsed }: { collapsed: boolean }) {
-  return (
-    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-      <rect
-        x="2"
-        y="2.5"
-        width="12"
-        height="11"
-        rx="1.8"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-      />
-      <path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.3" />
-      <path
-        d={collapsed ? "M8.8 6l2 2-2 2" : "M10.8 6l-2 2 2 2"}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 // Preferences apply immediately. Serialize writes per setting so a late
@@ -548,55 +175,50 @@ export function App({ startup }: { startup: StartupReport }) {
 
   const [operationNotice, setOperationNotice] = useState("");
   const [themeToast, setThemeToast] = useState("");
-  const [userCollapsed, setUserCollapsed] = useState(readCollapsed);
+  const [userCollapsed, setUserCollapsed] = useState(
+    () => readPreference(SIDEBAR_KEY) === "true",
+  );
   const [dockOpen, setDockOpen] = useState(false);
   const [manualDockToggle, setManualDockToggle] = useState(false);
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia("(max-width: 960px)").matches,
+  );
   const [foldWidth, setFoldWidth] = useState(
     () =>
       window.matchMedia("(min-width:1080px) and (max-width:1380px)").matches,
   );
-  const autoFolded = dockOpen && foldWidth && !manualDockToggle;
+  const autoFolded =
+    ((dockOpen && foldWidth) || (narrow && pathname === "/")) &&
+    !manualDockToggle;
   const sidebarCollapsed = userCollapsed || autoFolded;
   useEffect(() => {
     const mq = window.matchMedia("(min-width:1080px) and (max-width:1380px)");
-    const resize = () => setFoldWidth(mq.matches);
-    function dock(event: Event) {
-      const open = (event as CustomEvent<boolean>).detail;
-      setDockOpen(open);
-      if (!open) setManualDockToggle(false);
+    const compact = window.matchMedia("(max-width: 960px)");
+    function resizeRail() {
+      setNarrow(compact.matches);
+      setManualDockToggle(false);
     }
+    const resize = () => setFoldWidth(mq.matches);
+    const unsubscribe = onAppEvent("dock-state", (open) => {
+      setDockOpen(open);
+      if (!open && !compact.matches) setManualDockToggle(false);
+    });
     mq.addEventListener("change", resize);
-    window.addEventListener("shifthappens:dock-state", dock);
+    compact.addEventListener("change", resizeRail);
+
     return () => {
       mq.removeEventListener("change", resize);
-      window.removeEventListener("shifthappens:dock-state", dock);
+      compact.removeEventListener("change", resizeRail);
+      unsubscribe();
     };
   }, []);
   const [cmdkOpen, setCmdkOpen] = useState(false);
-  const themeDialog = useRef<HTMLDialogElement>(null);
-  const [scheduleBadge, setScheduleBadge] = useState<{
-    openShifts: number;
-    errors: number;
-  }>({ openShifts: 0, errors: 0 });
-
-  useEffect(() => {
-    function onBadge(event: Event) {
-      const detail = (
-        event as CustomEvent<{ openShifts: number; errors: number }>
-      ).detail;
-      if (detail) setScheduleBadge(detail);
-    }
-    window.addEventListener("shifthappens:schedule-badge", onBadge);
-    return () =>
-      window.removeEventListener("shifthappens:schedule-badge", onBadge);
-  }, []);
-
   const toggleSidebar = useCallback(() => {
     const next = !sidebarCollapsed;
-    if (dockOpen) setManualDockToggle(true);
+    if (dockOpen || narrow) setManualDockToggle(true);
     setUserCollapsed(next);
-    saveCollapsed(next);
-  }, [sidebarCollapsed, dockOpen]);
+    writePreference(SIDEBAR_KEY, String(next));
+  }, [sidebarCollapsed, dockOpen, narrow]);
   useEffect(() => {
     let canceled = false;
     void getSettings()
@@ -630,7 +252,9 @@ export function App({ startup }: { startup: StartupReport }) {
           setWelcomeCompleted(done);
           if (!welcomeAutoChecked.current) {
             welcomeAutoChecked.current = true;
-            if (!done || startup.classification === "new_database") {
+            // The first launch already seeds this preference as false.
+            // The startup report stays "new" across WebView reloads.
+            if (!done) {
               setWelcomeOpen(true);
             }
           }
@@ -643,7 +267,7 @@ export function App({ startup }: { startup: StartupReport }) {
     return () => {
       canceled = true;
     };
-  }, [themeWriter, welcomeWriter, startup.classification]);
+  }, [themeWriter, welcomeWriter]);
 
   useEffect(() => {
     applyTheme(theme);
@@ -705,16 +329,7 @@ export function App({ startup }: { startup: StartupReport }) {
   );
 
   useEffect(() => {
-    function completed(event: Event) {
-      const { origin, status, message } = (
-        event as CustomEvent<{
-          command: string;
-          origin: string;
-          status: string;
-          id: string | null;
-          message: string | null;
-        }>
-      ).detail;
+    return onAppEvent("operation", ({ origin, status, message }) => {
       // A change finished after you moved to another screen: say how it went.
       if (origin === window.location.hash) return;
       if (status === "success")
@@ -728,10 +343,7 @@ export function App({ startup }: { startup: StartupReport }) {
         setOperationNotice(
           `A change you started on another screen wasn't saved.${message ? ` ${message}` : ""}`,
         );
-    }
-    window.addEventListener("shifthappens:operation", completed);
-    return () =>
-      window.removeEventListener("shifthappens:operation", completed);
+    });
   }, []);
 
   useLayoutEffect(() => {
@@ -810,8 +422,6 @@ export function App({ startup }: { startup: StartupReport }) {
     about: <About startup={startup} />,
   };
 
-  const activeThemeDef = getThemeDefinition(theme);
-
   return (
     <>
       <div
@@ -824,168 +434,15 @@ export function App({ startup }: { startup: StartupReport }) {
         >
           Skip to main content
         </button>
-        <aside className="sidebar">
-          <div className="sidebar-top">
-            <div className="brand">
-              <img src="./icon.svg" alt="" width="30" height="30" />
-              {!sidebarCollapsed && <p className="brand-name">Shift Happens</p>}
-            </div>
-            <button
-              type="button"
-              className="sidebar-collapse-btn"
-              onClick={toggleSidebar}
-              aria-expanded={!sidebarCollapsed}
-              aria-label={
-                sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
-              }
-              title={
-                sidebarCollapsed
-                  ? "Expand sidebar (Ctrl+B)"
-                  : "Collapse sidebar (Ctrl+B)"
-              }
-            >
-              <RailToggleIcon collapsed={sidebarCollapsed} />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className="sidebar-quick-jump"
-            onClick={() => setCmdkOpen(true)}
-            title="Quick Jump (Ctrl+K)"
-            aria-label="Quick Jump"
-          >
-            <SearchIcon />
-            {!sidebarCollapsed && (
-              <>
-                <span className="sidebar-quick-jump-label">Quick jump…</span>
-                <kbd>Ctrl+K</kbd>
-              </>
-            )}
-          </button>
-
-          <nav aria-label="Main navigation">
-            {navGroups.map((group) => (
-              <div className="nav-group" key={group.keys[0]}>
-                {group.label && !sidebarCollapsed && (
-                  <p className="nav-group-label" id={`nav-${group.keys[0]}`}>
-                    {group.label}
-                  </p>
-                )}
-                <ul
-                  className="nav-list"
-                  aria-labelledby={
-                    group.label && !sidebarCollapsed
-                      ? `nav-${group.keys[0]}`
-                      : undefined
-                  }
-                >
-                  <NavItems
-                    keys={group.keys}
-                    collapsed={sidebarCollapsed}
-                    scheduleBadge={scheduleBadge}
-                  />
-                </ul>
-              </div>
-            ))}
-            <ul className="nav-list nav-utility">
-              <NavItems keys={utilityKeys} collapsed={sidebarCollapsed} />
-            </ul>
-          </nav>
-
-          <div className="sidebar-footer">
-            <div className="sidebar-utility-dock">
-              <button
-                type="button"
-                className="nav-link sidebar-dock-btn"
-                onClick={() => themeDialog.current?.showModal()}
-                aria-haspopup="dialog"
-                aria-label={`Choose theme, currently ${activeThemeDef.name}`}
-                title={`Theme: ${activeThemeDef.name}`}
-              >
-                <PaletteIcon />
-                {!sidebarCollapsed && (
-                  <span className="nav-label">{activeThemeDef.name}</span>
-                )}
-              </button>
-              <Popover
-                label={<HelpIcon />}
-                className="nav-link sidebar-dock-icon"
-                ariaLabel="Help, Welcome Guide, and About"
-                title="Help, Welcome Guide & About (F1)"
-                panelLabel="Help and app info"
-                panelClassName="menu sidebar-help-popover"
-              >
-                <button type="button" className="menu-item" onClick={openHelp}>
-                  <HelpIcon />
-                  <span style={{ marginLeft: 8, flex: 1 }}>
-                    Help &amp; Quick Reference
-                  </span>
-                  <kbd>F1</kbd>
-                </button>
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={openWelcome}
-                >
-                  <WelcomeIcon />
-                  <span style={{ marginLeft: 8 }}>Welcome Guide</span>
-                </button>
-                <hr className="menu-sep" />
-                <NavLink to="/about" className="menu-item">
-                  <NavIcon routeKey="about" />
-                  <span style={{ marginLeft: 8 }}>
-                    About · v{__APP_VERSION__}
-                  </span>
-                </NavLink>
-              </Popover>
-            </div>
-            {!sidebarCollapsed && (
-              <p className="sidebar-version">v{__APP_VERSION__}</p>
-            )}
-
-            <dialog
-              ref={themeDialog}
-              closedby="any"
-              className="dialog theme-modal"
-              aria-labelledby="theme-title"
-              onKeyDown={trapDialogFocus}
-            >
-              <div className="theme-modal-head">
-                <h2 id="theme-title">Choose a theme</h2>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => themeDialog.current?.close()}
-                >
-                  Done
-                </button>
-              </div>
-              <div className="theme-modal-grid">
-                {THEMES.map((def) => (
-                  <button
-                    key={def.id}
-                    type="button"
-                    className="theme-pop-item"
-                    aria-pressed={theme === def.id}
-                    onClick={() => selectTheme(def.id)}
-                    title={def.description}
-                  >
-                    <span className="theme-bars" aria-hidden="true">
-                      {def.swatches.map((color, i) => (
-                        <span key={i} style={{ background: color }} />
-                      ))}
-                    </span>
-                    <strong>
-                      {def.name} {theme === def.id && "✓"}
-                    </strong>
-                    <small>{def.badge ?? def.category}</small>
-                  </button>
-                ))}
-              </div>
-            </dialog>
-          </div>
-        </aside>
+        <Sidebar
+          sidebarCollapsed={sidebarCollapsed}
+          toggleSidebar={toggleSidebar}
+          openQuickJump={() => setCmdkOpen(true)}
+          openHelp={openHelp}
+          openWelcome={openWelcome}
+          theme={theme}
+          selectTheme={selectTheme}
+        />
 
         <main
           id="main-content"

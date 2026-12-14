@@ -121,6 +121,15 @@ pub const REGISTRY: &[SettingDefinition] = &[
         description: "First day of any two-week pay period",
     },
     SettingDefinition {
+        key: "publication_lead_days",
+        value_type: ValueType::Integer,
+        default: None,
+        nullable: true,
+        editable: true,
+        owner: SettingOwner::Settings,
+        description: "Calendar days before a schedule starts (0–365). Leave blank to turn off reminders. This target never blocks finalization.",
+    },
+    SettingDefinition {
         key: "max_consecutive_workdays",
         value_type: ValueType::Integer,
         default: Some("5"),
@@ -277,6 +286,7 @@ impl SettingDefinition {
         }
         let valid = match (self.key, value) {
             ("holiday_rotation_start_year", SettingValue::Integer(v)) => (1..=9999).contains(v),
+            ("publication_lead_days", SettingValue::Integer(v)) => (0..=365).contains(v),
             ("max_consecutive_workdays", SettingValue::Integer(v)) => (1..=31).contains(v),
             ("minimum_rest_minutes_between_shifts", SettingValue::Integer(v)) => {
                 (0..=2880).contains(v)
@@ -407,10 +417,23 @@ pub async fn seed_settings(
     let timestamp = clock_timestamp(clock)?;
     for def in REGISTRY {
         def.parse(def.default)?;
-        sqlx::query("INSERT INTO app_settings (key, value, value_type, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING")
-            .bind(def.key).bind(def.default).bind(def.value_type.as_str()).bind(def.description)
-            .bind(&timestamp).bind(&timestamp).execute(&mut **tx).await?;
     }
+    let mut insert = QueryBuilder::<Sqlite>::new(
+        "INSERT INTO app_settings (key, value, value_type, description, created_at, updated_at) ",
+    );
+    insert.push_values(REGISTRY, |mut row, def| {
+        row.push_bind(def.key)
+            .push_bind(def.default)
+            .push_bind(def.value_type.as_str())
+            .push_bind(def.description)
+            .push_bind(&timestamp)
+            .push_bind(&timestamp);
+    });
+    insert
+        .push(" ON CONFLICT(key) DO NOTHING")
+        .build()
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

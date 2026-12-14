@@ -1,7 +1,8 @@
 import { localTimeMinutes, parseLocalTime } from "../lib/localTime";
-import type { EntryData } from "../lib/availabilityPto";
+import type { EntryData, PtoEntry } from "../lib/availabilityPto";
 import {
   addLocalDays,
+  moveDate,
   formatLocalDate,
   localDateOrdinal,
   parseLocalDate,
@@ -39,10 +40,7 @@ export function intervalPreview(data: EntryData): string {
 }
 
 export function previousDate(date: string) {
-  const parsed = parseLocalDate(date);
-  if (!parsed.ok) return date;
-  const prior = addLocalDays(parsed.value, -1);
-  return prior.ok ? formatLocalDate(prior.value) : date;
+  return moveDate(date, -1) || date;
 }
 
 /** Source dates repeat inclusively. Midnight itself belongs to neither
@@ -55,20 +53,40 @@ export function lastTouchedDate(entry: EntryData) {
     entry.end_time >= entry.start_time
   )
     return entry.end_date;
-  const last = parseLocalDate(entry.end_date);
-  if (!last.ok) return entry.end_date;
-  const tomorrow = addLocalDays(last.value, 1);
-  return tomorrow.ok ? formatLocalDate(tomorrow.value) : entry.end_date;
+  return moveDate(entry.end_date, 1) || entry.end_date;
 }
 
-export function entryHours(entry: EntryData) {
+export function entryHours(entry: Pick<EntryData, "start_time" | "end_time">) {
   if (!entry.start_time || !entry.end_time) return "All day";
   return `${entry.start_time}–${entry.end_time}${entry.end_time < entry.start_time ? " overnight" : ""}`;
 }
 
+/** Describe only the part of a repeating entry that falls on this calendar day. */
+export function entryHoursOnDate(entry: EntryData, date: string) {
+  const { start_time: start, end_time: end } = entry;
+  if (!start || !end || end > start) return entryHours(entry);
+  const parts = [];
+  if (date > entry.start_date && end !== "0000") parts.push(`0000–${end}`);
+  if (date <= entry.end_date) parts.push(`${start}–midnight`);
+  return parts.join(" and ");
+}
+
+/** Index a contiguous calendar window once, including overnight carry-in. */
+export function entryDatesInWindow(dates: readonly string[]) {
+  const index = new Map(dates.map((date, i) => [date, i]));
+  return (entry: EntryData, last = lastTouchedDate(entry)) => {
+    const first = dates[0];
+    if (!first || last < first) return [];
+    const start = entry.start_date < first ? 0 : index.get(entry.start_date);
+    if (start === undefined) return [];
+    const end = index.get(last);
+    return dates.slice(start, end === undefined ? dates.length : end + 1);
+  };
+}
+
 // Compare the repeated windows without expanding a long absence into days.
 // Only the same source date or an adjacent one can overlap.
-export function entryWindow(entry: EntryData) {
+function entryWindow(entry: EntryData) {
   const first = parseLocalDate(entry.start_date);
   const last = parseLocalDate(entry.end_date);
   if (!first.ok || !last.ok) throw new Error("Invalid absence dates.");
@@ -85,7 +103,7 @@ export function entryWindow(entry: EntryData) {
   };
 }
 
-export function windowsOverlap(
+function windowsOverlap(
   left: ReturnType<typeof entryWindow>,
   right: ReturnType<typeof entryWindow>,
 ) {
@@ -100,4 +118,58 @@ export function windowsOverlap(
       return true;
   }
   return false;
+}
+
+// Both the team timeline and the editor receive approved entries in
+// list_pto's start-date order. Parse each approved interval just once.
+export function approvedWindows(
+  entries: readonly PtoEntry[],
+  active: (id: string) => boolean,
+) {
+  let latestEnd = -Infinity;
+  const approved = [];
+  for (const p of entries) {
+    if (!active(p.employee_id)) continue;
+    const window = entryWindow(p);
+    // End dates need not be sorted. Keep the furthest end seen so far
+    // so a long absence cannot be skipped behind several short ones.
+    latestEnd = Math.max(latestEnd, window.last);
+    approved.push({
+      employeeId: p.employee_id,
+      entryId: p.id,
+      window,
+      latestEnd,
+    });
+  }
+  return approved;
+}
+
+export function overlappingCoworkers(
+  entry: EntryData,
+  approved: ReturnType<typeof approvedWindows>,
+  editedId?: string,
+) {
+  const window = entryWindow(entry);
+  const others = new Set<string>();
+  // Skip expired entries for each request, allowing one day for overnight PTO.
+  let first = 0,
+    limit = approved.length;
+  while (first < limit) {
+    const mid = Math.floor((first + limit) / 2);
+    if (approved[mid]!.latestEnd + 1 < window.first) first = mid + 1;
+    else limit = mid;
+  }
+  for (let i = first; i < approved.length; i++) {
+    const other = approved[i]!;
+    if (other.window.first > window.last + 1) break;
+    if (
+      other.window.last + 1 < window.first ||
+      other.entryId === editedId ||
+      other.employeeId === entry.employee_id ||
+      others.has(other.employeeId)
+    )
+      continue;
+    if (windowsOverlap(window, other.window)) others.add(other.employeeId);
+  }
+  return others.size;
 }

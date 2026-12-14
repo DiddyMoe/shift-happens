@@ -972,6 +972,7 @@
     background: var(--board-2);
   }
   .pill[aria-pressed="true"],
+  .pill[aria-selected="true"],
   .pill.is-active {
     border-color: var(--highlight);
     background: var(--highlight);

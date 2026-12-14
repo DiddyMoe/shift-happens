@@ -29,6 +29,9 @@ automatically to help you pick a comfortable color theme, see how the workspace
 is organized, and complete your setup checklist. You can replay the Welcome
 Guide anytime from **Settings → Welcome & System** or the sidebar footer.
 
+If you close the window or press Alt+F4 with unsaved edits, choose **Keep editing**
+to return to your work or **Discard and close** to exit.
+
 ## What's in the app
 
 - **Schedule (`/`):** Generate a draft for a calendar month or custom date
@@ -36,24 +39,58 @@ Guide anytime from **Settings → Welcome & System** or the sidebar footer.
   **Today**, switch between staff, position, day handoff and fairness views,
   filter staff or hide unscheduled rows, and click any shift magnet
   to compare eligible staff with their weekly hours and warnings upfront. Open
-  **Issues** to review rule checks, and use **Finalize…** to check rules and
+  **Review issues** for all findings across the schedule. **Flagged in view**
+  counts distinct shifts in the visible dates. One finding can involve two
+  shifts, and a shift can have several findings. **Next flagged shift** can
+  take you to a different week. Use **Finalize…** to check rules and
   lock the schedule in one step. In Finalize, select adjacent final rosters
   to review overlaps, rest and split workweeks. After reopening, use
   **More schedule actions → Changes since last final** for a printable list.
+  **Changes since publication** compares the current staffing with the last
+  roster staff received, even across several unpublished revisions. Print
+  changes before recording a new publication on the final roster. Shift notes
+  and lock changes stay off the sheet. The daily coverage footer shows pending
+  checks, openings, blockers and warnings. Select a flagged day to review it.
   Use **Cover a call-off** in the same menu to find replacements for one
-  person's affected shifts.
+  person's affected shifts. Tab enters or leaves the board in one step.
+  Use the arrows to move between shifts, Page Up and Page Down to change
+  periods, or **Keys** to see all board shortcuts. In compact windows, look
+  under **View** for keyboard shortcuts and the staff availability overlay.
+  On narrow screens the schedule sidebar folds automatically. Use Ctrl+B
+  to expand it.
 - **Share / Print:** Preview the staff copy or manager detail before exporting
   Excel or PDF. Staff files omit internal IDs and notes. Print a wall grid,
-  summary table or detailed shift log.
+  summary table or detailed shift log. For a wall grid, choose landscape
+  Letter or A4 and standard, larger or fit-to-week sizing. Check the page
+  estimate and wrapping warnings before printing at 100% scale.
 - **All schedules:** Filter schedules by status (**Active**, **Drafts**,
-  **Final**, **Archived**, or **All**), search by name, switch your current
+  **Due soon**, **Awaiting publication**, **Final**, **Archived**, or **All**),
+  search by name, switch your current
   schedule, or archive older records right from the list. Compare two drafts
   for the same dates, copy a week into a new draft, or open **Fairness history**
   to compare eight weeks of scheduled hours and shifts across final rosters.
+  Sort by night or weekend share and expand counts to see dates. Each
+  percentage uses that person’s scheduled shifts as the denominator.
+  **Coverage history** shows open and edited slots by position and weekday.
+  Expand a gap count to see the dates. In **Awaiting publication**, select
+  **Record publication…** to review changes and record when staff received
+  the final. Printing or exporting leaves the schedule in this list.
+  Reopening resets the date and retains
+  the last published assignments. Clearing a recorded publication manually
+  also clears the comparison.
+  To enable **Due soon**, set **Settings → Scheduling rules → Publication
+  reminders** to 0–365 days before the first day. The filter includes drafts
+  due through seven days from today and overdue drafts that have not ended.
+  Leave the setting blank to turn reminders off.
 - **People:** Manage **Employees** (organized into **Profile & Hours**,
   **Eligibility & Rotation**, and **Restrictions** tabs) and **Availability &
   PTO** (two- or four-week timeline, pending requests, and a searchable list).
   **Import roster** accepts Excel, CSV, TSV or pasted spreadsheet cells.
+  If a name matches, choose **Add separately** to give the new employee a
+  distinct display name. The board uses full names to distinguish shared
+  display names. Staff copies use the saved display names with numbers for
+  duplicates. Check the **Staff copy** label in **By staff** before sharing.
+  Numbers are specific to that roster and can change as assignments change.
   Select weekdays and skip exceptions when entering recurring availability.
   Use Shift with Left or Right and press Enter to create a range on the
   timeline. Choose **Review & approve** to see shifts affected by a request

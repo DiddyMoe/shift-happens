@@ -1,4 +1,5 @@
-import { desktopInvoke, type CommandResult } from "./ipc";
+import { revisionRequest, type RecordMetadata } from "./records";
+import { desktopInvoke, readCommandResult, type CommandResult } from "./ipc";
 import type { ActiveStatus, RecordFilter } from "./employees";
 
 export type AvailabilityType =
@@ -20,16 +21,31 @@ export interface AvailabilityData extends EntryData {
 export interface PtoData extends EntryData {
   status: PtoStatus;
 }
-export interface EntryMetadata {
-  readonly id: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
-}
-export type AvailabilityEntry = AvailabilityData & EntryMetadata;
+export type EntryMetadata = RecordMetadata;
+export type AvailabilityEntry = AvailabilityData &
+  EntryMetadata & { readonly series_id: string | null };
+export type Occurrence = Pick<
+  AvailabilityEntry,
+  "id" | "revision" | "start_date"
+>;
+export const previewSeries = (row: EntryMetadata) =>
+  desktopInvoke<readonly Occurrence[]>("preview_availability_series", {
+    request: revisionRequest(row),
+  });
 export type PtoEntry = PtoData & EntryMetadata;
 export type Entry = AvailabilityEntry | PtoEntry;
+type UpcomingEntry = Pick<
+  Entry,
+  "id" | "start_date" | "end_date" | "start_time" | "end_time"
+> & { total: number } & (
+    | { status: null; entry_type: AvailabilityType }
+    | { status: PtoStatus; entry_type: null }
+  );
+export const upcomingEntries = (employeeId: string, today: string) =>
+  desktopInvoke<readonly UpcomingEntry[]>("upcoming_entries", {
+    employeeId,
+    today,
+  });
 export type EntryDraft = AvailabilityData | PtoData;
 export interface EntryFilters {
   employee_id: string | null;
@@ -64,17 +80,35 @@ export function entryData(row: Entry): EntryDraft {
     ? { ...data, entry_type: row.entry_type }
     : { ...data, status: row.status };
 }
+type EntryPage = { offset: number; limit: number };
 export const listAvailability = (
   filters: EntryFilters,
   entryType: AvailabilityType | null,
+  page?: EntryPage,
 ) =>
   desktopInvoke<readonly AvailabilityEntry[]>("list_availability_entries", {
-    request: { ...filters, entry_type: entryType },
+    request: { ...filters, entry_type: entryType, page },
   });
-export const listPto = (filters: EntryFilters, status: PtoStatus | null) =>
+export const listPto = (
+  filters: EntryFilters & { scheduling_only?: boolean },
+  status: PtoStatus | null,
+  page?: EntryPage,
+) =>
   desktopInvoke<readonly PtoEntry[]>("list_pto_entries", {
-    request: { ...filters, status },
+    request: { ...filters, status, page },
   });
+/** Both the timeline and the board use the scheduling subset of PTO. */
+export async function loadSchedulingEntries(filters: EntryFilters) {
+  const [availability, pto] = await Promise.all([
+    listAvailability(filters, null),
+    listPto({ ...filters, scheduling_only: true }, null),
+  ]);
+  return {
+    availability: readCommandResult(availability),
+    pto: readCommandResult(pto),
+  };
+}
+
 export const getAvailability = (id: string) =>
   desktopInvoke<AvailabilityEntry>("get_availability_entry", {
     request: { id },
@@ -90,21 +124,22 @@ export const createPto = (entry: PtoData) =>
 export const updateAvailability = (
   row: EntryMetadata,
   entry: AvailabilityData,
+  following?: readonly Occurrence[],
 ) =>
   desktopInvoke<AvailabilityEntry>("update_availability_entry", {
-    request: { id: row.id, expected_revision: row.revision, entry },
+    request: { ...revisionRequest(row), entry, following },
   });
 export const updatePto = (row: EntryMetadata, entry: PtoData) =>
   desktopInvoke<PtoEntry>("update_pto_entry", {
-    request: { id: row.id, expected_revision: row.revision, entry },
+    request: { ...revisionRequest(row), entry },
   });
 export const archiveAvailability = (row: EntryMetadata) =>
   desktopInvoke<AvailabilityEntry>("archive_availability_entry", {
-    request: { id: row.id, expected_revision: row.revision },
+    request: revisionRequest(row),
   });
 export const archivePto = (row: EntryMetadata) =>
   desktopInvoke<PtoEntry>("archive_pto_entry", {
-    request: { id: row.id, expected_revision: row.revision },
+    request: revisionRequest(row),
   });
 
 /** Creates or updates an availability or PTO entry, whichever `data` is. */
@@ -112,13 +147,16 @@ export function saveEntry(
   row: Entry | null,
   data: EntryDraft,
   dates?: readonly string[],
+  following?: readonly Occurrence[],
 ): Promise<CommandResult<Entry>> {
   if ("entry_type" in data && !row && dates)
     return desktopInvoke<AvailabilityEntry>("create_availability_series", {
       request: { entry: data, dates },
     });
   if ("entry_type" in data)
-    return row ? updateAvailability(row, data) : createAvailability(data);
+    return row
+      ? updateAvailability(row, data, following)
+      : createAvailability(data);
   return row ? updatePto(row, data) : createPto(data);
 }
 export const archiveEntry = (row: Entry): Promise<CommandResult<Entry>> =>

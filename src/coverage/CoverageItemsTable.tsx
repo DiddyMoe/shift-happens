@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import type { DraftSwitch } from "../hooks/useDraftSwitch";
+import { useMemo, useRef, useState } from "react";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   Confirmation,
@@ -19,7 +20,9 @@ import {
   createCoverageItem,
   dayLabels,
   isActive,
+  isOvernightShift,
   listCoverageItems,
+  matchesFilter,
   updateCoverageItem,
   type CoverageItem,
   type CoverageItemData,
@@ -29,6 +32,7 @@ import {
 import { CoverageItemForm } from "./CoverageItemForm";
 
 export function CoverageItemsTable({
+  edits,
   template,
   positions,
   templates,
@@ -37,6 +41,7 @@ export function CoverageItemsTable({
   refreshSources,
   reloadToken,
 }: {
+  edits: DraftSwitch;
   template: CoverageTemplate;
   positions: readonly Position[];
   templates: readonly CoverageTemplate[];
@@ -81,13 +86,32 @@ export function CoverageItemsTable({
     setConfirmation(null);
   }
   function openDraft(row: CoverageItem | null, data: CoverageItemData) {
-    setDraft({ row, data });
-    setEpoch((v) => v + 1);
-    setFeedback(null);
+    edits.change(() => {
+      setDraft({ row, data });
+      setEpoch((v) => v + 1);
+      setFeedback(null);
+    });
   }
-  function saved() {
+  function saved(row: CoverageItem) {
+    if (
+      !row.archived_at &&
+      row.coverage_template_id === template.id &&
+      !matchesFilter(row, filter)
+    ) {
+      setFilter("current");
+    }
     setDraft(null);
     setVersion((v) => v + 1);
+  }
+  function savedMessage(row: CoverageItem) {
+    if (row.coverage_template_id !== template.id) {
+      const destination = templates.find(
+        (t) => t.id === row.coverage_template_id,
+      );
+      if (destination)
+        return `Coverage item saved to ${destination.name} (${dayLabels[destination.day_type]}).`;
+    }
+    return "Coverage item saved.";
   }
   async function save(data: CoverageItemData) {
     const row = draft?.row ?? null;
@@ -97,7 +121,7 @@ export function CoverageItemsTable({
     }
     await run(
       () => (row ? updateCoverageItem(row, data) : createCoverageItem(data)),
-      { success: "Coverage item saved.", onSuccess: saved },
+      { success: savedMessage, onSuccess: saved },
     );
     focusHeading();
   }
@@ -113,7 +137,10 @@ export function CoverageItemsTable({
         success:
           action.kind === "archive"
             ? "Coverage item archived."
-            : "Coverage item made inactive.",
+            : (row) =>
+                row.coverage_template_id === template.id
+                  ? "Coverage item made inactive."
+                  : savedMessage(row),
         onSuccess: saved,
       },
     );
@@ -132,13 +159,21 @@ export function CoverageItemsTable({
       sort_order: 10,
       required_count: 1,
       actual_start_day_offset: 0,
-      actual_end_day_offset: 0,
+      actual_end_day_offset: isOvernightShift(shift) ? 1 : 0,
       active_status: "active",
       notes: null,
     });
   }
   const canAdd =
     isActive(template) && positions.some(isActive) && shifts.some(isActive);
+  const positionsById = useMemo(
+    () => new Map(positions.map((p) => [p.id, p])),
+    [positions],
+  );
+  const shiftsById = useMemo(
+    () => new Map(shifts.map((s) => [s.id, s])),
+    [shifts],
+  );
   const rows = items.data;
   const refreshing = items.loading && rows !== null;
   const headingId = `coverage-items-${template.id}`;
@@ -225,10 +260,8 @@ export function CoverageItemsTable({
             </thead>
             <tbody>
               {rows.map((row) => {
-                const position = positions.find(
-                    (p) => p.id === row.shift_position_id,
-                  ),
-                  shift = shifts.find((s) => s.id === row.shift_template_id);
+                const position = positionsById.get(row.shift_position_id),
+                  shift = shiftsById.get(row.shift_template_id);
                 return (
                   <tr key={row.id}>
                     <td>
@@ -290,7 +323,7 @@ export function CoverageItemsTable({
                         <button
                           type="button"
                           className="btn btn-sm btn-danger"
-                          disabled={busy}
+                          disabled={busy || edits.dirty}
                           onClick={() =>
                             setConfirmation({ kind: "archive", row })
                           }
@@ -308,6 +341,7 @@ export function CoverageItemsTable({
       )}
       {draft && (
         <CoverageItemForm
+          edits={edits}
           key={epoch}
           template={template}
           positions={positions}
@@ -319,10 +353,12 @@ export function CoverageItemsTable({
           onSave={(data) => {
             void save(data);
           }}
-          onCancel={() => {
-            setDraft(null);
-            focusHeading();
-          }}
+          onCancel={() =>
+            edits.change(() => {
+              setDraft(null);
+              focusHeading();
+            })
+          }
         />
       )}
       {confirmation && (

@@ -1,3 +1,8 @@
+import {
+  revisionRequest,
+  type RecordMetadata,
+  type SeededRecord,
+} from "./records";
 import { desktopInvoke } from "./ipc";
 import type { ActiveStatus, RecordFilter, TimeOfDay } from "./employees";
 import type { ShiftTimeCalculation } from "./shiftTime";
@@ -14,15 +19,9 @@ export interface ShiftTemplateData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface ShiftTemplate extends ShiftTemplateData {
-  readonly id: string;
-  readonly seed_key: string | null;
+export interface ShiftTemplate extends ShiftTemplateData, SeededRecord {
   readonly unpaid_lunch_minutes: number;
   readonly paid_minutes: number;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
 }
 export function templateData(row: ShiftTemplate): ShiftTemplateData {
   return {
@@ -53,11 +52,11 @@ export const updateShiftTemplate = (
   template: ShiftTemplateData,
 ) =>
   desktopInvoke<ShiftTemplate>("update_shift_template", {
-    request: { id: row.id, expected_revision: row.revision, template },
+    request: { ...revisionRequest(row), template },
   });
 export const archiveShiftTemplate = (row: ShiftTemplate) =>
   desktopInvoke<ShiftTemplate>("archive_shift_template", {
-    request: { id: row.id, expected_revision: row.revision },
+    request: revisionRequest(row),
   });
 export const previewShiftTimeAuthoritative = (
   start_time: string,
@@ -73,13 +72,9 @@ export interface TemplateRestrictionData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface TemplateRestriction extends TemplateRestrictionData {
-  readonly id: string;
+export interface TemplateRestriction
+  extends TemplateRestrictionData, RecordMetadata {
   readonly employee_id: string;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly archived_at: string | null;
-  readonly revision: number;
 }
 export const listTemplateRestrictions = (
   employee_id: string,
@@ -103,10 +98,10 @@ export const updateTemplateRestriction = (
 ) =>
   desktopInvoke<TemplateRestriction>(
     "update_employee_shift_template_restriction",
-    { request: { id: row.id, expected_revision: row.revision, restriction } },
+    { request: { ...revisionRequest(row), restriction } },
   );
 export const archiveTemplateRestriction = (row: TemplateRestriction) =>
   desktopInvoke<TemplateRestriction>(
     "archive_employee_shift_template_restriction",
-    { request: { id: row.id, expected_revision: row.revision } },
+    { request: revisionRequest(row) },
   );

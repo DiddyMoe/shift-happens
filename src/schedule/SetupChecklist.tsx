@@ -1,25 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
+import { useLocalToday } from "../hooks/useLocalToday";
 import { LoadError } from "../RecordControls";
-import { errorText } from "../lib/recordFeedback";
+import { readPreference, writePreference } from "../lib/preferences";
+import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { loadSetupStatus, type SetupItem } from "../lib/setup";
 
 const HIDDEN_KEY = "shifthappens.setupHidden";
-
-function hiddenFor(): string | null {
-  try {
-    return window.localStorage.getItem(HIDDEN_KEY);
-  } catch {
-    return null;
-  }
-}
-function saveHidden(value: string) {
-  try {
-    window.localStorage.setItem(HIDDEN_KEY, value);
-  } catch {
-    // Hiding is a convenience; the banner simply shows again.
-  }
-}
 
 const tagClass: Readonly<Record<SetupItem["state"], string>> = {
   ok: "tag tag-ok",
@@ -73,28 +60,21 @@ export function SetupChecklist({
   onNavigate?: (() => void) | undefined;
 }) {
   const titleId = useId();
-  const [items, setItems] = useState<readonly SetupItem[] | null>(null);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-  const [hidden, setHidden] = useState(hiddenFor);
-  useEffect(() => {
-    let canceled = false;
-    loadSetupStatus().then(
-      (value) => {
-        if (canceled) return;
-        setItems(value);
-        setError("");
-      },
-      (e: unknown) => {
-        if (!canceled) setError(errorText(e));
-      },
-    );
-    return () => {
-      canceled = true;
-    };
-  }, [refresh, retry]);
+  const today = useLocalToday();
+  const [hidden, setHidden] = useState(() => readPreference(HIDDEN_KEY));
+  const {
+    data: items,
+    error,
+    reload,
+  } = useAsyncQuery(today + ":" + refresh, () => loadSetupStatus(today));
   const unfinished = items?.filter((item) => item.state !== "ok") ?? [];
-  const unfinishedKey = unfinished.map((item) => item.key).join(",");
+  // A dismissed reminder can become a generation blocker, e.g. after
+  // hiring the first employee with a two-week minimum.
+  const unfinishedKey = unfinished
+    .map((item) =>
+      item.state === "blocking" ? item.key + ":blocking" : item.key,
+    )
+    .join(",");
   if (variant === "banner") {
     // A reminder only; a failed status read is not worth an error here.
     if (!items || unfinished.length === 0 || hidden === unfinishedKey)
@@ -112,7 +92,7 @@ export function SetupChecklist({
           type="button"
           className="btn btn-quiet btn-sm"
           onClick={() => {
-            saveHidden(unfinishedKey);
+            writePreference(HIDDEN_KEY, unfinishedKey);
             setHidden(unfinishedKey);
           }}
         >
@@ -128,9 +108,7 @@ export function SetupChecklist({
       ) : (
         <h4 id={titleId}>{heading}</h4>
       )}
-      {error && (
-        <LoadError message={error} onRetry={() => setRetry((v) => v + 1)} />
-      )}
+      {error && <LoadError message={error} onRetry={reload} />}
       {!items && !error && (
         <p className="status-line" role="status">
           Checking setup…

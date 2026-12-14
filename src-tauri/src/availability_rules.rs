@@ -4,7 +4,7 @@ use crate::{
         AvailabilityEntry, AvailabilityType, PtoEntry, PtoStatus, verify_availability, verify_pto,
     },
     employees::{ActiveStatus, normalize_optional_notes, read_employee},
-    entry_intervals::{EvaluationWindows, coalesce, midnight, touched_days},
+    entry_intervals::{EvaluationWindows, push_sorted_interval, touched_days},
     error::{
         AppError, AppResult, DIAGNOSTIC_LIMIT, DIAGNOSTIC_SOURCE_ID_BYTES,
         DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode,
@@ -46,6 +46,7 @@ pub struct AvailabilityFacts {
 }
 /// Allocation-free rank facts. Diagnostic material is assembled only for retained
 /// findings after selection, never for every generator candidate.
+#[derive(Clone)]
 pub struct AvailabilityAssessment {
     pub facts: AvailabilityFacts,
     pub approved_pto: bool,
@@ -100,17 +101,20 @@ impl AvailabilityPtoIndex {
         let mut coverage = Vec::new();
         let mut omitted = 0usize;
         if let Some(target) = self.employees.get(employee) {
-            for interval in &target.available_union {
-                if interval.overlaps(candidate) {
-                    let start = interval.start().max(candidate.start());
-                    let end = interval.end().min(candidate.end());
-                    material.interval(LocalInterval::new(start, end)?);
-                    if coverage.len() < DIAGNOSTIC_SOURCE_ID_LIMIT {
-                        coverage
-                            .push(serde_json::json!({"start":start.format(), "end":end.format()}));
-                    } else {
-                        omitted += 1;
-                    }
+            // Coalesced windows are disjoint and ordered by both endpoints.
+            let union = &target.available_union;
+            let begin = union.partition_point(|i| i.end() <= candidate.start());
+            for interval in &union[begin..] {
+                if interval.start() >= candidate.end() {
+                    break;
+                }
+                let start = interval.start().max(candidate.start());
+                let end = interval.end().min(candidate.end());
+                material.interval(LocalInterval::new(start, end)?);
+                if coverage.len() < DIAGNOSTIC_SOURCE_ID_LIMIT {
+                    coverage.push(serde_json::json!({"start":start.format(), "end":end.format()}));
+                } else {
+                    omitted += 1;
                 }
             }
         }
@@ -146,7 +150,7 @@ impl AvailabilityPtoIndex {
                 }
                 RuleCode::PreferredAvailabilityNotMet => {
                     source.kind == SourceKind::Availability(AvailabilityType::Preferred)
-                        && source.interval.end() > midnight(candidate.start().date())?
+                        && source.interval.end() > candidate.start().date().midnight()
                 }
                 RuleCode::ExplicitAvailabilityMissing => {
                     source.kind == SourceKind::Availability(AvailabilityType::Available)
@@ -196,7 +200,7 @@ impl AvailabilityPtoIndex {
     ) -> AppResult<&[SourceInterval]> {
         self.windows.require_contains(candidate)?;
         let (first, last) = touched_days(candidate)?;
-        let lookback = midnight(first.subtract_days(1)?)?;
+        let lookback = first.subtract_days(1)?.midnight();
         let Some(target) = self.employees.get(employee) else {
             return Ok(&[]);
         };
@@ -221,8 +225,8 @@ impl AvailabilityPtoIndex {
         // Same checks, day arithmetic and errors as `relevant_sources`.
         self.windows.require_contains(candidate)?;
         let (first, last) = touched_days(candidate)?;
-        midnight(first.subtract_days(1)?)?;
-        let first_midnight = midnight(first)?;
+        first.subtract_days(1)?;
+        let first_midnight = first.midnight();
         let mut result = AvailabilityAssessment {
             facts: AvailabilityFacts {
                 has_available_overlap: false,
@@ -276,8 +280,7 @@ impl AvailabilityPtoIndex {
                 }
                 RuleCode::PreferredAvailabilityNotMet => {
                     s.kind == SourceKind::Availability(AvailabilityType::Preferred)
-                        && midnight(candidate.start().date())
-                            .is_ok_and(|first| s.interval.end() > first)
+                        && s.interval.end() > candidate.start().date().midnight()
                 }
                 _ => false,
             })
@@ -388,26 +391,24 @@ impl AvailabilityPtoIndex {
                     &b.id,
                 ))
             });
-            let union = |kinds: &[SourceKind]| {
-                coalesce(
-                    target
-                        .sources
-                        .iter()
-                        .filter(|s| kinds.contains(&s.kind))
-                        .map(|s| s.interval)
-                        .collect(),
-                )
-            };
-            target.available_union =
-                union(&[SourceKind::Availability(AvailabilityType::Available)])?;
-            target.preferred_union =
-                union(&[SourceKind::Availability(AvailabilityType::Preferred)])?;
-            target.hard_union = union(&[
-                SourceKind::Availability(AvailabilityType::HardBlock),
-                SourceKind::Availability(AvailabilityType::Unavailable),
-            ])?;
-            target.approved_pto_union = union(&[SourceKind::Pto(PtoStatus::Approved)])?;
-            target.requested_pto_union = union(&[SourceKind::Pto(PtoStatus::Requested)])?;
+            // Each subset inherits start order from the provenance list.
+            for source in &target.sources {
+                let union = match source.kind {
+                    SourceKind::Availability(AvailabilityType::Available) => {
+                        &mut target.available_union
+                    }
+                    SourceKind::Availability(AvailabilityType::Preferred) => {
+                        &mut target.preferred_union
+                    }
+                    SourceKind::Availability(
+                        AvailabilityType::HardBlock | AvailabilityType::Unavailable,
+                    ) => &mut target.hard_union,
+                    SourceKind::Pto(PtoStatus::Approved) => &mut target.approved_pto_union,
+                    SourceKind::Pto(PtoStatus::Requested) => &mut target.requested_pto_union,
+                    SourceKind::Pto(PtoStatus::Denied | PtoStatus::Canceled) => continue,
+                };
+                push_sorted_interval(union, source.interval)?;
+            }
         }
         Ok(Self { windows, employees })
     }
@@ -419,8 +420,8 @@ impl AvailabilityPtoIndex {
     ) -> AppResult<EligibilityEvaluation> {
         self.windows.require_contains(candidate)?;
         let (first, last) = touched_days(candidate)?;
-        let first_midnight = midnight(first)?;
-        let lookback = midnight(first.subtract_days(1)?)?;
+        let first_midnight = first.midnight();
+        let lookback = first.subtract_days(1)?.midnight();
         let target = self.employees.get(employee_id);
         let mut relevant = Vec::new();
         if let Some(target) = target {

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { routeByKey, shortcuts, welcomeTourAreas } from "./lib/appManifest";
 import { trapDialogFocus } from "./lib/dialogFocus";
-import { loadSetupStatus, type SetupItem } from "./lib/setup";
+import { useAsyncQuery } from "./hooks/useCommandQuery";
+import { loadSetupStatus } from "./lib/setup";
 import {
   getThemeDefinition,
   WELCOME_CURATED_THEME_IDS,
@@ -41,10 +42,10 @@ export function WelcomeModal({
       dialogRef.current?.querySelector<HTMLElement>("#welcome-title");
     titleEl?.focus();
   }, [step, open]);
-  const [setupItems, setSetupItems] = useState<readonly SetupItem[] | null>(
-    null,
+  const { data: setupItems, error: setupError } = useAsyncQuery(
+    open ? "setup" : null,
+    loadSetupStatus,
   );
-  const [setupError, setSetupError] = useState("");
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -54,28 +55,6 @@ export function WelcomeModal({
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    void loadSetupStatus()
-      .then((items) => {
-        if (active) {
-          setSetupItems(items);
-          setSetupError("");
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setSetupError(
-            "Setup status will appear once your data finishes loading.",
-          );
-        }
-      });
-    return () => {
-      active = false;
-    };
   }, [open]);
 
   function finishAndClose() {
@@ -288,7 +267,9 @@ export function WelcomeModal({
                 </div>
 
                 {setupError ? (
-                  <p className="notice notice-info">{setupError}</p>
+                  <p className="notice notice-info">
+                    Setup status will appear once your data finishes loading.
+                  </p>
                 ) : setupItems === null ? (
                   <p className="status-line" role="status">
                     Checking setup progress…

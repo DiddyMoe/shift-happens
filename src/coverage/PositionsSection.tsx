@@ -1,3 +1,4 @@
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
@@ -33,9 +34,13 @@ const newPosition: PositionData = {
 
 export function PositionsSection({
   positions,
+  formDirty,
+  setFormDirty,
   refreshSources,
 }: {
   positions: readonly Position[];
+  formDirty: boolean;
+  setFormDirty: (dirty: boolean) => void;
   refreshSources: () => void;
 }) {
   const [filter, setFilter] = useState<RecordFilter>("current");
@@ -44,7 +49,6 @@ export function PositionsSection({
     row: Position | null;
     data: PositionData;
   } | null>(null);
-  const [formDirty, setFormDirty] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<
     { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" } | null
   >(null);
@@ -85,7 +89,11 @@ export function PositionsSection({
     target:
       { kind: "row"; row: Position } | { kind: "new" } | { kind: "close" },
   ) {
-    if (target.kind === "row" && draft?.row?.id === target.row.id && !formDirty)
+    if (
+      target.kind === "row" &&
+      draft?.row?.id === target.row.id &&
+      target.row.revision <= draft.row.revision
+    )
       return;
     if (formDirty) {
       setPendingSwitch(target);
@@ -382,7 +390,7 @@ function PositionForm({
   const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
   useEffect(() => {
     onDirtyChange?.(dirty);
-    return () => onDirtyChange?.(false);
+    // Hiding a tab suspends effects but preserves the edit.
   }, [dirty, onDirtyChange]);
   useEffect(() => {
     if (!saveActionRef) return;
@@ -499,7 +507,7 @@ function PositionForm({
             <textarea
               rows={3}
               maxLength={8000}
-              placeholder="Scheduling notes only — no patient or medical details."
+              placeholder={NOTES_PLACEHOLDER}
               value={data.notes ?? ""}
               onChange={(e) =>
                 setData((d) => ({ ...d, notes: e.target.value || null }))

@@ -1,20 +1,20 @@
-import { Activity, useEffect, useRef, useState } from "react";
+import { templateRestrictions } from "../components/restrictionTargets";
+import { useDraftSwitch } from "../hooks/useDraftSwitch";
+import { Activity, useMemo, useRef, useState } from "react";
+import { textSearchKey } from "../lib/text";
 import { useSearchParams } from "react-router";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
-import { useTablistKeys } from "../hooks/useTablistKeys";
+import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import {
   Confirmation,
   DirtySwitchDialog,
+  DirtyPageGuard,
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
 } from "../RecordControls";
 import { RecordStatusTag } from "../components/RecordStatusTag";
-import {
-  RestrictionsPanel,
-  type RestrictionTarget,
-  type RestrictionValues,
-} from "../components/RestrictionsPanel";
+import { RestrictionsPanel } from "../components/RestrictionsPanel";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
@@ -23,19 +23,13 @@ import type { RecordFilter } from "../lib/employees";
 import { colorStyle } from "../lib/magnetColor";
 import {
   archiveShiftTemplate,
-  archiveTemplateRestriction,
   createShiftTemplate,
-  createTemplateRestriction,
   getShiftTemplate,
   listShiftTemplates,
-  listTemplateRestrictions,
   templateData,
   updateShiftTemplate,
-  updateTemplateRestriction,
   type ShiftTemplate,
   type ShiftTemplateData,
-  type TemplateRestriction,
-  type TemplateRestrictionData,
 } from "../lib/shiftTemplates";
 import { ShiftTemplateForm } from "./ShiftTemplateForm";
 
@@ -52,29 +46,6 @@ const newTemplate: ShiftTemplateData = {
   notes: null,
 };
 
-const restrictionData = (v: RestrictionValues): TemplateRestrictionData => ({
-  shift_template_id: v.targetId,
-  restriction_type: "cannot_work",
-  active_status: v.active_status,
-  notes: v.notes,
-});
-const templateRestrictions: RestrictionTarget<
-  ShiftTemplate,
-  TemplateRestriction
-> = {
-  noun: "shift template",
-  sectionId: "template-restrictions",
-  listTargets: () => listShiftTemplates("all"),
-  list: listTemplateRestrictions,
-  create: (employeeId, values) =>
-    createTemplateRestriction(employeeId, restrictionData(values)),
-  update: (row, values) =>
-    updateTemplateRestriction(row, restrictionData(values)),
-  archive: archiveTemplateRestriction,
-  targetOf: (row) => row.shift_template_id,
-  swatch: (template) => template.color_hex,
-};
-
 export function ShiftTemplates() {
   const [params] = useSearchParams();
   const employeeParam = params.get("employee");
@@ -86,31 +57,54 @@ export function ShiftTemplates() {
     setSeenEmployee(employeeParam);
     if (employeeParam) setActiveTab("restrictions");
   }
+  const restrictions = useDraftSwitch();
+  function switchTab(tab: typeof activeTab) {
+    if (tab !== activeTab) restrictions.change(() => setActiveTab(tab));
+  }
   const onTabKeyDown = useTablistKeys(
     ["templates", "restrictions"] as const,
     activeTab,
-    setActiveTab,
+    switchTab,
   );
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [search, setSearch] = useState("");
-  // The list follows the search box after a pause in typing, not per key.
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(search), 200);
-    return () => window.clearTimeout(timer);
-  }, [search]);
   // Bumped after each change here, so the list and restrictions reload.
   const [version, setVersion] = useState(0);
   useOtherScreenChanges(() => setVersion((v) => v + 1));
   const totalCurrent = useCommandQuery(`total:${version}`, () =>
     listShiftTemplates("current", ""),
   );
-  const showCurrent = filter === "current" && query === "";
-  const filtered = useCommandQuery(
-    showCurrent ? null : JSON.stringify([filter, query, version]),
-    () => listShiftTemplates(filter, query),
+  // The tab count already loads every unarchived template. Only filters
+  // involving archived records need another read, independent of search.
+  const needsArchive = filter === "all" || filter === "archived";
+  const withArchive = useCommandQuery(
+    needsArchive ? JSON.stringify([filter, version]) : null,
+    () => listShiftTemplates(filter),
   );
-  const list = showCurrent ? totalCurrent : filtered;
+  const list = needsArchive ? withArchive : totalCurrent;
+  const templates = needsArchive && list.stale ? null : list.data;
+  const index = useMemo(
+    () =>
+      templates?.map((row) => ({
+        row,
+        name: textSearchKey(row.name),
+        label: textSearchKey(row.display_label ?? ""),
+      })),
+    [templates],
+  );
+  const rows = useMemo(() => {
+    const query = textSearchKey(search.trim());
+    return (
+      index
+        ?.filter(
+          ({ row, name, label }) =>
+            ((filter !== "active" && filter !== "inactive") ||
+              row.active_status === filter) &&
+            (!query || name.includes(query) || label.includes(query)),
+        )
+        .map(({ row }) => row) ?? null
+    );
+  }, [filter, index, search]);
   const [selection, setSelection] = useState<{
     row: ShiftTemplate | null;
     data: ShiftTemplateData;
@@ -165,7 +159,7 @@ export function ShiftTemplates() {
     if (
       target.kind === "row" &&
       selection?.row?.id === target.row.id &&
-      !formDirty
+      target.row.revision <= selection.row.revision
     )
       return;
     if (formDirty) {
@@ -243,9 +237,26 @@ export function ShiftTemplates() {
     focusOn("detail");
   }
 
-  const rows = list.data;
   return (
     <section className="page" aria-labelledby="page-title">
+      <DirtyPageGuard
+        dirty={formDirty || restrictions.dirty}
+        guardSearch={restrictions.dirty}
+        subject={
+          restrictions.dirty
+            ? formDirty
+              ? "this shift template and restriction"
+              : "this restriction"
+            : "this shift template"
+        }
+      />
+      {restrictions.pending && (
+        <DirtySwitchDialog
+          subject="this restriction"
+          onCancel={restrictions.cancel}
+          onDiscard={restrictions.discard}
+        />
+      )}
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Shift templates</h1>
@@ -274,20 +285,18 @@ export function ShiftTemplates() {
       >
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "templates"}
-          onClick={() => setActiveTab("templates")}
+          {...tabProps(activeTab === "templates")}
+          onClick={() => switchTab("templates")}
         >
           Shift templates
           {totalCurrent.data ? ` (${totalCurrent.data.length})` : ""}
         </button>
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "restrictions"}
-          onClick={() => setActiveTab("restrictions")}
+          {...tabProps(activeTab === "restrictions")}
+          onClick={() => switchTab("restrictions")}
         >
           Staff template restrictions
         </button>
@@ -353,6 +362,7 @@ export function ShiftTemplates() {
                 {rows.length > 0 && (
                   <ul
                     className={`record-list tpl-list${list.loading ? " is-refreshing" : ""}`}
+                    inert={list.loading}
                     aria-label="Shift templates"
                     aria-busy={list.loading}
                   >
@@ -464,6 +474,7 @@ export function ShiftTemplates() {
       </Activity>
       {activeTab === "restrictions" && (
         <RestrictionsPanel
+          edits={restrictions}
           target={templateRestrictions}
           sourceRefresh={version}
         />

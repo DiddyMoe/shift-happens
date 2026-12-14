@@ -1,3 +1,4 @@
+import { shortWeekdays } from "../lib/calendar";
 import { useMemo } from "react";
 import {
   boardShiftClock,
@@ -7,10 +8,10 @@ import {
 } from "../lib/board";
 import { handoffTimeline } from "../lib/handoffTimeline";
 import { magnetStyle } from "../lib/magnetColor";
-import type { Assignment } from "../lib/schedules";
-import type { BoardIssueDetail } from "../ScheduleBoard";
+import { OnDuty } from "./OnDuty";
+import type { Assignment, Schedule } from "../lib/schedules";
+import type { AssignmentIssue } from "../lib/validation";
 
-const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function clock(minutes: number) {
   const time = minutes % 1440;
   return (
@@ -39,7 +40,51 @@ function periods(start: number, end: number) {
   return result;
 }
 
-export function DayHandoffView({
+type HandoffProps = {
+  startDate: string;
+  endDate: string;
+  schedules: readonly Schedule[];
+  clockMode: boolean;
+  onClockMode: (clock: boolean) => void;
+  days: readonly { date: string; weekday: number; inRange: boolean }[];
+  date: string;
+  assignments: readonly Assignment[];
+  issues: ReadonlyMap<string, AssignmentIssue> | undefined;
+  coverageNotice: string | undefined;
+  selectedId: string;
+  disabled: boolean;
+  onDate: (date: string) => void;
+  onSelect: ((a: Assignment) => void) | undefined;
+  onNext: (() => void) | undefined;
+};
+export function DayHandoffView(props: HandoffProps) {
+  return (
+    <>
+      <div
+        className="segmented handoff-mode"
+        role="group"
+        aria-label="Handoff view"
+      >
+        <button
+          type="button"
+          aria-pressed={!props.clockMode}
+          onClick={() => props.onClockMode(false)}
+        >
+          Operational day
+        </button>
+        <button
+          type="button"
+          aria-pressed={props.clockMode}
+          onClick={() => props.onClockMode(true)}
+        >
+          On duty at…
+        </button>
+      </div>
+      {props.clockMode ? <OnDuty {...props} /> : <OperationalDay {...props} />}
+    </>
+  );
+}
+function OperationalDay({
   days,
   date,
   assignments,
@@ -50,18 +95,7 @@ export function DayHandoffView({
   onDate,
   onSelect,
   onNext,
-}: {
-  days: readonly { date: string; weekday: number; inRange: boolean }[];
-  date: string;
-  assignments: readonly Assignment[];
-  issues: ReadonlyMap<string, BoardIssueDetail> | undefined;
-  coverageNotice: string | undefined;
-  selectedId: string;
-  disabled: boolean;
-  onDate: (date: string) => void;
-  onSelect: ((a: Assignment) => void) | undefined;
-  onNext: (() => void) | undefined;
-}) {
+}: HandoffProps) {
   const byDate = useMemo(() => {
     const groups = new Map<string, Assignment[]>();
     for (const assignment of assignments) {
@@ -134,7 +168,7 @@ export function DayHandoffView({
               onClick={() => onDate(d.date)}
             >
               <strong>
-                {weekdays[d.weekday]} {Number(d.date.slice(-2))}
+                {shortWeekdays[d.weekday]} {Number(d.date.slice(-2))}
               </strong>
               <span>
                 {assigned}/{rows.length}{" "}
@@ -377,7 +411,7 @@ export function DayHandoffView({
               disabled={disabled}
               onClick={onNext}
             >
-              Next issue ›
+              Next flagged shift ›
             </button>
           )}
         </div>

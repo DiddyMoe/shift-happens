@@ -259,6 +259,11 @@
   body:has(dialog.help-dialog[open]) {
     page: help-cheat-sheet;
   }
+  /* F1 can open Help over a roster, change sheet or editor. Keep the
+     underlying dialogs open on screen but out of the quick reference. */
+  body:has(dialog.help-dialog[open]) dialog:not(.help-dialog) {
+    display: none;
+  }
   body:not(:has(dialog.help-dialog[open], dialog.print-dialog[open])) .sidebar,
   body:not(:has(dialog.help-dialog[open], dialog.print-dialog[open]))
     .dock-inspector {
@@ -338,7 +343,7 @@
   /* Schedule print preview: only the sheet inside the open preview dialog.
      The modal sits in the top layer, so the landscape page is named on the
      body; a page name on the dialog itself is not applied. */
-  body:has(dialog.print-dialog[open]) {
+  body:has(dialog.print-dialog[open]):not(:has(dialog.help-dialog[open])) {
     page: schedule-export;
   }
   dialog.print-dialog[open] {
@@ -357,6 +362,7 @@
   }
   .print-dialog::backdrop,
   .print-dialog-bar,
+  .publication-controls,
   .export-controls {
     display: none;
   }
@@ -443,4 +449,93 @@
 }
 .change-sheet td div + div {
   margin-top: 4px;
+}
+
+/* Match the printable content box on screen so measurements also work
+   when the manager opens preview in a narrow window. */
+.wall-controls {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+.wall-controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.wall-controls select {
+  width: auto;
+}
+.wall-controls p {
+  margin: 0;
+}
+.wall-preview {
+  --sheet-width: 10in;
+  --grid-font: 9pt;
+  --clock-font: 8pt;
+}
+.wall-paper-A4 {
+  --sheet-width: calc(297mm - 1in);
+}
+.wall-size-large {
+  --grid-font: 11pt;
+  --clock-font: 10pt;
+}
+.wall-preview .wall-grid-week {
+  display: flow-root;
+  width: var(--sheet-width);
+  margin: 0 auto;
+  line-height: 1.25;
+}
+.wall-preview .wall-grid-week h2 {
+  margin: 0;
+  font-size: 14pt;
+  line-height: 1.25;
+}
+.wall-preview .wall-grid-week header p {
+  margin: 4px 0 10px;
+  font-size: 10pt;
+}
+.wall-preview .wall-grid-table {
+  font-size: var(--grid-font);
+}
+.wall-preview .wall-grid-shift-time {
+  font-size: var(--clock-font);
+}
+.wall-preview .wall-grid-legend {
+  font-size: 8pt;
+}
+.wall-size-fit .wall-grid-table :is(th, td) {
+  padding: 2px 3px;
+}
+.wall-size-fit .wall-grid-shift {
+  padding: 1px 2px;
+}
+@media screen {
+  .wall-preview {
+    width: max-content;
+    min-width: 100%;
+  }
+  .wall-preview .wall-grid-week + .wall-grid-week {
+    margin-top: 28px;
+    outline: 1px dashed #9aa5ad;
+    outline-offset: 10px;
+  }
+}
+@page schedule-a4 {
+  size: A4 landscape;
+  margin: 0.5in;
+}
+@media print {
+  body:has(dialog.print-dialog[open] .wall-paper-A4):not(
+      :has(dialog.help-dialog[open])
+    ),
+  .print-dialog[open] .wall-paper-A4 {
+    page: schedule-a4;
+  }
+  .wall-controls {
+    display: none;
+  }
 }

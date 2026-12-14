@@ -1,31 +1,82 @@
+import { shortWeekdays } from "../lib/calendar";
+import { useMemo } from "react";
 import { Link } from "react-router";
 import type { EntryDraft } from "../lib/availabilityPto";
+import type { Employee } from "../lib/employees";
 import { LoadError } from "../RecordControls";
-import { entryHours } from "./intervalPreview";
+import {
+  approvedWindows,
+  entryHours,
+  overlappingCoworkers,
+} from "./intervalPreview";
 import type { useImpact, useRecurrence } from "./useEntryReview";
 export function ImpactPreview({
   impact,
+  data,
+  editedId,
+  employees,
   onLeave,
 }: {
   onLeave: (to: string) => void;
   impact: ReturnType<typeof useImpact>;
+  data: EntryDraft;
+  editedId: string | undefined;
+  employees: readonly Employee[];
 }) {
+  const { query, approved } = impact;
+  const windows = useMemo(() => {
+    if (!approved.data || approved.stale || approved.loading || approved.error)
+      return null;
+    const active = new Set(
+      employees
+        .filter((e) => !e.archived_at && e.active_status === "active")
+        .map((e) => e.id),
+    );
+    return approvedWindows(approved.data, (id) => active.has(id));
+  }, [
+    employees,
+    approved.data,
+    approved.stale,
+    approved.loading,
+    approved.error,
+  ]);
   if (!impact.visible) return null;
-  const { query } = impact;
   if (query.error)
     return <LoadError message={query.error} onRetry={query.reload} />;
   if (query.loading || query.stale || !query.data)
-    return <p role="status">Checking assigned shifts…</p>;
+    return <p role="status">Checking shifts and possible replacements…</p>;
+  const names = new Map(employees.map((e) => [e.id, e.display_name]));
+  const count =
+    impact.coworkerCount ??
+    (windows && overlappingCoworkers(data, windows, editedId));
+  const withoutCover = query.data.filter(
+    (a) => a.replacements?.count === 0,
+  ).length;
   return (
     <section className="roster-review" aria-live="polite">
+      {approved.error ? (
+        <LoadError message={approved.error} onRetry={approved.reload} />
+      ) : count === null ? (
+        <p>Checking approved PTO…</p>
+      ) : (
+        <p className="field-help">
+          {count} {count === 1 ? "coworker has" : "coworkers have"} overlapping
+          approved PTO.
+        </p>
+      )}
       <strong>Affected shifts · {query.data.length}</strong>
       {!query.data.length ? (
         <p>No overlapping shifts in active schedules.</p>
       ) : (
         <>
+          {withoutCover > 0 && (
+            <strong className="tag tag-warn">
+              {withoutCover} with no replacement
+            </strong>
+          )}
           <p>
-            Review these assignments before approving. Approval leaves every
-            shift unchanged.
+            Approval leaves shifts unchanged. Options are checked separately on
+            each roster and checked again when assigning.
           </p>
           <ul className="impact-list">
             {query.data.map((a) => (
@@ -47,6 +98,47 @@ export function ImpactPreview({
                 <small>
                   {a.schedule_name} · {a.status === "draft" ? "Draft" : "Final"}
                 </small>
+                {a.locked ? (
+                  <strong>Locked · Unlock before replacing</strong>
+                ) : !a.replacements ? (
+                  <strong>
+                    This review exceeds the analysis limit. Check the shift
+                    directly.
+                  </strong>
+                ) : a.replacements.count === 0 ? (
+                  <strong className="tag tag-warn">
+                    No eligible replacement
+                  </strong>
+                ) : (
+                  <details>
+                    <summary>
+                      {a.replacements.count} possible{" "}
+                      {a.replacements.count === 1
+                        ? "replacement"
+                        : "replacements"}
+                    </summary>
+                    <ul>
+                      {a.replacements.preview.map((option) => (
+                        <li key={option.employee_id}>
+                          {names.get(option.employee_id) ?? "Employee"}
+                          {option.review && " · Review rules"}
+                          {option.shared && " · Shared"}
+                        </li>
+                      ))}
+                    </ul>
+                    {a.replacements.count > a.replacements.preview.length && (
+                      <small>
+                        Showing {a.replacements.preview.length}. Open the shift
+                        for the full list.
+                      </small>
+                    )}
+                  </details>
+                )}
+                {!!a.replacements?.shared && (
+                  <span className="tag tag-warn">
+                    {a.replacements.shared} also listed for overlapping shifts
+                  </span>
+                )}
                 <Link
                   onClick={(e) => {
                     e.preventDefault();
@@ -73,7 +165,6 @@ export function ImpactPreview({
   );
 }
 
-const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export function Recurrence({
   series,
   data,
@@ -97,7 +188,7 @@ export function Recurrence({
       {active && (
         <div className="roster-review">
           <div className="weekday-choices" role="group" aria-label="Repeat on">
-            {weekdays.map((day, i) => (
+            {shortWeekdays.map((day, i) => (
               <button
                 key={day}
                 className="btn btn-sm"
@@ -124,8 +215,8 @@ export function Recurrence({
                 {entryHours(data)}
               </strong>
               <p className="field-help">
-                Uncheck exceptions. Each checked date becomes a separate entry
-                you can change later.
+                Uncheck exceptions. You can edit one saved date or change it and
+                the following dates together.
               </p>
               <div className="recurrence-dates">
                 {matches.map((date) => (

@@ -5,21 +5,7 @@ import {
   type EmploymentDefaults,
   type RestrictionData,
 } from "../lib/employees";
-import type { Weekday } from "../lib/ipc";
-
-export const weekdayLabels: Record<Weekday, string> = {
-  sunday: "Sunday",
-  monday: "Monday",
-  tuesday: "Tuesday",
-  wednesday: "Wednesday",
-  thursday: "Thursday",
-  friday: "Friday",
-  saturday: "Saturday",
-};
-
-/** Placeholder for every notes field: the app holds scheduling data only. */
-export const notesPlaceholder =
-  "Scheduling notes only — no patient or medical details.";
+import { weekdayLabels } from "../lib/calendar";
 
 export const assignmentWord = (count: number | null) =>
   count === 1 ? "assignment" : "assignments";

@@ -1,3 +1,4 @@
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
 import {
   useEffect,
   useId,
@@ -29,7 +30,6 @@ import {
   parseLocalDate,
 } from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
-import { notesPlaceholder } from "./format";
 import { LabelSelect } from "./LabelSelect";
 
 type Change = <K extends keyof EmployeeData>(
@@ -113,7 +113,7 @@ export function EmployeeForm({
   const [typeBusy, setTypeBusy] = useState(false);
   const [typeError, setTypeError] = useState("");
   const [validationError, setValidationError] = useState("");
-  if (source !== initial) {
+  function resetForm() {
     setSource(initial);
     setData(initial);
     setMinimumRule(minimumRuleOf(initial));
@@ -124,6 +124,7 @@ export function EmployeeForm({
     setTypeError("");
     setValidationError("");
   }
+  if (source !== initial) resetForm();
   const archived = employee !== null && employee.archived_at !== null;
   const locked = busy || typeBusy || archived;
   const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
@@ -230,10 +231,12 @@ export function EmployeeForm({
     if (
       minimumRule === "assignments" &&
       (data.minimum_assignment_count === null ||
-        data.minimum_assignment_count < 1)
+        !Number.isInteger(data.minimum_assignment_count) ||
+        data.minimum_assignment_count < 1 ||
+        data.minimum_assignment_count > 1_000_000)
     ) {
       setValidationError(
-        "Enter at least 1 minimum assignment on Profile & Hours.",
+        "Enter a whole number from 1 to 1,000,000 for minimum assignments on Profile & Hours.",
       );
       onSwitchSection?.("profile");
       return false;
@@ -278,11 +281,7 @@ export function EmployeeForm({
         dirty={dirty}
         busy={busy || typeBusy}
         saveLabel="Save employee"
-        onDiscard={() => {
-          setData(initial);
-          setMinimumRule(minimumRuleOf(initial));
-          setValidationError("");
-        }}
+        onDiscard={resetForm}
         onSave={validateAndSave}
       />
       {archived && (
@@ -331,7 +330,7 @@ export function EmployeeForm({
             aria-label="Notes"
             rows={3}
             maxLength={8000}
-            placeholder={notesPlaceholder}
+            placeholder={NOTES_PLACEHOLDER}
             value={data.notes ?? ""}
             onChange={(e) => change("notes", e.target.value || null)}
           />
@@ -708,7 +707,7 @@ function anchorGuidance(anchor: string | null) {
 }
 
 /**
- * Paid time entered in hours ("40", "7.5") and saved as whole minutes, so
+ * Paid time entered in hours ("40", "7.5", "7:30") and saved as whole minutes, so
  * 40 h is exactly 2400 minutes. The typed text is kept as typed; it is only
  * replaced when the saved value changes underneath it.
  */
@@ -733,7 +732,7 @@ function HoursInput({
     const parsed = parseHoursInput(text);
     input.current?.setCustomValidity(
       text !== "" && parsed === null
-        ? "Enter hours as a number, like 40 or 7.5."
+        ? "Enter hours like 40, 7.5 or 7:30."
         : parsed === 0
           ? "Enter more than 0 hours."
           : "",
@@ -744,11 +743,9 @@ function HoursInput({
       {label}
       <input
         ref={input}
-        type="number"
+        type="text"
         inputMode="decimal"
-        min={0}
-        max={9999}
-        step="any"
+        placeholder="7.5 or 7:30"
         required
         value={text}
         onChange={(e) => {

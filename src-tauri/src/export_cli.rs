@@ -8,7 +8,7 @@ use crate::{
     metadata::SystemMetadataClock,
     safe_destination::SafeDestinationService,
 };
-use std::{io, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 async fn run(
     database: String,
@@ -36,76 +36,41 @@ async fn run(
             "Exports require a current application database. The export CLI never initializes or migrates it.",
         ));
     }
+    let compact_manager = format == "pdf-summary";
     let format = match format.as_str() {
         "xlsx" => ExportFormat::Xlsx,
-        "pdf" => ExportFormat::Pdf,
+        "pdf" | "pdf-summary" => ExportFormat::Pdf,
         _ => {
             return Err(AppError::new(
                 ErrorCode::InvalidDestination,
-                "Choose xlsx or pdf.",
+                "Choose xlsx, pdf or pdf-summary.",
             ));
         }
     };
     let destinations = Arc::new(SafeDestinationService::default());
     let clock = Arc::new(SystemMetadataClock);
-    let first = exports::export(
-        &paths,
-        clock.clone(),
-        destinations.clone(),
-        ExportRequest {
-            staff_copy: false,
-            expected_revision: None,
-            schedule_id: schedule_id.clone(),
-            destination_path: Some(destination),
-            overwrite_token: None,
+    let result = crate::cli::with_overwrite(
+        destination,
+        async |path, overwrite_token| {
+            exports::export(
+                &paths,
+                clock.clone(),
+                destinations.clone(),
+                ExportRequest {
+                    staff_copy: false,
+                    compact_manager,
+                    expected_revision: None,
+                    schedule_id: schedule_id.clone(),
+                    destination_path: Some(path),
+                    overwrite_token,
+                },
+                format,
+            )
+            .await
         },
-        format,
+        crate::export_xlsx::generation_error,
     )
-    .await;
-    let result = match first {
-        CommandResult::RequiresOverwrite {
-            destination_path,
-            overwrite_token,
-        } => {
-            println!(
-                "{}",
-                serde_json::to_string(&CommandResult::<()>::RequiresOverwrite {
-                    destination_path: destination_path.clone(),
-                    overwrite_token: overwrite_token.clone()
-                })
-                .map_err(|_| crate::export_xlsx::generation_error())?
-            );
-            eprintln!(
-                "Type REPLACE to replace exactly this observed file; any other response cancels."
-            );
-            let answer = tauri::async_runtime::spawn_blocking(|| {
-                let mut answer = String::new();
-                io::stdin()
-                    .read_line(&mut answer)
-                    .map(|_| answer.trim() == "REPLACE")
-            })
-            .await;
-            if matches!(answer, Ok(Ok(true))) {
-                exports::export(
-                    &paths,
-                    clock,
-                    destinations,
-                    ExportRequest {
-                        staff_copy: false,
-                        expected_revision: None,
-                        schedule_id,
-                        destination_path: Some(destination_path),
-                        overwrite_token: Some(overwrite_token),
-                    },
-                    format,
-                )
-                .await
-            } else {
-                CommandResult::Canceled
-            }
-        }
-        result => result,
-    };
+    .await?;
     let failed = matches!(result, CommandResult::Failure { .. });
     println!(
         "{}",
@@ -128,13 +93,8 @@ pub fn execute(mut args: impl Iterator<Item = String>) {
         }
         _ => Err(AppError::new(
             ErrorCode::InvalidDestination,
-            "Usage: ShiftHappens --export-schedule ABSOLUTE_DATABASE_PATH SCHEDULE_ID xlsx|pdf ABSOLUTE_DESTINATION_PATH. Existing files require interactive confirmation.",
+            "Usage: ShiftHappens --export-schedule ABSOLUTE_DATABASE_PATH SCHEDULE_ID xlsx|pdf|pdf-summary ABSOLUTE_DESTINATION_PATH. Existing files require interactive confirmation.",
         )),
     };
-    if let Err(error) = result {
-        if let Ok(output) = serde_json::to_string(&CommandResult::<()>::Failure { error }) {
-            eprintln!("{output}");
-        }
-        std::process::exit(1);
-    }
+    crate::cli::finish_file_command(result);
 }

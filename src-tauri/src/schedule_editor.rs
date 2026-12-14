@@ -127,6 +127,12 @@ pub struct HistoryRequest {
     pub schedule_id: String,
 }
 #[derive(Serialize)]
+pub struct EditorSnapshot {
+    pub schedule: Schedule,
+    #[serde(flatten)]
+    pub history: HistoryState,
+}
+#[derive(Serialize)]
 pub struct Candidate {
     pub employee_id: String,
     pub display_name: String,
@@ -284,13 +290,14 @@ pub async fn candidates(pool: &SqlitePool, request: CandidatesRequest) -> AppRes
     })?
     .map_err(editor_analysis::editor_error)
 }
-pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<HistoryState> {
-    let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
+pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<EditorSnapshot> {
+    let _guard = SCHEDULE_WRITES.lock().await;
+    let mut tx = pool.begin().await?;
     let schedule = schedules::read_schedule(&mut tx, &request.schedule_id).await?;
     editor_history::verify_live(&mut tx, &schedule).await?;
-    let result = editor_history::state(&schedule.id);
+    let history = editor_history::state(&schedule.id);
     tx.rollback().await?;
-    Ok(result)
+    Ok(EditorSnapshot { schedule, history })
 }
 pub async fn edit(
     pool: &SqlitePool,

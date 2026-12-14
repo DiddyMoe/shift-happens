@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { MONTH_NAMES } from "../lib/calendar";
+import { useDialogDraft } from "../hooks/useWindowDraft";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { formatHours } from "../lib/duration";
 import { Link } from "react-router";
-import { HowItWorks, LoadError } from "../RecordControls";
+import { DirtySwitchDialog, HowItWorks, LoadError } from "../RecordControls";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import {
   commandOutcome,
@@ -17,6 +19,8 @@ import {
 import type { AppError } from "../lib/ipc";
 import {
   addLocalDays,
+  inclusiveEnd,
+  localToday,
   calendarMonthRange,
   currentLocalCalendarMonth,
   displayLocalDate,
@@ -25,21 +29,6 @@ import {
   parseLocalDate,
 } from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
-
-const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-] as const;
 
 function nextCalendarMonth(ym: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(ym);
@@ -53,11 +42,6 @@ function nextCalendarMonth(ym: string): string {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
 }
 
-function localToday(): string {
-  const now = new Date();
-  return `${String(now.getFullYear()).padStart(4, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
 function suggestedMonthName(ym: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(ym);
   if (!match) return "";
@@ -65,13 +49,6 @@ function suggestedMonthName(ym: string): string {
   const monthIndex = Number(match[2]) - 1;
   const label = MONTH_NAMES[monthIndex];
   return label ? `${label} ${year}` : "";
-}
-
-function inclusiveEnd(endExclusive: string): string {
-  const parsed = parseLocalDate(endExclusive);
-  if (!parsed.ok) return displayLocalDate(endExclusive);
-  const last = addLocalDays(parsed.value, -1);
-  return last.ok ? formatLocalDate(last.value) : displayLocalDate(endExclusive);
 }
 
 function PartialPeriods({
@@ -107,6 +84,95 @@ function PartialPeriods({
         ))}
       </ul>
     </details>
+  );
+}
+function CapacityReview({ ready }: { ready: GenerationReadiness }) {
+  const { peak, gaps, paid_minutes, daily_shortfalls } = ready.capacity;
+  const minimumOpen = daily_shortfalls.reduce((sum, day) => sum + day.open, 0);
+  const staff = ready.active_employee_count;
+  const first = gaps[0];
+  const detail = (gap: (typeof gaps)[number]) => (
+    <div className="gen-gap" key={gap.at}>
+      <strong>{gap.at.slice(0, 16).replace("T", " ")}</strong> · {gap.required}{" "}
+      needed at once, at least {gap.required - staff} short.
+      <div className="cluster">
+        {gap.coverage_dates.map((date) => (
+          <Link
+            className="gen-check-link"
+            key={date}
+            to={`/positions-coverage?date=${date}`}
+          >
+            Review {date} coverage
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <li>
+      <div className="gen-check-head">
+        <h4>Staffing capacity</h4>
+        {(first || minimumOpen > 0) && (
+          <span className="tag tag-warn">Staffing shortfall</span>
+        )}
+      </div>
+      <p className="gen-check-detail">
+        {ready.planned_slot_count}{" "}
+        {ready.planned_slot_count === 1 ? "shift" : "shifts"} ·{" "}
+        {formatHours(paid_minutes)} paid · {peak} needed at peak
+      </p>
+      <p className="gen-check-detail">
+        <Link to="/employees">
+          {staff} active {staff === 1 ? "employee" : "employees"}
+        </Link>
+      </p>
+      {minimumOpen > 0 && (
+        <>
+          <p className="gen-check-detail">
+            At least {minimumOpen} {minimumOpen === 1 ? "shift" : "shifts"} will
+            stay open. The generator assigns each employee at most once per
+            operational day.
+          </p>
+          <details className="gen-check-detail">
+            <summary>Over daily limit ({daily_shortfalls.length})</summary>
+            <div className="gen-gap-list">
+              {daily_shortfalls.map(({ date, open }) => (
+                <div className="gen-gap" key={date}>
+                  <Link
+                    className="gen-check-link"
+                    to={`/positions-coverage?date=${date}`}
+                  >
+                    {date}
+                  </Link>{" "}
+                  · {open + staff} shifts, at least {open} open
+                </div>
+              ))}
+            </div>
+          </details>
+        </>
+      )}
+      {first
+        ? detail(first)
+        : minimumOpen === 0 && (
+            <p className="gen-check-detail">
+              Peak demand fits within active headcount.
+            </p>
+          )}
+      {gaps.length > 1 && (
+        <details className="gen-check-detail">
+          <summary>Other peak shortages ({gaps.length - 1})</summary>
+          <div className="gen-gap-list">{gaps.slice(1).map(detail)}</div>
+        </details>
+      )}
+      <p className="gen-check-detail">
+        {first &&
+          minimumOpen > 0 &&
+          "Peak shortages can include the same shifts. "}
+        {first &&
+          "Peak times include overnight hours after the last scheduled day. "}
+        Leave, eligibility and rest rules can leave more shifts open.
+      </p>
+    </li>
   );
 }
 function FatalDetails({ error }: { error: AppError }) {
@@ -145,7 +211,14 @@ function FatalDetails({ error }: { error: AppError }) {
         </Link>
       ) : (
         <div className="cluster">
-          <Link className="btn btn-sm" to="/positions-coverage">
+          <Link
+            className="btn btn-sm"
+            to={
+              c.key && parseLocalDate(c.key).ok
+                ? `/positions-coverage?date=${c.key}`
+                : "/positions-coverage"
+            }
+          >
             Review coverage
           </Link>
           <Link className="btn btn-sm" to="/employees">
@@ -206,9 +279,11 @@ function WarningDetail({ warning }: { warning: GenerationWarning }) {
  * closes it and "Show issues" opens the draft's issues.
  */
 export function GenerateDialog({
+  hasUnsavedNotes,
   onCreated,
   onClose,
 }: {
+  hasUnsavedNotes: boolean;
   onCreated: (result: GenerationResult) => void;
   /** `next` is what follows the dialog: the new draft, its issues, or
    * nothing (canceled). */
@@ -218,10 +293,7 @@ export function GenerateDialog({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [month, setMonth] = useState(currentLocalCalendarMonth);
   const [mode, setMode] = useState<"month" | "custom">("month");
-  const [name, setName] = useState(() =>
-    suggestedMonthName(currentLocalCalendarMonth()),
-  );
-  const [nameEdited, setNameEdited] = useState(false);
+  const [customName, setCustomName] = useState<string | null>(null);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [makeCurrent, setMakeCurrent] = useState(true);
@@ -253,6 +325,26 @@ export function GenerateDialog({
       : mode === "custom"
         ? customEnd
         : "";
+  const suggestedName =
+    mode === "month"
+      ? suggestedMonthName(month)
+      : start && end
+        ? `${start} to ${end}`
+        : "";
+  const name = customName ?? suggestedName;
+  const [initialMonth] = useState(month);
+  const dirty =
+    !result &&
+    (month !== initialMonth ||
+      name !== suggestedName ||
+      !!customStart ||
+      !!customEnd ||
+      !makeCurrent);
+  const { requestClose, confirmation } = useDialogDraft(
+    dirty,
+    "the new schedule",
+    () => onClose(result ? "draft" : null),
+  );
   const parsedStart = parseLocalDate(start);
   const parsedEnd = parseLocalDate(end);
   const dayCount =
@@ -363,17 +455,21 @@ export function GenerateDialog({
       }
     }
   }
-  const details =
-    result?.warnings.filter(
-      (w) => w.code !== "generation_warning_output_limit_exceeded",
-    ) ?? [];
+  const details = useMemo(
+    () =>
+      result?.details_truncated
+        ? result.warnings.filter(
+            (w) => w.code !== "generation_warning_output_limit_exceeded",
+          )
+        : (result?.warnings ?? []),
+    [result],
+  );
   const pageCount = Math.ceil(details.length / 50);
   function applyPreset(preset: "next_month" | "2w" | "4w") {
     if (preset === "next_month") {
       const next = nextCalendarMonth(currentLocalCalendarMonth());
       setMode("month");
       setMonth(next);
-      if (!nameEdited) setName(suggestedMonthName(next));
       return;
     }
     const todayParsed = parseLocalDate(localToday());
@@ -386,7 +482,6 @@ export function GenerateDialog({
     setMode("custom");
     setCustomStart(s);
     setCustomEnd(e);
-    if (!nameEdited) setName(`${s} to ${e}`);
   }
 
   return (
@@ -398,9 +493,10 @@ export function GenerateDialog({
       onKeyDown={trapDialogFocus}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) onClose(result ? "draft" : null);
+        if (!busy) requestClose();
       }}
     >
+      {confirmation && <DirtySwitchDialog {...confirmation} />}
       <div className="detail-header" style={{ marginBottom: 14 }}>
         <h2 id="gen-title" ref={titleRef} tabIndex={-1}>
           {result ? "Draft created" : "Generate a draft"}
@@ -409,7 +505,7 @@ export function GenerateDialog({
           type="button"
           className="btn btn-quiet btn-sm"
           disabled={busy}
-          onClick={() => onClose(result ? "draft" : null)}
+          onClick={requestClose}
         >
           Close
         </button>
@@ -445,9 +541,9 @@ export function GenerateDialog({
           </div>
           {result.details_truncated && (
             <p className="notice notice-error" role="alert">
-              Only the first 10,000 warning details are shown here. Counts
-              include every warning, and all shift assignments were saved. Open
-              Issues for the full current check.
+              Details are available for {details.length.toLocaleString()} of{" "}
+              {result.total_warning_count.toLocaleString()} warnings. All shift
+              assignments were saved. Open Issues to check the current schedule.
             </p>
           )}
           <p className="fine-print">
@@ -524,10 +620,7 @@ export function GenerateDialog({
                     required
                     autoFocus
                     value={name}
-                    onChange={(event) => {
-                      setName(event.target.value);
-                      setNameEdited(true);
-                    }}
+                    onChange={(event) => setCustomName(event.target.value)}
                     placeholder="e.g., May 2026"
                   />
                 </label>
@@ -600,13 +693,7 @@ export function GenerateDialog({
                       max="9999-12"
                       required
                       value={month}
-                      onChange={(event) => {
-                        const nextMonth = event.target.value;
-                        setMonth(nextMonth);
-                        if (!nameEdited) {
-                          setName(suggestedMonthName(nextMonth));
-                        }
-                      }}
+                      onChange={(event) => setMonth(event.target.value)}
                     />
                   </label>
                 ) : (
@@ -619,13 +706,7 @@ export function GenerateDialog({
                         max="9999-12-31"
                         required
                         value={customStart}
-                        onChange={(event) => {
-                          const s = event.target.value;
-                          setCustomStart(s);
-                          if (!nameEdited && s && customEnd) {
-                            setName(`${s} to ${customEnd}`);
-                          }
-                        }}
+                        onChange={(event) => setCustomStart(event.target.value)}
                       />
                     </label>
                     <label>
@@ -636,13 +717,7 @@ export function GenerateDialog({
                         max="9999-12-31"
                         required
                         value={customEnd}
-                        onChange={(event) => {
-                          const e = event.target.value;
-                          setCustomEnd(e);
-                          if (!nameEdited && customStart && e) {
-                            setName(`${customStart} to ${e}`);
-                          }
-                        }}
+                        onChange={(event) => setCustomEnd(event.target.value)}
                       />
                     </label>
                   </div>
@@ -670,6 +745,13 @@ export function GenerateDialog({
                   />
                   Make this my current schedule
                 </label>
+                {hasUnsavedNotes && (
+                  <label className="notice notice-warn">
+                    <input type="checkbox" required />
+                    Discard unsaved shift notes on the open schedule when the
+                    new draft opens
+                  </label>
+                )}
               </div>
             </fieldset>
             {busy && (
@@ -719,46 +801,37 @@ export function GenerateDialog({
                 <ul className="gen-checklist">
                   <li>
                     <div className="gen-check-head">
-                      <h4>Coverage</h4>
+                      <h4>Coverage templates</h4>
                       {shownReady.planned_slot_count > 0 ? (
-                        <span className="tag tag-ok">Ready</span>
+                        <span className="tag tag-ok">Configured</span>
                       ) : (
                         <span className="tag tag-warn">No slots</span>
                       )}
                     </div>
-                    <p className="gen-check-detail">
-                      <span className="display">
-                        {shownReady.planned_slot_count}
-                      </span>{" "}
-                      required shifts.
-                      {shownReady.planned_slot_count === 0 &&
-                        " Add shifts to your daily coverage templates before generating."}
-                    </p>
                     <Link className="gen-check-link" to="/positions-coverage">
                       Positions &amp; coverage
                     </Link>
+                    {shownReady.adjusted_dates.length > 0 && (
+                      <details className="gen-check-detail">
+                        <summary>
+                          Date exceptions applied (
+                          {shownReady.adjusted_dates.length})
+                        </summary>
+                        <div className="gen-gap-list cluster">
+                          {shownReady.adjusted_dates.map((date) => (
+                            <Link
+                              className="gen-check-link"
+                              key={date}
+                              to={`/positions-coverage?date=${date}`}
+                            >
+                              {date}
+                            </Link>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                   </li>
-                  <li>
-                    <div className="gen-check-head">
-                      <h4>Employees</h4>
-                      {shownReady.active_employee_count > 0 ? (
-                        <span className="tag tag-ok">Ready</span>
-                      ) : (
-                        <span className="tag tag-warn">None active</span>
-                      )}
-                    </div>
-                    <p className="gen-check-detail">
-                      <span className="display">
-                        {shownReady.active_employee_count}
-                      </span>{" "}
-                      active employees.
-                      {shownReady.active_employee_count === 0 &&
-                        " All shifts will stay open until employees are added."}
-                    </p>
-                    <Link className="gen-check-link" to="/employees">
-                      Employees
-                    </Link>
-                  </li>
+                  <CapacityReview ready={shownReady} />
                   {shownReady.two_week_anchor_required && (
                     <li>
                       <div className="gen-check-head">
@@ -853,7 +926,7 @@ export function GenerateDialog({
               type="button"
               className="btn"
               disabled={busy}
-              onClick={() => onClose(null)}
+              onClick={requestClose}
             >
               Cancel
             </button>

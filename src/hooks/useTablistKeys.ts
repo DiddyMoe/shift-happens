@@ -1,5 +1,13 @@
 import type { KeyboardEvent } from "react";
 
+export function tabProps(selected: boolean) {
+  return {
+    role: "tab",
+    "aria-selected": selected,
+    tabIndex: selected ? 0 : -1,
+  };
+}
+
 /**
  * Standard WAI-ARIA Tabs keyboard navigation (ArrowLeft, ArrowRight, Home, End)
  * for any horizontal `role="tablist"` container.
@@ -10,21 +18,36 @@ export function useTablistKeys<T extends string>(
   onSelect: (tab: T) => void,
 ) {
   return (event: KeyboardEvent<HTMLElement>) => {
-    const idx = tabs.indexOf(active);
-    if (idx < 0 || tabs.length === 0) return;
-    let nextIdx: number | null = null;
-    if (event.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
-    else if (event.key === "ArrowLeft")
-      nextIdx = (idx - 1 + tabs.length) % tabs.length;
-    else if (event.key === "Home") nextIdx = 0;
-    else if (event.key === "End") nextIdx = tabs.length - 1;
-    if (nextIdx === null) return;
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      !["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)
+    )
+      return;
+    const buttons = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    );
+    const enabled = buttons.flatMap((button, index) => {
+      const tab = tabs[index];
+      return button.disabled || tab === undefined ? [] : [{ button, tab }];
+    });
+    const focused = enabled.findIndex(({ button }) => button === event.target);
+    const idx =
+      focused < 0 ? enabled.findIndex(({ tab }) => tab === active) : focused;
+    if (idx < 0) return;
     event.preventDefault();
-    const nextTab = tabs[nextIdx];
-    if (nextTab === undefined) return;
-    onSelect(nextTab);
-    const buttons =
-      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-    buttons[nextIdx]?.focus();
+    const count = enabled.length;
+    const nextIdx =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? count - 1
+          : (idx + (event.key === "ArrowRight" ? 1 : -1) + count) % count;
+    const next = enabled[nextIdx];
+    if (!next) return;
+    next.button.focus();
+    if (next.tab !== active) onSelect(next.tab);
   };
 }

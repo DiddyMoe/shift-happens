@@ -1,11 +1,19 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
-import { Confirmation, LoadError, RecordFeedback } from "./RecordControls";
+import {
+  Confirmation,
+  DraftNavigationGuard,
+  LoadError,
+  RecordFeedback,
+} from "./RecordControls";
 import { useCommandQuery } from "./hooks/useCommandQuery";
-import { useTablistKeys } from "./hooks/useTablistKeys";
+import { tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
-import { readCommandResult } from "./lib/ipc";
+import { useLocalToday } from "./hooks/useLocalToday";
+import { moveDate } from "./lib/localDate";
+import { getSettings, readCommandResult } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
+import { textSearchKey } from "./lib/text";
 import {
   errorText,
   mutationFeedback,
@@ -30,30 +38,37 @@ const CompareDrafts = lazy(() =>
 const CopyWeek = lazy(() =>
   import("./schedule/CopyWeek").then((m) => ({ default: m.CopyWeek })),
 );
+const RosterChanges = lazy(() =>
+  import("./schedule/RosterChanges").then((m) => ({
+    default: m.RosterChanges,
+  })),
+);
 const FairnessHistory = lazy(() =>
   import("./schedule/FairnessHistory").then((m) => ({
     default: m.FairnessHistory,
   })),
 );
 
-type IndexFilter = Exclude<ScheduleFilter, "current">;
+type IndexFilter = Exclude<ScheduleFilter, "current"> | "due" | "awaiting";
 const filters: readonly { value: IndexFilter; label: string }[] = [
   { value: "non_archived", label: "Active" },
   { value: "draft", label: "Drafts" },
+  { value: "due", label: "Due soon" },
+  { value: "awaiting", label: "Awaiting publication" },
   { value: "final", label: "Final" },
   { value: "archived", label: "Archived" },
   { value: "all", label: "All" },
 ];
 
+const updatedDate = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 function friendlyDate(iso: string): string {
   const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime())
-    ? iso
-    : parsed.toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      });
+  return Number.isNaN(parsed.getTime()) ? iso : updatedDate.format(parsed);
 }
 
 /** Every saved schedule. Opening one shows it in the Schedule workspace. */
@@ -75,9 +90,19 @@ function PlanPicker({
   const plans = useCommandQuery(tool, () =>
     listSchedules(tool === "compare" ? "draft" : "all"),
   );
-  if (plans.error)
-    return <LoadError message={plans.error} onRetry={plans.reload} />;
-  if (!plans.data) return <p role="status">Loading schedules…</p>;
+  if (plans.error || !plans.data)
+    return (
+      <div className="cluster">
+        {plans.error ? (
+          <LoadError message={plans.error} onRetry={plans.reload} />
+        ) : (
+          <p role="status">Loading schedules…</p>
+        )}
+        <button className="btn btn-sm" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    );
   return tool === "copy" ? (
     <CopyWeek plans={plans.data} onClose={onClose} />
   ) : (
@@ -92,7 +117,15 @@ function ScheduleIndex() {
   const filter: IndexFilter =
     filters.find((item) => item.value === urlFilter)?.value ?? "non_archived";
 
-  const [tool, setTool] = useState<"compare" | "copy" | "history" | null>(null);
+  const today = useLocalToday();
+  const settings = useCommandQuery("publication", getSettings);
+  const target = settings.data?.find(
+    (s) => s.key === "publication_lead_days",
+  )?.value;
+  const lead = target?.kind === "integer" ? target.value : null;
+  const [tool, setTool] = useState<
+    "compare" | "copy" | "history" | "coverage" | null
+  >(null);
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [loaded, setLoaded] = useState<{
@@ -103,6 +136,7 @@ function ScheduleIndex() {
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Schedule | null>(null);
+  const [publishing, setPublishing] = useState<Schedule | null>(null);
   const [archiving, setArchiving] = useState(false);
 
   const selection = useCurrentSelection(
@@ -113,17 +147,29 @@ function ScheduleIndex() {
     },
   );
 
-  useOtherScreenChanges(() => setRefresh((value) => value + 1));
+  useOtherScreenChanges(() => {
+    setRefresh((value) => value + 1);
+    settings.reload();
+  });
 
   useEffect(() => {
     let canceled = false;
-    Promise.all([listSchedules(filter), getCurrentSchedule()]).then(
+    Promise.all([
+      listSchedules(
+        filter === "due" ? "draft" : filter === "awaiting" ? "final" : filter,
+      ),
+      getCurrentSchedule(),
+    ]).then(
       ([rows, current]) => {
         if (canceled) return;
         try {
+          const plans = readCommandResult(rows);
           setLoaded({
             filter,
-            rows: readCommandResult(rows),
+            rows:
+              filter === "awaiting"
+                ? plans.filter((plan) => !plan.published_on)
+                : plans,
             current: readCommandResult(current),
           });
           setError("");
@@ -182,13 +228,39 @@ function ScheduleIndex() {
   }
 
   const current = loaded?.current;
-  const query = search.trim().toLowerCase();
-  const rows = loaded?.rows.filter((s) => s.name.toLowerCase().includes(query));
+  const query = textSearchKey(search.trim());
+  const deadlines = useMemo(() => {
+    const dates = new Map<string, string>();
+    if (lead !== null)
+      for (const s of loaded?.rows ?? []) {
+        if (s.status === "draft" && !s.archived_at)
+          dates.set(s.id, moveDate(s.start_date, -lead));
+      }
+    return dates;
+  }, [lead, loaded]);
+  const through = moveDate(today, 7) || "9999-12-31";
+  const tabRows = useMemo(() => {
+    if (loaded?.filter !== "due") return loaded?.rows;
+    return loaded.rows.filter((s) => {
+      const due = deadlines.get(s.id);
+      return due && due <= through && s.end_date >= today;
+    });
+  }, [loaded, deadlines, through, today]);
+  const names = useMemo(
+    () => tabRows?.map((s) => textSearchKey(s.name)),
+    [tabRows],
+  );
+  const rows =
+    query && names
+      ? tabRows?.filter((_, i) => names[i]!.includes(query))
+      : tabRows;
   const stale = loaded !== null && loaded.filter !== filter;
   const currentId = current?.kind === "current" ? current.schedule.id : null;
 
   return (
     <section className="page" aria-labelledby="page-title">
+      {/* Filters preserve dialogs. A legacy schedule ID redirects off the page. */}
+      <DraftNavigationGuard guardSearch={(next) => !!next.get("id")} />
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">All schedules</h1>
@@ -213,13 +285,40 @@ function ScheduleIndex() {
         <button className="btn" onClick={() => setTool("history")}>
           Fairness history…
         </button>
+        <button className="btn" onClick={() => setTool("coverage")}>
+          Coverage history…
+        </button>
       </div>
+      {publishing && (
+        <Suspense fallback={<p role="status">Loading publication…</p>}>
+          <RosterChanges
+            source="published"
+            schedule={publishing}
+            onClose={() => setPublishing(null)}
+            onRecorded={() => {
+              setPublishing(null);
+              setFeedback({
+                message: `Recorded publication for ${publishing.name}.`,
+                failed: false,
+                stale: false,
+              });
+              setRefresh((v) => v + 1);
+            }}
+          />
+        </Suspense>
+      )}
       {tool && (
         <Suspense fallback={<p role="status">Loading schedule tools…</p>}>
-          {tool === "history" ? (
-            <FairnessHistory onClose={() => setTool(null)} />
+          {tool === "history" || tool === "coverage" ? (
+            <FairnessHistory
+              mode={tool}
+              onClose={() => {
+                if (tool === "coverage") setRefresh((v) => v + 1);
+                setTool(null);
+              }}
+            />
           ) : (
-            <PlanPicker tool={tool} onClose={() => setTool(null)} />
+            <PlanPicker key={tool} tool={tool} onClose={() => setTool(null)} />
           )}
         </Suspense>
       )}
@@ -253,8 +352,7 @@ function ScheduleIndex() {
             <button
               key={item.value}
               type="button"
-              role="tab"
-              aria-selected={filter === item.value}
+              {...tabProps(filter === item.value)}
               className="tab"
               onClick={() => setFilter(item.value)}
             >
@@ -271,10 +369,10 @@ function ScheduleIndex() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {query && loaded && (
+          {query && tabRows && (
             <>
               <span className="fine-print display">
-                {rows?.length ?? 0} of {loaded.rows.length}
+                {rows?.length ?? 0} of {tabRows.length}
               </span>
               <button
                 type="button"
@@ -288,6 +386,24 @@ function ScheduleIndex() {
         </div>
       </div>
 
+      {settings.error && (
+        <LoadError message={settings.error} onRetry={settings.reload} />
+      )}
+      {filter === "awaiting" && (
+        <p className="field-help">
+          Active final schedules with no publication date. Review any changes,
+          then record when staff received the roster. Printing or exporting
+          leaves it on this list.
+        </p>
+      )}
+      {filter === "due" && !settings.error && !settings.loading && (
+        <p className="field-help">
+          {lead === null
+            ? "Publication reminders are off."
+            : `Drafts due through ${through}, including overdue schedules that haven’t ended. Target · ${lead === 0 ? "Start day" : lead + (lead === 1 ? " day" : " days") + " before start"}.`}{" "}
+          <Link to="/settings?tab=rules">Publication settings</Link>
+        </p>
+      )}
       {error && (
         <LoadError message={error} onRetry={() => setRefresh((v) => v + 1)} />
       )}
@@ -296,32 +412,40 @@ function ScheduleIndex() {
           Loading schedules…
         </p>
       )}
-      {rows && rows.length === 0 && !stale && (
-        <div className="empty">
-          <h2>No schedules found</h2>
-          <p>
-            {query
-              ? "No schedules match that name."
-              : filter === "non_archived" || filter === "all"
-                ? "Generate a new draft schedule to get started."
-                : "No schedules match this category."}
-          </p>
-          <div className="cluster" style={{ marginTop: 12 }}>
-            {query && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setSearch("")}
-              >
-                Clear search
-              </button>
-            )}
-            <Link className="btn btn-primary" to="/?open=generate">
-              Generate schedule…
-            </Link>
+      {rows &&
+        rows.length === 0 &&
+        !stale &&
+        (filter !== "due" ||
+          (lead !== null && !settings.loading && !settings.error)) && (
+          <div className="empty">
+            <h2>No schedules found</h2>
+            <p>
+              {query
+                ? "No schedules match that name."
+                : filter === "awaiting"
+                  ? "No active finals are awaiting publication."
+                  : filter === "due"
+                    ? "No upcoming drafts are due in the next seven days or overdue."
+                    : filter === "non_archived" || filter === "all"
+                      ? "Generate a new draft schedule to get started."
+                      : "No schedules match this category."}
+            </p>
+            <div className="cluster" style={{ marginTop: 12 }}>
+              {query && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setSearch("")}
+                >
+                  Clear search
+                </button>
+              )}
+              <Link className="btn btn-primary" to="/?open=generate">
+                Generate schedule…
+              </Link>
+            </div>
           </div>
-        </div>
-      )}
+        )}
       {rows && rows.length > 0 && (
         <div
           className={stale ? "table-wrap is-refreshing" : "table-wrap"}
@@ -348,6 +472,7 @@ function ScheduleIndex() {
               {rows.map((schedule) => {
                 const isCurr = schedule.id === currentId;
                 const archived = schedule.archived_at !== null;
+                const deadline = deadlines.get(schedule.id);
                 return (
                   <tr
                     key={schedule.id}
@@ -365,6 +490,26 @@ function ScheduleIndex() {
                       <Link to={`/?id=${encodeURIComponent(schedule.id)}`}>
                         {schedule.name}
                       </Link>
+                      {deadline && (
+                        <div className="all-deadline">
+                          <span
+                            className={
+                              deadline <= through && schedule.end_date >= today
+                                ? "tag tag-warn"
+                                : "fine-print"
+                            }
+                          >
+                            {schedule.end_date < today
+                              ? "Target"
+                              : deadline < today
+                                ? "Overdue"
+                                : deadline === today
+                                  ? "Due today"
+                                  : "Publish by"}{" "}
+                            · {deadline}
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td className="display all-dates">
                       {displayLocalDate(schedule.start_date)} to{" "}
@@ -373,6 +518,27 @@ function ScheduleIndex() {
                     <td>
                       <span className="cluster all-tags">
                         <PlanTags schedule={schedule} current={isCurr} />
+                        {schedule.status === "final" &&
+                          (schedule.published_on ? (
+                            <span className="fine-print">
+                              Published{" "}
+                              {displayLocalDate(schedule.published_on)}
+                            </span>
+                          ) : (
+                            !archived && (
+                              <button
+                                className="btn btn-sm publication-action"
+                                type="button"
+                                onClick={() => setPublishing(schedule)}
+                                aria-haspopup="dialog"
+                                aria-label={`Awaiting publication. Review changes and record publication for ${schedule.name}`}
+                              >
+                                {filter === "awaiting"
+                                  ? "Record publication…"
+                                  : "Awaiting publication →"}
+                              </button>
+                            )
+                          ))}
                       </span>
                     </td>
                     <td className="muted">

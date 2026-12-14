@@ -1,12 +1,16 @@
 //! Canonical assignment eligibility and rest facts for generation, editor and validation.
 use crate::{
+    availability_pto::{AvailabilityEntry, PtoEntry},
     availability_rules::{AvailabilityAssessment, AvailabilityPtoIndex},
-    employee_restrictions::RestrictionIndex,
+    employee_restrictions::{EmployeeRestriction, RestrictionIndex},
     employees::{self, Employee, TimeOfDay, WeekendPattern, weekend_is_on_rotation},
     error::AppResult,
     generation::ExclusionReason,
     generation_inputs::{Policy, arithmetic_error},
-    local_values::{LocalDate, LocalInterval, Weekday, wall_clock_minutes},
+    local_values::{ExpandedIntervalBudget, LocalDate, LocalInterval, Weekday, wall_clock_minutes},
+    position_restrictions::PositionRestriction,
+    target_restrictions::{Restriction, Target, verify_restriction},
+    template_restrictions::TemplateRestriction,
 };
 use std::collections::BTreeMap;
 
@@ -21,32 +25,64 @@ pub(crate) struct SlotRules<'a> {
     pub is_holiday: bool,
     pub holiday_group: Option<employees::HolidayGroup>,
 }
+/// Owned rule rows can leave the read transaction before interval expansion.
+#[derive(Default)]
+pub(crate) struct RuleSources {
+    pub restrictions: Vec<EmployeeRestriction>,
+    pub availability: Vec<AvailabilityEntry>,
+    pub pto: Vec<PtoEntry>,
+    pub template_blocks: Vec<TemplateRestriction>,
+    pub position_blocks: Vec<PositionRestriction>,
+}
+
+// Employee -> restricted template or position -> ordered source IDs.
+type Blocks = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+
+fn index_blocks<D: Target>(rows: Vec<Restriction<D>>) -> AppResult<Blocks> {
+    let mut blocks = Blocks::new();
+    for row in rows {
+        verify_restriction(&row)?;
+        blocks
+            .entry(row.employee_id)
+            .or_default()
+            .entry(row.data.into_target_id())
+            .or_default()
+            .push(row.id);
+    }
+    Ok(blocks)
+}
+
 pub(crate) struct RuleIndexes {
     pub restrictions: RestrictionIndex,
     pub availability: AvailabilityPtoIndex,
-    pub template_blocks: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    pub position_blocks: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    pub template_blocks: Blocks,
+    pub position_blocks: Blocks,
 }
-pub(crate) struct IndexRefs<'a> {
-    pub restrictions: &'a RestrictionIndex,
-    pub availability: &'a AvailabilityPtoIndex,
-    pub template_blocks: &'a BTreeMap<String, BTreeMap<String, Vec<String>>>,
-    pub position_blocks: &'a BTreeMap<String, BTreeMap<String, Vec<String>>>,
-}
-impl RuleIndexes {
-    pub fn refs(&self) -> IndexRefs<'_> {
-        IndexRefs {
-            restrictions: &self.restrictions,
-            availability: &self.availability,
-            template_blocks: &self.template_blocks,
-            position_blocks: &self.position_blocks,
-        }
+
+impl RuleSources {
+    pub fn into_indexes(
+        self,
+        windows: &[LocalInterval],
+        expanded: &mut ExpandedIntervalBudget,
+    ) -> AppResult<RuleIndexes> {
+        let restrictions = RestrictionIndex::build(&self.restrictions, windows, expanded)?;
+        let availability =
+            AvailabilityPtoIndex::build(&self.availability, &self.pto, windows, expanded)?;
+        let template_blocks = index_blocks(self.template_blocks)?;
+        let position_blocks = index_blocks(self.position_blocks)?;
+        Ok(RuleIndexes {
+            restrictions,
+            availability,
+            template_blocks,
+            position_blocks,
+        })
     }
 }
+
 pub(crate) fn evaluate_slot(
     slot: SlotRules<'_>,
     employee: &Employee,
-    indexes: IndexRefs<'_>,
+    indexes: &RuleIndexes,
 ) -> AppResult<(Vec<ExclusionReason>, AvailabilityAssessment)> {
     let e = &employee.data;
     let availability = indexes.availability.assess(&employee.id, slot.interval)?;
@@ -70,10 +106,9 @@ pub(crate) fn evaluate_slot(
             ExclusionReason::WeekdayAvailabilityMissing
         });
     }
-    if !indexes
+    if indexes
         .restrictions
-        .evaluate(&employee.id, slot.category, slot.interval)?
-        .is_empty()
+        .blocks(&employee.id, slot.category, slot.interval)?
     {
         exclusions.push(ExclusionReason::EmployeeRestriction);
     }

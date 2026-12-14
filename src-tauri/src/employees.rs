@@ -4,8 +4,10 @@ use crate::{
     metadata::{MetadataClock, clock_timestamp, parse_metadata_instant},
     text::{normalize_notes, normalize_required_text, stable_text_order_key},
 };
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
+use std::collections::HashSet;
 
 pub const EMPLOYEE_RULE_LIMIT: i64 = 1_000_000;
 pub const MAX_REVISION: i64 = 9_007_199_254_740_991;
@@ -380,6 +382,38 @@ pub async fn read_employee(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppRes
     verify_employee(&employee)?;
     Ok(employee)
 }
+
+/// Startup checks historical references, including inactive and archived staff.
+/// Read each referenced employee once per validation stage in the same transaction.
+pub(crate) async fn validate_referenced_employees(
+    tx: &mut Transaction<'_, Sqlite>,
+    mut ids: HashSet<String>,
+) -> AppResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    for id in &ids {
+        normalize_required_text(id)?;
+    }
+    let encoded = serde_json::to_string(&ids).map_err(|_| stored_employee_error())?;
+    let mut rows = sqlx::query_as::<_, Employee>(
+        "SELECT * FROM employees WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(encoded)
+    .fetch(&mut **tx);
+    while let Some(employee) = rows.try_next().await? {
+        verify_employee(&employee)?;
+        ids.remove(&employee.id);
+    }
+    if !ids.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::NotFound,
+            "The employee could not be found.",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn stored_employee_error() -> AppError {
     AppError::new(
         ErrorCode::ConfigurationInvalid,
@@ -417,17 +451,12 @@ pub async fn list_employees(
         .map(normalize_required_text)
         .transpose()?
         .map(|v| stable_text_order_key(&v));
-    let mut tx = pool.begin().await?;
-    let (archive, active) = match request.filter {
-        RecordFilter::Current => (Some(false), None),
-        RecordFilter::Active => (Some(false), Some(ActiveStatus::Active)),
-        RecordFilter::Inactive => (Some(false), Some(ActiveStatus::Inactive)),
-        RecordFilter::Archived => (Some(true), None),
-        RecordFilter::All => (None, None),
-    };
-    let mut employees = sqlx::query_as::<_, Employee>("SELECT * FROM employees WHERE (?1 IS NULL OR (archived_at IS NOT NULL) = ?1) AND (?2 IS NULL OR active_status = ?2) AND (?3 IS NULL OR employment_type = ?3) ORDER BY display_name_order_key, id")
-        .bind(archive).bind(active).bind(request.employment_type).fetch_all(&mut *tx).await?;
-    tx.rollback().await?;
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM employees WHERE 1");
+    push_record_filter(&mut query, request.filter);
+    if let Some(kind) = request.employment_type {
+        query.push(" AND employment_type=").push_bind(kind);
+    }
+    let mut employees = query.build_query_as::<Employee>().fetch_all(pool).await?;
     for employee in &employees {
         verify_employee(employee)?;
     }
@@ -442,16 +471,58 @@ pub async fn list_employees(
     Ok(employees)
 }
 
-pub(crate) async fn write_employee(
+// Single adds and imports share the same insert. 32 × 29 stays below 999 binds.
+pub(crate) async fn insert_employees(
     tx: &mut Transaction<'_, Sqlite>,
-    employee: &Employee,
-    create: bool,
+    employees: &[Employee],
 ) -> AppResult<()> {
-    let sql = if create {
-        "INSERT INTO employees (id, first_name, last_name, display_name, display_name_order_key, employment_type, active_status, holiday_group, can_work_weekends, can_work_holidays, can_work_night_shift, can_work_ortho_or, preferred_time_of_day, requires_explicit_availability, minimum_paid_minutes, minimum_assignment_count, minimum_period, maximum_paid_minutes, maximum_period, weekend_rotation_pattern, weekend_rotation_anchor_date, notes, created_at, updated_at, archived_at, revision, can_work_day_shift, can_work_evening_shift, can_work_weekdays) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29)"
-    } else {
-        "UPDATE employees SET first_name=?2, last_name=?3, display_name=?4, display_name_order_key=?5, employment_type=?6, active_status=?7, holiday_group=?8, can_work_weekends=?9, can_work_holidays=?10, can_work_night_shift=?11, can_work_ortho_or=?12, preferred_time_of_day=?13, requires_explicit_availability=?14, minimum_paid_minutes=?15, minimum_assignment_count=?16, minimum_period=?17, maximum_paid_minutes=?18, maximum_period=?19, weekend_rotation_pattern=?20, weekend_rotation_anchor_date=?21, notes=?22, created_at=?23, updated_at=?24, archived_at=?25, revision=?26, can_work_day_shift=?27, can_work_evening_shift=?28, can_work_weekdays=?29 WHERE id=?1 AND revision=?26-1"
-    };
+    for batch in employees.chunks(32) {
+        let mut query = sqlx::QueryBuilder::<Sqlite>::new(
+            "INSERT INTO employees (id, first_name, last_name, display_name, display_name_order_key, employment_type, active_status, holiday_group, can_work_weekends, can_work_holidays, can_work_night_shift, can_work_ortho_or, preferred_time_of_day, requires_explicit_availability, minimum_paid_minutes, minimum_assignment_count, minimum_period, maximum_paid_minutes, maximum_period, weekend_rotation_pattern, weekend_rotation_anchor_date, notes, created_at, updated_at, archived_at, revision, can_work_day_shift, can_work_evening_shift, can_work_weekdays) ",
+        );
+        query.push_values(batch, |mut values, employee| {
+            let d = &employee.data;
+            values
+                .push_bind(&employee.id)
+                .push_bind(&d.first_name)
+                .push_bind(&d.last_name)
+                .push_bind(&d.display_name)
+                .push_bind(stable_text_order_key(&d.display_name))
+                .push_bind(d.employment_type)
+                .push_bind(d.active_status)
+                .push_bind(d.holiday_group)
+                .push_bind(d.can_work_weekends)
+                .push_bind(d.can_work_holidays)
+                .push_bind(d.can_work_night_shift)
+                .push_bind(d.can_work_ortho_or)
+                .push_bind(d.preferred_time_of_day)
+                .push_bind(d.requires_explicit_availability)
+                .push_bind(d.minimum_paid_minutes)
+                .push_bind(d.minimum_assignment_count)
+                .push_bind(d.minimum_period)
+                .push_bind(d.maximum_paid_minutes)
+                .push_bind(d.maximum_period)
+                .push_bind(d.weekend_rotation_pattern)
+                .push_bind(&d.weekend_rotation_anchor_date)
+                .push_bind(&d.notes)
+                .push_bind(&employee.created_at)
+                .push_bind(&employee.updated_at)
+                .push_bind(&employee.archived_at)
+                .push_bind(employee.revision)
+                .push_bind(d.can_work_day_shift)
+                .push_bind(d.can_work_evening_shift)
+                .push_bind(d.can_work_weekdays);
+        });
+        let result = query.build().execute(&mut **tx).await?;
+        if result.rows_affected() != batch.len() as u64 {
+            return Err(invalid_employee("Could not add the entire roster."));
+        }
+    }
+    Ok(())
+}
+
+async fn write_employee(tx: &mut Transaction<'_, Sqlite>, employee: &Employee) -> AppResult<()> {
+    let sql = "UPDATE employees SET first_name=?2, last_name=?3, display_name=?4, display_name_order_key=?5, employment_type=?6, active_status=?7, holiday_group=?8, can_work_weekends=?9, can_work_holidays=?10, can_work_night_shift=?11, can_work_ortho_or=?12, preferred_time_of_day=?13, requires_explicit_availability=?14, minimum_paid_minutes=?15, minimum_assignment_count=?16, minimum_period=?17, maximum_paid_minutes=?18, maximum_period=?19, weekend_rotation_pattern=?20, weekend_rotation_anchor_date=?21, notes=?22, created_at=?23, updated_at=?24, archived_at=?25, revision=?26, can_work_day_shift=?27, can_work_evening_shift=?28, can_work_weekdays=?29 WHERE id=?1 AND revision=?26-1";
     let d = &employee.data;
     let result = sqlx::query(sql)
         .bind(&employee.id)
@@ -500,7 +571,7 @@ pub async fn create_employee(
 ) -> AppResult<Employee> {
     let employee = new_employee(clock, employee_data(request)?)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    write_employee(&mut tx, &employee, true).await?;
+    insert_employees(&mut tx, std::slice::from_ref(&employee)).await?;
     tx.commit().await?;
     Ok(employee)
 }
@@ -523,7 +594,7 @@ async fn commit_employee_change(
         .ok_or_else(|| invalid_employee("The revision limit has been reached."))?;
     employee.data = data;
     employee.updated_at = clock_timestamp(clock)?;
-    write_employee(&mut tx, &employee, false).await?;
+    write_employee(&mut tx, &employee).await?;
     tx.commit().await?;
     Ok((employee, true))
 }
@@ -628,7 +699,7 @@ pub async fn archive_employee(
         employee.updated_at = clock_timestamp(clock)?;
         employee.archived_at = Some(employee.updated_at.clone());
         employee.data.active_status = ActiveStatus::Inactive;
-        write_employee(&mut tx, &employee, false).await?;
+        write_employee(&mut tx, &employee).await?;
         tx.commit().await?;
         Ok((employee, true))
     }.await)
@@ -797,6 +868,22 @@ pub fn record_filter_values(filter: RecordFilter) -> (Option<bool>, Option<Activ
         RecordFilter::All => (None, None),
     }
 }
+
+// Keep the indexed columns bare so SQLite can seek by archive and active status.
+pub(crate) fn push_record_filter(query: &mut QueryBuilder<Sqlite>, filter: RecordFilter) {
+    let (archive, active) = record_filter_values(filter);
+    if let Some(archived) = archive {
+        query.push(if archived {
+            " AND archived_at IS NOT NULL"
+        } else {
+            " AND archived_at IS NULL"
+        });
+    }
+    if let Some(status) = active {
+        query.push(" AND active_status=").push_bind(status);
+    }
+}
+
 pub fn advance_source_metadata(
     revision: &mut i64,
     updated_at: &mut String,

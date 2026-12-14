@@ -2,21 +2,22 @@ use crate::{
     employees::{
         ActiveStatus, IdRequest, RecordFilter, RevisionRequest, advance_source_metadata,
         check_revision, mutation_result, normalize_optional_label, normalize_optional_notes,
-        record_filter_values, require_not_archived, validate_sort_order,
+        push_record_filter, require_not_archived, validate_sort_order,
     },
     error::{AppError, AppResult, CommandResult, ErrorCode},
     local_values::{LocalDate, LocalDateTime, LocalInterval, LocalTime, wall_clock_minutes},
     metadata::{MetadataClock, clock_timestamp},
-    positions::{configuration_error, read_position, verify_source_shape},
+    positions::{Position, configuration_error, read_position, verify_source_shape},
     shift_templates::{
-        DependencySource, ShiftTemplateData, read_template, require_can_deactivate_source,
-        source_deactivation_dependencies,
+        DependencySource, ShiftTemplate, ShiftTemplateData, read_template,
+        require_can_deactivate_source, source_deactivation_dependencies,
     },
-    shift_time::calculate_shift_time,
-    text::{compare_text_with_ids, normalize_required_text, stable_text_order_key},
+    shift_time::{ShiftTimeCalculation, calculate_parsed},
+    text::{normalize_required_text, stable_text_order_key},
 };
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type,
@@ -109,6 +110,8 @@ pub struct ListCoverageTemplatesRequest {
     #[serde(default)]
     pub filter: RecordFilter,
     pub day_type: Option<DayType>,
+    #[serde(default)]
+    pub require_active_item: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -170,17 +173,33 @@ pub async fn list_templates(
     pool: &SqlitePool,
     request: ListCoverageTemplatesRequest,
 ) -> AppResult<Vec<CoverageTemplate>> {
-    let (archive, active) = record_filter_values(request.filter);
-    let mut rows=sqlx::query_as::<_,CoverageTemplate>("SELECT * FROM coverage_templates WHERE (?1 IS NULL OR (archived_at IS NOT NULL)=?1) AND (?2 IS NULL OR active_status=?2) AND (?3 IS NULL OR day_type=?3) ORDER BY day_type,name_order_key,id")
-        .bind(archive).bind(active).bind(request.day_type).fetch_all(pool).await?;
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM coverage_templates AS t WHERE 1");
+    push_record_filter(&mut query, request.filter);
+    if let Some(day) = request.day_type {
+        query.push(" AND t.day_type=").push_bind(day);
+    }
+    if request.require_active_item {
+        query.push(
+            " AND EXISTS (
+            SELECT 1 FROM coverage_template_items AS i
+            WHERE i.coverage_template_id=t.id AND i.archived_at IS NULL
+              AND i.active_status='active'
+        )",
+        );
+    }
+    let mut rows = query
+        .build_query_as::<CoverageTemplate>()
+        .fetch_all(pool)
+        .await?;
     for row in &rows {
         verify_template(row)?;
     }
-    rows.sort_by(|a, b| {
-        a.data
-            .day_type
-            .cmp(&b.data.day_type)
-            .then_with(|| compare_text_with_ids(&a.data.name, &a.id, &b.data.name, &b.id))
+    rows.sort_by_cached_key(|r| {
+        (
+            r.data.day_type,
+            stable_text_order_key(&r.data.name),
+            r.id.clone(),
+        )
     });
     Ok(rows)
 }
@@ -230,10 +249,19 @@ fn default_error(day: DayType) -> AppError {
 }
 /// Partial uniqueness handles at-most-one; the transaction checks exactly-one and nonempty.
 pub async fn validate_weekday_defaults(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()> {
+    let populated = sqlx::query_scalar::<_, DayType>(
+        "SELECT t.day_type FROM coverage_templates t
+         WHERE t.is_default=1 AND t.active_status='active' AND t.archived_at IS NULL
+         GROUP BY t.day_type
+         HAVING count(*)=1 AND sum(EXISTS(
+            SELECT 1 FROM coverage_template_items i WHERE i.coverage_template_id=t.id
+            AND i.active_status='active' AND i.archived_at IS NULL
+         ))=1",
+    )
+    .fetch_all(&mut **tx)
+    .await?;
     for day in DayType::WEEKDAYS {
-        let (count,populated): (i64,i64)=sqlx::query_as("SELECT count(*),coalesce(sum(EXISTS(SELECT 1 FROM coverage_template_items i WHERE i.coverage_template_id=t.id AND i.active_status='active' AND i.archived_at IS NULL)),0) FROM coverage_templates t WHERE t.day_type=? AND t.is_default=1 AND t.active_status='active' AND t.archived_at IS NULL")
-            .bind(day).fetch_one(&mut **tx).await?;
-        if count != 1 || populated != 1 {
+        if !populated.contains(&day) {
             return Err(default_error(day));
         }
     }
@@ -483,23 +511,15 @@ pub fn coverage_interval(
     start_offset: i64,
     end_offset: i64,
 ) -> AppResult<CoverageIntervalPreview> {
-    validate_offsets(start_offset, end_offset)?;
-    let start =
-        LocalDateTime::from_date_time(date, LocalTime::parse(&shift.start_time)?, start_offset)?;
-    let end = LocalDateTime::from_date_time(date, LocalTime::parse(&shift.end_time)?, end_offset)?;
-    LocalInterval::new(start, end).map_err(|_| {
-        AppError::new(
-            ErrorCode::InvalidCoverageOffset,
-            "The actual end must follow the actual start using the stored offsets.",
-        )
-    })?;
-    let elapsed = wall_clock_minutes(start, end)?;
-    if elapsed != calculate_shift_time(&shift.start_time, &shift.end_time)?.elapsed_minutes {
-        return Err(AppError::new(
-            ErrorCode::InvalidCoverageOffset,
-            "The explicit offsets must preserve the linked shift's elapsed wall-clock duration.",
-        ));
-    }
+    let (interval, time) = shift_interval(
+        date,
+        &shift.start_time,
+        &shift.end_time,
+        start_offset,
+        end_offset,
+    )?;
+    let start = interval.start();
+    let end = interval.end();
     Ok(CoverageIntervalPreview {
         operational_date: date.format(),
         operational_weekday: date.weekday().as_str(),
@@ -507,8 +527,38 @@ pub fn coverage_interval(
         actual_end: end.format(),
         actual_start_weekday: start.date().weekday().as_str(),
         actual_end_weekday: end.date().weekday().as_str(),
-        elapsed_minutes: elapsed,
+        elapsed_minutes: time.elapsed_minutes,
     })
+}
+
+/// Use the same parsed clocks for both the dated interval and paid time.
+pub(crate) fn shift_interval(
+    date: LocalDate,
+    start_time: &str,
+    end_time: &str,
+    start_offset: i64,
+    end_offset: i64,
+) -> AppResult<(LocalInterval, ShiftTimeCalculation)> {
+    validate_offsets(start_offset, end_offset)?;
+    let from = LocalTime::parse(start_time)?;
+    let until = LocalTime::parse(end_time)?;
+    let start = LocalDateTime::from_date_time(date, from, start_offset)?;
+    let end = LocalDateTime::from_date_time(date, until, end_offset)?;
+    let interval = LocalInterval::new(start, end).map_err(|_| {
+        AppError::new(
+            ErrorCode::InvalidCoverageOffset,
+            "The actual end must follow the actual start using the stored offsets.",
+        )
+    })?;
+    let elapsed = wall_clock_minutes(start, end)?;
+    let time = calculate_parsed(from, until)?;
+    if elapsed != time.elapsed_minutes {
+        return Err(AppError::new(
+            ErrorCode::InvalidCoverageOffset,
+            "The explicit offsets must preserve the linked shift's elapsed wall-clock duration.",
+        ));
+    }
+    Ok((interval, time))
 }
 pub async fn preview_interval(
     pool: &SqlitePool,
@@ -570,11 +620,18 @@ pub async fn list_items(
     pool: &SqlitePool,
     request: ListCoverageItemsRequest,
 ) -> AppResult<Vec<CoverageItem>> {
-    let (archive, active) = record_filter_values(request.filter);
     let mut tx = pool.begin().await?;
     read_coverage_template(&mut tx, &request.coverage_template_id).await?;
-    let rows=sqlx::query_as::<_,CoverageItem>("SELECT * FROM coverage_template_items WHERE coverage_template_id=?1 AND (?2 IS NULL OR (archived_at IS NOT NULL)=?2) AND (?3 IS NULL OR active_status=?3) ORDER BY sort_order,id")
-        .bind(&request.coverage_template_id).bind(archive).bind(active).fetch_all(&mut *tx).await?;
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT * FROM coverage_template_items WHERE coverage_template_id=",
+    );
+    query.push_bind(&request.coverage_template_id);
+    push_record_filter(&mut query, request.filter);
+    let rows = query
+        .push(" ORDER BY sort_order,id")
+        .build_query_as::<CoverageItem>()
+        .fetch_all(&mut *tx)
+        .await?;
     for row in &rows {
         verify_item(row)?;
     }
@@ -590,6 +647,16 @@ pub(crate) async fn validate_item_sources(
     let template = read_coverage_template(tx, &d.coverage_template_id).await?;
     let position = read_position(tx, &d.shift_position_id).await?;
     let shift = read_template(tx, &d.shift_template_id).await?;
+    validate_item_links(row, &template, &position, &shift)
+}
+
+fn validate_item_links(
+    row: &CoverageItem,
+    template: &CoverageTemplate,
+    position: &Position,
+    shift: &ShiftTemplate,
+) -> AppResult<()> {
+    let d = &row.data;
     if d.active_status == ActiveStatus::Active && row.archived_at.is_none() {
         for (id, active, archived) in [
             (
@@ -843,9 +910,24 @@ pub async fn update_item(
             {
                 require_can_remove_holiday_item(&mut tx, &row).await?;
             }
+            // Relabeling or reordering the same shift leaves its count intact.
+            row.data.display_label.clone_from(&data.display_label);
+            row.data.notes.clone_from(&data.notes);
+            row.data.sort_order = data.sort_order;
+            let presentation_only = row.data == data;
             row.data = data;
             advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             write_item(&mut tx, &row, false).await?;
+            if presentation_only {
+                sqlx::query(
+                    "UPDATE date_coverage SET item_revision=? WHERE item_id=? AND item_revision=?",
+                )
+                .bind(row.revision)
+                .bind(&row.id)
+                .bind(request.expected_revision)
+                .execute(&mut *tx)
+                .await?;
+            }
             validate_weekday_defaults(&mut tx).await?;
             tx.commit().await?;
             Ok((row, true))
@@ -919,17 +1001,25 @@ pub async fn seed_coverage(
     clock: &dyn MetadataClock,
 ) -> AppResult<()> {
     let timestamp = clock_timestamp(clock)?;
+    // Startup validates every retained item and its source links in
+    // validate_coverage before this transaction can commit.
+    let retained_keys: std::collections::BTreeSet<_> = sqlx::query_scalar::<_, String>(
+        "SELECT seed_key FROM coverage_template_items WHERE seed_key IS NOT NULL",
+    )
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    let templates = crate::database::seed_ids(
+        tx,
+        "SELECT seed_key,id FROM coverage_templates WHERE seed_key IS NOT NULL",
+    )
+    .await?;
+    let mut sources = None;
     for day in DayType::WEEKDAYS {
         let key = format!("coverage_{}", day.as_str());
-        let retained = sqlx::query_as::<_, CoverageTemplate>(
-            "SELECT * FROM coverage_templates WHERE seed_key=?",
-        )
-        .bind(&key)
-        .fetch_optional(&mut **tx)
-        .await?;
-        let template = if let Some(row) = retained {
-            verify_template(&row)?;
-            row
+        let template_id = if let Some(id) = templates.get(&key) {
+            id.clone()
         } else {
             let has_default:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coverage_templates WHERE day_type=? AND is_default=1 AND active_status='active' AND archived_at IS NULL)").bind(day).fetch_one(&mut **tx).await?;
             let title = match day {
@@ -958,7 +1048,7 @@ pub async fn seed_coverage(
                 revision: 1,
             };
             write_template(tx, &row, true).await?;
-            row
+            row.id
         };
         // This matrix is used only for initial stored rows, never runtime coverage selection.
         let mut matrix = vec![
@@ -1017,36 +1107,39 @@ pub async fn seed_coverage(
         for (index, (position_key, shift_key, start, end)) in matrix.iter().enumerate() {
             let sort_order = (index as i64 + 1) * 10;
             let item_key = format!("{key}:{position_key}:{shift_key}:{sort_order}");
-            if let Some(retained) = sqlx::query_as::<_, CoverageItem>(
-                "SELECT * FROM coverage_template_items WHERE seed_key=?",
-            )
-            .bind(&item_key)
-            .fetch_optional(&mut **tx)
-            .await?
-            {
-                // Historical items keep their shape and links without matching edited source times.
-                validate_item_sources(tx, &retained)
-                    .await
-                    .map_err(|_| configuration_error())?;
+            if retained_keys.contains(&item_key) {
                 continue;
             }
-            let position_id: String =
-                sqlx::query_scalar("SELECT id FROM shift_positions WHERE seed_key=?")
-                    .bind(position_key)
-                    .fetch_one(&mut **tx)
-                    .await?;
-            let shift_id: String =
-                sqlx::query_scalar("SELECT id FROM shift_templates WHERE seed_key=?")
-                    .bind(shift_key)
-                    .fetch_one(&mut **tx)
-                    .await?;
+            // On an existing installation all items are usually present.
+            // Resolve the two sets of source IDs only when a seed is missing.
+            if sources.is_none() {
+                sources = Some((
+                    crate::database::seed_ids(
+                        tx,
+                        "SELECT seed_key,id FROM shift_positions WHERE seed_key IS NOT NULL",
+                    )
+                    .await?,
+                    crate::database::seed_ids(
+                        tx,
+                        "SELECT seed_key,id FROM shift_templates WHERE seed_key IS NOT NULL",
+                    )
+                    .await?,
+                ));
+            }
+            let (positions, shifts) = sources.as_ref().ok_or_else(configuration_error)?;
             let row = CoverageItem {
                 id: uuid::Uuid::new_v4().to_string(),
                 seed_key: Some(item_key),
                 data: CoverageItemData {
-                    coverage_template_id: template.id.clone(),
-                    shift_position_id: position_id,
-                    shift_template_id: shift_id,
+                    coverage_template_id: template_id.clone(),
+                    shift_position_id: positions
+                        .get(*position_key)
+                        .ok_or_else(configuration_error)?
+                        .clone(),
+                    shift_template_id: shifts
+                        .get(*shift_key)
+                        .ok_or_else(configuration_error)?
+                        .clone(),
                     display_label: None,
                     sort_order,
                     required_count: 1,
@@ -1067,7 +1160,12 @@ pub async fn seed_coverage(
     }
     Ok(())
 }
-pub async fn validate_coverage(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()> {
+pub async fn validate_coverage(
+    tx: &mut Transaction<'_, Sqlite>,
+    positions: &[Position],
+    shifts: &[ShiftTemplate],
+) -> AppResult<()> {
+    use std::collections::HashMap;
     let templates = sqlx::query_as::<_, CoverageTemplate>(
         "SELECT * FROM coverage_templates ORDER BY day_type,name_order_key,id",
     )
@@ -1076,15 +1174,32 @@ pub async fn validate_coverage(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()
     for row in &templates {
         verify_template(row)?;
     }
-    let items = sqlx::query_as::<_, CoverageItem>(
+    // Startup already verified every source in this transaction. Resolve links
+    // against those exact rows, including inactive and archived history.
+    let templates: HashMap<_, _> = templates.iter().map(|v| (&v.id, v)).collect();
+    let positions: HashMap<_, _> = positions.iter().map(|v| (&v.id, v)).collect();
+    let shifts: HashMap<_, _> = shifts.iter().map(|v| (&v.id, v)).collect();
+    let mut items = sqlx::query_as::<_, CoverageItem>(
         "SELECT * FROM coverage_template_items ORDER BY coverage_template_id,sort_order,id",
     )
-    .fetch_all(&mut **tx)
-    .await?;
-    for row in &items {
-        validate_item_sources(tx, row)
-            .await
-            .map_err(|_| configuration_error())?;
+    .fetch(&mut **tx);
+    while let Some(row) = items.try_next().await? {
+        verify_item(&row).map_err(|_| configuration_error())?;
+        let d = &row.data;
+        validate_item_links(
+            &row,
+            templates
+                .get(&d.coverage_template_id)
+                .ok_or_else(configuration_error)?,
+            positions
+                .get(&d.shift_position_id)
+                .ok_or_else(configuration_error)?,
+            shifts
+                .get(&d.shift_template_id)
+                .ok_or_else(configuration_error)?,
+        )
+        .map_err(|_| configuration_error())?;
     }
+    drop(items);
     validate_weekday_defaults(tx).await
 }

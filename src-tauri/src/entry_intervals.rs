@@ -105,12 +105,13 @@ impl EntryShape {
 }
 
 pub fn midnight(date: LocalDate) -> AppResult<LocalDateTime> {
-    LocalDateTime::from_date_time(date, LocalTime::parse("0000")?, 0)
+    Ok(date.midnight())
 }
+
 /// Civil days touched by a half-open interval; exact midnight excludes its end day.
 pub fn touched_days(interval: LocalInterval) -> AppResult<(LocalDate, LocalDate)> {
     let end = interval.end();
-    let last = if end == midnight(end.date())? {
+    let last = if end == end.date().midnight() {
         end.date().subtract_days(1)?
     } else {
         end.date()
@@ -139,17 +140,12 @@ impl EvaluationWindows {
             ));
         }
         let actual = coalesce(windows.to_vec())?;
-        let mut ranges = actual
-            .iter()
-            .map(|&w| {
-                let (first, last) = touched_days(w)?;
-                // Checked carry-in: an unavailable preceding canonical date is a typed bounds error.
-                Ok((first.subtract_days(1)?, last))
-            })
-            .collect::<AppResult<Vec<_>>>()?;
-        ranges.sort_unstable();
+        // Coalescing already sorted the windows. Carry-in preserves start
+        // order, so merge source days directly without another sort or copy.
         let mut source_days: Vec<(LocalDate, LocalDate)> = Vec::new();
-        for (first, last) in ranges {
+        for &window in &actual {
+            let (first, last) = touched_days(window)?;
+            let first = first.subtract_days(1)?;
             if let Some(previous) = source_days.last_mut()
                 && first.days_since(previous.1) <= 1
             {
@@ -191,13 +187,24 @@ pub fn coalesce(mut intervals: Vec<LocalInterval>) -> AppResult<Vec<LocalInterva
     intervals.sort_unstable_by_key(|i| (i.start(), i.end()));
     let mut result: Vec<LocalInterval> = Vec::new();
     for interval in intervals {
-        if let Some(previous) = result.last_mut()
-            && interval.start() <= previous.end()
-        {
-            *previous = LocalInterval::new(previous.start(), previous.end().max(interval.end()))?;
-        } else {
-            result.push(interval);
-        }
+        push_sorted_interval(&mut result, interval)?;
     }
     Ok(result)
+}
+
+/// Append to a union in nondecreasing start order, merging touching intervals.
+pub(crate) fn push_sorted_interval(
+    result: &mut Vec<LocalInterval>,
+    interval: LocalInterval,
+) -> AppResult<()> {
+    if let Some(previous) = result.last_mut()
+        && interval.start() <= previous.end()
+    {
+        if interval.end() > previous.end() {
+            *previous = LocalInterval::new(previous.start(), interval.end())?;
+        }
+    } else {
+        result.push(interval);
+    }
+    Ok(())
 }

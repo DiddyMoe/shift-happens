@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react";
-import { getSettings, readCommandResult, type Weekday } from "./ipc";
+import { weekdayOffset } from "./calendar";
+import { onAppEvent } from "./appEvents";
+import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useEffect, useMemo } from "react";
+import { getSettings, type SettingView, type Weekday } from "./ipc";
 import type { Employee } from "./employees";
 import {
   addLocalDays,
+  type LocalDate,
   formatLocalDate,
   localDateOrdinal,
   localWeekday,
@@ -12,6 +16,7 @@ import { parseLocalDateTime } from "./localDateTime";
 import type { Assignment } from "./schedules";
 
 export interface SchedulingPolicy {
+  readonly maxConsecutiveWorkdays: number;
   readonly quickTurnaroundRuleEnabled: boolean;
   readonly minimumRestMinutes: number;
   readonly workweekStart: Weekday;
@@ -21,22 +26,13 @@ export interface SchedulingPolicy {
 }
 
 export const DEFAULT_POLICY: SchedulingPolicy = {
+  maxConsecutiveWorkdays: 5,
   quickTurnaroundRuleEnabled: true,
   minimumRestMinutes: 600,
   workweekStart: "sunday",
   twoWeekAnchorDate: null,
   weeklyOvertimeThresholdMinutes: 2400,
   holidayRotationStartYear: 2026,
-};
-
-export const WEEKDAY_NUMBERS: Readonly<Record<Weekday, number>> = {
-  sunday: 0,
-  monday: 1,
-  tuesday: 2,
-  wednesday: 3,
-  thursday: 4,
-  friday: 5,
-  saturday: 6,
 };
 
 export interface PeriodRange {
@@ -50,88 +46,52 @@ export interface PeriodRange {
  * whenever `update_manager_setting` succeeds elsewhere in the app.
  */
 export function useSchedulingPolicy(): SchedulingPolicy {
-  const [policy, setPolicy] = useState<SchedulingPolicy>(DEFAULT_POLICY);
-
-  useEffect(() => {
-    let canceled = false;
-    async function load() {
-      try {
-        const settings = readCommandResult(await getSettings());
-        if (canceled) return;
-        let { quickTurnaroundRuleEnabled, minimumRestMinutes } = DEFAULT_POLICY;
-        let workweekStart: Weekday = DEFAULT_POLICY.workweekStart;
-        let twoWeekAnchorDate: string | null = DEFAULT_POLICY.twoWeekAnchorDate;
-        let weeklyOvertimeThresholdMinutes =
-          DEFAULT_POLICY.weeklyOvertimeThresholdMinutes;
-        let holidayRotationStartYear = DEFAULT_POLICY.holidayRotationStartYear;
-        for (const item of settings) {
-          const val = item.value;
-          if (!val) continue;
-          if (
-            item.key === "quick_turnaround_rule_enabled" &&
-            val.kind === "boolean"
-          )
-            quickTurnaroundRuleEnabled = val.value;
-          else if (
-            item.key === "minimum_rest_minutes_between_shifts" &&
-            val.kind === "integer"
-          )
-            minimumRestMinutes = val.value;
-          else if (
-            item.key === "workweek_start_weekday" &&
-            val.kind === "weekday"
-          ) {
-            workweekStart = val.value;
-          } else if (
-            item.key === "two_week_period_anchor_date" &&
-            val.kind === "date"
-          ) {
-            twoWeekAnchorDate = val.value;
-          } else if (
-            item.key === "weekly_overtime_threshold_minutes" &&
-            val.kind === "integer"
-          ) {
-            weeklyOvertimeThresholdMinutes = val.value;
-          } else if (
-            item.key === "holiday_rotation_start_year" &&
-            val.kind === "integer"
-          ) {
-            holidayRotationStartYear = val.value;
-          }
+  const { data, reload } = useCommandQuery("policy", getSettings);
+  useEffect(
+    () =>
+      onAppEvent("operation", (detail) => {
+        if (
+          detail?.status === "success" &&
+          detail.command === "update_manager_setting" &&
+          detail.id !== "publication_lead_days" &&
+          detail.id !== "theme_preference" &&
+          detail.id !== "welcome_completed"
+        ) {
+          reload();
         }
-        setPolicy({
-          quickTurnaroundRuleEnabled,
-          minimumRestMinutes,
-          workweekStart,
-          twoWeekAnchorDate,
-          weeklyOvertimeThresholdMinutes,
-          holidayRotationStartYear,
-        });
-      } catch {
-        // Fall back to canonical defaults; schedule rendering stays functional.
-      }
-    }
-    void load();
-    function onOp(event: Event) {
-      const detail = (
-        event as CustomEvent<{ command?: string; status?: string; id?: string }>
-      ).detail;
-      if (
-        detail?.status === "success" &&
-        detail.command === "update_manager_setting" &&
-        detail.id !== "theme_preference" &&
-        detail.id !== "welcome_completed"
-      ) {
-        void load();
-      }
-    }
-    window.addEventListener("shifthappens:operation", onOp);
-    return () => {
-      canceled = true;
-      window.removeEventListener("shifthappens:operation", onOp);
-    };
-  }, []);
+      }),
+    [reload],
+  );
+  return useMemo(
+    () => (data ? policyFromSettings(data) : DEFAULT_POLICY),
+    [data],
+  );
+}
 
+function policyFromSettings(
+  settings: readonly SettingView[],
+): SchedulingPolicy {
+  const policy = { ...DEFAULT_POLICY };
+  for (const { key, value } of settings) {
+    if (!value) continue;
+    if (key === "quick_turnaround_rule_enabled" && value.kind === "boolean")
+      policy.quickTurnaroundRuleEnabled = value.value;
+    if (key === "max_consecutive_workdays" && value.kind === "integer")
+      policy.maxConsecutiveWorkdays = value.value;
+    if (
+      key === "minimum_rest_minutes_between_shifts" &&
+      value.kind === "integer"
+    )
+      policy.minimumRestMinutes = value.value;
+    if (key === "workweek_start_weekday" && value.kind === "weekday")
+      policy.workweekStart = value.value;
+    if (key === "two_week_period_anchor_date" && value.kind === "date")
+      policy.twoWeekAnchorDate = value.value;
+    if (key === "weekly_overtime_threshold_minutes" && value.kind === "integer")
+      policy.weeklyOvertimeThresholdMinutes = value.value;
+    if (key === "holiday_rotation_start_year" && value.kind === "integer")
+      policy.holidayRotationStartYear = value.value;
+  }
   return policy;
 }
 
@@ -145,17 +105,23 @@ export function workweekRange(
 ): PeriodRange | null {
   const parsed = parseLocalDate(date);
   if (!parsed.ok) return null;
-  const startNum = WEEKDAY_NUMBERS[workweekStart];
-  const offset = (localWeekday(parsed.value) - startNum + 7) % 7;
-  const startRes = addLocalDays(parsed.value, -offset);
-  if (!startRes.ok) return null;
-  const endIncRes = addLocalDays(startRes.value, 6);
-  const endExcRes = addLocalDays(startRes.value, 7);
-  if (!endIncRes.ok || !endExcRes.ok) return null;
+  return weekAlignedRange(parsed.value, workweekStart, 7);
+}
+
+function weekAlignedRange(date: LocalDate, start: Weekday, length: 7 | 14) {
+  const offset = weekdayOffset(date, start);
+  const first = addLocalDays(date, -offset);
+  return first.ok ? periodRange(first.value, length) : null;
+}
+
+function periodRange(start: LocalDate, length: 7 | 14): PeriodRange | null {
+  const last = addLocalDays(start, length - 1);
+  const until = addLocalDays(start, length);
+  if (!last.ok || !until.ok) return null;
   return {
-    start: formatLocalDate(startRes.value),
-    endInclusive: formatLocalDate(endIncRes.value),
-    endExclusive: formatLocalDate(endExcRes.value),
+    start: formatLocalDate(start),
+    endInclusive: formatLocalDate(last.value),
+    endExclusive: formatLocalDate(until.value),
   };
 }
 
@@ -179,29 +145,10 @@ export function anchoredTwoWeekRange(
         localDateOrdinal(parsed.value) - localDateOrdinal(anchor.value);
       const startOffset = Math.floor(diff / 14) * 14;
       const startRes = addLocalDays(anchor.value, startOffset);
-      if (!startRes.ok) return null;
-      const endIncRes = addLocalDays(startRes.value, 13);
-      const endExcRes = addLocalDays(startRes.value, 14);
-      if (!endIncRes.ok || !endExcRes.ok) return null;
-      return {
-        start: formatLocalDate(startRes.value),
-        endInclusive: formatLocalDate(endIncRes.value),
-        endExclusive: formatLocalDate(endExcRes.value),
-      };
+      return startRes.ok ? periodRange(startRes.value, 14) : null;
     }
   }
-  const wk = workweekRange(date, workweekStart);
-  if (!wk) return null;
-  const startParsed = parseLocalDate(wk.start);
-  if (!startParsed.ok) return null;
-  const endIncRes = addLocalDays(startParsed.value, 13);
-  const endExcRes = addLocalDays(startParsed.value, 14);
-  if (!endIncRes.ok || !endExcRes.ok) return null;
-  return {
-    start: wk.start,
-    endInclusive: formatLocalDate(endIncRes.value),
-    endExclusive: formatLocalDate(endExcRes.value),
-  };
+  return weekAlignedRange(parsed.value, workweekStart, 14);
 }
 
 export function isPeriodComplete(
@@ -210,6 +157,14 @@ export function isPeriodComplete(
   scheduleEnd: string,
 ): boolean {
   return period.start >= scheduleStart && period.endInclusive <= scheduleEnd;
+}
+
+const shareFormat = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+export function shiftShare(count: number, total: number) {
+  return total ? shareFormat.format(count / total) : "—";
 }
 
 export function isWeekendOperationalDate(date: string): boolean {
@@ -279,11 +234,52 @@ function recordShift(totals: Totals, period: PeriodRange, paid: number) {
   totals.set(period.start, total);
 }
 
-function belowMinimum(
+function weeklyOvertime(totals: Totals | undefined, policy: SchedulingPolicy) {
+  let overtime = 0;
+  for (const { minutes } of totals?.values() ?? [])
+    overtime += Math.max(0, minutes - policy.weeklyOvertimeThresholdMinutes);
+  return overtime;
+}
+
+// Draft comparison only needs open slots and weekly overtime. Avoid building
+// a complete period calendar and sortable fairness rows for both drafts.
+export function draftWorkload(
+  assignments: readonly Assignment[],
+  policy: SchedulingPolicy,
+) {
+  const weeks = new Map<string, PeriodRange | null>();
+  const staff = new Map<string, Totals>();
+  let openSlots = 0;
+  for (const a of assignments) {
+    const id = a.assigned_employee_id;
+    if (a.open_shift || !id) {
+      openSlots++;
+      continue;
+    }
+    let week = weeks.get(a.schedule_date);
+    if (week === undefined) {
+      week = workweekRange(a.schedule_date, policy.workweekStart);
+      weeks.set(a.schedule_date, week);
+    }
+    if (!week) continue;
+    let totals = staff.get(id);
+    if (!totals) {
+      totals = new Map();
+      staff.set(id, totals);
+    }
+    recordShift(totals, week, a.shift_paid_minutes_snapshot);
+  }
+  let totalOvertimeMinutes = 0;
+  for (const totals of staff.values())
+    totalOvertimeMinutes += weeklyOvertime(totals, policy);
+  return { openSlots, totalOvertimeMinutes };
+}
+
+function minimumProgress(
   employee: Employee | undefined,
   calendar: ReturnType<typeof periodCalendar>,
-  weekly?: Totals,
-  twoWeekly?: Totals,
+  weekTotals?: Totals,
+  twoWeekTotals?: Totals,
 ) {
   if (
     !employee ||
@@ -291,22 +287,33 @@ function belowMinimum(
     employee.archived_at !== null ||
     employee.minimum_period === "none"
   )
-    return false;
-  const weeklyRule = employee.minimum_period === "week";
-  const periods = weeklyRule
-    ? calendar.completeWeeks
-    : calendar.completeTwoWeeks;
-  const totals = weeklyRule ? weekly : twoWeekly;
-  return periods.some(({ start }) => {
+    return null;
+  const weekly = employee.minimum_period === "week";
+  const periods = weekly ? calendar.completeWeeks : calendar.completeTwoWeeks;
+  const totals = weekly ? weekTotals : twoWeekTotals;
+  const required =
+    employee.minimum_paid_minutes ?? employee.minimum_assignment_count;
+  if (!periods.length || required === null) return null;
+  // Extra hours in a different period cannot make up this period's deficit.
+  const hours = employee.minimum_paid_minutes !== null;
+  let met = 0;
+  for (const { start } of periods) {
     const total = totals?.get(start);
-    return employee.minimum_paid_minutes !== null
-      ? (total?.minutes ?? 0) < employee.minimum_paid_minutes
-      : (total?.shifts ?? 0) < (employee.minimum_assignment_count ?? 0);
-  });
+    if ((hours ? (total?.minutes ?? 0) : (total?.shifts ?? 0)) >= required)
+      met++;
+  }
+  return {
+    met,
+    count: periods.length,
+    weekly,
+    hours,
+    required,
+    under: met < periods.length,
+  };
 }
 
 export function computeStaffWindowMetrics(
-  assignments: readonly Assignment[],
+  assignmentsInPeriod: (first: string, last: string) => readonly Assignment[],
   visibleDates: readonly string[],
   employeesById: ReadonlyMap<string, Employee>,
   policy: SchedulingPolicy,
@@ -320,13 +327,38 @@ export function computeStaffWindowMetrics(
     scheduleStart,
     scheduleEnd,
   );
-  // An anchored fortnight can touch three workweeks but spans only two.
-  const weekCount = Math.max(1, visibleDates.length / 7);
+  // Compare only like-for-like hours. A partial page or a pay period
+  // straddling three workweeks has no whole-window weekly minimum.
+  const first = visibleDates[0];
+  const last = visibleDates.at(-1);
+  function targetPeriods(periods: readonly PeriodRange[], length: number) {
+    return first &&
+      last &&
+      periods.length * length === visible.size &&
+      periods[0]?.start === first &&
+      periods.at(-1)?.endInclusive === last
+      ? periods.length
+      : 0;
+  }
+  const weekCount = targetPeriods(calendar.completeWeeks, 7);
+  const twoWeekCount = targetPeriods(calendar.completeTwoWeeks, 14);
+  // Off-page shifts only matter in intersecting workweeks or complete
+  // two-week minimum periods. Avoid resolving dates across the entire roster.
+  let earliest = first ?? "";
+  let latest = last ?? "";
+  for (const period of [
+    ...calendar.weeks.values(),
+    ...calendar.completeTwoWeeks,
+  ]) {
+    if (period.start < earliest) earliest = period.start;
+    if (period.endInclusive > latest) latest = period.endInclusive;
+  }
   const totals = new Map<
     string,
     { minutes: number; shifts: number; weekly: Totals; twoWeekly: Totals }
   >();
-  for (const a of assignments) {
+  for (const a of assignmentsInPeriod(earliest, latest)) {
+    if (a.schedule_date < earliest || a.schedule_date > latest) continue;
     const id = a.assigned_employee_id;
     if (a.open_shift || !id) continue;
     const paid = a.shift_paid_minutes_snapshot;
@@ -336,6 +368,7 @@ export function computeStaffWindowMetrics(
       weekly: new Map(),
       twoWeekly: new Map(),
     };
+    totals.set(id, staff);
     if (visible.has(a.schedule_date)) {
       staff.minutes += paid;
       staff.shifts++;
@@ -346,39 +379,23 @@ export function computeStaffWindowMetrics(
       recordShift(staff.weekly, week, paid);
     if (twoWeek && employeesById.get(id)?.minimum_period === "two_week")
       recordShift(staff.twoWeekly, twoWeek, paid);
-    totals.set(id, staff);
   }
 
   const result = new Map<string, StaffWindowMetrics>();
   for (const id of new Set([...employeesById.keys(), ...totals.keys()])) {
     const emp = employeesById.get(id);
     const staff = totals.get(id);
-    let overtimeMinutes = 0;
-    for (const { minutes } of staff?.weekly.values() ?? []) {
-      overtimeMinutes += Math.max(
-        0,
-        minutes - policy.weeklyOvertimeThresholdMinutes,
-      );
-    }
-    const target = emp?.minimum_paid_minutes ?? emp?.maximum_paid_minutes;
-    const period =
-      emp?.minimum_paid_minutes != null
-        ? emp.minimum_period
-        : emp?.maximum_period;
+    const overtimeMinutes = weeklyOvertime(staff?.weekly, policy);
+    const target = emp?.minimum_paid_minutes;
+    const count = emp?.minimum_period === "two_week" ? twoWeekCount : weekCount;
     result.set(id, {
       visiblePaidMinutes: staff?.minutes ?? 0,
       visibleShiftCount: staff?.shifts ?? 0,
-      targetMinutes:
-        target == null
-          ? null
-          : Math.round((target * weekCount) / (period === "two_week" ? 2 : 1)),
+      targetMinutes: target == null || !count ? null : target * count,
       overtimeMinutes,
-      underMinimum: belowMinimum(
-        emp,
-        calendar,
-        staff?.weekly,
-        staff?.twoWeekly,
-      ),
+      underMinimum:
+        minimumProgress(emp, calendar, staff?.weekly, staff?.twoWeekly)
+          ?.under ?? false,
     });
   }
   return result;
@@ -390,14 +407,13 @@ export interface FairnessRow {
   readonly employmentType: Employee["employment_type"] | null;
   readonly holidayGroup: Employee["holiday_group"] | null;
   readonly paidMinutes: number;
-  readonly targetMinutes: number | null;
+  readonly minimum: ReturnType<typeof minimumProgress>;
   readonly overtimeMinutes: number;
   readonly shiftCount: number;
   readonly weekendShifts: number;
   readonly nightShifts: number;
   readonly holidayShifts: number;
   readonly preferenceMatchPct: number | null;
-  readonly underMinimum: boolean;
 }
 
 export interface FairnessSummary {
@@ -437,6 +453,7 @@ export function computeFairnessSummary(
     }
   }
   const calendar = periodCalendar(dates, policy, scheduleStart, scheduleEnd);
+  const weekends = new Set(dates.filter(isWeekendOperationalDate));
 
   let filledSlots = 0;
   let prefTotal = 0;
@@ -485,12 +502,13 @@ export function computeFairnessSummary(
     const emp = empById.get(a.assigned_employee_id);
     const name =
       emp?.display_name ??
+      a.roster_label ??
       a.employee_display_name_snapshot ??
       "Assigned employee";
     const acc = ensure(a.assigned_employee_id, name);
     acc.paidMinutes += a.shift_paid_minutes_snapshot;
     acc.shiftCount += 1;
-    if (isWeekendOperationalDate(a.schedule_date)) acc.weekendShifts += 1;
+    if (weekends.has(a.schedule_date)) acc.weekendShifts += 1;
     if (a.shift_night_snapshot) {
       acc.nightShifts += 1;
     }
@@ -516,23 +534,8 @@ export function computeFairnessSummary(
 
   for (const [empId, acc] of accMap) {
     const emp = empById.get(empId);
-    let ot = 0;
-    for (const { minutes: paid } of acc.byWeek.values()) {
-      if (paid > policy.weeklyOvertimeThresholdMinutes) {
-        ot += paid - policy.weeklyOvertimeThresholdMinutes;
-      }
-    }
+    const ot = weeklyOvertime(acc.byWeek, policy);
     totalOvertimeMinutes += ot;
-
-    const underMinimum = belowMinimum(emp, calendar, acc.byWeek, acc.byTwoWeek);
-    const periods =
-      emp?.minimum_period === "week"
-        ? calendar.completeWeeks
-        : calendar.completeTwoWeeks;
-    const targetMinutes =
-      emp?.minimum_paid_minutes != null && periods.length > 0
-        ? emp.minimum_paid_minutes * periods.length
-        : null;
 
     if (emp?.can_work_weekends) {
       minWeekends = Math.min(minWeekends, acc.weekendShifts);
@@ -545,7 +548,7 @@ export function computeFairnessSummary(
       employmentType: emp?.employment_type ?? null,
       holidayGroup: emp?.holiday_group ?? null,
       paidMinutes: acc.paidMinutes,
-      targetMinutes,
+      minimum: minimumProgress(emp, calendar, acc.byWeek, acc.byTwoWeek),
       overtimeMinutes: ot,
       shiftCount: acc.shiftCount,
       weekendShifts: acc.weekendShifts,
@@ -555,7 +558,6 @@ export function computeFairnessSummary(
         acc.prefChecked > 0
           ? Math.round((acc.prefHits / acc.prefChecked) * 100)
           : null,
-      underMinimum,
     });
   }
 
@@ -591,15 +593,13 @@ export function computeCandidateRestContext(
   employeeId: string,
   targetShift: Assignment,
   allAssignments: readonly Assignment[],
-  weekStart: Weekday = DEFAULT_POLICY.workweekStart,
+  policy: SchedulingPolicy,
 ) {
-  const start = wallClockMinutes(targetShift.actual_start_datetime);
-  const end = wallClockMinutes(targetShift.actual_end_datetime);
-  const week = workweekRange(targetShift.schedule_date, weekStart);
+  const week = workweekRange(targetShift.schedule_date, policy.workweekStart);
   let workweekNightCount = Number(targetShift.shift_night_snapshot);
-  let restBeforeMinutes: number | null = null;
+  let latestEnd: string | null = null;
   let recoveryBefore = false;
-  let restAfterMinutes: number | null = null;
+  let earliestStart: string | null = null;
   for (const a of allAssignments) {
     if (
       a.id === targetShift.id ||
@@ -614,24 +614,42 @@ export function computeCandidateRestContext(
       a.schedule_date < week.endExclusive
     )
       workweekNightCount++;
-    const from = wallClockMinutes(a.actual_start_datetime);
-    const to = wallClockMinutes(a.actual_end_datetime);
-    if (start === null || end === null || from === null || to === null)
-      continue;
-    if (from <= start) {
-      const gap = start - to;
-      if (restBeforeMinutes === null || gap < restBeforeMinutes) {
-        restBeforeMinutes = gap;
+    // Assignment timestamps are verified, fixed-width local datetimes.
+    // Find the nearest boundaries before parsing clock values.
+    const from = a.actual_start_datetime;
+    const to = a.actual_end_datetime;
+    if (from <= targetShift.actual_start_datetime) {
+      if (latestEnd === null || to > latestEnd) {
+        latestEnd = to;
         recoveryBefore = a.shift_recovery_snapshot;
-      } else if (gap === restBeforeMinutes)
-        recoveryBefore ||= a.shift_recovery_snapshot;
-    } else
-      restAfterMinutes = Math.min(restAfterMinutes ?? Infinity, from - end);
+      } else if (to === latestEnd) recoveryBefore ||= a.shift_recovery_snapshot;
+    } else if (earliestStart === null || from < earliestStart)
+      earliestStart = from;
   }
+  function gap(from: string | null, to: string | null) {
+    if (!from || !to) return null;
+    const start = wallClockMinutes(from);
+    const end = wallClockMinutes(to);
+    return start === null || end === null ? null : end - start;
+  }
+  const before = gap(latestEnd, targetShift.actual_start_datetime);
+  const after = gap(targetShift.actual_end_datetime, earliestStart);
+  const overlap =
+    (before !== null && before < 0) || (after !== null && after < 0);
+  const short =
+    !overlap &&
+    ((before !== null &&
+      before < policy.minimumRestMinutes &&
+      (policy.quickTurnaroundRuleEnabled || recoveryBefore)) ||
+      (after !== null &&
+        after < policy.minimumRestMinutes &&
+        (policy.quickTurnaroundRuleEnabled ||
+          targetShift.shift_recovery_snapshot)));
   return {
-    restBeforeMinutes,
-    restAfterMinutes,
+    restBeforeMinutes: before,
+    restAfterMinutes: after,
     workweekNightCount,
-    recoveryBefore,
+    overlap,
+    short,
   };
 }

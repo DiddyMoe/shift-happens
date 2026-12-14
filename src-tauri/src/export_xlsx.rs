@@ -3,7 +3,7 @@ use crate::{
     export_snapshot::{ExportCell, ExportSnapshot, HEADERS},
     safe_destination::{self, OwnedTemporary},
 };
-use calamine::{Data, Reader, Xlsx};
+use calamine::{DataRef, DataType, Reader, Xlsx};
 use rust_xlsxwriter::{Format, FormatAlign, Workbook};
 
 pub const TABLE_HEADER_ROW: u32 = 7;
@@ -47,9 +47,11 @@ pub fn write(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppResult
         .set_text_wrap()
         .set_background_color("#E2E8F0")
         .set_font_color("#000000");
+    // Keep the frozen metadata to six lines. Wrapped text in the narrow
+    // date column can otherwise push the scrolling rows off a laptop screen.
     for (row, value) in snapshot.metadata().iter().enumerate() {
         worksheet
-            .write_string_with_format(row as u32, 0, value, &normal)
+            .write_string(row as u32, 0, value)
             .map_err(|_| generation_error())?;
     }
     for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
@@ -109,46 +111,42 @@ pub fn validate(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppRes
     if reader.sheet_names() != ["Schedule"] {
         return Err(validation_error());
     }
-    let range = reader
-        .worksheet_range("Schedule")
+    // Read the literal value and formula in one pass. The writer emits
+    // cells in row order, including a formatted blank for each empty field.
+    let mut cells = reader
+        .worksheet_cells_reader("Schedule")
         .map_err(|_| validation_error())?;
-    let formulas = reader
-        .worksheet_formula("Schedule")
-        .map_err(|_| validation_error())?;
-    if formulas.cells().any(|(_, _, value)| !value.is_empty()) {
-        return Err(validation_error());
-    }
+    let mut read = |row: u32, column: usize| {
+        let cell = cells
+            .next_cell_with_formula_metadata()
+            .map_err(|_| validation_error())?
+            .ok_or_else(validation_error)?;
+        if cell.pos != (row, column as u32) || cell.formula.is_some() {
+            return Err(validation_error());
+        }
+        Ok(cell.value)
+    };
     for (row, value) in snapshot.metadata().iter().enumerate() {
-        if range.get_value((row as u32, 0)) != Some(&Data::String(value.clone())) {
+        if read(row as u32, 0)?.get_string() != Some(value.as_str()) {
             return Err(validation_error());
         }
     }
-    for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
-        let value = &HEADERS[idx];
-        if range.get_value((TABLE_HEADER_ROW, column as u32))
-            != Some(&Data::String((*value).to_owned()))
-        {
+    let columns = snapshot.workbook_columns();
+    for (column, &idx) in columns.iter().enumerate() {
+        if read(TABLE_HEADER_ROW, column)?.get_string() != Some(HEADERS[idx]) {
             return Err(validation_error());
         }
-    }
-    if range.height() != TABLE_HEADER_ROW as usize + 1 + snapshot.rows.len()
-        || range.width() != snapshot.workbook_columns().len()
-    {
-        return Err(validation_error());
     }
     for (index, row) in snapshot.rows.iter().enumerate() {
-        for (column, &idx) in snapshot.workbook_columns().iter().enumerate() {
-            let cell = &row.cells[idx];
-            let observed = range.get_value((TABLE_HEADER_ROW + 1 + index as u32, column as u32));
-            let matches = match cell {
-                ExportCell::Text(value) if value.is_empty() => {
-                    matches!(observed, None | Some(Data::Empty))
-                        || observed == Some(&Data::String(String::new()))
+        for (column, &idx) in columns.iter().enumerate() {
+            let observed = read(TABLE_HEADER_ROW + 1 + index as u32, column)?;
+            let matches = match &row.cells[idx] {
+                ExportCell::Text(value) => {
+                    observed.get_string() == Some(value.as_str())
+                        || (value.is_empty() && observed.is_empty())
                 }
-                ExportCell::Text(value) => observed == Some(&Data::String(value.clone())),
                 ExportCell::Integer(value) => {
-                    observed == Some(&Data::Int(*value))
-                        || observed == Some(&Data::Float(*value as f64))
+                    observed == DataRef::Int(*value) || observed == DataRef::Float(*value as f64)
                 }
             };
             if !matches {
@@ -156,6 +154,12 @@ pub fn validate(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppRes
             }
         }
     }
-    // Reader, ranges, ZIP reader, and owned read handle all drop before publish.
+    if cells
+        .next_cell_with_formula_metadata()
+        .map_err(|_| validation_error())?
+        .is_some()
+    {
+        return Err(validation_error());
+    }
     Ok(())
 }

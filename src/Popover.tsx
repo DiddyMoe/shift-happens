@@ -49,8 +49,13 @@ export function Popover({
     const element = panel.current;
     if (!anchor || !element) return;
     const box = element.getBoundingClientRect();
-    if (box.bottom > window.innerHeight - 8 && anchor.top - box.height - 4 > 8)
-      element.style.top = `${Math.round(anchor.top - box.height - 4)}px`;
+    if (box.bottom > window.innerHeight - 8) {
+      const above = anchor.top - box.height - 4;
+      // A long menu can be taller than the space on either side.
+      const top =
+        above >= 8 ? above : Math.max(8, window.innerHeight - box.height - 8);
+      element.style.top = `${Math.floor(top)}px`;
+    }
     if (box.left < 8) {
       element.style.left = "8px";
       element.style.right = "auto";

@@ -32,15 +32,21 @@ export function ReviewDialog({
 export function ReviewTable<T>({
   headers,
   rows,
+  onPageChange,
   render,
 }: {
   headers: readonly string[];
   rows: readonly T[];
+  onPageChange?: () => void;
   render: (row: T) => ReactNode;
 }) {
   const [page, setPage] = useState(0);
   const last = Math.max(0, Math.ceil(rows.length / 50) - 1);
   const current = Math.min(page, last);
+  function changePage(next: number) {
+    onPageChange?.();
+    setPage(next);
+  }
   return (
     <div className="review-results">
       {last > 0 && (
@@ -48,7 +54,7 @@ export function ReviewTable<T>({
           <button
             className="btn btn-sm"
             disabled={!current}
-            onClick={() => setPage(current - 1)}
+            onClick={() => changePage(current - 1)}
           >
             Previous
           </button>
@@ -58,7 +64,7 @@ export function ReviewTable<T>({
           <button
             className="btn btn-sm"
             disabled={current === last}
-            onClick={() => setPage(current + 1)}
+            onClick={() => changePage(current + 1)}
           >
             Next
           </button>

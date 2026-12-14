@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-date-coverage"
+description = "Enables the update_date_coverage command without any pre-configured scope."
+commands.allow = ["update_date_coverage"]
+
+[[permission]]
+identifier = "deny-update-date-coverage"
+description = "Denies the update_date_coverage command without any pre-configured scope."
+commands.deny = ["update_date_coverage"]

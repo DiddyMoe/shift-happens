@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { describeError, describeWarnings } from "./errors";
+import { describeError } from "./errors";
+import { reportOperation } from "./operations";
 import type { ThemePreference } from "./themes";
 
 export type { ThemePreference };
@@ -167,6 +168,7 @@ export type SettingValue =
 export type ManagerSettingKey =
   | "workweek_start_weekday"
   | "two_week_period_anchor_date"
+  | "publication_lead_days"
   | "max_consecutive_workdays"
   | "quick_turnaround_rule_enabled"
   | "minimum_rest_minutes_between_shifts"
@@ -247,9 +249,27 @@ export function readCommandResult<T>(result: CommandResult<T>): T {
 const sharedReads = new Map<string, Promise<CommandResult<unknown>>>();
 const shareable = new Set([
   "get_settings",
+  "get_fairness_history",
+  "get_coverage_history",
   "list_employees",
+  "list_employee_restrictions",
+  "list_employee_position_restrictions",
+  "list_employee_shift_template_restrictions",
   "list_shift_templates",
   "list_coverage_templates",
+  "list_coverage_items",
+  "list_shift_positions",
+  "list_schedules",
+  "get_schedule_dashboard",
+  "list_schedule_assignments",
+  "get_assignment_candidates",
+  "get_shortfall_matches",
+  "preview_availability_series",
+  "build_print_dto",
+  "list_availability_entries",
+  "upcoming_entries",
+  "list_pto_entries",
+  "read_holiday_collisions",
   "get_generation_readiness",
   "validate_schedule",
 ]);
@@ -257,6 +277,7 @@ const shareable = new Set([
 export function desktopInvoke<T>(
   command: string,
   args?: Record<string, unknown>,
+  keepsFindings?: (outcome: T) => boolean,
 ): Promise<CommandResult<T>> {
   if (!isTauri())
     return Promise.reject(
@@ -279,58 +300,7 @@ export function desktopInvoke<T>(
     .then((result) => {
       if (mutation) {
         sharedReads.clear();
-        const request = args?.request;
-        const record =
-          typeof request === "object" && request !== null
-            ? (request as Record<string, unknown>)
-            : {};
-        const outcome =
-          "data" in result &&
-          typeof result.data === "object" &&
-          result.data !== null
-            ? (result.data as Record<string, unknown>)
-            : {};
-        const schedule =
-          typeof outcome.schedule === "object" && outcome.schedule !== null
-            ? (outcome.schedule as Record<string, unknown>)
-            : {};
-        window.dispatchEvent(
-          new CustomEvent("shifthappens:operation", {
-            detail: {
-              command,
-              origin,
-              started,
-              status: result.status,
-              id:
-                record.schedule_id ??
-                record.id ??
-                record.employee_id ??
-                record.key ??
-                outcome.schedule_id ??
-                schedule.id ??
-                outcome.id ??
-                record.destination_path ??
-                null,
-              message:
-                "error" in result
-                  ? describeError(result.error)
-                  : result.status === "success"
-                    ? describeWarnings(result.warnings) || null
-                    : null,
-            },
-          }),
-        );
-        // Presentation preferences and file exports cannot change staffing rules.
-        const appearance =
-          command === "update_manager_setting" &&
-          (record.key === "theme_preference" ||
-            record.key === "welcome_completed");
-        if (
-          result.status === "success" &&
-          !appearance &&
-          !command.startsWith("export_")
-        )
-          window.dispatchEvent(new Event("shifthappens:data-changed"));
+        reportOperation(command, args, result, origin, started, keepsFindings);
       }
       return result;
     })
@@ -367,6 +337,7 @@ export function isManagerSettingKey(key: SettingKey): key is ManagerSettingKey {
   return (
     key === "workweek_start_weekday" ||
     key === "two_week_period_anchor_date" ||
+    key === "publication_lead_days" ||
     key === "max_consecutive_workdays" ||
     key === "quick_turnaround_rule_enabled" ||
     key === "minimum_rest_minutes_between_shifts" ||

@@ -1,123 +1,273 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { useLocalToday } from "../hooks/useLocalToday";
+import { Publication } from "./Publication";
 import { useCommandQuery } from "../hooks/useCommandQuery";
-import { employeeLabel, positionLabel } from "../lib/board";
+import { staffNameKey } from "../lib/staffLabels";
 import { desktopInvoke } from "../lib/ipc";
-import type { Schedule, Assignment } from "../lib/schedules";
-import { LoadError } from "../RecordControls";
+import type { Schedule } from "../lib/schedules";
+import { useDraftSwitch } from "../hooks/useDraftSwitch";
+import { DirtySwitchDialog, LoadError } from "../RecordControls";
 import { OutputDialog } from "../ScheduleOutput";
 
-interface PreviousSlot {
+interface ShiftChange {
   assignment_id: string;
+  slot_group?: [string, string];
   employee_id: string | null;
   employee_name: string | null;
-  final_revision: number;
+  current_name: string | null;
+  current_id: string | null;
+  actual_start_datetime: string;
+  actual_end_datetime: string;
+  position: string;
 }
 
-function summarize(
-  previous: PreviousSlot[],
-  assignments: readonly Assignment[],
-) {
-  const bySlot = new Map(previous.map((slot) => [slot.assignment_id, slot]));
-  if (bySlot.size !== assignments.length) return null;
-  const groups = new Map<
-    string | null,
-    { label: string; removed: Assignment[]; added: Assignment[] }
-  >();
-  function person(id: string | null, label: string | null) {
-    const group = groups.get(id) ?? {
-      label: label ?? "Employee",
-      removed: [],
-      added: [],
-    };
-    groups.set(id, group);
+interface RosterReport {
+  current_date: string | null;
+  published_on: string | null;
+  final_revision: number | null;
+  changes: ShiftChange[];
+  label_changes: { before: string; after: string; employee_id: string }[];
+}
+
+function summarize({ changes, label_changes }: RosterReport) {
+  // A person (or an opening) can move between numbered slots without
+  // changing the staff roster. Match each previous slot at most once.
+  const previousSlots = new Map<string, ShiftChange[]>();
+  const retainedBefore = new Set<ShiftChange>();
+  const retainedAfter = new Set<ShiftChange>();
+  function labelKey({
+    employee_id,
+    before,
+    after,
+  }: RosterReport["label_changes"][number]) {
+    return JSON.stringify([employee_id, before, after]);
+  }
+  const labels = new Map(
+    label_changes.map((change) => [labelKey(change), change]),
+  );
+  function slotKey(row: ShiftChange, id: string | null) {
+    return JSON.stringify([
+      row.slot_group,
+      row.actual_start_datetime,
+      row.actual_end_datetime,
+      row.position,
+      id,
+    ]);
+  }
+  for (const row of changes) {
+    if (!row.slot_group) continue;
+    const key = slotKey(row, row.employee_id);
+    const slots = previousSlots.get(key);
+    if (slots) slots.push(row);
+    else previousSlots.set(key, [row]);
+  }
+  for (const row of changes) {
+    if (!row.slot_group) continue;
+    const previous = previousSlots.get(slotKey(row, row.current_id))?.pop();
+    if (!previous) continue;
+    retainedBefore.add(previous);
+    retainedAfter.add(row);
+    const before = previous.employee_name;
+    const after = row.current_name;
+    if (row.current_id && before && after && before !== after) {
+      const change = { before, after, employee_id: row.current_id };
+      labels.set(labelKey(change), change);
+    }
+  }
+  // Assignments retain their display names when a profile is renamed.
+  // Keep every printed name on each side, grouped by the same identity.
+  interface Changes {
+    previous: Set<string>;
+    current: Set<string>;
+    removed: ShiftChange[];
+    added: ShiftChange[];
+  }
+  const groups = new Map<string | null, Changes>();
+  function person(id: string | null): Changes {
+    let group = groups.get(id);
+    if (!group) {
+      group = {
+        previous: new Set(),
+        current: new Set(),
+        removed: [],
+        added: [],
+      };
+      groups.set(id, group);
+    }
     return group;
   }
-  let changed = 0;
-  for (const row of assignments) {
-    const old = bySlot.get(row.id);
-    if (!old) return null;
-    if (old.employee_id === row.assigned_employee_id) continue;
-    changed++;
-    if (old.employee_id)
-      person(old.employee_id, old.employee_name).removed.push(row);
-    if (row.assigned_employee_id)
-      person(row.assigned_employee_id, employeeLabel(row)).added.push(row);
-    else person(null, "Newly open shifts").added.push(row);
+  let newlyOpen = 0,
+    filled = 0;
+  for (const row of changes) {
+    if (!retainedBefore.has(row)) {
+      if (row.employee_id) {
+        const group = person(row.employee_id);
+        if (row.employee_name) group.previous.add(row.employee_name);
+        group.removed.push(row);
+      } else filled++;
+    }
+    if (retainedAfter.has(row)) continue;
+    if (row.current_id) {
+      const name = row.current_name;
+      const group = person(row.current_id);
+      if (name) group.current.add(name);
+      group.added.push(row);
+    } else {
+      newlyOpen++;
+      person(null).added.push(row);
+    }
   }
+  // The same printed name can move between people across two rosters, even
+  // when it only occurs once in each. Never merge those rows by name.
+  const owners = new Map<string, string>();
+  let reusedName = false;
+  function recordOwner(name: string, id: string) {
+    const key = staffNameKey(name);
+    if (owners.has(key) && owners.get(key) !== id) reusedName = true;
+    owners.set(key, id);
+  }
+  // A retained employee can inherit another person's printed number even
+  // if none of their shifts changed hands.
+  for (const { before, after, employee_id } of labels.values()) {
+    recordOwner(before, employee_id);
+    recordOwner(after, employee_id);
+  }
+  const report = Array.from(groups, ([id, group]) => {
+    const { previous, current, removed, added } = group;
+    if (id)
+      for (const name of new Set([...previous, ...current]))
+        recordOwner(name, id);
+    const previousLabel = [...previous].sort().join(" / ");
+    const label = id
+      ? [...current].sort().join(" / ") || previousLabel || "Employee"
+      : "Newly open shifts";
+    return { id, label, previousLabel, removed, added };
+  });
   return {
-    changed,
-    groups: [...groups].sort(([a, x], [b, y]) =>
-      a === null ? -1 : b === null ? 1 : x.label.localeCompare(y.label),
+    changed: changes.length - retainedBefore.size,
+    labelChanges: [...labels.values()],
+    reusedName,
+    newlyOpen,
+    filled,
+    groups: report.sort((x, y) =>
+      x.id === null ? -1 : y.id === null ? 1 : x.label.localeCompare(y.label),
     ),
   };
 }
-function shifts(rows: Assignment[]) {
+function shifts(rows: ShiftChange[]) {
   return rows.length
     ? rows.map((row) => (
-        <div key={row.id}>
+        <div key={row.assignment_id}>
           {row.actual_start_datetime.slice(0, 16).replace("T", " ")}–
           {row.actual_end_datetime.slice(0, 10) ===
           row.actual_start_datetime.slice(0, 10)
             ? row.actual_end_datetime.slice(11, 16)
             : row.actual_end_datetime.slice(0, 16).replace("T", " ")}{" "}
-          · {positionLabel(row)}
+          · {row.position}
         </div>
       ))
     : "—";
 }
 
 export function RosterChanges({
+  source,
   schedule,
-  assignments,
+  onRecorded,
   onClose,
 }: {
+  source: "published" | "final";
   schedule: Schedule;
-  assignments: readonly Assignment[];
+  onRecorded?: () => void;
   onClose: () => void;
 }) {
-  const result = useCommandQuery(`${schedule.id}:${schedule.revision}`, () =>
-    desktopInvoke<PreviousSlot[]>("get_reopened_roster", {
-      request: { id: schedule.id },
-    }),
+  const today = useLocalToday();
+  const [busy, setBusy] = useState(false);
+  const dateEdit = useDraftSwitch();
+  const close = () => dateEdit.change(onClose);
+  const published = source === "published";
+  const result = useCommandQuery(
+    JSON.stringify([source, schedule.id, schedule.revision]),
+    () =>
+      desktopInvoke<RosterReport>(
+        published ? "get_published_changes" : "get_reopened_roster",
+        { request: { id: schedule.id, expected_revision: schedule.revision } },
+      ),
   );
-  const previous = result.data;
+  const data =
+    result.loading || result.error || result.stale ? null : result.data;
+  const revision = data?.final_revision;
   const report = useMemo(
-    () => (previous?.length ? summarize(previous, assignments) : null),
-    [previous, assignments],
+    () => (data && revision ? summarize(data) : null),
+    [data, revision],
   );
-  const ready = !!report && !result.loading && !result.error && !result.stale;
+  const ready = !!report;
+  const baseline = published ? "publication" : "last final";
+  const canRecord =
+    published && schedule.status === "final" && !schedule.archived_at;
   return (
     <OutputDialog
       className="print-dialog"
       labelledBy="change-title"
-      busy={false}
-      onClose={onClose}
+      busy={busy}
+      onClose={close}
     >
+      {dateEdit.pending && (
+        <DirtySwitchDialog
+          subject="the publication date"
+          onCancel={dateEdit.cancel}
+          onDiscard={dateEdit.discard}
+        />
+      )}
       <div className="print-dialog-bar">
-        <h2 id="change-title">Changes since last final</h2>
+        <h2 id="change-title">
+          {onRecorded ? "Record publication" : "Changes since " + baseline}
+        </h2>
         <div className="cluster">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!ready}
-            onClick={() => window.print()}
-          >
-            Print changes…
-          </button>
-          <button type="button" className="btn" onClick={onClose}>
+          {(!onRecorded || !!revision) && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!ready || busy}
+              onClick={() => window.print()}
+            >
+              Print changes…
+            </button>
+          )}
+          <button type="button" className="btn" disabled={busy} onClick={close}>
             Close
           </button>
         </div>
       </div>
       <div className="print-dialog-body">
+        {canRecord && data && (
+          <section className="publication-controls">
+            <p>
+              {data.current_date
+                ? "Staff received this final on the recorded date."
+                : "Record the date staff received this final."}
+              {data.published_on &&
+                !data.current_date &&
+                " Print any changes first. Recording publication replaces the previous comparison."}
+            </p>
+            <Publication
+              plan={schedule}
+              today={today}
+              initial={data.current_date}
+              onSaved={onRecorded ?? result.reload}
+              onBusy={setBusy}
+              onDirty={dateEdit.setDirty}
+            />
+          </section>
+        )}
         {result.loading ? (
           <p role="status">Comparing assignments…</p>
         ) : result.error ? (
           <LoadError message={result.error} onRetry={result.reload} />
-        ) : !previous?.length ? (
+        ) : !revision && onRecorded ? null : !revision ? (
           <p className="notice notice-info">
-            No earlier final roster was captured. Reopening a final schedule now
-            saves its assignments for comparison.
+            {published
+              ? "No staff publication was recorded for this schedule. A publication can be recorded on an active final."
+              : "No earlier final roster was captured. Reopening a final schedule saves its assignments for comparison."}
           </p>
         ) : !report ? (
           <p className="notice notice-error">
@@ -126,30 +276,63 @@ export function RosterChanges({
         ) : (
           <article className="schedule-print-preview">
             <header className="schedule-print-header">
-              <h2>{schedule.name} · Assignment changes</h2>
+              <h2>
+                {schedule.name} · Changes since {baseline}
+              </h2>
               <p>
-                {schedule.start_date} – {schedule.end_date} · Final revision{" "}
-                {previous[0]?.final_revision} to {schedule.status} revision{" "}
+                {schedule.start_date} – {schedule.end_date} ·{" "}
+                {published && <>Published {data?.published_on} · </>}
+                Final revision {revision} to {schedule.status} revision{" "}
                 {schedule.revision} · {report.changed} changed{" "}
                 {report.changed === 1 ? "slot" : "slots"}
               </p>
+              {report.reusedName && (
+                <p>
+                  Different people share a name across these rosters. Confirm
+                  each change with the staff involved before sharing.
+                </p>
+              )}
+              {(report.newlyOpen > 0 || report.filled > 0) && (
+                <p>
+                  {report.newlyOpen} newly open · {report.filled} previously
+                  open {report.filled === 1 ? "shift" : "shifts"} filled
+                </p>
+              )}
             </header>
+            {!!report.labelChanges.length && (
+              <section>
+                <h3>Printed names on shifts kept by the same person</h3>
+                {report.labelChanges.map(({ before, after, employee_id }) => (
+                  <p key={JSON.stringify([employee_id, before, after])}>
+                    {before} → {after}
+                  </p>
+                ))}
+              </section>
+            )}
             {report.changed === 0 ? (
-              <p>Assignments match the earlier final roster.</p>
+              <p>
+                Assignments match the{" "}
+                {published ? "published roster" : "earlier final roster"}.
+              </p>
             ) : (
               <div className="print-table-scroll">
                 <table className="schedule-print-table change-sheet">
                   <thead>
                     <tr>
                       <th scope="col">Staff</th>
-                      <th scope="col">Removed from previous final</th>
+                      <th scope="col">Removed since {baseline}</th>
                       <th scope="col">Added to current roster</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {report.groups.map(([id, g]) => (
-                      <tr key={id ?? "open"}>
-                        <th scope="row">{g.label}</th>
+                    {report.groups.map((g) => (
+                      <tr key={g.id ?? "open"}>
+                        <th scope="row">
+                          {g.previousLabel && g.previousLabel !== g.label && (
+                            <>{g.previousLabel} → </>
+                          )}
+                          {g.label}
+                        </th>
                         <td>{shifts(g.removed)}</td>
                         <td>{shifts(g.added)}</td>
                       </tr>

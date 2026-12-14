@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
-import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import { employeeLabel, positionLabel } from "../lib/board";
 import { formatHours } from "../lib/duration";
+import type { Employee } from "../lib/employees";
+import { staffIdSearchIndex } from "../lib/staffLabels";
 import { editorFindingLabels } from "../lib/editorText";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
-import { getCandidates, type EditorAction } from "../lib/scheduleEditor";
+import type { Candidate, EditorAction } from "../lib/scheduleEditor";
 import {
   computeCandidateRestContext,
   type SchedulingPolicy,
@@ -14,23 +16,19 @@ import type { Assignment, Schedule } from "../lib/schedules";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 function span(a: Assignment) {
-  return (
-    positionLabel(a) +
-    " · " +
-    displayLocalDateTime(a.actual_start_datetime)
-      .slice(0, 16)
-      .replace("T", " ") +
-    " – " +
-    displayLocalDateTime(a.actual_end_datetime).slice(0, 16).replace("T", " ")
-  );
+  return `${positionLabel(a)} · ${displayLocalDateTime(a.actual_start_datetime)} – ${displayLocalDateTime(a.actual_end_datetime)}`;
 }
 function gap(value: number | null) {
   return value === null ? "—" : value < 0 ? "Overlap" : formatHours(value);
 }
 export function CallOff({
+  candidateRefresh,
   initialShift,
+  employees,
+  label,
   schedule,
-  rows,
+  initial: initialRow,
+  byPerson,
   policy,
   busy,
   feedback,
@@ -39,9 +37,13 @@ export function CallOff({
   onReview,
   onReopen,
 }: {
+  candidateRefresh: number | null;
   initialShift: string;
+  employees: readonly Employee[];
+  label: (id: string, display: string) => string;
   schedule: Schedule;
-  rows: readonly Assignment[];
+  initial: Assignment | undefined;
+  byPerson: ReadonlyMap<string, readonly Assignment[]>;
   policy: SchedulingPolicy;
   busy: boolean;
   feedback: Feedback | null;
@@ -50,37 +52,36 @@ export function CallOff({
   onReview: (a: Assignment) => void;
   onReopen: () => void;
 }) {
-  const byPerson = useMemo(() => {
-    const groups = new Map<string, Assignment[]>();
-    for (const a of rows) {
-      if (!a.assigned_employee_id || a.open_shift) continue;
-      const list = groups.get(a.assigned_employee_id) ?? [];
-      list.push(a);
-      groups.set(a.assigned_employee_id, list);
+  const staff = useMemo(() => {
+    const current = new Map(employees.map((e) => [e.id, e.display_name]));
+    const options = [];
+    for (const [id, shifts] of byPerson) {
+      const first = shifts[0];
+      if (!first) continue;
+      const captured = employeeLabel(first);
+      const profile = current.get(id);
+      const name =
+        profile && profile !== captured ? `${profile} · ${captured}` : captured;
+      options.push({ id, name });
     }
-    return groups;
-  }, [rows]);
-  // Keep the original list so the last reassignment doesn't switch the absence to another person.
-  const [staff] = useState(() =>
-    [...byPerson]
-      .flatMap(([id, list]) =>
-        list[0] ? [{ id, name: employeeLabel(list[0]) }] : [],
-      )
-      .sort((a, b) => a.name.localeCompare(b.name)),
+    return options.sort((a, b) => a.name.localeCompare(b.name));
+  }, [byPerson, employees]);
+  const [initial] = useState(initialRow);
+  // Retain the selected absence after its last shift is covered, but refresh
+  // the other choices, including anyone just given their first shift.
+  const [absent, setAbsent] = useState(
+    () => staff.find((p) => p.id === initial?.assigned_employee_id) ?? staff[0],
   );
-  const [initial] = useState(() =>
-    initialShift ? rows.find((a) => a.id === initialShift) : undefined,
-  );
-  const [person, setPerson] = useState(
-    initial?.assigned_employee_id ?? staff[0]?.id ?? "",
-  );
+  const person = absent?.id ?? "";
   const first = initial ?? byPerson.get(person)?.[0];
   const [from, setFrom] = useState(
     first?.actual_start_datetime.slice(0, 16) ?? "",
   );
   const [to, setTo] = useState(first?.actual_end_datetime.slice(0, 16) ?? "");
   const [selected, setSelected] = useState(initialShift);
-  const [choice, setChoice] = useState("");
+  // A refreshed candidate list must require a fresh selection, even if the
+  // same employee appears among the options for another shift.
+  const [choice, setChoice] = useState<Candidate | null>(null);
   const [search, setSearch] = useState("");
   const [showBlocked, setShowBlocked] = useState(false);
   const valid = !!from && !!to && from < to;
@@ -96,51 +97,43 @@ export function CallOff({
     [valid, person, byPerson, to, from],
   );
   const target = affected.find((a) => a.id === selected) ?? affected[0];
-  const editable = schedule.status === "draft" && target && !target.locked;
-  const key =
-    editable && target
-      ? JSON.stringify([target.id, target.revision, schedule.revision])
-      : null;
-  const query = useCommandQuery(key, () =>
-    getCandidates(schedule.id, target?.id ?? ""),
-  );
-  const match =
-    query.data?.schedule_revision === schedule.revision &&
-    query.data.assignment_revision === target?.revision &&
-    query.data.assignment_id === target?.id;
-  const candidates =
-    key && match && !query.loading && !query.error && !query.stale
-      ? query.data?.candidates
-      : null;
+  const query = useAssignmentCandidates(schedule, target, candidateRefresh);
+  const candidates = query.data?.candidates;
   const ranked = useMemo(() => {
     if (!candidates || !target) return [];
     return candidates
       .filter((c) => c.employee_id !== person)
       .map((c) => {
-        const rest = computeCandidateRestContext(
+        const {
+          restBeforeMinutes: before,
+          restAfterMinutes: after,
+          overlap,
+          short,
+        } = computeCandidateRestContext(
           c.employee_id,
           target,
           byPerson.get(c.employee_id) ?? [],
-          policy.workweekStart,
+          policy,
         );
-        const before = rest.restBeforeMinutes,
-          after = rest.restAfterMinutes;
-        const overlap =
-          (before !== null && before < 0) || (after !== null && after < 0);
-        const short =
-          (before !== null &&
-            before < policy.minimumRestMinutes &&
-            (policy.quickTurnaroundRuleEnabled || rest.recoveryBefore)) ||
-          (after !== null &&
-            after < policy.minimumRestMinutes &&
-            (policy.quickTurnaroundRuleEnabled ||
-              target.shift_recovery_snapshot));
         const blocked = c.status === "blocked" || overlap;
-        const messages = [...c.blockers, ...c.warnings].map(
+        const findings = [...c.blockers, ...c.warnings];
+        const messages = findings.map(
           (f) => editorFindingLabels[f.code] ?? f.code.replaceAll("_", " "),
         );
-        if (short && !overlap) messages.push("Short rest");
-        return { c, before, after, blocked, messages };
+        if (
+          overlap &&
+          !findings.some((f) => f.code === "employee_assignment_overlap")
+        )
+          messages.push("Shift overlap");
+        if (short) messages.push("Short rest");
+        return {
+          c,
+          name: label(c.employee_id, c.display_name),
+          before,
+          after,
+          blocked,
+          messages,
+        };
       })
       .sort(
         (a, b) =>
@@ -149,16 +142,24 @@ export function CallOff({
           a.c.weekly_overtime_minutes - b.c.weekly_overtime_minutes ||
           a.c.weekly_paid_minutes - b.c.weekly_paid_minutes,
       );
-  }, [candidates, target, person, byPerson, policy]);
-  const visible = ranked.filter(
-    (r) =>
-      (showBlocked || !r.blocked) &&
-      r.c.display_name.toLowerCase().includes(search.trim().toLowerCase()),
+  }, [candidates, target, person, byPerson, policy, label]);
+  const possible = ranked.filter((r) => !r.blocked).length;
+  const findStaffIds = useMemo(
+    () => staffIdSearchIndex(employees),
+    [employees],
   );
-  const chosen = visible.find((r) => r.c.employee_id === choice && !r.blocked);
+  const visible = useMemo(() => {
+    const matches = findStaffIds(search);
+    return ranked.filter(
+      (r) =>
+        (showBlocked || !r.blocked) &&
+        (!matches || matches.has(r.c.employee_id)),
+    );
+  }, [ranked, search, showBlocked, findStaffIds]);
+  const chosen = visible.find((r) => r.c === choice && !r.blocked);
   function reset() {
     setSelected("");
-    setChoice("");
+    setChoice(null);
     setSearch("");
   }
   return (
@@ -168,7 +169,7 @@ export function CallOff({
           This shift is no longer assigned. Review the schedule before
           continuing.
         </p>
-      ) : !staff.length ? (
+      ) : !absent ? (
         <p>This schedule has no assigned shifts.</p>
       ) : (
         <>
@@ -184,7 +185,7 @@ export function CallOff({
                 value={person}
                 onChange={(e) => {
                   reset();
-                  setPerson(e.target.value);
+                  setAbsent(staff.find((p) => p.id === e.target.value));
                   const next = byPerson.get(e.target.value)?.[0];
                   if (next) {
                     setFrom(next.actual_start_datetime.slice(0, 16));
@@ -192,6 +193,9 @@ export function CallOff({
                   }
                 }}
               >
+                {!byPerson.has(person) && (
+                  <option value={person}>{absent.name}</option>
+                )}
                 {staff.map((p) => (
                   <option value={p.id} key={p.id}>
                     {p.name}
@@ -245,7 +249,7 @@ export function CallOff({
                   value={target.id}
                   onChange={(e) => {
                     setSelected(e.target.value);
-                    setChoice("");
+                    setChoice(null);
                   }}
                 >
                   {affected.map((a) => (
@@ -274,7 +278,7 @@ export function CallOff({
                 </div>
               ) : (
                 <>
-                  {query.loading ? (
+                  {query.loading || candidateRefresh === null ? (
                     <p role="status">Checking replacements…</p>
                   ) : !candidates ? (
                     <p className="notice notice-error">
@@ -285,8 +289,8 @@ export function CallOff({
                     <>
                       <div className="cluster">
                         <strong>
-                          {ranked.filter((r) => !r.blocked).length} possible
-                          replacements · +
+                          {possible} possible{" "}
+                          {possible === 1 ? "replacement" : "replacements"} · +
                           {formatHours(target.shift_paid_minutes_snapshot)}
                         </strong>
                         <input
@@ -296,14 +300,17 @@ export function CallOff({
                           value={search}
                           onChange={(e) => {
                             setSearch(e.target.value);
-                            setChoice("");
+                            setChoice(null);
                           }}
                         />
                         <label>
                           <input
                             type="checkbox"
                             checked={showBlocked}
-                            onChange={(e) => setShowBlocked(e.target.checked)}
+                            onChange={(e) => {
+                              setShowBlocked(e.target.checked);
+                              setChoice(null);
+                            }}
                           />{" "}
                           Show blocked
                         </label>
@@ -314,7 +321,13 @@ export function CallOff({
                         schedule. Overlapping shifts cannot be selected here.
                       </p>
                       <ReviewTable
-                        key={String(key) + search + showBlocked}
+                        key={JSON.stringify([
+                          target.id,
+                          target.revision,
+                          schedule.revision,
+                          search,
+                          showBlocked,
+                        ])}
                         headers={[
                           "Replacement",
                           "Week after",
@@ -323,18 +336,26 @@ export function CallOff({
                           "Review",
                         ]}
                         rows={visible}
-                        render={({ c, before, after, blocked, messages }) => (
+                        onPageChange={() => setChoice(null)}
+                        render={({
+                          c,
+                          name,
+                          before,
+                          after,
+                          blocked,
+                          messages,
+                        }) => (
                           <>
                             <td>
                               <label>
                                 <input
                                   type="radio"
                                   name="replacement"
-                                  checked={choice === c.employee_id}
+                                  checked={choice === c}
                                   disabled={busy || blocked}
-                                  onChange={() => setChoice(c.employee_id)}
+                                  onChange={() => setChoice(c)}
                                 />
-                                {c.display_name}
+                                {name}
                               </label>
                             </td>
                             <td>
@@ -346,8 +367,10 @@ export function CallOff({
                               {gap(before)} / {gap(after)}
                             </td>
                             <td>
-                              {blocked ? "Blocked · " : ""}
-                              {messages.join(" · ") || "Ready"}
+                              {(blocked
+                                ? ["Blocked", ...messages]
+                                : messages
+                              ).join(" · ") || "Ready"}
                             </td>
                           </>
                         )}
@@ -362,12 +385,12 @@ export function CallOff({
                                 kind: "assign",
                                 employee_id: chosen.c.employee_id,
                               });
-                              setChoice("");
+                              setChoice(null);
                             }
                           }}
                         >
                           {chosen
-                            ? "Assign " + chosen.c.display_name
+                            ? "Assign " + chosen.name
                             : "Select a replacement"}
                         </button>
                         <button

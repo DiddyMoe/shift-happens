@@ -2,6 +2,7 @@
 use crate::local_values::LocalInterval;
 use sha2::{Digest, Sha256};
 
+#[derive(Clone)]
 pub struct MaterialFacts(Sha256);
 impl MaterialFacts {
     pub fn new(operation: &str, code: &str) -> Self {
@@ -12,8 +13,11 @@ impl MaterialFacts {
         facts
     }
     pub fn text(&mut self, value: &str) {
+        self.bytes(value.as_bytes());
+    }
+    pub(crate) fn bytes(&mut self, value: &[u8]) {
         self.0.update((value.len() as u64).to_be_bytes());
-        self.0.update(value.as_bytes());
+        self.0.update(value);
     }
     pub fn interval(&mut self, value: LocalInterval) {
         self.text(&value.start().format());

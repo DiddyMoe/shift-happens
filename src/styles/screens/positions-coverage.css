@@ -1,4 +1,8 @@
 @layer components {
+  .data-table input.date-headcount {
+    width: 84px;
+    min-height: 32px;
+  }
   /* Titles one level below a section h2: detail headers, sub-sections. */
   .pc-title {
     display: flex;
@@ -87,7 +91,22 @@
     justify-content: space-between;
     gap: 10px;
   }
+  /* Keep the stepper under the pointer while a headcount saves. */
+  .cov-matrix-status {
+    flex: 1 1 20rem;
+    display: grid;
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
+  .cov-matrix-status > * {
+    grid-area: 1 / 1;
+    margin: 0;
+  }
   .cov-matrix-scroll {
+    /* Give sticky headers and totals a vertical scrollport. Keep keyboard
+       focus clear of both and of the pinned position column. */
+    max-height: clamp(22rem, 100dvh - 28rem, 72dvh);
+    scroll-padding: 60px 6px 62px 218px;
     overflow: auto;
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
@@ -244,10 +263,10 @@
     line-height: 1;
     cursor: pointer;
   }
-  .cov-step-btn:hover:not(:disabled) {
+  .cov-step-btn:hover:not([aria-disabled="true"]) {
     border-color: var(--highlight);
   }
-  .cov-step-btn:disabled {
+  .cov-step-btn[aria-disabled="true"] {
     opacity: 0.4;
     cursor: not-allowed;
   }

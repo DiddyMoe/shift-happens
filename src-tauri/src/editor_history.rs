@@ -2,7 +2,7 @@
 use crate::{
     error::{AppError, AppResult, ErrorCode},
     schedule_assignments::{
-        Assignment, AssignmentEditable, EditableAssignmentState, read_assignment,
+        Assignment, AssignmentEditable, EditableAssignmentState, verify_assignment,
     },
     schedule_editor::ActionKind,
     schedules::Schedule,
@@ -53,7 +53,7 @@ struct Baseline {
     revision: i64,
     state: AssignmentEditable,
 }
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct History {
     entries: Vec<Entry>,
     cursor: usize,
@@ -185,23 +185,42 @@ pub(crate) async fn verify_live(
     schedule: &Schedule,
 ) -> AppResult<bool> {
     let saved = STORE
-        .maintain(|data| data.get(&schedule.id).cloned())
+        .maintain(|data| {
+            let history = data.get(&schedule.id)?;
+            Some((history.schedule_revision, history.rows.clone()))
+        })
         .flatten();
-    let Some(saved) = saved else {
+    let Some((revision, rows)) = saved else {
         return Ok(true);
     };
-    let mut current = saved.schedule_revision == schedule.revision;
-    if current {
-        for (id, baseline) in &saved.rows {
-            match read_assignment(tx, schedule, id).await {
-                Ok(row) if row.revision == baseline.revision && row.editable == baseline.state => {}
-                _ => {
-                    current = false;
-                    break;
-                }
-            }
-        }
-    }
+    let current = if revision != schedule.revision {
+        false
+    } else {
+        // Drive primary-key lookups from the bounded list of tracked IDs.
+        // A missing row or retained link invalidates history. A failed query
+        // must leave it intact so the caller can retry.
+        let live = sqlx::query_as::<_, Assignment>(
+            "SELECT a.* FROM json_each(?) ids CROSS JOIN schedule_assignments a
+             WHERE a.id = ids.value AND a.schedule_id = ?
+               AND EXISTS (SELECT 1 FROM coverage_templates WHERE id = a.coverage_template_id)
+               AND EXISTS (SELECT 1 FROM coverage_template_items WHERE id = a.coverage_item_id)
+               AND EXISTS (SELECT 1 FROM shift_positions WHERE id = a.shift_position_id)
+               AND EXISTS (SELECT 1 FROM shift_templates WHERE id = a.shift_template_id)
+               AND (a.holiday_id IS NULL OR EXISTS (SELECT 1 FROM holidays WHERE id = a.holiday_id))
+               AND (a.assigned_employee_id IS NULL OR EXISTS (SELECT 1 FROM employees WHERE id = a.assigned_employee_id))",
+        )
+        .bind(crate::generation_inputs::json_ids(rows.keys().map(String::as_str))?)
+        .bind(&schedule.id)
+        .fetch_all(&mut **tx)
+        .await?;
+        live.len() == rows.len()
+            && live.iter().all(|row| {
+                verify_assignment(row, schedule).is_ok()
+                    && rows.get(&row.id).is_some_and(|baseline| {
+                        row.revision == baseline.revision && row.editable == baseline.state
+                    })
+            })
+    };
     if !current {
         invalidate_after_commit(&schedule.id);
     }

@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { desktopInvoke } from "../lib/ipc";
-import type { EntryDraft, PtoData } from "../lib/availabilityPto";
+import { listPto, type EntryDraft, type PtoData } from "../lib/availabilityPto";
 import {
   addLocalDays,
   formatLocalDate,
@@ -10,6 +11,8 @@ import {
   localWeekday,
   parseLocalDate,
 } from "../lib/localDate";
+
+import { lastTouchedDate } from "./intervalPreview";
 
 interface Impact {
   schedule_id: string;
@@ -19,9 +22,20 @@ interface Impact {
   status: "draft" | "final";
   actual_start_datetime: string;
   actual_end_datetime: string;
+  locked: boolean;
+  replacements: {
+    count: number;
+    shared: number;
+    preview: { employee_id: string; review: boolean; shared: boolean }[];
+  } | null;
 }
 
-export function useImpact(data: EntryDraft, archived: boolean) {
+export function useImpact(
+  data: EntryDraft,
+  archived: boolean,
+  coworkerCount: number | undefined,
+  editedId: string | null,
+) {
   const pto =
     "status" in data &&
     !archived &&
@@ -38,15 +52,61 @@ export function useImpact(data: EntryDraft, archived: boolean) {
     (pto.is_full_day ||
       (pto.start_time && pto.end_time && pto.start_time !== pto.end_time));
   const request = ready ? ({ ...pto, notes: null } as PtoData) : null;
-  const query = useCommandQuery(request ? JSON.stringify(request) : null, () =>
-    desktopInvoke<Impact[]>("get_pto_impact", { request }),
+  // Replacement analysis reads each affected roster. Wait for date/time
+  // edits to settle and reuse the review when only the approval status changes.
+  const query = useCommandQuery(
+    request
+      ? JSON.stringify([
+          editedId,
+          request.employee_id,
+          request.start_date,
+          request.end_date,
+          request.is_full_day,
+          request.start_time,
+          request.end_time,
+        ])
+      : null,
+    () => desktopInvoke<Impact[]>("get_pto_impact", { request, editedId }),
+    200,
   );
+  // Reuse the timeline count when possible. Otherwise load just the
+  // dates touched by the draft, including the last overnight spill.
+  const start = request?.start_date ?? null;
+  const end = request ? lastTouchedDate(request) : null;
+  const approved = useCommandQuery(
+    request && coworkerCount === undefined
+      ? JSON.stringify([start, end])
+      : null,
+    () =>
+      listPto(
+        {
+          employee_id: null,
+          filter: "active",
+          start_date: start,
+          end_date: end,
+        },
+        "approved",
+      ),
+    200,
+  );
+  useOtherScreenChanges(() => {
+    query.reload();
+    approved.reload();
+  });
   return {
     query,
+    approved,
+    coworkerCount,
     visible: !!request,
     waiting:
       pto?.status === "approved" &&
-      (!request || query.loading || !!query.error || query.stale),
+      (!request ||
+        query.loading ||
+        !!query.error ||
+        query.stale ||
+        approved.loading ||
+        !!approved.error ||
+        (coworkerCount === undefined && approved.stale)),
   };
 }
 

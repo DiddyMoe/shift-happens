@@ -16,6 +16,8 @@ pub struct PrintRequest {
     pub preview_format: Option<ExportFormat>,
     #[serde(default)]
     pub staff_copy: bool,
+    #[serde(default)]
+    pub compact_manager: bool,
     pub schedule_id: String,
 }
 #[derive(Deserialize)]
@@ -23,6 +25,8 @@ pub struct PrintRequest {
 pub struct ExportRequest {
     #[serde(default)]
     pub staff_copy: bool,
+    #[serde(default)]
+    pub compact_manager: bool,
     pub expected_revision: Option<i64>,
     pub schedule_id: String,
     pub destination_path: Option<String>,
@@ -45,16 +49,38 @@ pub async fn print_snapshot(
     clock: &dyn MetadataClock,
     request: PrintRequest,
 ) -> CommandResult<ExportSnapshot> {
+    let pdf = matches!(request.preview_format, Some(ExportFormat::Pdf));
     match export_snapshot::read_snapshot(
         paths,
         &request.schedule_id,
         request.preview_format.unwrap_or(ExportFormat::Print),
         clock,
         request.staff_copy,
-        request.preview_format.is_some(),
+        request.preview_format.is_some() && !pdf,
     )
     .await
     {
+        // Paginate the same complete document as export, but send only a sample over IPC.
+        Ok(mut data) if pdf => tauri::async_runtime::spawn_blocking(move || {
+            data.compact_manager = request.compact_manager && !data.staff_copy;
+            let layout =
+                export_pdf::preflight(&data).and_then(|font| export_pdf::layout(&data, &font));
+            match layout {
+                Ok(layout) => {
+                    data.pdf_pages = Some(layout.counts());
+                    data.rows.truncate(8);
+                    CommandResult::Success {
+                        data,
+                        warnings: Vec::new(),
+                    }
+                }
+                Err(error) => CommandResult::Failure { error },
+            }
+        })
+        .await
+        .unwrap_or_else(|_| CommandResult::Failure {
+            error: export_xlsx::generation_error(),
+        }),
         Ok(data) => CommandResult::Success {
             data,
             warnings: Vec::new(),
@@ -72,7 +98,7 @@ pub async fn export(
     let Some(destination) = request.destination_path else {
         return CommandResult::Canceled;
     };
-    let snapshot = match export_snapshot::read_snapshot(
+    let mut snapshot = match export_snapshot::read_snapshot(
         paths,
         &request.schedule_id,
         format,
@@ -85,6 +111,8 @@ pub async fn export(
         Ok(snapshot) => snapshot,
         Err(error) => return CommandResult::Failure { error },
     };
+    snapshot.compact_manager =
+        request.compact_manager && !request.staff_copy && matches!(format, ExportFormat::Pdf);
     if request
         .expected_revision
         .is_some_and(|r| r != snapshot.revision)

@@ -1,16 +1,18 @@
 use crate::{
     employees::{
         ActiveStatus, IdRequest, RecordFilter, RevisionRequest, advance_source_metadata,
-        check_revision, mutation_result, normalize_optional_notes, read_employee,
-        record_filter_values, require_not_archived, verify_metadata,
+        check_revision, mutation_result, normalize_optional_notes, push_record_filter,
+        read_employee, require_not_archived, verify_metadata,
     },
     entry_intervals::EntryShape,
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{MetadataClock, clock_timestamp},
     text::normalize_required_text,
 };
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
+use std::collections::HashSet;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type,
@@ -113,6 +115,9 @@ impl AvailabilityData {
 }
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct AvailabilityEntry {
+    // Scheduling projections intentionally omit editor-only membership.
+    #[sqlx(default)]
+    pub series_id: Option<String>,
     pub id: String,
     #[serde(flatten)]
     #[sqlx(flatten)]
@@ -130,13 +135,34 @@ pub struct CreateAvailabilityRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateAvailabilityRequest {
+    pub following: Option<Vec<Occurrence>>,
     pub id: String,
     pub expected_revision: i64,
     pub entry: AvailabilityData,
 }
+// Only the list editor pages results. Timeline and scheduling reads need all
+// entries overlapping their date range.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryPage {
+    offset: u32,
+    limit: std::num::NonZeroU16,
+}
+
+fn apply_page(query: &mut QueryBuilder<Sqlite>, page: Option<EntryPage>) {
+    if let Some(page) = page {
+        query
+            .push(" LIMIT ")
+            .push_bind(i64::from(page.limit.get()))
+            .push(" OFFSET ")
+            .push_bind(i64::from(page.offset));
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListAvailabilityRequest {
+    pub page: Option<EntryPage>,
     pub employee_id: Option<String>,
     #[serde(default)]
     pub filter: RecordFilter,
@@ -194,17 +220,119 @@ pub async fn get_availability(
     tx.rollback().await?;
     Ok(row)
 }
+// Emit only the filters in use. Expressions such as (? IS NULL OR employee_id=?)
+// prevent SQLite from seeking directly into the employee/date indexes.
+fn entry_filters(
+    query: &mut QueryBuilder<Sqlite>,
+    employee_id: Option<String>,
+    filter: RecordFilter,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> AppResult<()> {
+    date_filter(&start_date, &end_date)?;
+    if let Some(id) = employee_id {
+        exact_id(&id)?;
+        query.push(" AND employee_id=").push_bind(id);
+    }
+    push_record_filter(query, filter);
+    if let Some(start) = start_date {
+        // The last source date can spill into the filter's first morning.
+        // Keep the date bound on the column and exclude exact midnight ends.
+        query
+            .push(" AND end_date>=date(")
+            .push_bind(start.clone())
+            .push(",'-1 day') AND (end_date>=")
+            .push_bind(start)
+            .push(" OR (end_time>'0000' AND end_time<start_time))");
+    }
+    if let Some(end) = end_date {
+        query.push(" AND start_date<=").push_bind(end);
+    }
+    Ok(())
+}
+
+#[derive(Serialize, FromRow)]
+pub struct UpcomingEntry {
+    id: String,
+    start_date: String,
+    end_date: String,
+    is_full_day: bool,
+    start_time: Option<String>,
+    end_time: Option<String>,
+    entry_type: Option<AvailabilityType>,
+    status: Option<PtoStatus>,
+    total: i64,
+}
+
+/// Keep the count and preview in one read, without loading notes or series metadata.
+pub async fn upcoming_entries(
+    pool: &SqlitePool,
+    employee_id: String,
+    today: String,
+) -> AppResult<Vec<UpcomingEntry>> {
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT *, count(*) OVER () AS total FROM (
+         SELECT id,start_date,end_date,is_full_day,start_time,end_time,entry_type,NULL AS status
+         FROM availability_entries WHERE 1",
+    );
+    entry_filters(
+        &mut query,
+        Some(employee_id.clone()),
+        RecordFilter::Active,
+        Some(today.clone()),
+        None,
+    )?;
+    query.push(
+        " UNION ALL
+         SELECT id,start_date,end_date,is_full_day,start_time,end_time,NULL AS entry_type,status
+         FROM pto_entries WHERE status IN ('requested','approved')",
+    );
+    entry_filters(
+        &mut query,
+        Some(employee_id),
+        RecordFilter::Active,
+        Some(today),
+        None,
+    )?;
+    // Retain the list order within each source and show availability first on ties.
+    query.push(") ORDER BY start_date,status IS NOT NULL,end_date,start_time,end_time,entry_type,status,id LIMIT 4");
+    let rows = query
+        .build_query_as::<UpcomingEntry>()
+        .fetch_all(pool)
+        .await?;
+    for row in &rows {
+        EntryShape::parse(
+            &row.start_date,
+            &row.end_date,
+            row.is_full_day,
+            row.start_time.as_deref(),
+            row.end_time.as_deref(),
+        )?;
+    }
+    Ok(rows)
+}
+
 pub async fn list_availability(
     pool: &SqlitePool,
     request: ListAvailabilityRequest,
 ) -> AppResult<Vec<AvailabilityEntry>> {
-    if let Some(id) = &request.employee_id {
-        exact_id(id)?;
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM availability_entries WHERE 1");
+    entry_filters(
+        &mut query,
+        request.employee_id,
+        request.filter,
+        request.start_date,
+        request.end_date,
+    )?;
+    if let Some(value) = request.entry_type {
+        query.push(" AND entry_type=").push_bind(value);
     }
-    date_filter(&request.start_date, &request.end_date)?;
-    let (archive, active) = record_filter_values(request.filter);
-    let rows = sqlx::query_as::<_, AvailabilityEntry>("SELECT * FROM availability_entries WHERE (?1 IS NULL OR employee_id=?1) AND (?2 IS NULL OR (archived_at IS NOT NULL)=?2) AND (?3 IS NULL OR active_status=?3) AND (?4 IS NULL OR entry_type=?4) AND (?5 IS NULL OR end_date>=?5) AND (?6 IS NULL OR start_date<=?6) ORDER BY start_date,end_date,start_time,end_time,entry_type,employee_id,id")
-        .bind(request.employee_id).bind(archive).bind(active).bind(request.entry_type).bind(request.start_date).bind(request.end_date).fetch_all(pool).await?;
+    query.push(" ORDER BY start_date,end_date,start_time,end_time,entry_type,employee_id,id");
+    apply_page(&mut query, request.page);
+    let rows = query
+        .build_query_as::<AvailabilityEntry>()
+        .fetch_all(pool)
+        .await?;
     for row in &rows {
         verify_availability(row)?;
     }
@@ -217,9 +345,9 @@ async fn write_availability(
 ) -> AppResult<()> {
     verify_availability(row)?;
     let sql = if create {
-        "INSERT INTO availability_entries (id,employee_id,start_date,end_date,is_full_day,start_time,end_time,active_status,notes,entry_type,created_at,updated_at,archived_at,revision) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"
+        "INSERT INTO availability_entries (id,employee_id,start_date,end_date,is_full_day,start_time,end_time,active_status,notes,entry_type,created_at,updated_at,archived_at,revision,series_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"
     } else {
-        "UPDATE availability_entries SET employee_id=?2,start_date=?3,end_date=?4,is_full_day=?5,start_time=?6,end_time=?7,active_status=?8,notes=?9,entry_type=?10,updated_at=?12,archived_at=?13,revision=?14 WHERE id=?1 AND revision=?14-1"
+        "UPDATE availability_entries SET employee_id=?2,start_date=?3,end_date=?4,is_full_day=?5,start_time=?6,end_time=?7,active_status=?8,notes=?9,entry_type=?10,updated_at=?12,archived_at=?13,revision=?14,series_id=?15 WHERE id=?1 AND revision=?14-1"
     };
     let d = &row.data;
     let result = sqlx::query(sql)
@@ -237,6 +365,7 @@ async fn write_availability(
         .bind(&row.updated_at)
         .bind(&row.archived_at)
         .bind(row.revision)
+        .bind(&row.series_id)
         .execute(&mut **tx)
         .await?;
     if result.rows_affected() != 1 {
@@ -260,6 +389,126 @@ pub async fn create_availability(
     tx.commit().await?;
     Ok(row)
 }
+#[derive(Serialize, Deserialize, FromRow, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Occurrence {
+    id: String,
+    start_date: String,
+    revision: i64,
+}
+
+fn changed_series() -> AppError {
+    AppError::new(
+        ErrorCode::StaleRevision,
+        "The repeating dates changed. Reload the entry and review the dates again.",
+    )
+}
+
+async fn following_dates(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &AvailabilityEntry,
+) -> AppResult<Vec<Occurrence>> {
+    let series = row.series_id.as_ref().ok_or_else(changed_series)?;
+    // Check the local day again on save in case the preview crossed midnight.
+    let today: String = sqlx::query_scalar("SELECT date('now','localtime')")
+        .fetch_one(&mut **tx)
+        .await?;
+    if row.data.start_date < today {
+        return Err(AppError::new(
+            ErrorCode::InvalidInterval,
+            "Choose today or a future occurrence to change following dates.",
+        ));
+    }
+    let dates = sqlx::query_as::<_, Occurrence>(
+        "SELECT id,start_date,revision FROM availability_entries
+         WHERE series_id=? AND employee_id=? AND start_date>=? AND archived_at IS NULL
+         ORDER BY start_date LIMIT 371",
+    )
+    .bind(series)
+    .bind(&row.data.employee_id)
+    .bind(&row.data.start_date)
+    .fetch_all(&mut **tx)
+    .await?;
+    if dates.len() > crate::local_values::SCHEDULE_DAY_LIMIT
+        || dates.first().is_none_or(|d| d.id != row.id)
+    {
+        return Err(changed_series());
+    }
+    Ok(dates)
+}
+
+pub async fn preview_series(
+    pool: &SqlitePool,
+    request: RevisionRequest,
+) -> AppResult<Vec<Occurrence>> {
+    let mut tx = pool.begin().await?;
+    let row = read_availability(&mut tx, &request.id).await?;
+    check_revision(&row.id, row.revision, request.expected_revision)?;
+    require_not_archived(&row.archived_at)?;
+    let dates = following_dates(&mut tx, &row).await?;
+    tx.rollback().await?;
+    Ok(dates)
+}
+
+async fn update_following(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    row: &AvailabilityEntry,
+    data: &AvailabilityData,
+    expected_count: usize,
+) -> AppResult<AvailabilityEntry> {
+    // Split the tail so a subsequent edit to the earlier pattern cannot
+    // overwrite the new pattern. Every occurrence keeps its own date.
+    let new_series = uuid::Uuid::new_v4().to_string();
+    // Verify each stored record and resulting interval before applying one
+    // update. The write lock keeps the reviewed membership stable.
+    let items = sqlx::query_as::<_, AvailabilityEntry>(
+        "SELECT * FROM availability_entries
+         WHERE series_id=? AND employee_id=? AND start_date>=? AND archived_at IS NULL",
+    )
+    .bind(&row.series_id)
+    .bind(&data.employee_id)
+    .bind(&data.start_date)
+    .fetch_all(&mut **tx)
+    .await?;
+    for item in &items {
+        verify_availability(item)?;
+        let mut proposed = data.clone();
+        proposed.start_date.clone_from(&item.data.start_date);
+        proposed.end_date.clone_from(&item.data.end_date);
+        proposed.shape()?;
+        if item.revision >= crate::employees::MAX_REVISION {
+            return Err(AppError::new(
+                ErrorCode::InvalidRevision,
+                "The revision limit has been reached.",
+            ));
+        }
+    }
+    let changed = sqlx::query(
+        "UPDATE availability_entries
+         SET is_full_day=?, start_time=?, end_time=?, active_status=?, notes=?, entry_type=?,
+             updated_at=?, revision=revision+1, series_id=?
+         WHERE series_id=? AND employee_id=? AND start_date>=? AND archived_at IS NULL",
+    )
+    .bind(data.is_full_day)
+    .bind(&data.start_time)
+    .bind(&data.end_time)
+    .bind(data.active_status)
+    .bind(&data.notes)
+    .bind(data.entry_type)
+    .bind(clock_timestamp(clock)?)
+    .bind(new_series)
+    .bind(&row.series_id)
+    .bind(&data.employee_id)
+    .bind(&data.start_date)
+    .execute(&mut **tx)
+    .await?;
+    if changed.rows_affected() != expected_count as u64 {
+        return Err(changed_series());
+    }
+    read_availability(tx, &row.id).await
+}
+
 pub async fn update_availability(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
@@ -274,10 +523,36 @@ pub async fn update_availability(
             require_not_archived(&row.archived_at)?;
             // Recheck on every write leaving an entry active, even a normalized no-op.
             require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
+            if let Some(expected) = request.following {
+                if data.employee_id != row.data.employee_id
+                    || data.start_date != row.data.start_date
+                    || data.end_date != row.data.end_date
+                {
+                    return Err(AppError::new(
+                        ErrorCode::InvalidInterval,
+                        "Keep the employee and date unchanged when editing following dates.",
+                    ));
+                }
+                // Re-read the entire preview under the write lock, including exceptions
+                // detached or archived since it was displayed.
+                let dates = following_dates(&mut tx, &row).await?;
+                if dates != expected {
+                    return Err(changed_series());
+                }
+                if row.data == data {
+                    tx.rollback().await?;
+                    return Ok((row, false));
+                }
+                row = update_following(&mut tx, clock, &row, &data, dates.len()).await?;
+                tx.commit().await?;
+                return Ok((row, true));
+            }
             if row.data == data {
                 tx.rollback().await?;
                 return Ok((row, false));
             }
+            // Individual edits are exceptions, including moves to another date.
+            row.series_id = None;
             row.data = data;
             advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
             write_availability(&mut tx, &row, false).await?;
@@ -368,6 +643,9 @@ pub struct UpdatePtoRequest {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListPtoRequest {
+    #[serde(default)]
+    pub scheduling_only: bool,
+    pub page: Option<EntryPage>,
     pub employee_id: Option<String>,
     #[serde(default)]
     pub filter: RecordFilter,
@@ -414,13 +692,23 @@ pub async fn get_pto(pool: &SqlitePool, request: IdRequest) -> AppResult<PtoEntr
     Ok(row)
 }
 pub async fn list_pto(pool: &SqlitePool, request: ListPtoRequest) -> AppResult<Vec<PtoEntry>> {
-    if let Some(id) = &request.employee_id {
-        exact_id(id)?;
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM pto_entries WHERE 1");
+    entry_filters(
+        &mut query,
+        request.employee_id,
+        request.filter,
+        request.start_date,
+        request.end_date,
+    )?;
+    if let Some(value) = request.status {
+        query.push(" AND status=").push_bind(value);
     }
-    date_filter(&request.start_date, &request.end_date)?;
-    let (archive, active) = record_filter_values(request.filter);
-    let rows = sqlx::query_as::<_, PtoEntry>("SELECT * FROM pto_entries WHERE (?1 IS NULL OR employee_id=?1) AND (?2 IS NULL OR (archived_at IS NOT NULL)=?2) AND (?3 IS NULL OR active_status=?3) AND (?4 IS NULL OR status=?4) AND (?5 IS NULL OR end_date>=?5) AND (?6 IS NULL OR start_date<=?6) ORDER BY start_date,end_date,start_time,end_time,status,employee_id,id")
-        .bind(request.employee_id).bind(archive).bind(active).bind(request.status).bind(request.start_date).bind(request.end_date).fetch_all(pool).await?;
+    if request.scheduling_only {
+        query.push(" AND status IN ('requested','approved')");
+    }
+    query.push(" ORDER BY start_date,end_date,start_time,end_time,status,employee_id,id");
+    apply_page(&mut query, request.page);
+    let rows = query.build_query_as::<PtoEntry>().fetch_all(pool).await?;
     for row in &rows {
         verify_pto(row)?;
     }
@@ -537,23 +825,23 @@ pub async fn archive_pto(
 }
 
 pub async fn validate_entries(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()> {
-    let availability =
+    let mut employees = HashSet::new();
+    let mut availability =
         sqlx::query_as::<_, AvailabilityEntry>("SELECT * FROM availability_entries ORDER BY id")
-            .fetch_all(&mut **tx)
-            .await?;
-    for row in &availability {
-        verify_availability(row)?;
-        read_employee(tx, &row.data.employee_id).await?;
+            .fetch(&mut **tx);
+    while let Some(row) = availability.try_next().await? {
+        verify_availability(&row)?;
+        employees.insert(row.data.employee_id);
     }
-    let pto = sqlx::query_as::<_, PtoEntry>("SELECT * FROM pto_entries ORDER BY id")
-        .fetch_all(&mut **tx)
-        .await?;
-    for row in &pto {
-        verify_pto(row)?;
-        read_employee(tx, &row.data.employee_id).await?;
+    drop(availability);
+    let mut pto =
+        sqlx::query_as::<_, PtoEntry>("SELECT * FROM pto_entries ORDER BY id").fetch(&mut **tx);
+    while let Some(row) = pto.try_next().await? {
+        verify_pto(&row)?;
+        employees.insert(row.data.employee_id);
     }
-    // Employee activity is a write-time invariant, not a historical startup invariant.
-    Ok(())
+    drop(pto);
+    crate::employees::validate_referenced_employees(tx, employees).await
 }
 
 fn availability_row(
@@ -562,6 +850,7 @@ fn availability_row(
 ) -> AppResult<AvailabilityEntry> {
     let stamp = clock_timestamp(clock)?;
     let row = AvailabilityEntry {
+        series_id: None,
         id: uuid::Uuid::new_v4().to_string(),
         data,
         created_at: stamp.clone(),
@@ -600,18 +889,55 @@ pub async fn create_series(
             "Choose 1–370 distinct dates in order within this range.",
         ));
     }
+    // Each occurrence differs only by date and ID. Bind the shared fields
+    // once, including long notes, and keep a single creation time.
+    let mut first = availability_row(clock, data)?;
+    first.series_id = Some(uuid::Uuid::new_v4().to_string());
+    first.data.start_date.clone_from(&request.dates[0]);
+    first.data.end_date.clone_from(&request.dates[0]);
+    let d = &first.data;
+    let mut dates = Vec::with_capacity(request.dates.len());
+    for (index, date) in request.dates.into_iter().enumerate() {
+        EntryShape::parse(
+            &date,
+            &date,
+            d.is_full_day,
+            d.start_time.as_deref(),
+            d.end_time.as_deref(),
+        )?;
+        let id = if index == 0 {
+            first.id.clone()
+        } else {
+            uuid::Uuid::new_v4().to_string()
+        };
+        dates.push((id, date));
+    }
+    verify_availability(&first)?;
+    let occurrences = serde_json::to_string(&dates).map_err(|_| changed_series())?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
-    let mut first = None;
-    for date in request.dates {
-        let mut item = data.clone();
-        item.start_date.clone_from(&date);
-        item.end_date = date;
-        item.shape()?;
-        let row = availability_row(clock, item)?;
-        write_availability(&mut tx, &row, true).await?;
-        first.get_or_insert(row);
+    require_entry_employee(&mut tx, &d.employee_id, d.active_status).await?;
+    let inserted = sqlx::query(
+        "INSERT INTO availability_entries
+         (id,employee_id,start_date,end_date,is_full_day,start_time,end_time,active_status,
+          notes,entry_type,created_at,updated_at,archived_at,revision,series_id)
+         SELECT value->>0, ?1, value->>1, value->>1, ?2, ?3, ?4, ?5,
+                ?6, ?7, ?8, ?8, NULL, 1, ?9 FROM json_each(?10)",
+    )
+    .bind(&d.employee_id)
+    .bind(d.is_full_day)
+    .bind(&d.start_time)
+    .bind(&d.end_time)
+    .bind(d.active_status)
+    .bind(&d.notes)
+    .bind(d.entry_type)
+    .bind(&first.created_at)
+    .bind(&first.series_id)
+    .bind(occurrences)
+    .execute(&mut *tx)
+    .await?;
+    if inserted.rows_affected() != dates.len() as u64 {
+        return Err(changed_series());
     }
     tx.commit().await?;
-    first.ok_or_else(|| AppError::new(ErrorCode::InvalidInterval, "Select at least one date."))
+    Ok(first)
 }

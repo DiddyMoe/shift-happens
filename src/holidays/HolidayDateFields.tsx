@@ -1,10 +1,14 @@
+import {
+  mondayFirst as weekdays,
+  MONTH_NAMES as months,
+} from "../lib/calendar";
 import { useEffect, useId, useState } from "react";
 import {
   previewHolidayDate,
   type DateKind,
   type HolidayData,
 } from "../lib/holidays";
-import { readCommandResult, type Weekday } from "../lib/ipc";
+import { readCommandResult } from "../lib/ipc";
 import { dayLabels } from "../lib/positionsCoverage";
 import { errorText } from "../lib/recordFeedback";
 
@@ -13,29 +17,6 @@ const dateRules: readonly { value: DateKind; label: string }[] = [
   { value: "nth_weekday", label: "Weekday of the month" },
   { value: "last_weekday", label: "Last weekday of the month" },
   { value: "exact_date", label: "One-time date" },
-];
-const weekdays: readonly Weekday[] = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-];
-const months = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
 ];
 const occurrences = ["First", "Second", "Third", "Fourth"];
 

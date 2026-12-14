@@ -1,6 +1,10 @@
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { useWindowDraft } from "../hooks/useWindowDraft";
+import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useLocalToday } from "../hooks/useLocalToday";
 import { ImpactPreview, Recurrence } from "./EntryReview";
 import { useImpact, useRecurrence } from "./useEntryReview";
-import { useNavigate } from "react-router";
+import { useBlocker, useNavigate } from "react-router";
 import { DirtySwitchDialog } from "../RecordControls";
 import {
   useId,
@@ -11,12 +15,14 @@ import {
 } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { LabelSelect } from "../employees/LabelSelect";
-import { notesPlaceholder } from "../employees/format";
 import {
+  previewSeries,
+  entryData,
   availabilityLabels,
   ptoLabels,
   type Entry,
   type EntryDraft,
+  type Occurrence,
 } from "../lib/availabilityPto";
 import { activeStatusLabels, type Employee } from "../lib/employees";
 import {
@@ -61,30 +67,76 @@ export function EntryForm({
   headingRef: RefObject<HTMLHeadingElement | null>;
   inDrawer?: boolean | undefined;
   coworkerCount?: number | undefined;
-  onSave: (data: EntryDraft, dates?: readonly string[]) => void;
+  onSave: (
+    data: EntryDraft,
+    dates?: readonly string[],
+    following?: readonly Occurrence[],
+  ) => void;
   onCancel: () => void;
   closeRequest: RefObject<(() => void) | null>;
   onArchive: () => void;
 }) {
+  const [following, setFollowing] = useState(false);
   const [source, setSource] = useState(initial);
   const [data, setData] = useState(initial);
+  const [endEdited, setEndEdited] = useState(false);
   // A saved or reloaded entry replaces the form's values in place. The form
   // stays mounted, so the button that was pressed keeps focus.
   if (source !== initial) {
     setSource(initial);
+    setFollowing(false);
+    setEndEdited(false);
     setData(initial);
   }
   const archived = row !== null && row.archived_at !== null;
-  const impact = useImpact(data, archived);
+  const unchangedWindow =
+    row &&
+    row.employee_id === data.employee_id &&
+    row.start_date === data.start_date &&
+    row.end_date === data.end_date &&
+    row.is_full_day === data.is_full_day &&
+    row.start_time === data.start_time &&
+    row.end_time === data.end_time;
+  const impact = useImpact(
+    data,
+    archived,
+    unchangedWindow ? coworkerCount : undefined,
+    row?.id ?? null,
+  );
   const series = useRecurrence(data, !row);
+  const today = useLocalToday();
+  const recurring =
+    row && "entry_type" in row && row.series_id && !archived ? row : null;
+  const canExtend =
+    recurring &&
+    recurring.start_date >= today &&
+    data.employee_id === recurring.employee_id &&
+    data.start_date === recurring.start_date &&
+    data.end_date === recurring.end_date;
+  const review = useCommandQuery(
+    following && canExtend ? recurring.id + ":" + recurring.revision : null,
+    () => previewSeries(recurring!),
+  );
+  const occurrences =
+    following && canExtend && !review.loading && !review.error && !review.stale
+      ? review.data
+      : null;
   const navigate = useNavigate();
-  const [leaving, setLeaving] = useState<string | null>(null);
+  const [closing, setClosing] = useState(false);
+  // Review & approve opens a requested entry with approval preselected.
   const dirty =
-    series.active || JSON.stringify(data) !== JSON.stringify(initial);
+    series.active ||
+    JSON.stringify(data) !== JSON.stringify(row ? entryData(row) : initial);
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search),
+  );
   function leave(to = "") {
     if (busy) return;
-    if (dirty) setLeaving(to);
-    else if (to) void navigate(to);
+    if (to) void navigate(to);
+    else if (dirty) setClosing(true);
     else onCancel();
   }
   useImperativeHandle(closeRequest, () => () => leave());
@@ -92,6 +144,7 @@ export function EntryForm({
     busy ||
     archived ||
     impact.waiting ||
+    (following && (!occurrences?.length || !dirty)) ||
     series.selected?.length === 0 ||
     Array.from(data.notes?.trim() ?? "").length > 4000;
   const employee = employees.find((e) => e.id === data.employee_id);
@@ -100,19 +153,31 @@ export function EntryForm({
     (employee.archived_at !== null || employee.active_status !== "active")
       ? employee
       : null;
+  useWindowDraft(
+    dirty,
+    noun +
+      " for " +
+      (employee?.display_name ?? "this employee") +
+      " on " +
+      data.start_date,
+  );
   const lengthHelpId = useId();
   const root = useRef<HTMLFormElement>(null);
   useRevealOnMount(root);
   return (
     <>
-      {leaving !== null && (
+      {(closing || blocker.state === "blocked") && (
         <DirtySwitchDialog
           subject={noun + " entry"}
           busy={busy}
-          onCancel={() => setLeaving(null)}
+          onCancel={() => {
+            setClosing(false);
+            blocker.reset?.();
+          }}
           onDiscard={() => {
-            if (leaving) void navigate(leaving);
-            else onCancel();
+            // A change of employee in the URL can leave this page mounted.
+            onCancel();
+            blocker.proceed?.();
           }}
         />
       )}
@@ -121,7 +186,8 @@ export function EntryForm({
         className={inDrawer ? "avail-form is-drawer" : "panel avail-form"}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!disabled) onSave(data, series.selected);
+          if (!disabled)
+            onSave(data, series.selected, occurrences ?? undefined);
         }}
       >
         {!inDrawer && (
@@ -139,6 +205,75 @@ export function EntryForm({
             <RecordStatusTag record={row} />
           </div>
         )}
+        {recurring && (
+          <fieldset className="form-section" disabled={busy}>
+            <legend>Repeating availability</legend>
+            <div
+              className="segmented"
+              role="group"
+              aria-label="Apply changes to"
+            >
+              <button
+                type="button"
+                aria-pressed={!following}
+                onClick={() => setFollowing(false)}
+              >
+                This date
+              </button>
+              <button
+                type="button"
+                aria-pressed={following}
+                disabled={!canExtend}
+                onClick={() => setFollowing(true)}
+              >
+                This and following dates
+              </button>
+            </div>
+            {following ? (
+              <>
+                <p className="field-help">
+                  Changes to hours, type, status and notes apply to the dates
+                  below. Earlier dates and individual exceptions stay unchanged.
+                </p>
+                {review.loading && <p role="status">Checking dates…</p>}
+                {review.error && (
+                  <p role="alert">
+                    {review.error}{" "}
+                    <button
+                      type="button"
+                      className="btn-link"
+                      onClick={review.reload}
+                    >
+                      Retry
+                    </button>
+                  </p>
+                )}
+                {!canExtend && (
+                  <p role="alert">
+                    Switch to This date to edit an earlier entry.
+                  </p>
+                )}
+                {occurrences && (
+                  <div className="recurrence-dates" aria-label="Affected dates">
+                    {occurrences.map((o) => (
+                      <span className="tag" key={o.id}>
+                        {o.start_date}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="field-help">
+                {recurring.start_date < today
+                  ? "Past dates can only be edited individually."
+                  : !canExtend
+                    ? "Restore the original employee and date to edit following dates."
+                    : "Saving a change to this date separates it from later series edits."}
+              </p>
+            )}
+          </fieldset>
+        )}
         {unavailable && !archived && (
           <div className="notice notice-warn">
             <p>
@@ -154,6 +289,7 @@ export function EntryForm({
               Employee
               <select
                 required
+                disabled={following}
                 value={data.employee_id}
                 onChange={(e) =>
                   setData((d) => ({ ...d, employee_id: e.target.value }))
@@ -210,26 +346,40 @@ export function EntryForm({
               First date
               <input
                 required
+                disabled={following}
                 type="date"
                 min="0001-01-01"
                 max="9999-12-31"
                 value={data.start_date}
-                onChange={(e) =>
-                  setData((d) => ({ ...d, start_date: e.target.value }))
-                }
+                onChange={(e) => {
+                  const start = e.target.value;
+                  // Only move a new single-day default. Preserve a dragged
+                  // range, a saved entry or a last date chosen by the user.
+                  setData((d) => ({
+                    ...d,
+                    start_date: start,
+                    end_date:
+                      !row && !endEdited && d.start_date === d.end_date
+                        ? start
+                        : d.end_date,
+                  }));
+                }}
               />
             </label>
             <label>
               Last date
               <input
                 required
+                disabled={following}
                 type="date"
                 min={data.start_date || "0001-01-01"}
                 max="9999-12-31"
                 value={data.end_date}
-                onChange={(e) =>
-                  setData((d) => ({ ...d, end_date: e.target.value }))
-                }
+                onChange={(e) => {
+                  const end = e.target.value;
+                  setEndEdited(true);
+                  setData((d) => ({ ...d, end_date: end }));
+                }}
               />
             </label>
             <LabelSelect
@@ -302,21 +452,22 @@ export function EntryForm({
               {intervalPreview(data)}
             </p>
           )}
-          {impact.visible &&
-            coworkerCount !== undefined &&
-            row &&
-            row.employee_id === data.employee_id &&
-            row.start_date === data.start_date &&
-            row.end_date === data.end_date &&
-            row.start_time === data.start_time &&
-            row.end_time === data.end_time && (
+          {row &&
+            "status" in row &&
+            row.status === "requested" &&
+            "status" in data &&
+            data.status === "approved" && (
               <p className="field-help">
-                {coworkerCount}{" "}
-                {coworkerCount === 1 ? "coworker has" : "coworkers have"}{" "}
-                overlapping approved PTO.
+                This request stays pending until you save the approval.
               </p>
             )}
-          <ImpactPreview impact={impact} onLeave={leave} />
+          <ImpactPreview
+            impact={impact}
+            data={data}
+            editedId={row?.id}
+            employees={employees}
+            onLeave={leave}
+          />
         </fieldset>
         <fieldset className="form-section" disabled={busy || archived}>
           <legend>Notes</legend>
@@ -324,7 +475,7 @@ export function EntryForm({
             aria-label="Notes"
             rows={3}
             maxLength={8000}
-            placeholder={notesPlaceholder}
+            placeholder={NOTES_PLACEHOLDER}
             value={data.notes ?? ""}
             onChange={(e) =>
               setData((d) => ({ ...d, notes: e.target.value || null }))
@@ -343,13 +494,15 @@ export function EntryForm({
             >
               {busy
                 ? "Saving…"
-                : series.active
-                  ? `Save ${series.selected?.length} ${series.selected?.length === 1 ? "date" : "dates"}`
-                  : "status" in data &&
-                      data.status === "approved" &&
-                      data.active_status === "active"
-                    ? "Save approved PTO"
-                    : `Save ${noun} entry`}
+                : following
+                  ? `Save ${occurrences?.length ?? 0} ${occurrences?.length === 1 ? "date" : "dates"}`
+                  : series.active
+                    ? `Save ${series.selected?.length} ${series.selected?.length === 1 ? "date" : "dates"}`
+                    : "status" in data &&
+                        data.status === "approved" &&
+                        data.active_status === "active"
+                      ? "Save approved PTO"
+                      : `Save ${noun} entry`}
             </button>
           )}
           <button
@@ -360,7 +513,7 @@ export function EntryForm({
           >
             {archived ? "Close" : "Cancel"}
           </button>
-          {row && !archived && (
+          {row && !archived && !following && (
             <>
               <span className="spacer" />
               <button

@@ -120,13 +120,12 @@ struct PdfGlyph {
     advance: f32,
 }
 impl PdfFont {
+    fn advance(&self, c: char, size: f32) -> f32 {
+        self.chars.get(&c).map_or(0., |glyph| glyph.advance) * size
+            / f32::from(self.metrics.units_per_em)
+    }
     fn width(&self, text: &str, size: f32) -> f32 {
-        text.chars()
-            .map(|c| {
-                self.chars.get(&c).map_or(0., |glyph| glyph.advance) * size
-                    / f32::from(self.metrics.units_per_em)
-            })
-            .sum()
+        text.chars().map(|c| self.advance(c, size)).sum()
     }
     fn bytes(&self, text: &str) -> AppResult<Vec<u8>> {
         let mut bytes = Vec::with_capacity(text.len() * 2);
@@ -156,6 +155,9 @@ pub fn preflight(snapshot: &ExportSnapshot) -> AppResult<PdfFont> {
     let mut inspect = |text: &str| {
         let mut bad = false;
         for c in text.nfc() {
+            if chars.contains(&c) {
+                continue;
+            }
             if !supported(c)
                 || (!matches!(c, '\n' | '\t')
                     && charmap.map(c).is_none_or(|glyph| {
@@ -176,7 +178,7 @@ pub fn preflight(snapshot: &ExportSnapshot) -> AppResult<PdfFont> {
     };
     // Include every possible generated label/footer and visible truncation mark.
     inspect(
-        "0123456789 Page of Assignment details Schedule metadata Notes Detail No assignments - / : | …",
+        "0123456789 Page of Assignment details Schedule metadata Notes Detail No assignments Exceptions and notes - / : | …",
     );
     for header in HEADERS.into_iter().chain(COMPACT_HEADERS) {
         inspect(header);
@@ -186,13 +188,17 @@ pub fn preflight(snapshot: &ExportSnapshot) -> AppResult<PdfFont> {
     }
     inspect(&snapshot.schedule_notes);
     for row in &snapshot.rows {
+        for value in &row.compact {
+            inspect(value);
+        }
+        if snapshot.compact_manager {
+            inspect(&row.cells[19].text());
+            continue;
+        }
         for cell in &row.cells {
             if let ExportCell::Text(v) = cell {
                 inspect(v);
             }
-        }
-        for value in &row.compact {
-            inspect(value);
         }
         for field in &row.details {
             inspect(field.label);
@@ -281,7 +287,7 @@ fn wrapped(font: &PdfFont, text: &str, width: f32, size: f32) -> Vec<String> {
             measured = 0.;
             continue;
         }
-        let advance = font.width(&c.to_string(), size);
+        let advance = font.advance(c, size);
         if measured + advance > width && !line.is_empty() {
             lines.push(take_wrapped_line(&mut line));
             measured = font.width(&line, size);
@@ -297,19 +303,15 @@ fn wrapped(font: &PdfFont, text: &str, width: f32, size: f32) -> Vec<String> {
     lines
 }
 fn compact_lines(font: &PdfFont, text: &str, width: f32, size: f32, max: usize) -> Vec<String> {
-    // Bounded main-table display: stop after enough text for max lines. Full
-    // original values are always emitted in the assignment detail section.
+    // Bound the table height. The full manager layout also prints original
+    // values in its assignment detail section.
     let mut lines = Vec::new();
     let mut line = String::new();
     let mut measured = 0.;
     let mut truncated = false;
     for c in text.nfc() {
         let c = if c == '\t' { ' ' } else { c };
-        let advance = if c == '\n' {
-            0.
-        } else {
-            font.width(&c.to_string(), size)
-        };
+        let advance = if c == '\n' { 0. } else { font.advance(c, size) };
         if c == '\n' || measured + advance > width {
             if lines.len() + 1 == max {
                 truncated = true;
@@ -340,7 +342,7 @@ fn compact_lines(font: &PdfFont, text: &str, width: f32, size: f32, max: usize) 
         measured += advance;
     }
     if truncated {
-        while font.width(&line, size) + font.width("…", size) > width {
+        while font.width(&line, size) + font.advance('…', size) > width {
             if line.pop().is_none() {
                 break;
             }
@@ -383,7 +385,12 @@ fn new_page(snapshot: &ExportSnapshot, font: &PdfFont, table: bool) -> Page {
             MARGIN,
             482.,
             12.,
-            "Assignment details".to_owned(),
+            if snapshot.compact_manager {
+                "Exceptions and notes"
+            } else {
+                "Assignment details"
+            }
+            .to_owned(),
         );
     }
     page
@@ -426,6 +433,15 @@ fn detail_text(
 }
 pub struct PdfLayout {
     pages: Vec<Page>,
+    roster_pages: usize,
+}
+impl PdfLayout {
+    pub fn counts(&self) -> crate::export_snapshot::PdfPages {
+        crate::export_snapshot::PdfPages {
+            roster: self.roster_pages,
+            appendix: self.pages.len() - self.roster_pages,
+        }
+    }
 }
 pub fn layout(snapshot: &ExportSnapshot, font: &PdfFont) -> AppResult<PdfLayout> {
     let mut pages = Vec::new();
@@ -445,7 +461,11 @@ pub fn layout(snapshot: &ExportSnapshot, font: &PdfFont) -> AppResult<PdfLayout>
                     text,
                     width - 6.,
                     9.,
-                    if snapshot.staff_copy { 30 } else { 2 },
+                    if snapshot.staff_copy || snapshot.compact_manager {
+                        30
+                    } else {
+                        2
+                    },
                 )
             })
             .collect::<Vec<_>>();
@@ -465,7 +485,54 @@ pub fn layout(snapshot: &ExportSnapshot, font: &PdfFont) -> AppResult<PdfLayout>
         y -= height;
         page.rules.push(y + 10.);
     }
-    if !snapshot.staff_copy {
+    let roster_pages = pages.len();
+    if snapshot.compact_manager {
+        // The compact table already includes every shift. Keep full notes and
+        // identify exceptions without repeating the entire source record.
+        let mut started = false;
+        if !snapshot.schedule_notes.trim().is_empty() {
+            add_page(&mut pages, snapshot, font, false)?;
+            started = true;
+            y = BODY_TOP;
+            detail_text(&mut pages, snapshot, font, &mut y, "Schedule Notes:")?;
+            detail_text(&mut pages, snapshot, font, &mut y, &snapshot.schedule_notes)?;
+        }
+        for row in &snapshot.rows {
+            let note = row.cells[19].text();
+            let flags = &row.compact[9];
+            if note.is_empty()
+                && row.cells[12].text() != "Open"
+                && row.cells[16].text() != "Yes"
+                && row.cells[18].text() != "Yes"
+            {
+                continue;
+            }
+            if !started || y < BODY_BOTTOM + LINE {
+                add_page(&mut pages, snapshot, font, false)?;
+                started = true;
+                y = BODY_TOP;
+            }
+            let line = format!(
+                "{} | {} | {} | {} | {} | {}",
+                row.compact[0],
+                row.compact[4],
+                row.compact[3],
+                row.compact[6].replace('\n', " - "),
+                row.cells[11].text(),
+                flags
+            );
+            detail_text(&mut pages, snapshot, font, &mut y, &line)?;
+            if !note.is_empty() {
+                detail_text(
+                    &mut pages,
+                    snapshot,
+                    font,
+                    &mut y,
+                    &format!("Notes: {note}"),
+                )?;
+            }
+        }
+    } else if !snapshot.staff_copy {
         add_page(&mut pages, snapshot, font, false)?;
         y = BODY_TOP;
         detail_text(&mut pages, snapshot, font, &mut y, "Schedule metadata")?;
@@ -524,7 +591,10 @@ pub fn layout(snapshot: &ExportSnapshot, font: &PdfFont) -> AppResult<PdfLayout>
             format!("Page {} of {total}", index + 1),
         );
     }
-    Ok(PdfLayout { pages })
+    Ok(PdfLayout {
+        pages,
+        roster_pages,
+    })
 }
 fn system_info() -> SystemInfo<'static> {
     SystemInfo {

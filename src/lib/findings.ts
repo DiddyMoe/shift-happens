@@ -1,3 +1,4 @@
+import { capitalize } from "./text";
 // Rule context attached to findings, as people read it: record identifiers
 // are left out and durations, stored as whole minutes, read in hours.
 import { formatHours } from "./duration";
@@ -24,7 +25,7 @@ const isMinutes = (key: string, siblings: Context) =>
 /** "required_rest_minutes" → "Required rest", "metric" → "Metric". */
 export function factLabel(key: string): string {
   const words = key.replace(/_minutes$/, "").replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return capitalize(words);
 }
 
 /** One context value as text, with minute amounts shown in hours. */
@@ -46,6 +47,10 @@ export function factValue(
       .join(", ");
   }
   return String(value);
+}
+
+export function hasFacts(context: Context): boolean {
+  return Object.keys(context).some((key) => !isIdentifier(key));
 }
 
 /** Label/text pairs for a finding's context, without record identifiers. */

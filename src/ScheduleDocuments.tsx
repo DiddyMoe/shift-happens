@@ -1,18 +1,12 @@
-import {
-  addLocalDays,
-  displayLocalDate,
-  formatLocalDate,
-  localDateOrdinal,
-  localWeekday,
-  parseLocalDate,
-} from "./lib/localDate";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { PrintPreview, type PrintLayoutMode } from "./schedule/PrintPreview";
+import { displayLocalDate } from "./lib/localDate";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { OutputDialog } from "./ScheduleOutput";
 import {
   Confirmation as RecordConfirmation,
   HowItWorks,
 } from "./RecordControls";
-import { ScheduleStatusTag } from "./ScheduleBoard";
+import { ScheduleStatusTag } from "./schedule/PlanTags";
 import { useCommandQuery } from "./hooks/useCommandQuery";
 import {
   buildPrintDto,
@@ -25,7 +19,7 @@ import {
   type ExportDiagnostic,
   type ExportFile,
   type ExportFormat,
-  type ExportRow,
+  formatLocalTimestamp,
   type ExportSnapshot,
 } from "./lib/exports";
 import {
@@ -34,8 +28,6 @@ import {
   type CommandResult,
   type Weekday,
 } from "./lib/ipc";
-import { formatHours } from "./lib/duration";
-import { WEEKDAY_NUMBERS } from "./lib/schedulingPolicy";
 import type { Schedule } from "./lib/schedules";
 import { errorText } from "./lib/recordFeedback";
 
@@ -49,11 +41,6 @@ function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function formatLocalTimestamp(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString();
 }
 
 function diagnosticSummary(d: ExportDiagnostic): string {
@@ -85,328 +72,6 @@ function Diagnostics({
       </ul>
       {omitted > 0 && <p>{omitted} additional notes not shown.</p>}
     </div>
-  );
-}
-type PrintLayoutMode = "wall_grid" | "summary" | "details";
-
-const WALL_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-
-function column(row: ExportRow, name: (typeof exportHeaders)[number]) {
-  return cellText(row.cells[exportHeaders.indexOf(name)]);
-}
-
-interface WallShift {
-  key: string;
-  isOpen: boolean;
-  position: string;
-  time: string;
-  overnight: boolean;
-}
-
-interface WallRow {
-  id: string | null;
-  name: string;
-  totalMinutes: number;
-  byDate: Map<string, WallShift[]>;
-}
-
-function WallGridPreview({
-  snapshot,
-  weekStart,
-}: {
-  snapshot: ExportSnapshot;
-  weekStart: Weekday;
-}) {
-  const weeks = useMemo(() => {
-    const start = parseLocalDate(snapshot.start_date);
-    const end = parseLocalDate(snapshot.end_date);
-    if (!start.ok || !end.ok) return [];
-    const back =
-      (localWeekday(start.value) - WEEKDAY_NUMBERS[weekStart] + 7) % 7;
-    const span = localDateOrdinal(end.value) - localDateOrdinal(start.value);
-    const result = [];
-    const weekByDate = new Map<string, Map<string | null, WallRow>>();
-    for (let offset = -back; offset <= span; offset += 7) {
-      const days = [];
-      const staff = new Map<string | null, WallRow>();
-      for (let d = 0; d < 7; d++) {
-        const cur = addLocalDays(start.value, offset + d);
-        if (!cur.ok) continue;
-        const date = formatLocalDate(cur.value);
-        days.push({ date, weekday: localWeekday(cur.value) });
-        weekByDate.set(date, staff);
-      }
-      result.push({ index: result.length, days, staff });
-    }
-
-    // Use the same historical facts as the full log. The compact table
-    // combines multiple fields and formats paid minutes as H:MM.
-    const names = new Map<string | null, string>();
-    for (const row of snapshot.rows) {
-      const date = column(row, "Schedule Date");
-      const staff = weekByDate.get(date);
-      if (!staff) continue;
-      const isOpen = column(row, "State") === "Open";
-      const id = isOpen
-        ? null
-        : row.details.find((field) => field.label === "Assigned employee ID")
-            ?.value || row.detail_key;
-      const name = isOpen ? "Open shifts" : column(row, "Employee");
-      if (!names.has(id)) names.set(id, name);
-      const person = staff.get(id) ?? {
-        id,
-        name,
-        totalMinutes: 0,
-        byDate: new Map<string, WallShift[]>(),
-      };
-      const from = column(row, "Actual Start");
-      const to = column(row, "Actual End");
-      const startsTomorrow = from.slice(0, 10) > date;
-      const items = person.byDate.get(date) ?? [];
-      items.push({
-        key: row.detail_key,
-        isOpen,
-        position: column(row, "Position"),
-        time: `${startsTomorrow ? "+1d " : ""}${from.slice(11, 16)}–${to.slice(11, 16)}`,
-        overnight: to.slice(0, 10) > from.slice(0, 10),
-      });
-      person.byDate.set(date, items);
-      person.totalMinutes += Number(column(row, "Paid Minutes"));
-      staff.set(id, person);
-    }
-    // Keep the same row order on every sheet, including off weeks.
-    const ordered = [...names].sort(([a, x], [b, y]) =>
-      a === null ? -1 : b === null ? 1 : x.localeCompare(y),
-    );
-    return result.map(({ index, days, staff }) => ({
-      index,
-      days,
-      rows: ordered.map(
-        ([id, name]) =>
-          staff.get(id) ?? {
-            id,
-            name,
-            totalMinutes: 0,
-            byDate: new Map<string, WallShift[]>(),
-          },
-      ),
-    }));
-  }, [snapshot, weekStart]);
-
-  return (
-    <article
-      className="schedule-print-preview"
-      aria-label="Breakroom wall grid print preview"
-    >
-      <header className="schedule-print-header">
-        <h2>{snapshot.schedule_name} — Wall Schedule</h2>
-        <p>
-          {displayLocalDate(snapshot.start_date)} to{" "}
-          {displayLocalDate(snapshot.end_date)} ·{" "}
-          {snapshot.status === "final" ? "Final" : "Draft"}
-          {snapshot.archived_at ? " (Archived)" : ""} · Printed{" "}
-          {formatLocalTimestamp(snapshot.exported_at_utc)}
-        </p>
-      </header>
-      {weeks.length === 0 ? (
-        <p>No shifts in this schedule.</p>
-      ) : (
-        weeks.map((week) => (
-          <section key={week.index} className="wall-grid-week">
-            <h3>
-              Week {week.index + 1}: {week.days[0]?.date} to{" "}
-              {week.days.at(-1)?.date}
-            </h3>
-            <table className="wall-grid-table">
-              <colgroup>
-                <col className="wall-staff-col" />
-                {week.days.map((d) => (
-                  <col key={d.date} />
-                ))}
-                <col className="wall-hours-col" />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col">Staff</th>
-                  {week.days.map((d) => (
-                    <th
-                      key={d.date}
-                      scope="col"
-                      className={
-                        d.weekday === 0 || d.weekday === 6
-                          ? "is-weekend"
-                          : undefined
-                      }
-                    >
-                      {WALL_DAYS[d.weekday]} {d.date.slice(5)}
-                    </th>
-                  ))}
-                  <th scope="col">Hrs</th>
-                </tr>
-              </thead>
-              <tbody>
-                {week.rows.map((r) => (
-                  <tr key={r.id ?? "open"}>
-                    <th scope="row">{r.name}</th>
-                    {week.days.map((d) => {
-                      const items = r.byDate.get(d.date) ?? [];
-                      return (
-                        <td
-                          key={d.date}
-                          className={
-                            d.weekday === 0 || d.weekday === 6
-                              ? "is-weekend"
-                              : undefined
-                          }
-                        >
-                          {items.length > 0 && (
-                            <div className="wall-grid-cell">
-                              {items.map((item) => (
-                                <div
-                                  key={item.key}
-                                  className={`wall-grid-shift${item.isOpen ? " is-open" : ""}`}
-                                >
-                                  <span className="wall-grid-shift-pos">
-                                    {item.position}
-                                    {item.overnight ? " ☾" : ""}
-                                  </span>
-                                  <span className="wall-grid-shift-time">
-                                    {item.time}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                      );
-                    })}
-                    <td>
-                      {r.totalMinutes > 0 ? formatHours(r.totalMinutes) : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        ))
-      )}
-      <div className="wall-grid-legend">
-        <span>
-          <strong>☾</strong> = Overnight shift (ends next morning)
-        </span>
-        <span>
-          <strong>+1d</strong> = Starts the following day
-        </span>
-        <span>
-          <strong>Dashed box</strong> = Open / unassigned shift
-        </span>
-        <span>Landscape Letter · Monochrome-safe</span>
-      </div>
-    </article>
-  );
-}
-
-function Preview({
-  snapshot,
-  weekStart,
-  mode,
-}: {
-  snapshot: ExportSnapshot;
-  mode: PrintLayoutMode;
-  weekStart: Weekday;
-}) {
-  if (mode === "wall_grid")
-    return <WallGridPreview snapshot={snapshot} weekStart={weekStart} />;
-  const includeDetails = mode === "details";
-  return (
-    <article
-      className="schedule-print-preview"
-      aria-label="Read-only print preview"
-    >
-      <header className="schedule-print-header">
-        <h2>{snapshot.schedule_name}</h2>
-        <p>
-          {displayLocalDate(snapshot.start_date)} to{" "}
-          {displayLocalDate(snapshot.end_date)} ·{" "}
-          {snapshot.status === "final" ? "Final" : "Draft"}
-          {snapshot.archived_at ? " (Archived)" : ""}
-        </p>
-        <p>Prepared {formatLocalTimestamp(snapshot.exported_at_utc)}</p>
-      </header>
-      {!snapshot.rows.length && <p>No shifts in this schedule.</p>}
-      <div
-        className="print-table-scroll"
-        tabIndex={0}
-        role="region"
-        aria-label="Scrollable print preview table"
-      >
-        <table className="schedule-print-table">
-          <thead>
-            <tr>
-              {compactHeaders.map((h) => (
-                <th key={h} scope="col">
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {snapshot.rows.map((row) => (
-              <tr key={row.detail_key}>
-                {row.compact.map((cell, i) => (
-                  <td key={i}>{cell}</td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {includeDetails && (
-        <section className="schedule-print-details">
-          <h2>Assignment details</h2>
-          <h3>Schedule notes</h3>
-          <p className="literal-text">
-            {snapshot.schedule_notes || "No schedule notes."}
-          </p>
-          {snapshot.rows.map((row, index) => (
-            <section key={row.detail_key} className="print-assignment-detail">
-              <h3>
-                Shift {index + 1}: {column(row, "Schedule Date")} /{" "}
-                {column(row, "Position")} / {column(row, "Shift")}
-              </h3>
-              <dl>
-                {row.cells.map((cell, i) => (
-                  <div
-                    key={i}
-                    className={
-                      exportHeaders[i]?.toLowerCase().includes("note")
-                        ? "is-notes"
-                        : undefined
-                    }
-                  >
-                    <dt>{exportHeaders[i]}</dt>
-                    <dd>{cellText(cell)}</dd>
-                  </div>
-                ))}
-                {row.details.map((field, i) => (
-                  <div
-                    key={`detail-${i}`}
-                    className={
-                      field.label.toLowerCase().includes("note")
-                        ? "is-notes"
-                        : undefined
-                    }
-                  >
-                    <dt>{field.label}</dt>
-                    <dd>{field.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
-        </section>
-      )}
-    </article>
   );
 }
 function Failure({
@@ -551,7 +216,7 @@ function ExportSample({
           </tbody>
         </table>
       </div>
-      {!data.staff_copy && pdf && data.rows[0] && (
+      {!data.staff_copy && !data.compact_manager && pdf && data.rows[0] && (
         <details>
           <summary>First shift · additional PDF details</summary>
           <p>Schedule notes · {data.schedule_notes || "None"}</p>
@@ -571,18 +236,45 @@ function ExportSample({
   );
 }
 
+function UnsavedNotesNotice({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <p className="notice notice-warn export-controls" role="status">
+      {count === 1
+        ? "One shift has unsaved notes."
+        : `${count} shifts have unsaved notes.`}{" "}
+      This copy uses the last saved text. Save your changes on each shift to
+      include them.
+    </p>
+  );
+}
+
 export function ExportDialog({
+  unsavedNotes,
+  managerPdf,
   schedule,
   onClose,
 }: {
+  unsavedNotes: number;
+  managerPdf: boolean;
   schedule: Schedule;
   onClose: () => void;
 }) {
-  const [format, setFormat] = useState<ExportFormat>("xlsx");
-  const [staffCopy, setStaffCopy] = useState(true);
+  const [format, setFormat] = useState<ExportFormat>(
+    managerPdf ? "pdf" : "xlsx",
+  );
+  const [staffCopy, setStaffCopy] = useState(!managerPdf);
+  const [summary, setSummary] = useState(true);
+  const compactManager = !staffCopy && format === "pdf" && summary;
   const sample = useCommandQuery(
-    JSON.stringify([schedule.id, schedule.revision, format, staffCopy]),
-    () => previewExport(schedule.id, format, staffCopy),
+    JSON.stringify([
+      schedule.id,
+      schedule.revision,
+      format,
+      staffCopy,
+      compactManager,
+    ]),
+    () => previewExport(schedule.id, format, staffCopy, compactManager),
   );
   const preview =
     sample.stale || sample.loading || sample.error ? null : sample.data;
@@ -662,7 +354,12 @@ export function ExportDialog({
         confirmed?.path ??
         (await chooseExportDestination(
           format,
-          preview.schedule_name + (staffCopy ? " - Staff" : " - Manager"),
+          preview.schedule_name +
+            (staffCopy
+              ? " - Staff"
+              : compactManager
+                ? " - Manager summary"
+                : " - Manager"),
         ));
       if (sequence.current !== serial) return;
       const result = await exportSchedule(
@@ -670,6 +367,7 @@ export function ExportDialog({
         format,
         path,
         staffCopy,
+        compactManager,
         preview.revision,
         confirmed?.token ?? null,
       );
@@ -711,17 +409,20 @@ export function ExportDialog({
                 setWarnings([]);
               }}
             >
-              {staff ? "Staff copy" : "Manager detail"}
+              {staff ? "Staff copy" : "Manager"}
             </button>
           ))}
         </div>
         <p className="fine-print">
           {staffCopy
             ? "Includes names, shifts and scheduled hours. Omits notes, internal IDs and editing history."
-            : format === "pdf"
-              ? "Includes schedule and shift notes, internal IDs and detailed assignment records."
-              : "Includes the schedule ID, shift notes, coverage and edit flags."}
+            : compactManager
+              ? "Includes every shift, plus schedule notes, shift notes and a list of open, locked or manually edited shifts."
+              : format === "pdf"
+                ? "Includes schedule and shift notes, internal IDs and detailed assignment records."
+                : "Includes the schedule ID, shift notes, coverage and edit flags."}
         </p>
+        {!staffCopy && <UnsavedNotesNotice count={unsavedNotes} />}
         <fieldset className="out-formats" disabled={busy || !!confirmation}>
           <legend>Format</legend>
           {formats.map((f) => (
@@ -749,7 +450,50 @@ export function ExportDialog({
             </label>
           ))}
         </fieldset>
-        {sample.loading && <p role="status">Loading preview…</p>}
+        {!staffCopy && format === "pdf" && (
+          <div
+            className="segmented"
+            role="group"
+            aria-label="Manager PDF layout"
+          >
+            {[true, false].map((compact) => (
+              <button
+                key={String(compact)}
+                type="button"
+                disabled={busy || !!confirmation}
+                aria-pressed={summary === compact}
+                onClick={() => {
+                  setSummary(compact);
+                  setFile(null);
+                  setFailure(null);
+                  setNotice(null);
+                  setWarnings([]);
+                }}
+              >
+                {compact ? "Compact summary" : "Full assignment details"}
+              </button>
+            ))}
+          </div>
+        )}
+        {sample.loading && (
+          <p role="status">
+            {format === "pdf" ? "Counting PDF pages…" : "Loading preview…"}
+          </p>
+        )}
+        {preview?.pdf_pages && (
+          <p className="notice notice-info" role="status">
+            <strong>
+              {preview.pdf_pages.roster + preview.pdf_pages.appendix}{" "}
+              {preview.pdf_pages.roster + preview.pdf_pages.appendix === 1
+                ? "page"
+                : "pages"}
+            </strong>
+            {" · "}
+            Roster {preview.pdf_pages.roster}
+            {!staffCopy &&
+              ` · ${compactManager ? "Exceptions and notes" : "Assignment details"} ${preview.pdf_pages.appendix}`}
+          </p>
+        )}
         {sample.error && (
           <p className="notice notice-error" role="alert">
             {sample.error}{" "}
@@ -879,12 +623,16 @@ export function ExportDialog({
 }
 
 export function PrintDialog({
+  unsavedNotes,
   schedule,
   weekStart,
+  onManagerPdf,
   onClose,
 }: {
   schedule: Schedule;
   weekStart: Weekday;
+  unsavedNotes: number;
+  onManagerPdf: () => void;
   onClose: () => void;
 }) {
   const [preview, setPreview] = useState<ExportSnapshot | null>(null);
@@ -964,6 +712,9 @@ export function PrintDialog({
               Manager detail · Full shift log
             </button>
           </div>
+          <button type="button" className="btn" onClick={onManagerPdf}>
+            Manager PDF & page count…
+          </button>
           <button type="button" className="btn" onClick={onClose}>
             Close
           </button>
@@ -978,6 +729,9 @@ export function PrintDialog({
         </div>
       </div>
       <div className="print-dialog-body">
+        {layoutMode === "details" && (
+          <UnsavedNotesNotice count={unsavedNotes} />
+        )}
         {loading && (
           <p className="status-line" role="status">
             Preparing print preview…
@@ -998,7 +752,7 @@ export function PrintDialog({
               values={preview.diagnostics}
               omitted={preview.omitted_diagnostic_count}
             />
-            <Preview
+            <PrintPreview
               snapshot={preview}
               mode={layoutMode}
               weekStart={weekStart}

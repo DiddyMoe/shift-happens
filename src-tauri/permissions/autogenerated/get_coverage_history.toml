@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-coverage-history"
+description = "Enables the get_coverage_history command without any pre-configured scope."
+commands.allow = ["get_coverage_history"]
+
+[[permission]]
+identifier = "deny-get-coverage-history"
+description = "Denies the get_coverage_history command without any pre-configured scope."
+commands.deny = ["get_coverage_history"]

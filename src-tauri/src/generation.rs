@@ -4,8 +4,8 @@
 //! Dates fill in order; within a date, slots fewest employees qualify for fill first,
 //! so a scarce skill isn't used up on a shift anyone could take.
 use crate::{
-    availability_rules::RuleCode,
-    employees::RulePeriod,
+    availability_rules::{AvailabilityAssessment, RuleCode},
+    employees::{HolidayGroup, RulePeriod, TimeOfDay, WeekendPattern},
     error::{AppError, AppResult, ErrorCode},
     generation_inputs::{self, PlannedSlot, RuleInputs, add, arithmetic_error},
     local_values::{LocalDate, LocalDateTime, LocalInterval, Weekday},
@@ -143,7 +143,7 @@ impl Warnings {
         self.total = add(self.total, 1)?;
         let count = self.counts.entry(code).or_default();
         *count = add(*count, 1)?;
-        if self.details.len() < GENERATION_WARNING_LIMIT - 1 {
+        if self.details.len() < GENERATION_WARNING_LIMIT {
             self.details.push((slot, make()?));
         } else {
             self.truncated = true;
@@ -151,6 +151,10 @@ impl Warnings {
         Ok(())
     }
     fn finish(mut self, start: LocalDate, end: LocalDate) -> AppResult<Self> {
+        // Only make room for the overflow notice once a warning was omitted.
+        if self.truncated {
+            self.details.pop();
+        }
         // Stable, so each slot keeps its own warnings in emission order.
         self.details.sort_by_key(|(slot, _)| *slot);
         if self.truncated {
@@ -209,6 +213,7 @@ impl Totals {
 }
 struct SelectedInterval {
     end: LocalDateTime,
+    recovery: bool,
     slot: usize,
 }
 #[derive(Default)]
@@ -242,25 +247,48 @@ impl Workload {
             RulePeriod::None => Ok(Totals::default()),
         }
     }
+    /// The workload already excludes the edited slot (or both swap legs).
+    /// Keep source order because warning IDs include the ordered context.
+    pub(crate) fn overlapping_slots(&self, interval: LocalInterval) -> Vec<usize> {
+        // Validated shifts last less than a day, including overnight shifts.
+        let mut hits: Vec<_> = self
+            .intervals
+            .range(..(interval.end(), 0))
+            .rev()
+            .take_while(|((start, _), _)| interval.start().date().days_since(start.date()) <= 1)
+            .filter_map(|(_, other)| (other.end > interval.start()).then_some(other.slot))
+            .collect();
+        hits.sort_unstable();
+        hits
+    }
+
     pub(crate) fn neighbors(
         &self,
         interval: LocalInterval,
     ) -> (Option<usize>, Option<usize>, bool) {
-        let prior = self.intervals.range(..(interval.start(), 0)).next_back();
+        let mut earlier = self.intervals.range(..(interval.start(), 0)).rev();
+        let mut prior = earlier.next().map(|(_, p)| p);
         let next = self.intervals.range((interval.start(), 0)..).next();
-        let prior_overlap = if self.has_overlapping_intervals {
-            self.intervals
-                .range(..(interval.start(), 0))
-                .any(|(_, p)| p.end > interval.start())
-        } else {
-            prior.is_some_and(|(_, p)| p.end > interval.start())
-        };
+        // A shorter manual shift can sit inside a longer one. Rest starts
+        // at the latest end, including recovery on a tie. No shift starting
+        // two calendar dates before that end can reach it.
+        if self.has_overlapping_intervals
+            && let Some(last) = prior
+        {
+            let mut latest = last;
+            for (key, other) in earlier {
+                if latest.end.date().days_since(key.0.date()) > 1 {
+                    break;
+                }
+                if (other.end, other.recovery) > (latest.end, latest.recovery) {
+                    latest = other;
+                }
+            }
+            prior = Some(latest);
+        }
+        let prior_overlap = prior.is_some_and(|p| p.end > interval.start());
         let overlap = prior_overlap || next.is_some_and(|(start, _)| start.0 < interval.end());
-        (
-            prior.map(|(_, p)| p.slot),
-            next.map(|(_, p)| p.slot),
-            overlap,
-        )
+        (prior.map(|p| p.slot), next.map(|(_, p)| p.slot), overlap)
     }
     fn projected_run(&self, date: LocalDate) -> (LocalDate, LocalDate) {
         let prior = self.runs.range(..=date).next_back();
@@ -302,11 +330,14 @@ impl Workload {
         }
         self.runs.insert(first, last);
         self.days.entry(slot.date).or_default().push(index);
-        self.has_overlapping_intervals |= self.neighbors(slot.interval).2;
+        if !self.has_overlapping_intervals {
+            self.has_overlapping_intervals = self.neighbors(slot.interval).2;
+        }
         self.intervals.insert(
             (slot.interval.start(), index),
             SelectedInterval {
                 end: slot.interval.end(),
+                recovery: slot.slot.structure().shift_recovery_snapshot,
                 slot: index,
             },
         );
@@ -373,14 +404,6 @@ fn slot_rules(slot: &PlannedSlot) -> crate::scheduling_rules::SlotRules<'_> {
         holiday_group: slot.holiday_group,
     }
 }
-fn index_refs(inputs: &RuleInputs) -> crate::scheduling_rules::IndexRefs<'_> {
-    crate::scheduling_rules::IndexRefs {
-        restrictions: &inputs.restrictions,
-        availability: &inputs.availability,
-        template_blocks: &inputs.template_blocks,
-        position_blocks: &inputs.position_blocks,
-    }
-}
 pub(crate) fn evaluate(
     inputs: &RuleInputs,
     state: &Workload,
@@ -390,12 +413,36 @@ pub(crate) fn evaluate(
     end: LocalDate,
     manual: bool,
 ) -> AppResult<Result<Candidate, Vec<ExclusionReason>>> {
+    let eligibility = crate::scheduling_rules::evaluate_slot(
+        slot_rules(&inputs.slots[slot_index]),
+        &inputs.employees[employee_index],
+        &inputs.indexes,
+    )?;
+    evaluate_workload(
+        inputs,
+        state,
+        slot_index,
+        employee_index,
+        (start, end),
+        manual,
+        eligibility,
+    )
+}
+
+type Eligibility = (Vec<ExclusionReason>, AvailabilityAssessment);
+
+fn evaluate_workload(
+    inputs: &RuleInputs,
+    state: &Workload,
+    slot_index: usize,
+    employee_index: usize,
+    (start, end): (LocalDate, LocalDate),
+    manual: bool,
+    (mut exclusions, availability): Eligibility,
+) -> AppResult<Result<Candidate, Vec<ExclusionReason>>> {
     let slot = &inputs.slots[slot_index];
     let s = slot.slot.structure();
-    let employee = &inputs.employees[employee_index];
-    let e = &employee.data;
-    let (mut exclusions, availability) =
-        crate::scheduling_rules::evaluate_slot(slot_rules(slot), employee, index_refs(inputs))?;
+    let e = &inputs.employees[employee_index].data;
     let maximum_incomplete = manual
         && e.maximum_paid_minutes.is_some()
         && e.maximum_period == RulePeriod::TwoWeek
@@ -548,26 +595,74 @@ pub(crate) fn evaluate(
         exclusions,
     }))
 }
-fn slot_identity(slot: &PlannedSlot) -> Value {
+// Field order is part of the v1 warning digest. Match the sorted keys of
+// serde_json::Value without building an owned JSON tree for every employee.
+#[derive(Serialize)]
+struct SlotIdentity<'a> {
+    actual_end: &'a str,
+    actual_start: &'a str,
+    coverage_item_id: &'a str,
+    coverage_template_id: &'a str,
+    schedule_date: &'a str,
+    slot_index: i64,
+}
+fn slot_identity(slot: &PlannedSlot) -> SlotIdentity<'_> {
     let s = slot.slot.structure();
-    json!({"schedule_date": s.schedule_date, "coverage_template_id": s.coverage_template_id, "coverage_item_id": s.coverage_item_id, "slot_index": s.coverage_slot_index_snapshot, "actual_start": s.actual_start_datetime, "actual_end": s.actual_end_datetime})
+    SlotIdentity {
+        actual_end: &s.actual_end_datetime,
+        actual_start: &s.actual_start_datetime,
+        coverage_item_id: &s.coverage_item_id,
+        coverage_template_id: &s.coverage_template_id,
+        schedule_date: &s.schedule_date,
+        slot_index: s.coverage_slot_index_snapshot,
+    }
+}
+#[derive(Serialize)]
+struct OpenEmployeeFacts<'a> {
+    candidate_paid_minutes: i64,
+    current_period_paid_minutes: i64,
+    day_capability: Option<bool>,
+    evening_capability: Option<bool>,
+    explicit_availability: bool,
+    holiday_capability: Option<bool>,
+    holiday_group: Option<HolidayGroup>,
+    maximum_paid_minutes: Option<i64>,
+    maximum_period: RulePeriod,
+    night_capability: Option<bool>,
+    ortho_or_capability: Option<bool>,
+    projected_run: [String; 2],
+    required_group: Option<HolidayGroup>,
+    weekday_availability: bool,
+    weekend_anchor: Option<&'a str>,
+    weekend_capability: Option<bool>,
+    weekend_pattern: Option<WeekendPattern>,
+    works_operational_date: bool,
+}
+fn append_json(
+    facts: &mut MaterialFacts,
+    buffer: &mut Vec<u8>,
+    value: &impl Serialize,
+) -> AppResult<()> {
+    buffer.clear();
+    serde_json::to_writer(&mut *buffer, value).map_err(|_| arithmetic_error())?;
+    facts.bytes(buffer);
+    Ok(())
 }
 fn warning_material(code: GenerationCode, context: &Value) -> AppResult<MaterialFacts> {
     let mut facts = MaterialFacts::new("generate_schedule", code.as_str());
     facts.text(&serde_json::to_string(context).map_err(|_| arithmetic_error())?);
     Ok(facts)
 }
-fn open_warning(
+// Every unfilled slot in a dated coverage item sees the same final workloads.
+// Hash the shared facts once, then fork the digest for each slot's own context.
+fn open_group_facts(
     inputs: &RuleInputs,
     workloads: &[Workload],
-    index: usize,
-    exclusions: &BTreeMap<ExclusionReason, i64>,
-) -> AppResult<GenerationWarning> {
+    slot: &PlannedSlot,
+) -> AppResult<MaterialFacts> {
     let code = GenerationCode::OpenShiftNoQualifyingCandidate;
-    let slot = &inputs.slots[index];
     let s = slot.slot.structure();
-    let context = json!({"slot": slot_identity(slot), "employee_id": null, "facts": {"active_employee_count": inputs.employees.len(), "exclusion_counts": exclusions}});
-    let mut facts = warning_material(code, &context)?;
+    let mut facts = MaterialFacts::new("generate_schedule", code.as_str());
     facts.text(
         &serde_json::to_string(&json!({
             "minimum_rest_minutes": inputs.policy.rest,
@@ -576,46 +671,58 @@ fn open_warning(
         }))
         .map_err(|_| arithmetic_error())?,
     );
+    let mut buffer = Vec::with_capacity(640);
+    let weekend = matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday);
+    let ordinary = crate::scheduling_rules::is_ordinary_weekday(&slot_rules(slot));
     for (employee, workload) in inputs.employees.iter().zip(workloads) {
         let e = &employee.data;
         let run = workload.projected_run(slot.date);
-        let weekday_availability =
-            !e.can_work_weekdays && crate::scheduling_rules::is_ordinary_weekday(&slot_rules(slot));
+        let weekday_availability = !e.can_work_weekdays && ordinary;
         let positive = e.requires_explicit_availability || weekday_availability;
         facts.text(&employee.id);
-        facts.text(&serde_json::to_string(&json!({
-            "explicit_availability": e.requires_explicit_availability,
-            "weekday_availability": weekday_availability,
-            "day_capability": (s.shift_category_snapshot == crate::employees::TimeOfDay::Day).then_some(e.can_work_day_shift),
-            "evening_capability": (s.shift_category_snapshot == crate::employees::TimeOfDay::Evening).then_some(e.can_work_evening_shift),
-            "night_capability": s.shift_night_snapshot.then_some(e.can_work_night_shift),
-            "ortho_or_capability": (s.position_seed_key_snapshot.as_deref() == Some("position_ortho_or")).then_some(e.can_work_ortho_or),
-            "weekend_capability": matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday).then_some(e.can_work_weekends),
-            "weekend_pattern": matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday).then_some(e.weekend_rotation_pattern),
-            "weekend_anchor": if matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday) { e.weekend_rotation_anchor_date.as_deref() } else { None },
-            "holiday_capability": s.holiday_id.as_ref().map(|_| e.can_work_holidays),
-            "holiday_group": slot.holiday_group.map(|_| e.holiday_group), "required_group": slot.holiday_group,
-            "maximum_paid_minutes": e.maximum_paid_minutes, "maximum_period": e.maximum_period,
-            "current_period_paid_minutes": workload.total(slot, e.maximum_period)?.paid,
-            "candidate_paid_minutes": s.shift_paid_minutes_snapshot,
-            "works_operational_date": !workload.same_day(slot.date).is_empty(),
-            "projected_run": [run.0.format(), run.1.format()],
-        })).map_err(|_| arithmetic_error())?);
-        inputs.availability.append_hard_material(
+        let material = OpenEmployeeFacts {
+            candidate_paid_minutes: s.shift_paid_minutes_snapshot,
+            current_period_paid_minutes: workload.total(slot, e.maximum_period)?.paid,
+            day_capability: (s.shift_category_snapshot == TimeOfDay::Day)
+                .then_some(e.can_work_day_shift),
+            evening_capability: (s.shift_category_snapshot == TimeOfDay::Evening)
+                .then_some(e.can_work_evening_shift),
+            explicit_availability: e.requires_explicit_availability,
+            holiday_capability: s.holiday_id.as_ref().map(|_| e.can_work_holidays),
+            holiday_group: slot.holiday_group.map(|_| e.holiday_group),
+            maximum_paid_minutes: e.maximum_paid_minutes,
+            maximum_period: e.maximum_period,
+            night_capability: s.shift_night_snapshot.then_some(e.can_work_night_shift),
+            ortho_or_capability: (s.position_seed_key_snapshot.as_deref()
+                == Some("position_ortho_or"))
+            .then_some(e.can_work_ortho_or),
+            projected_run: [run.0.format(), run.1.format()],
+            required_group: slot.holiday_group,
+            weekday_availability,
+            weekend_anchor: e
+                .weekend_rotation_anchor_date
+                .as_deref()
+                .filter(|_| weekend),
+            weekend_capability: weekend.then_some(e.can_work_weekends),
+            weekend_pattern: weekend.then_some(e.weekend_rotation_pattern),
+            works_operational_date: !workload.same_day(slot.date).is_empty(),
+        };
+        append_json(&mut facts, &mut buffer, &material)?;
+        inputs.indexes.availability.append_hard_material(
             &employee.id,
             slot.interval,
             positive,
             &mut facts,
         )?;
-        inputs.restrictions.append_hard_material(
+        inputs.indexes.restrictions.append_hard_material(
             &employee.id,
             s.shift_category_snapshot,
             slot.interval,
             &mut facts,
         )?;
         for (blocks, target) in [
-            (&inputs.template_blocks, &s.shift_template_id),
-            (&inputs.position_blocks, &s.shift_position_id),
+            (&inputs.indexes.template_blocks, &s.shift_template_id),
+            (&inputs.indexes.position_blocks, &s.shift_position_id),
         ] {
             if let Some(ids) = blocks.get(&employee.id).and_then(|b| b.get(target)) {
                 for id in ids {
@@ -627,12 +734,24 @@ fn open_warning(
         // Neighbors decide overlap, rest and recovery.
         let (prior, next, _) = workload.neighbors(slot.interval);
         for neighbor in [prior, next].into_iter().flatten() {
-            facts.text(
-                &serde_json::to_string(&slot_identity(&inputs.slots[neighbor]))
-                    .map_err(|_| arithmetic_error())?,
-            );
+            append_json(
+                &mut facts,
+                &mut buffer,
+                &slot_identity(&inputs.slots[neighbor]),
+            )?;
         }
     }
+    Ok(facts)
+}
+fn open_warning(
+    inputs: &RuleInputs,
+    index: usize,
+    exclusions: &BTreeMap<ExclusionReason, i64>,
+    mut facts: MaterialFacts,
+) -> AppResult<GenerationWarning> {
+    let code = GenerationCode::OpenShiftNoQualifyingCandidate;
+    let context = json!({"slot": slot_identity(&inputs.slots[index]), "employee_id": null, "facts": {"active_employee_count": inputs.employees.len(), "exclusion_counts": exclusions}});
+    facts.text(&serde_json::to_string(&context).map_err(|_| arithmetic_error())?);
     Ok(GenerationWarning {
         code,
         warning_id: facts.finish(),
@@ -655,10 +774,11 @@ fn warning(
     let mut facts = warning_material(code, &context)?;
     let (source_ids, omitted_source_id_count) = match (code, employee_id) {
         (GenerationCode::RequestedPtoAvoidanceFailed, Some(id)) => inputs
+            .indexes
             .availability
             .material_sources(id, slot.interval, RuleCode::RequestedPtoOverlap, &mut facts)?,
         (GenerationCode::PreferredAvailabilityNotMet, Some(id)) => {
-            inputs.availability.material_sources(
+            inputs.indexes.availability.material_sources(
                 id,
                 slot.interval,
                 RuleCode::PreferredAvailabilityNotMet,
@@ -732,31 +852,47 @@ struct Selection {
 // take come first (capabilities, restrictions, PTO and availability, before workload).
 // Ortho & OR, say, then claims its few qualified people before a shift anyone can work
 // takes them for the day. Ties keep planned slot order.
-fn fill_order(inputs: &RuleInputs) -> AppResult<Vec<usize>> {
-    let mut keyed = Vec::with_capacity(inputs.slots.len());
-    // Headcount copies of one coverage item have identical static eligibility.
-    // Workload still changes after each assignment and is evaluated separately.
-    for group in inputs.slots.chunk_by(|a, b| {
-        a.date == b.date
-            && a.slot.structure().coverage_item_id == b.slot.structure().coverage_item_id
-    }) {
-        let slot = &group[0];
-        let mut eligible = 0usize;
+struct FillGroup {
+    slots: std::ops::Range<usize>,
+    eligible: usize,
+    eligibility: Vec<Eligibility>,
+}
+
+// Reuse the static checks from the scarcity ranking for one day at a time.
+// Bound temporary storage even for a very large single-day plan. Beyond the
+// cache budget, recompute as for a single edit. Workload is always live.
+fn fill_order(inputs: &RuleInputs, day: std::ops::Range<usize>) -> AppResult<Vec<FillGroup>> {
+    let mut budget = 65_536usize;
+    let mut groups = Vec::new();
+    let mut first = day.start;
+    for group in inputs.slots[day]
+        .chunk_by(|a, b| a.slot.structure().coverage_item_id == b.slot.structure().coverage_item_id)
+    {
+        let keep = inputs.employees.len() <= budget;
+        let mut eligibility = Vec::new();
+        let mut eligible = 0;
         for employee in &inputs.employees {
-            let (exclusions, _) = crate::scheduling_rules::evaluate_slot(
-                slot_rules(slot),
+            let result = crate::scheduling_rules::evaluate_slot(
+                slot_rules(&group[0]),
                 employee,
-                index_refs(inputs),
+                &inputs.indexes,
             )?;
-            if exclusions.is_empty() {
-                eligible += 1;
+            eligible += usize::from(result.0.is_empty());
+            if keep {
+                eligibility.push(result);
             }
         }
-        let first = keyed.len();
-        keyed.extend((first..first + group.len()).map(|index| (slot.date, eligible, index)));
+        budget -= eligibility.len();
+        let slots = first..first + group.len();
+        first = slots.end;
+        groups.push(FillGroup {
+            slots,
+            eligible,
+            eligibility,
+        });
     }
-    keyed.sort_unstable();
-    Ok(keyed.into_iter().map(|(_, _, index)| index).collect())
+    groups.sort_unstable_by_key(|group| (group.eligible, group.slots.start));
+    Ok(groups)
 }
 fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Selection> {
     let mut workloads: Vec<_> = inputs
@@ -774,51 +910,111 @@ fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Se
     let mut assigned = 0;
     let mut open = 0;
     let mut evaluations = 0;
-    for index in fill_order(inputs)? {
-        let mut best: Option<Candidate> = None;
-        let mut exclusions = BTreeMap::new();
-        for (employee, workload) in workloads.iter().enumerate() {
-            evaluations = add(evaluations, 1)?;
-            match evaluate(inputs, workload, index, employee, start, end, false)? {
-                Ok(candidate) => {
-                    let key = (
-                        &candidate.rank,
-                        &names[employee],
-                        &inputs.employees[employee].id,
-                    );
-                    if best.as_ref().is_none_or(|b| {
-                        key < (
-                            &b.rank,
-                            &names[b.employee],
-                            &inputs.employees[b.employee].id,
-                        )
-                    }) {
-                        best = Some(candidate);
+    let mut first = 0;
+    let mut candidates = Vec::new();
+    let compare = |a: &Candidate, b: &Candidate| {
+        a.rank
+            .cmp(&b.rank)
+            .then_with(|| names[a.employee].cmp(&names[b.employee]))
+            .then_with(|| {
+                inputs.employees[a.employee]
+                    .id
+                    .cmp(&inputs.employees[b.employee].id)
+            })
+    };
+    for day in inputs.slots.chunk_by(|a, b| a.date == b.date) {
+        let order = fill_order(inputs, first..first + day.len())?;
+        first += day.len();
+        for group in order {
+            // All slots of one item on one date have identical rules. Choosing
+            // someone disqualifies them for the rest of this group and leaves
+            // every other employee's workload and rank unchanged.
+            let mut slots = group.slots;
+            let index = slots.start;
+            let needed = slots.len();
+            let mut cached = group.eligibility.into_iter();
+            let mut exclusions = BTreeMap::new();
+            for (employee, workload) in workloads.iter().enumerate() {
+                evaluations = add(evaluations, 1)?;
+                let result = match cached.next() {
+                    Some(eligibility) => evaluate_workload(
+                        inputs,
+                        workload,
+                        index,
+                        employee,
+                        (start, end),
+                        false,
+                        eligibility,
+                    )?,
+                    None => evaluate(inputs, workload, index, employee, start, end, false)?,
+                };
+                match result {
+                    Ok(candidate) if needed == 1 && !candidates.is_empty() => {
+                        if compare(&candidate, &candidates[0]).is_lt() {
+                            candidates[0] = candidate;
+                        }
+                    }
+                    Ok(candidate) => candidates.push(candidate),
+                    Err(reasons) => {
+                        for reason in reasons {
+                            let count = exclusions.entry(reason).or_default();
+                            *count = add(*count, 1)?;
+                        }
                     }
                 }
-                Err(reasons) => {
+            }
+            if candidates.len() > needed {
+                candidates.select_nth_unstable_by(needed, compare);
+                candidates.truncate(needed);
+            }
+            candidates.sort_unstable_by(compare);
+            let has_openings = candidates.len() < needed;
+            for best in candidates.drain(..) {
+                let index = slots.next().ok_or_else(arithmetic_error)?;
+                selected_warnings(inputs, index, &best, &exclusions, &mut warnings)?;
+                let employee = best.employee;
+                let workload = &mut workloads[employee];
+                workload.select(&inputs.slots[index], index)?;
+                assignments[index] = Some(employee);
+                assigned = add(assigned, 1)?;
+                if has_openings {
+                    // Report every applicable reason (including a newly
+                    // exceeded maximum) for each remaining open slot.
+                    evaluations = add(evaluations, 1)?;
+                    let Err(reasons) =
+                        evaluate(inputs, workload, slots.start, employee, start, end, false)?
+                    else {
+                        return Err(arithmetic_error());
+                    };
                     for reason in reasons {
                         let count = exclusions.entry(reason).or_default();
                         *count = add(*count, 1)?;
                     }
                 }
             }
-        }
-        if let Some(best) = best {
-            selected_warnings(inputs, index, &best, &exclusions, &mut warnings)?;
-            workloads[best.employee].select(&inputs.slots[index], index)?;
-            assignments[index] = Some(best.employee);
-            assigned = add(assigned, 1)?;
-        } else {
-            if exclusions.contains_key(&ExclusionReason::CandidateEligibilityDataIncomplete) {
-                warnings.emit(index, GenerationCode::CandidateEligibilityDataIncomplete, || warning(inputs, index, None, GenerationCode::CandidateEligibilityDataIncomplete, json!({"excluded_candidate_count": exclusions.get(&ExclusionReason::CandidateEligibilityDataIncomplete)})))?;
+            // Keep this lazy: emit skips details beyond the warning limit.
+            let mut group_facts = None;
+            for index in slots {
+                if exclusions.contains_key(&ExclusionReason::CandidateEligibilityDataIncomplete) {
+                    warnings.emit(index, GenerationCode::CandidateEligibilityDataIncomplete, || warning(inputs, index, None, GenerationCode::CandidateEligibilityDataIncomplete, json!({"excluded_candidate_count": exclusions.get(&ExclusionReason::CandidateEligibilityDataIncomplete)})))?;
+                }
+                warnings.emit(
+                    index,
+                    GenerationCode::OpenShiftNoQualifyingCandidate,
+                    || {
+                        let facts = match &group_facts {
+                            Some(facts) => facts,
+                            None => group_facts.insert(open_group_facts(
+                                inputs,
+                                &workloads,
+                                &inputs.slots[index],
+                            )?),
+                        };
+                        open_warning(inputs, index, &exclusions, facts.clone())
+                    },
+                )?;
+                open = add(open, 1)?;
             }
-            warnings.emit(
-                index,
-                GenerationCode::OpenShiftNoQualifyingCandidate,
-                || open_warning(inputs, &workloads, index, &exclusions),
-            )?;
-            open = add(open, 1)?;
         }
     }
     Ok(Selection {
@@ -839,7 +1035,7 @@ pub async fn get_generation_readiness(
     let result = generation_inputs::preflight(&mut tx, start, end, None).await;
     tx.rollback().await?;
     result
-        .map(|i| i.readiness)
+        .map(generation_inputs::Preflight::into_readiness)
         .map_err(generation_inputs::generation_error)
 }
 pub async fn generate_schedule(
@@ -873,6 +1069,7 @@ pub async fn generate_schedule(
         )
         .await?;
         let (inputs, selection) = tauri::async_runtime::spawn_blocking(move || {
+            let inputs = inputs.expand()?;
             let selection = select(&inputs.rules, start, end)?;
             Ok::<_, AppError>((inputs, selection))
         })

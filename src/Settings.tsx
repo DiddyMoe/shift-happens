@@ -1,3 +1,5 @@
+import { capitalize } from "./lib/text";
+import { sundayFirst as weekdays } from "./lib/calendar";
 import { Activity, useRef, useState, type SubmitEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
@@ -16,7 +18,6 @@ import {
   type SettingValue,
   type SettingView,
   type ThemePreference,
-  type Weekday,
 } from "./lib/ipc";
 import {
   applyShiftCardStyle,
@@ -24,29 +25,19 @@ import {
   type ShiftCardStyle,
 } from "./lib/theme";
 import { THEME_CATEGORIES, THEMES } from "./lib/themes";
-import { useTablistKeys } from "./hooks/useTablistKeys";
+import { tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import {
   Confirmation,
+  DirtyPageGuard,
   HowItWorks,
   LoadError,
   RecordFeedback,
 } from "./RecordControls";
 
-const weekdays: readonly Weekday[] = [
-  "sunday",
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-];
-const capitalized = (text: string) =>
-  text.charAt(0).toUpperCase() + text.slice(1);
-
 const labels: Record<SettingView["key"], string> = {
   workweek_start_weekday: "Workweek starts on",
   two_week_period_anchor_date: "Two-week pay period start",
+  publication_lead_days: "Publish before start (days)",
   max_consecutive_workdays: "Consecutive workday limit",
   quick_turnaround_rule_enabled: "Minimum rest rule",
   minimum_rest_minutes_between_shifts: "Minimum rest between shifts (hours)",
@@ -72,6 +63,7 @@ const ruleGroups: readonly {
     title: "Workweek and payroll",
     keys: ["workweek_start_weekday", "two_week_period_anchor_date"],
   },
+  { title: "Publication reminders", keys: ["publication_lead_days"] },
   {
     title: "Rest and consecutive-day rules",
     keys: [
@@ -127,10 +119,11 @@ type Parsed =
 function parseDraft(setting: SettingView, draft: string): Parsed {
   switch (setting.value_type) {
     case "integer": {
+      if (setting.nullable && draft === "") return { ok: true, value: null };
       if (inHours(setting)) {
         const minutes = parseHoursInput(draft);
         if (minutes === null)
-          return { ok: false, message: "Enter hours, like 10 or 10.5." };
+          return { ok: false, message: "Enter hours like 10, 10.5 or 10:30." };
         if (minutes > maxRestMinutes)
           return { ok: false, message: "Enter 48 hours or less." };
         return { ok: true, value: { kind: "integer", value: minutes } };
@@ -163,15 +156,23 @@ function parseDraft(setting: SettingView, draft: string): Parsed {
 const sameValue = (a: SettingValue | null, b: SettingValue | null) =>
   a === null || b === null ? a === b : a.value === b.value;
 
+type RuleDraft = { text: string; revision: number };
+
 function SettingForm({
   setting,
   reload,
+  pending,
+  onDraft,
 }: {
   setting: SettingView;
   reload: () => void;
+  pending: RuleDraft | undefined;
+  onDraft: (value: RuleDraft | null) => void;
 }) {
   const [current, setCurrent] = useState(setting);
-  const [draft, setDraft] = useState(() => draftText(setting));
+  const [input, setDraft] = useState(() => draftText(setting));
+  const draft = pending?.text ?? input;
+  const stale = pending && pending.revision !== current.revision;
   const [anchorChange, setAnchorChange] = useState<{
     value: SettingValue | null;
   } | null>(null);
@@ -181,7 +182,8 @@ function SettingForm({
   const editable = current.editable && isManagerSettingKey(current.key);
   const id = `setting-${current.key}`;
   const parsed = parseDraft(current, draft);
-  const changed = !parsed.ok || !sameValue(parsed.value, current.value);
+  const changed =
+    !!pending || !parsed.ok || !sameValue(parsed.value, current.value);
 
   const focusControl = () =>
     focusAfterRender(() =>
@@ -191,6 +193,12 @@ function SettingForm({
     );
 
   function edit(text: string) {
+    const next = parseDraft(current, text);
+    onDraft(
+      !next.ok || !sameValue(next.value, current.value)
+        ? { text, revision: pending?.revision ?? current.revision }
+        : null,
+    );
     setDraft(text);
     setFeedback(null);
   }
@@ -201,6 +209,7 @@ function SettingForm({
     void run(() => updateManagerSetting(key, value, current.revision), {
       success: "Saved.",
       onSuccess: (saved) => {
+        if (pending) onDraft(null);
         setCurrent(saved);
         setDraft(draftText(saved));
         setAnchorChange(null);
@@ -215,7 +224,7 @@ function SettingForm({
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editable || busy) return;
+    if (!editable || busy || stale) return;
     if (!parsed.ok) {
       setFeedback({ message: parsed.message, stale: false, failed: true });
       return;
@@ -241,6 +250,7 @@ function SettingForm({
         {current.key === "quick_turnaround_rule_enabled"
           ? "Check minimum rest between shifts during automatic draft generation. Recovery shifts still require rest when this is off."
           : current.description}
+        {inHours(current) && ". Enter 10.5 or 10:30 for ten and a half hours."}
       </p>
       {!editable ? (
         <p className="set-value">{displayValue(current)}</p>
@@ -281,7 +291,7 @@ function SettingForm({
             >
               {weekdays.map((v) => (
                 <option key={v} value={v}>
-                  {capitalized(v)}
+                  {capitalize(v)}
                 </option>
               ))}
             </select>
@@ -299,14 +309,11 @@ function SettingForm({
           ) : inHours(current) ? (
             <input
               id={id}
-              type="number"
+              type="text"
               inputMode="decimal"
               value={draft}
               disabled={busy}
               aria-describedby={`${id}-description`}
-              min={0}
-              max={maxRestMinutes / 60}
-              step="any"
               onChange={(e) => edit(e.target.value)}
             />
           ) : (
@@ -316,8 +323,9 @@ function SettingForm({
               value={draft}
               disabled={busy}
               aria-describedby={`${id}-description`}
-              min={1}
-              max={31}
+              placeholder={current.nullable ? "Off" : undefined}
+              min={current.nullable ? 0 : 1}
+              max={current.nullable ? 365 : 31}
               step={1}
               onChange={(e) => edit(e.target.value)}
             />
@@ -327,7 +335,7 @@ function SettingForm({
               <button
                 type="submit"
                 className="btn btn-primary btn-sm"
-                disabled={busy || !changed || feedback?.stale === true}
+                disabled={busy || !changed || stale || feedback?.stale === true}
               >
                 {busy ? "Saving…" : "Save"}
               </button>
@@ -336,6 +344,7 @@ function SettingForm({
                 className="btn btn-quiet btn-sm"
                 disabled={busy || !changed}
                 onClick={() => {
+                  onDraft(null);
                   setDraft(draftText(current));
                   if (!feedback?.stale) setFeedback(null);
                   focusControl();
@@ -355,11 +364,21 @@ function SettingForm({
             maximums require this before generating.
           </p>
         )}
+      {stale && (
+        <p role="alert" className="notice notice-warn">
+          This rule changed while you were editing. Copy your value, then cancel
+          to see the saved rule.
+        </p>
+      )}
       <RecordFeedback
         feedback={feedback}
         busy={busy}
-        onReload={reload}
-        reloadLabel="Reload saved settings"
+        onReload={() => {
+          onDraft(null);
+          setDraft(draftText(current));
+          reload();
+        }}
+        reloadLabel="Reload saved settings and discard this edit"
         errorsOnly={current.value_type === "boolean"}
       />
       {anchorChange && (
@@ -404,6 +423,11 @@ export function Settings({
   onOpenWelcome: () => void;
 }) {
   const [params, setParams] = useSearchParams();
+  // Keep manual edits across tab switches and rule refreshes. Boolean
+  // switches save immediately and never enter this map.
+  const [drafts, setDrafts] = useState(
+    new Map<SettingView["key"], RuleDraft>(),
+  );
   const [cardStyle, setCardStyle] = useState<ShiftCardStyle>(
     rememberedShiftCardStyle,
   );
@@ -431,6 +455,7 @@ export function Settings({
 
   return (
     <section className="page" aria-labelledby="page-title">
+      <DirtyPageGuard dirty={drafts.size > 0} subject="scheduling rules" />
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Settings</h1>
@@ -449,27 +474,24 @@ export function Settings({
       >
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "rules"}
+          {...tabProps(activeTab === "rules")}
           onClick={() => setTab("rules")}
         >
           Scheduling rules
         </button>
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "appearance"}
+          {...tabProps(activeTab === "appearance")}
           onClick={() => setTab("appearance")}
         >
           Appearance &amp; Themes ({THEMES.length})
         </button>
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "welcome"}
+          {...tabProps(activeTab === "welcome")}
           onClick={() => setTab("welcome")}
         >
           Welcome &amp; System
@@ -614,33 +636,43 @@ export function Settings({
 
       <Activity mode={activeTab === "rules" ? "visible" : "hidden"}>
         <div className="set-narrow">
-          {settings.error ? (
+          {settings.error && (
             <LoadError message={settings.error} onRetry={settings.reload} />
-          ) : data === null ? (
-            <p className="status-line" role="status">
-              Loading saved settings…
-            </p>
-          ) : (
-            ruleGroups.map((group) => {
-              const rows = group.keys.flatMap((key) =>
-                data.filter((setting) => setting.key === key),
-              );
-              return (
-                rows.length > 0 && (
-                  <section key={group.title} className="set-group">
-                    <h2>{group.title}</h2>
-                    {rows.map((setting) => (
-                      <SettingForm
-                        key={`${setting.key}:${setting.revision}`}
-                        setting={setting}
-                        reload={settings.reload}
-                      />
-                    ))}
-                  </section>
-                )
-              );
-            })
           )}
+          {data === null
+            ? !settings.error && (
+                <p className="status-line" role="status">
+                  Loading saved settings…
+                </p>
+              )
+            : ruleGroups.map((group) => {
+                const rows = group.keys.flatMap((key) =>
+                  data.filter((setting) => setting.key === key),
+                );
+                return (
+                  rows.length > 0 && (
+                    <section key={group.title} className="set-group">
+                      <h2>{group.title}</h2>
+                      {rows.map((setting) => (
+                        <SettingForm
+                          key={`${setting.key}:${setting.revision}`}
+                          setting={setting}
+                          reload={settings.reload}
+                          pending={drafts.get(setting.key)}
+                          onDraft={(value) =>
+                            setDrafts((previous) => {
+                              const next = new Map(previous);
+                              if (value) next.set(setting.key, value);
+                              else next.delete(setting.key);
+                              return next;
+                            })
+                          }
+                        />
+                      ))}
+                    </section>
+                  )
+                );
+              })}
         </div>
       </Activity>
 

@@ -58,12 +58,18 @@ export function ShiftTemplateForm({
   saveActionRef?: { current: (() => boolean) | null } | undefined;
 }) {
   const [data, setData] = useState(initial);
+  // Only new templates follow the category until the manager sets the flag.
+  const [nightOverride, setNightOverride] = useState(false);
+  function chooseNightFlag(value: boolean) {
+    setNightOverride(true);
+    setData((d) => ({ ...d, is_night_shift: value }));
+  }
   const timesValid = previewShiftTime(data.start_time, data.end_time).ok;
   const archived = row?.archived_at != null;
   const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
   useEffect(() => {
     onDirtyChange?.(dirty);
-    return () => onDirtyChange?.(false);
+    // Hiding a tab suspends effects but preserves the edit.
   }, [dirty, onDirtyChange]);
   useEffect(() => {
     if (!saveActionRef) return;
@@ -123,7 +129,10 @@ export function ShiftTemplateForm({
         dirty={dirty}
         busy={busy}
         saveLabel="Save template"
-        onDiscard={() => setData(initial)}
+        onDiscard={() => {
+          setData(initial);
+          setNightOverride(false);
+        }}
         onSave={timesValid ? () => onSave(data) : undefined}
       />
       <fieldset className="form-section" disabled={busy || archived}>
@@ -214,8 +223,8 @@ export function ShiftTemplateForm({
                     ...d,
                     time_of_day: category.value,
                     is_night_shift:
-                      row === null && category.value === "night"
-                        ? true
+                      row === null && !nightOverride
+                        ? category.value === "night"
                         : d.is_night_shift,
                   }));
                 }
@@ -238,13 +247,13 @@ export function ShiftTemplateForm({
                 change("requires_recovery_after_shift", e.target.checked)
               }
             />
-            Require recovery day after shift
+            Require minimum rest after this shift
           </label>
           <label>
             <input
               type="checkbox"
               checked={data.is_night_shift}
-              onChange={(e) => change("is_night_shift", e.target.checked)}
+              onChange={(e) => chooseNightFlag(e.target.checked)}
             />
             Count as night shift
           </label>
@@ -257,7 +266,7 @@ export function ShiftTemplateForm({
               <button
                 type="button"
                 className="btn-link"
-                onClick={() => change("is_night_shift", true)}
+                onClick={() => chooseNightFlag(true)}
               >
                 Enable night-shift rules
               </button>
@@ -265,8 +274,9 @@ export function ShiftTemplateForm({
           </p>
         )}
         <p className="field-help">
-          Night shifts check employee night-shift eligibility; recovery prevents
-          scheduling another shift immediately afterward during generation.
+          Night shifts check employee night-shift eligibility. Recovery applies
+          the minimum rest set in Settings during generation, even when the
+          general rest rule is off.
         </p>
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>

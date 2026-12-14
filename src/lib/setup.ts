@@ -1,11 +1,13 @@
+import { mondayFirst as weekdays } from "./calendar";
 import { listEmployees } from "./employees";
+import { describeError } from "./errors";
 import { commandOutcome, getGenerationReadiness } from "./generation";
 import { readHolidayCollisions } from "./holidays";
 import { getSettings, readCommandResult, type ErrorCode } from "./ipc";
 import {
   addLocalDays,
   calendarMonthRange,
-  currentLocalCalendarMonth,
+  localToday,
   formatLocalDate,
   parseLocalDate,
 } from "./localDate";
@@ -23,33 +25,19 @@ export interface SetupItem {
   readonly tag: string;
 }
 
-const weekdays = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
-
-function localToday(): string {
-  const now = new Date();
-  return `${String(now.getFullYear()).padStart(4, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
 /**
  * What a manager still needs before generating a useful draft. Readiness is
  * checked for the current calendar month, the default generation range;
- * holiday collisions are checked for the coming year.
+ * include the entire month in the holiday check, even after it has started.
  */
-export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
-  const today = localToday();
+export async function loadSetupStatus(
+  today = localToday(),
+): Promise<readonly SetupItem[]> {
   const parsedToday = parseLocalDate(today);
   const yearAhead = parsedToday.ok
     ? addLocalDays(parsedToday.value, 365)
     : null;
-  const month = calendarMonthRange(currentLocalCalendarMonth());
+  const month = calendarMonthRange(today.slice(0, 7));
   if (!month.ok || !yearAhead?.ok)
     throw new Error("Today's date could not be read.");
   const [employees, templates, coverage, readiness, collisions, settings] =
@@ -60,7 +48,7 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       getGenerationReadiness(month.value.start_date, month.value.end_date),
       readHolidayCollisions({
         kind: "range",
-        start_date: today,
+        start_date: month.value.start_date,
         end_date: formatLocalDate(yearAhead.value),
       }),
       getSettings(),
@@ -82,7 +70,20 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
   const anchorRequired =
     blocker === "two_week_anchor_required" ||
     (ready.data?.two_week_anchor_required ?? false);
-  const coverageBlocked = blocker?.startsWith("coverage_") ?? false;
+  const coverageBlocked =
+    blocker?.startsWith("coverage_") ||
+    blocker === "invalid_required_count" ||
+    blocker === "duplicate_planned_slot";
+  const coverageDate = coverageBlocked && ready.error?.context.key;
+  if (
+    ready.error &&
+    !coverageBlocked &&
+    blocker !== "holiday_collision" &&
+    blocker !== "two_week_anchor_required"
+  ) {
+    throw new Error(describeError(ready.error));
+  }
+  const windowLabel = `from ${month.value.start_date} through ${formatLocalDate(yearAhead.value)}`;
   return [
     {
       key: "settings",
@@ -106,10 +107,10 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       path: "/employees",
       detail:
         employeeCount > 0
-          ? `${employeeCount} active ${employeeCount === 1 ? "employee" : "employees"} ready to schedule.`
+          ? `${employeeCount} active ${employeeCount === 1 ? "employee" : "employees"} on file.`
           : "Add your staff so generated drafts can assign shifts automatically.",
       state: employeeCount > 0 ? "ok" : "warn",
-      tag: employeeCount > 0 ? "Ready" : "Add staff",
+      tag: employeeCount > 0 ? "Configured" : "Add staff",
     },
     {
       key: "shift_templates",
@@ -120,12 +121,15 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
           ? `${templateCount} active shift ${templateCount === 1 ? "template" : "templates"} ready.`
           : "Add the shift times your department schedules.",
       state: templateCount > 0 ? "ok" : "warn",
-      tag: templateCount > 0 ? "Ready" : "None active",
+      tag: templateCount > 0 ? "Configured" : "None active",
     },
     {
       key: "coverage",
       title: "Coverage defaults",
-      path: "/positions-coverage",
+      path:
+        coverageDate && parseLocalDate(coverageDate).ok
+          ? `/positions-coverage?date=${coverageDate}`
+          : "/positions-coverage",
       detail: coverageBlocked
         ? (ready.error?.message ?? "Review daily coverage settings.")
         : `${defaultCount} of 7 weekdays have default staffing coverage.`,
@@ -138,8 +142,8 @@ export async function loadSetupStatus(): Promise<readonly SetupItem[]> {
       path: "/holidays",
       detail:
         collisionCount === 0
-          ? "No overlapping holidays in the coming year."
-          : `${collisionCount} ${collisionCount === 1 ? "date has" : "dates have"} overlapping holidays in the coming year.`,
+          ? `No overlapping holidays ${windowLabel}.`
+          : `${collisionCount} ${collisionCount === 1 ? "date has" : "dates have"} overlapping holidays ${windowLabel}.`,
       state:
         blocker === "holiday_collision"
           ? "blocking"

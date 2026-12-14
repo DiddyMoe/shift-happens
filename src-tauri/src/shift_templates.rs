@@ -1,16 +1,16 @@
 use crate::{
     employees::{
         ActiveStatus, IdRequest, MAX_REVISION, RecordFilter, RevisionRequest, TimeOfDay,
-        check_revision, mutation_result, normalize_optional_notes, require_not_archived,
-        verify_metadata,
+        check_revision, mutation_result, normalize_optional_notes, push_record_filter,
+        require_not_archived, verify_metadata,
     },
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{MetadataClock, clock_timestamp},
     shift_time::{ShiftTimeCalculation, calculate_shift_time, normalize_color},
-    text::{compare_text_with_ids, normalize_required_text, stable_text_order_key},
+    text::{normalize_required_text, stable_text_order_key},
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
 #[serde(deny_unknown_fields)]
@@ -143,17 +143,13 @@ pub async fn list_templates(
         .map(normalize_required_text)
         .transpose()?
         .map(|v| stable_text_order_key(&v));
-    let (archive, active) = match request.filter {
-        RecordFilter::Current => (Some(false), None),
-        RecordFilter::Active => (Some(false), Some(ActiveStatus::Active)),
-        RecordFilter::Inactive => (Some(false), Some(ActiveStatus::Inactive)),
-        RecordFilter::Archived => (Some(true), None),
-        RecordFilter::All => (None, None),
-    };
-    let mut tx = pool.begin().await?;
-    let mut rows = sqlx::query_as::<_, ShiftTemplate>("SELECT * FROM shift_templates WHERE (?1 IS NULL OR (archived_at IS NOT NULL)=?1) AND (?2 IS NULL OR active_status=?2) ORDER BY name_order_key, id")
-        .bind(archive).bind(active).fetch_all(&mut *tx).await?;
-    tx.rollback().await?;
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM shift_templates WHERE 1");
+    push_record_filter(&mut query, request.filter);
+    let mut rows = query
+        .push(" ORDER BY name_order_key,id")
+        .build_query_as::<ShiftTemplate>()
+        .fetch_all(pool)
+        .await?;
     for row in &rows {
         verify_template(row)?;
     }
@@ -166,7 +162,6 @@ pub async fn list_templates(
                     .is_some_and(|v| stable_text_order_key(v).contains(&search))
         });
     }
-    rows.sort_by(|a, b| compare_text_with_ids(&a.data.name, &a.id, &b.data.name, &b.id));
     Ok(rows)
 }
 
@@ -357,11 +352,27 @@ pub async fn update_template(
             if row.data.start_time != data.start_time || row.data.end_time != data.end_time {
                 crate::coverage::validate_shift_change(&mut tx, &row.id, &data).await?;
             }
+            // Only presentation fields may carry a saved headcount forward.
+            row.data.display_label.clone_from(&data.display_label);
+            row.data.color_hex.clone_from(&data.color_hex);
+            row.data.notes.clone_from(&data.notes);
+            let presentation_only = row.data == data;
             row.data = data;
             row.unpaid_lunch_minutes = calculated.unpaid_lunch_minutes;
             row.paid_minutes = calculated.paid_minutes;
             advance_revision(&mut row, clock)?;
             write_template(&mut tx, &row, false).await?;
+            if presentation_only {
+                sqlx::query(
+                    "UPDATE date_coverage SET shift_revision=? WHERE shift_revision=?
+                     AND item_id IN (SELECT id FROM coverage_template_items WHERE shift_template_id=?)",
+                )
+                .bind(row.revision)
+                .bind(request.expected_revision)
+                .bind(&row.id)
+                .execute(&mut *tx)
+                .await?;
+            }
             tx.commit().await?;
             Ok((row, true))
         }
@@ -547,6 +558,11 @@ pub async fn seed_shift_templates(
     clock: &dyn MetadataClock,
 ) -> AppResult<()> {
     let timestamp = clock_timestamp(clock)?;
+    let retained = crate::database::seed_ids(
+        tx,
+        "SELECT seed_key,id FROM shift_templates WHERE seed_key IS NOT NULL",
+    )
+    .await?;
     for seed in SEEDS {
         let (data, calculation) = ShiftTemplateData {
             name: seed.name.to_owned(),
@@ -564,13 +580,7 @@ pub async fn seed_shift_templates(
         if calculation.unpaid_lunch_minutes != seed.lunch || calculation.paid_minutes != seed.paid {
             return Err(configuration_error());
         }
-        if let Some(retained) =
-            sqlx::query_as::<_, ShiftTemplate>("SELECT * FROM shift_templates WHERE seed_key = ?")
-                .bind(seed.key)
-                .fetch_optional(&mut **tx)
-                .await?
-        {
-            verify_template(&retained)?;
+        if retained.contains_key(seed.key) {
             continue;
         }
         let row = ShiftTemplate {
@@ -588,7 +598,7 @@ pub async fn seed_shift_templates(
     }
     Ok(())
 }
-pub async fn validate_templates(tx: &mut Transaction<'_, Sqlite>) -> AppResult<()> {
+pub async fn validate_templates(tx: &mut Transaction<'_, Sqlite>) -> AppResult<Vec<ShiftTemplate>> {
     let rows = sqlx::query_as::<_, ShiftTemplate>(
         "SELECT * FROM shift_templates ORDER BY name_order_key, id",
     )
@@ -597,5 +607,5 @@ pub async fn validate_templates(tx: &mut Transaction<'_, Sqlite>) -> AppResult<(
     for row in &rows {
         verify_template(row)?;
     }
-    Ok(())
+    Ok(rows)
 }

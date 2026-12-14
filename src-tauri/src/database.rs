@@ -33,6 +33,27 @@ pub struct DatabasePaths {
 }
 
 impl DatabasePaths {
+    /// Explicit CLI paths never fall back to the running app's database.
+    pub(crate) fn diagnostic_path(
+        database: String,
+        absolute_message: &'static str,
+    ) -> AppResult<Self> {
+        let main = PathBuf::from(database);
+        if !main.is_absolute() {
+            return Err(AppError::new(ErrorCode::InvalidText, absolute_message));
+        }
+        let directory = main
+            .parent()
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::InvalidText,
+                    "The database needs a parent directory.",
+                )
+            })?
+            .to_path_buf();
+        Ok(Self { directory, main })
+    }
+
     pub fn migration_backups(&self) -> PathBuf {
         self.directory.join("migration-backups")
     }
@@ -702,6 +723,19 @@ async fn verify_pool_file(paths: &DatabasePaths, boundary: &FileSet) -> Result<(
         .map_err(|_| sqlx::Error::Protocol("The database file set changed".into()))
 }
 
+// Read seed identities in bulk, including archived and inactive records. The
+// validation passes below check the full records before the transaction commits.
+pub(crate) async fn seed_ids(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    sql: &'static str,
+) -> AppResult<std::collections::BTreeMap<String, String>> {
+    Ok(sqlx::query_as::<_, (String, String)>(sql)
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 pub async fn run_post_schema_initialization(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
@@ -725,15 +759,15 @@ pub async fn run_post_schema_initialization(
         stage = "validate_settings";
         read_in_transaction(&mut tx).await?;
         stage = "validate_shift_templates";
-        validate_templates(&mut tx).await?;
+        let shifts = validate_templates(&mut tx).await?;
         stage = "validate_template_restrictions";
-        template_restrictions::validate_restrictions(&mut tx).await?;
+        template_restrictions::validate_restrictions(&mut tx, &shifts).await?;
         stage = "validate_positions";
-        crate::positions::validate_positions(&mut tx).await?;
+        let positions = crate::positions::validate_positions(&mut tx).await?;
         stage = "validate_coverage";
-        crate::coverage::validate_coverage(&mut tx).await?;
+        crate::coverage::validate_coverage(&mut tx, &positions, &shifts).await?;
         stage = "validate_position_restrictions";
-        crate::position_restrictions::validate_restrictions(&mut tx).await?;
+        crate::position_restrictions::validate_restrictions(&mut tx, &positions).await?;
         stage = "validate_availability_pto";
         crate::availability_pto::validate_entries(&mut tx).await?;
         stage = "validate_holidays";

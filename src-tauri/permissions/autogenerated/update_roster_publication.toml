@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-roster-publication"
+description = "Enables the update_roster_publication command without any pre-configured scope."
+commands.allow = ["update_roster_publication"]
+
+[[permission]]
+identifier = "deny-update-roster-publication"
+description = "Denies the update_roster_publication command without any pre-configured scope."
+commands.deny = ["update_roster_publication"]

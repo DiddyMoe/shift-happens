@@ -1,7 +1,12 @@
-import { useState, type RefObject } from "react";
+import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import { useFindingPages } from "./useFindingPages";
+import { Shortfalls } from "./Shortfalls";
+import type { Schedule } from "../lib/schedules";
+import { useEffect, useMemo, type RefObject } from "react";
 import { HowItWorks, LoadError } from "../RecordControls";
 import { trapDialogFocus } from "../lib/dialogFocus";
-import { factEntries } from "../lib/findings";
+import { positionLabel, type AssignmentIndex } from "../lib/board";
+import { FindingDetails } from "./FindingDetails";
 import { displayLocalDate } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import {
@@ -17,11 +22,24 @@ const clock = (value: Date) =>
 
 type IssueFilterKind = "all" | "error" | "rule_warning" | "open_shift";
 
+export interface IssueView {
+  tab: "findings" | "minimums" | "rules";
+  filterKind: IssueFilterKind;
+  code: string;
+  employee: string;
+  page: number;
+}
+
 /**
  * The schedule's errors and warnings, rendered either inside the Docked Right
  * Inspector (`docked={true}`) or as a responsive modal `<dialog>` drawer.
  */
 export function IssuesPanel({
+  schedule,
+  roster,
+  returnFocus,
+  view,
+  onViewChange,
   dialogRef,
   docked = false,
   result,
@@ -33,6 +51,11 @@ export function IssuesPanel({
   onOpenAssignment,
   onClose,
 }: {
+  schedule: Schedule | null;
+  roster: AssignmentIndex | undefined;
+  returnFocus: string | null;
+  view: IssueView;
+  onViewChange: (view: IssueView) => void;
   dialogRef?: RefObject<HTMLDialogElement | null> | undefined;
   docked?: boolean | undefined;
   result: ValidationResult | null;
@@ -43,43 +66,89 @@ export function IssuesPanel({
   employeeNames: ReadonlyMap<string, string>;
   onRun: () => void;
   /** `returnTo` names the control to focus when the panel opens again. */
-  onOpenAssignment: (returnTo: string, assignmentId: string) => void;
+  onOpenAssignment: (
+    returnTo: string,
+    assignmentId: string,
+    employeeId?: string,
+  ) => void;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"findings" | "rules">("findings");
-  const [filterKind, setFilterKind] = useState<IssueFilterKind>("all");
-  const [code, setCode] = useState("");
-  const [employee, setEmployee] = useState("");
+  const { tab, filterKind } = view;
+  const setTab = (tab: IssueView["tab"]) => onViewChange({ ...view, tab });
+  function filter(
+    changes: Partial<Pick<IssueView, "filterKind" | "code" | "employee">>,
+  ) {
+    onViewChange({ ...view, ...changes, page: 0 });
+  }
 
-  const employeeIds = [
-    ...new Set(
-      result?.findings.flatMap((f) => (f.employee_id ? [f.employee_id] : [])) ??
-        [],
-    ),
-  ].sort((a, b) =>
-    (employeeNames.get(a) ?? a).localeCompare(employeeNames.get(b) ?? b),
+  const onTabKey = useTablistKeys(
+    ["findings", "minimums", "rules"] as const,
+    tab,
+    setTab,
   );
-  const codes =
-    result?.codes.filter((c) =>
-      result.findings.some((f) => f.code === c.code),
-    ) ?? [];
-  if (result && code && !codes.some((c) => c.code === code)) setCode("");
-  if (result && employee && !employeeIds.includes(employee)) setEmployee("");
-
-  const filtered =
-    result?.findings.filter((f) => {
-      if (filterKind === "error" && f.severity !== "error") return false;
-      if (filterKind === "open_shift" && f.code !== "open_shift") return false;
-      if (
-        filterKind === "rule_warning" &&
-        (f.severity !== "warning" || f.code === "open_shift")
-      ) {
-        return false;
+  const { employeeIds, codes, shortfalls, openShiftCount } = useMemo(() => {
+    const staff = new Set<string>();
+    const present = new Set<Finding["code"]>();
+    const shortfalls: Finding[] = [];
+    let openShiftCount = 0;
+    for (const f of result?.findings ?? []) {
+      present.add(f.code);
+      if (f.code === "open_shift") openShiftCount++;
+      if (f.employee_id) {
+        staff.add(f.employee_id);
+        if (
+          f.code === "full_time_week_minimum_not_met" ||
+          f.code === "part_time_two_week_minimum_not_met" ||
+          f.code === "custom_employee_minimum_not_met"
+        )
+          shortfalls.push(f);
       }
-      if (code && f.code !== code) return false;
-      if (employee && f.employee_id !== employee) return false;
-      return true;
-    }) ?? [];
+    }
+    const employeeIds = [...staff].sort((a, b) =>
+      (employeeNames.get(a) ?? a).localeCompare(employeeNames.get(b) ?? b),
+    );
+    const codes = result?.codes.filter((c) => present.has(c.code)) ?? [];
+    return { employeeIds, codes, shortfalls, openShiftCount };
+  }, [result, employeeNames]);
+  const code =
+    result && view.code && !codes.some((c) => c.code === view.code)
+      ? ""
+      : view.code;
+  const employee =
+    result && view.employee && !employeeIds.includes(view.employee)
+      ? ""
+      : view.employee;
+
+  const filtered = useMemo(
+    () =>
+      tab !== "findings"
+        ? []
+        : (result?.findings.filter((f) => {
+            if (filterKind === "error" && f.severity !== "error") return false;
+            if (filterKind === "open_shift" && f.code !== "open_shift")
+              return false;
+            if (
+              filterKind === "rule_warning" &&
+              (f.severity !== "warning" || f.code === "open_shift")
+            ) {
+              return false;
+            }
+            if (code && f.code !== code) return false;
+            if (employee && f.employee_id !== employee) return false;
+            return true;
+          }) ?? []),
+    [tab, result, filterKind, code, employee],
+  );
+  const pages = useFindingPages(filtered, view.page, (page) =>
+    onViewChange({ ...view, page }),
+  );
+  // A recheck can remove a filter choice or the last page. Preserve the
+  // current selection while the result is pending.
+  const page = result && tab === "findings" ? pages.page : view.page;
+  useEffect(() => {
+    if (code !== view.code || employee !== view.employee || page !== view.page)
+      onViewChange({ ...view, code, employee, page });
+  }, [view, code, employee, page, onViewChange]);
 
   const hasFilters = filterKind !== "all" || code !== "" || employee !== "";
 
@@ -87,7 +156,7 @@ export function IssuesPanel({
     string,
     { severity: Severity; date: string | null; findings: Finding[] }
   >();
-  for (const finding of filtered) {
+  for (const finding of pages.visible) {
     const key = `${finding.severity}/${finding.operational_date ?? ""}`;
     const group = groups.get(key) ?? {
       severity: finding.severity,
@@ -104,12 +173,23 @@ export function IssuesPanel({
     }))
     .filter((section) => section.groups.length > 0);
 
-  const openShiftCount =
-    result?.findings.filter((f) => f.code === "open_shift").length ?? 0;
   const nonOpenWarningCount = Math.max(
     0,
     (result?.warning_count ?? 0) - openShiftCount,
   );
+
+  function openingLabel(finding: Finding) {
+    if (finding.code !== "open_shift" || !finding.assignment_id) return null;
+    const row = roster?.get(finding.assignment_id);
+    if (!row?.open_shift) return null;
+    return (
+      <p className="iss-when">
+        {positionLabel(row)}
+        {row.coverage_required_count_snapshot > 1 &&
+          ` · Slot ${row.coverage_slot_index_snapshot} of ${row.coverage_required_count_snapshot}`}
+      </p>
+    );
+  }
 
   const inner = (
     <>
@@ -145,11 +225,15 @@ export function IssuesPanel({
         </div>
       </div>
 
-      <div className="tabs iss-tabs" role="tablist" aria-label="Issues views">
+      <div
+        className="tabs iss-tabs"
+        role="tablist"
+        aria-label="Issues views"
+        onKeyDown={onTabKey}
+      >
         <button
           type="button"
-          role="tab"
-          aria-selected={tab === "findings"}
+          {...tabProps(tab === "findings")}
           className="tab"
           onClick={() => setTab("findings")}
         >
@@ -157,17 +241,35 @@ export function IssuesPanel({
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={tab === "rules"}
+          {...tabProps(tab === "minimums")}
+          className="tab"
+          onClick={() => setTab("minimums")}
+        >
+          Minimums{result ? " (" + shortfalls.length + ")" : ""}
+        </button>
+        <button
+          type="button"
+          {...tabProps(tab === "rules")}
           className="tab"
           onClick={() => setTab("rules")}
         >
-          Rule guide{result ? ` (${result.codes.length})` : ""}
+          Rule guide
         </button>
       </div>
 
       <div className="sheet-body">
-        {tab === "findings" && (
+        {tab === "minimums" && status === "done" && result && (
+          <Shortfalls
+            shortfalls={shortfalls}
+            schedule={schedule}
+            assignments={roster?.openRows ?? []}
+            returnFocus={returnFocus}
+            result={result}
+            employeeNames={employeeNames}
+            onOpenAssignment={onOpenAssignment}
+          />
+        )}
+        {(tab === "findings" || (tab === "minimums" && status !== "done")) && (
           <>
             {status === "failed" && (
               <LoadError message={error} onRetry={onRun} />
@@ -193,7 +295,7 @@ export function IssuesPanel({
               </p>
             )}
 
-            {result && (
+            {tab === "findings" && result && (
               <>
                 <div className="iss-summary" role="status">
                   <dl className="counts">
@@ -224,6 +326,13 @@ export function IssuesPanel({
                       <dd>{openShiftCount}</dd>
                     </div>
                   </dl>
+                  <p className="fine-print">
+                    {result.complete
+                      ? "Counts cover the whole schedule."
+                      : "Counts cover only the findings returned so far."}{" "}
+                    The board flags individual shifts in the visible dates. A
+                    finding can affect two shifts or a whole workweek.
+                  </p>
                   {!result.complete && (
                     <p className="notice notice-error">
                       The check could not finish, so finalizing is paused until
@@ -232,8 +341,7 @@ export function IssuesPanel({
                   )}
                   {result.truncated && (
                     <p className="fine-print">
-                      This list reached the display limit; totals reflect the
-                      findings shown below.
+                      This list reached the display limit.
                     </p>
                   )}
                 </div>
@@ -261,7 +369,9 @@ export function IssuesPanel({
                           type="button"
                           className="pill"
                           aria-pressed={filterKind === val}
-                          onClick={() => setFilterKind(val)}
+                          onClick={() => {
+                            filter({ filterKind: val });
+                          }}
                         >
                           {label}
                         </button>
@@ -271,9 +381,11 @@ export function IssuesPanel({
                           type="button"
                           className="btn btn-quiet btn-sm"
                           onClick={() => {
-                            setFilterKind("all");
-                            setCode("");
-                            setEmployee("");
+                            filter({
+                              filterKind: "all",
+                              code: "",
+                              employee: "",
+                            });
                           }}
                         >
                           Clear
@@ -286,7 +398,9 @@ export function IssuesPanel({
                         Issue type
                         <select
                           value={code}
-                          onChange={(e) => setCode(e.target.value)}
+                          onChange={(e) => {
+                            filter({ code: e.target.value });
+                          }}
                         >
                           <option value="">All issue types</option>
                           {codes.map((c) => (
@@ -301,7 +415,9 @@ export function IssuesPanel({
                           Staff member
                           <select
                             value={employee}
-                            onChange={(e) => setEmployee(e.target.value)}
+                            onChange={(e) => {
+                              filter({ employee: e.target.value });
+                            }}
                           >
                             <option value="">All staff</option>
                             {employeeIds.map((id) => (
@@ -313,19 +429,22 @@ export function IssuesPanel({
                         </label>
                       )}
                     </div>
-                    {hasFilters && (
-                      <p className="fine-print">
-                        Showing {filtered.length} of {result.findings.length}{" "}
-                        issues.
-                      </p>
-                    )}
+                    {pages.top ??
+                      (hasFilters && (
+                        <p className="fine-print">
+                          Showing {filtered.length} of {result.findings.length}{" "}
+                          issues.
+                        </p>
+                      ))}
                   </div>
                 )}
 
                 {result.complete && result.findings.length === 0 && (
                   <p className="notice notice-success">
-                    No errors or warnings found. This schedule is ready to
-                    finalize.
+                    No errors or warnings found.
+                    {schedule?.status === "draft" &&
+                      !schedule.archived_at &&
+                      " This schedule is ready to finalize."}
                   </p>
                 )}
                 {result.findings.length > 0 && filtered.length === 0 && (
@@ -358,6 +477,7 @@ export function IssuesPanel({
                           {group.findings.map((f) => (
                             <li key={f.id}>
                               <strong>{f.message}</strong>
+                              {openingLabel(f)}
                               {f.actual_datetime && (
                                 <p className="display iss-when">
                                   {displayLocalDateTime(f.actual_datetime)}
@@ -397,32 +517,10 @@ export function IssuesPanel({
                                   )}
                                 </p>
                               )}
-                              <details>
-                                <summary>Details</summary>
-                                <dl className="facts">
-                                  <div>
-                                    <dt>Rule</dt>
-                                    <dd>{validationCodeLabel(f.code)}</dd>
-                                  </div>
-                                  {f.employee_id && (
-                                    <div>
-                                      <dt>Staff</dt>
-                                      <dd>
-                                        {employeeNames.get(f.employee_id) ??
-                                          "Unknown employee"}
-                                      </dd>
-                                    </div>
-                                  )}
-                                  {factEntries(f.context).map(
-                                    ([label, text]) => (
-                                      <div key={label}>
-                                        <dt>{label}</dt>
-                                        <dd>{text}</dd>
-                                      </div>
-                                    ),
-                                  )}
-                                </dl>
-                              </details>
+                              <FindingDetails
+                                finding={f}
+                                employeeNames={employeeNames}
+                              />
                             </li>
                           ))}
                         </ul>
@@ -430,6 +528,7 @@ export function IssuesPanel({
                     ))}
                   </section>
                 ))}
+                {pages.bottom}
               </>
             )}
           </>

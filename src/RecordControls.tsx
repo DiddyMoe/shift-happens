@@ -1,3 +1,5 @@
+import { pendingDrafts, useWindowDraft } from "./hooks/useWindowDraft";
+import { useBlocker } from "react-router";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useModalDialog } from "./hooks/useModalDialog";
 import { trapDialogFocus } from "./lib/dialogFocus";
@@ -61,16 +63,58 @@ export function SaveStatusPill({
   return null;
 }
 
+/** Tabs keep their editors mounted. Leaving the page would lose the draft. */
+export function DirtyPageGuard({
+  dirty,
+  subject,
+  guardSearch = false,
+}: {
+  dirty: boolean;
+  subject: string;
+  guardSearch?: boolean;
+}) {
+  useWindowDraft(dirty, subject);
+  return <DraftNavigationGuard guardSearch={guardSearch} />;
+}
+
+/** React Router supports one blocker per page. Include dialogs opened over
+ * the page when navigating with Back, Help or Quick Jump. */
+export function DraftNavigationGuard({
+  guardSearch = false,
+}: {
+  guardSearch?: boolean | ((next: URLSearchParams) => boolean);
+}) {
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (!pendingDrafts()) return false;
+    if (currentLocation.pathname !== nextLocation.pathname) return true;
+    if (currentLocation.search === nextLocation.search) return false;
+    return typeof guardSearch === "function"
+      ? guardSearch(new URLSearchParams(nextLocation.search))
+      : guardSearch;
+  });
+  return blocker.state === "blocked" ? (
+    <DirtySwitchDialog
+      subject={pendingDrafts()}
+      onCancel={blocker.reset}
+      onDiscard={blocker.proceed}
+    />
+  ) : null;
+}
+
 /** Shared 3-way unsaved-changes guard for master-detail screens. */
 export function DirtySwitchDialog({
   subject,
   busy = false,
+  closingWindow = false,
+  error,
   onSaveAndContinue,
   onDiscard,
   onCancel,
 }: {
   subject: string;
   busy?: boolean;
+  closingWindow?: boolean;
+  error?: string;
   onSaveAndContinue?: (() => void) | undefined;
   onDiscard: () => void;
   onCancel: () => void;
@@ -83,17 +127,34 @@ export function DirtySwitchDialog({
       ref={dialog}
       className="dialog"
       aria-labelledby={titleId}
-      onKeyDown={trapDialogFocus}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        trapDialogFocus(event);
+      }}
       onCancel={(e) => {
+        // A parent dialog must stay open when this confirmation is dismissed.
+        e.stopPropagation();
         e.preventDefault();
         if (!busy) onCancel();
       }}
     >
-      <h2 id={titleId}>Unsaved changes</h2>
-      <p>
-        You have unsaved edits to <strong>{subject}</strong>. What would you
-        like to do before leaving?
-      </p>
+      <h2 id={titleId}>
+        {closingWindow ? "Close Shift Happens?" : "Unsaved changes"}
+      </h2>
+      {closingWindow ? (
+        <>
+          <p>Closing now will discard unsaved changes.</p>
+          <p>
+            <strong>{subject}</strong>
+          </p>
+        </>
+      ) : (
+        <p>
+          You have unsaved edits to <strong>{subject}</strong>. What would you
+          like to do before leaving?
+        </p>
+      )}
+      {error && <p role="alert">{error}</p>}
       <div className="dialog-actions">
         <button
           type="button"
@@ -109,7 +170,7 @@ export function DirtySwitchDialog({
           disabled={busy}
           onClick={onDiscard}
         >
-          Discard changes
+          {closingWindow ? "Discard and close" : "Discard changes"}
         </button>
         {onSaveAndContinue && (
           <button
@@ -202,6 +263,7 @@ export function Confirmation({
   title,
   children,
   busy,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
   confirmLabel = "Confirm",
@@ -211,6 +273,7 @@ export function Confirmation({
   title: string;
   children: ReactNode;
   busy: boolean;
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   /** Names the action, for example "Archive employee". */
@@ -248,7 +311,7 @@ export function Confirmation({
         <button
           type="button"
           className={`btn ${danger ? "btn-danger" : "btn-primary"}`}
-          disabled={busy}
+          disabled={busy || confirmDisabled}
           onClick={onConfirm}
         >
           {busy ? busyLabel : confirmLabel}

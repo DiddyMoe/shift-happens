@@ -2,7 +2,7 @@
 use crate::{
     employees::{
         CreateEmployeeOptions, CreateEmployeeRequest, EmployeeData, EmploymentType, HolidayGroup,
-        employee_data, invalid_employee, new_employee, write_employee,
+        employee_data, insert_employees, invalid_employee, new_employee,
     },
     error::{AppError, AppResult, ErrorCode},
     metadata::MetadataClock,
@@ -218,6 +218,7 @@ pub async fn commit(
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut names = Names::read(&mut tx).await?;
+    let mut employees = Vec::with_capacity(rows.len());
     for row in &rows {
         let data = parse(&row.cells)?;
         if names.duplicate(&data) && !row.allow_duplicate {
@@ -226,8 +227,9 @@ pub async fn commit(
                 "A matching name was added. Preview the roster again.",
             ));
         }
-        write_employee(&mut tx, &new_employee(clock, data)?, true).await?;
+        employees.push(new_employee(clock, data)?);
     }
+    insert_employees(&mut tx, &employees).await?;
     tx.commit().await?;
     Ok(rows.len())
 }

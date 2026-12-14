@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-shortfall-matches"
+description = "Enables the get_shortfall_matches command without any pre-configured scope."
+commands.allow = ["get_shortfall_matches"]
+
+[[permission]]
+identifier = "deny-get-shortfall-matches"
+description = "Denies the get_shortfall_matches command without any pre-configured scope."
+commands.deny = ["get_shortfall_matches"]

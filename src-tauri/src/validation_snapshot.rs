@@ -7,15 +7,16 @@ use crate::{
     error::{AppError, AppResult, ErrorCode},
     generation_inputs,
     generation_snapshot::SNAPSHOT_SETTINGS,
-    local_values::{LocalDate, LocalDateTime, LocalInterval, SourceRowBudget},
+    local_values::{LocalDate, LocalDateTime, SourceRowBudget},
     position_restrictions::PositionRestriction,
     settings::{REGISTRY, SettingView},
     template_restrictions::TemplateRestriction,
     validation::{ValidationLimits, ValidationResult, validate_snapshot},
 };
-use serde_json::{Value, json};
+use futures_util::TryStreamExt;
+use serde_json::Value;
 use sqlx::{Connection, FromRow, Row, Sqlite, Transaction, sqlite::SqliteRow};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub(crate) struct Facts(pub Value);
@@ -57,11 +58,7 @@ pub struct ValidationSnapshot {
     pub(crate) employee_bad: BTreeMap<String, Vec<String>>,
     pub(crate) settings: Vec<SettingView>,
     pub(crate) settings_bad: Vec<String>,
-    pub(crate) restrictions: Vec<EmployeeRestriction>,
-    pub(crate) availability: Vec<AvailabilityEntry>,
-    pub(crate) pto: Vec<PtoEntry>,
-    pub(crate) template_blocks: Vec<TemplateRestriction>,
-    pub(crate) position_blocks: Vec<PositionRestriction>,
+    pub(crate) rule_sources: crate::scheduling_rules::RuleSources,
     pub(crate) source_problems: Vec<SourceProblem>,
     pub(crate) stopped: Option<(&'static str, usize, usize)>,
     pub(crate) limits: ValidationLimits,
@@ -77,11 +74,7 @@ fn empty(id: &str, limits: ValidationLimits) -> ValidationSnapshot {
         employee_bad: BTreeMap::new(),
         settings: Vec::new(),
         settings_bad: Vec::new(),
-        restrictions: Vec::new(),
-        availability: Vec::new(),
-        pto: Vec::new(),
-        template_blocks: Vec::new(),
-        position_blocks: Vec::new(),
+        rule_sources: Default::default(),
         source_problems: Vec::new(),
         stopped: None,
         limits,
@@ -89,7 +82,7 @@ fn empty(id: &str, limits: ValidationLimits) -> ValidationSnapshot {
 }
 // Repository-owned identifiers only. JSON retains actual SQLite numeric types;
 // malformed bools/floats/nulls never turn into a valid typed assignment by coercion.
-fn projection(columns: &[&str]) -> String {
+fn projection(columns: &[&str], computed: &str) -> String {
     let mut result = String::from("json_object(");
     for (i, column) in columns.iter().enumerate() {
         if i != 0 {
@@ -99,6 +92,7 @@ fn projection(columns: &[&str]) -> String {
             "'{column}',CASE WHEN typeof({column})='blob' THEN NULL ELSE {column} END"
         ));
     }
+    result.push_str(computed);
     result.push(')');
     result
 }
@@ -109,26 +103,43 @@ async fn facts(
     filter: &str,
     ids: &str,
 ) -> AppResult<Vec<Facts>> {
+    // Keep name presence checks on the same row as the assignment facts.
+    // No names or notes enter the validation snapshot.
+    let computed = if table == "schedule_assignments" {
+        ", 'first_present', employee_first_name_snapshot IS NOT NULL,
+           'last_present', employee_last_name_snapshot IS NOT NULL,
+           'display_present', employee_display_name_snapshot IS NOT NULL,
+           'names_valid', length(trim(employee_first_name_snapshot))>0
+                       AND length(trim(employee_last_name_snapshot))>0
+                       AND length(trim(employee_display_name_snapshot))>0,
+           'shift_name_valid', length(trim(shift_name_snapshot))>0,
+           'position_name_valid', length(trim(position_name_snapshot))>0,
+           'coverage_name_valid', length(trim(coverage_template_name_snapshot))>0,
+           'holiday_name_valid', length(trim(holiday_name_snapshot))>0,
+           'holiday_name_present', holiday_name_snapshot IS NOT NULL"
+    } else {
+        ""
+    };
+    // Validation orders checked assignments by date and ID. Headers are
+    // singletons and legacy lookups are keyed by ID. Sorting the serialized
+    // rows here would force SQLite to buffer a second copy of the roster.
     let sql = format!(
-        "SELECT {} FROM {table} WHERE {filter} ORDER BY id",
-        projection(columns)
+        "SELECT {} FROM {table} WHERE {filter}",
+        projection(columns, computed)
     );
-    let rows: Vec<String> = sqlx::QueryBuilder::<Sqlite>::new("")
-        .push(&sql)
-        .build_query_scalar()
-        .bind(ids)
-        .fetch_all(&mut **tx)
-        .await?;
-    rows.into_iter()
-        .map(|s| {
-            serde_json::from_str(&s).map(Facts).map_err(|_| {
-                AppError::new(
-                    ErrorCode::ConfigurationInvalid,
-                    "Stored validation facts could not be read.",
-                )
-            })
-        })
-        .collect()
+    let mut query = sqlx::QueryBuilder::<Sqlite>::new("");
+    let mut rows = query.push(&sql).build().bind(ids).fetch(&mut **tx);
+    let mut result = Vec::new();
+    while let Some(row) = rows.try_next().await? {
+        let text: &str = row.try_get(0)?;
+        result.push(Facts(serde_json::from_str(text).map_err(|_| {
+            AppError::new(
+                ErrorCode::ConfigurationInvalid,
+                "Stored validation facts could not be read.",
+            )
+        })?));
+    }
+    Ok(result)
 }
 const ASSIGNMENT_FACTS: &[&str] = &[
     "id",
@@ -226,29 +237,7 @@ pub async fn load_validation_snapshot(
         schedule_id,
     )
     .await?;
-    // Names are checked for snapshot presence in SQL and are never loaded into validation.
-    let presence = sqlx::query("SELECT id, employee_first_name_snapshot IS NOT NULL AS first_present, employee_last_name_snapshot IS NOT NULL AS last_present, employee_display_name_snapshot IS NOT NULL AS display_present, length(trim(employee_first_name_snapshot))>0 AND length(trim(employee_last_name_snapshot))>0 AND length(trim(employee_display_name_snapshot))>0 AS names_valid, length(trim(shift_name_snapshot))>0 AS shift_name_valid, length(trim(position_name_snapshot))>0 AS position_name_valid, length(trim(coverage_template_name_snapshot))>0 AS coverage_name_valid, length(trim(holiday_name_snapshot))>0 AS holiday_name_valid, holiday_name_snapshot IS NOT NULL AS holiday_name_present FROM schedule_assignments WHERE schedule_id=? ORDER BY id").bind(schedule_id).fetch_all(&mut **tx).await?;
-    for (row, flags) in snapshot.rows.iter_mut().zip(presence) {
-        if let Some(object) = row.0.as_object_mut() {
-            for key in [
-                "first_present",
-                "last_present",
-                "display_present",
-                "names_valid",
-                "shift_name_valid",
-                "position_name_valid",
-                "coverage_name_valid",
-                "holiday_name_valid",
-                "holiday_name_present",
-            ] {
-                object.insert(
-                    key.to_string(),
-                    json!(flags.try_get::<Option<i64>, _>(key).ok().flatten()),
-                );
-            }
-        }
-    }
-    let employee_filter = "(active_status='active' AND archived_at IS NULL) OR id IN (SELECT assigned_employee_id FROM schedule_assignments WHERE schedule_id=?1)";
+    let employee_filter = generation_inputs::SCHEDULE_EMPLOYEE_FILTER;
     let count_sql = format!("SELECT count(*) FROM employees WHERE {employee_filter}");
     let count: i64 = sqlx::QueryBuilder::<Sqlite>::new("")
         .push(&count_sql)
@@ -296,11 +285,21 @@ pub async fn load_validation_snapshot(
             }
         }
     }
+    let keys = generation_inputs::json_ids(SNAPSHOT_SETTINGS)?;
+    let setting_rows = sqlx::query(
+        "SELECT key,value,value_type,revision,typeof(revision)='integer' AS integer_revision
+         FROM app_settings WHERE key IN (SELECT value FROM json_each(?))",
+    )
+    .bind(keys)
+    .fetch_all(&mut **tx)
+    .await?;
     for def in REGISTRY
         .iter()
         .filter(|d| SNAPSHOT_SETTINGS.contains(&d.key))
     {
-        let row = sqlx::query("SELECT value,value_type,revision,typeof(revision)='integer' AS integer_revision FROM app_settings WHERE key=?").bind(def.key).fetch_optional(&mut **tx).await?;
+        let row = setting_rows
+            .iter()
+            .find(|r| r.try_get::<&str, _>("key").ok() == Some(def.key));
         let view = row.and_then(|r| {
             let value: Option<String> = r.try_get("value").ok()?;
             let revision: i64 = r.try_get("revision").ok()?;
@@ -329,60 +328,41 @@ pub async fn load_validation_snapshot(
     }
     // Zero-assignment employees still need workload configuration, but their
     // availability and restriction sources cannot affect an assignment here.
-    let assigned_ids: BTreeSet<_> = snapshot
+    let assigned_ids = snapshot
         .rows
         .iter()
-        .filter_map(|r| r.s("assigned_employee_id"))
-        .collect();
+        .filter_map(|r| r.s("assigned_employee_id"));
     let ids = generation_inputs::json_ids(assigned_ids)?;
     // Restrict actual source windows to parseable, bounded intervals (at most 24h).
     // Unorderable/huge corrupt rows get structural errors, never source expansion.
-    let intervals: Vec<_> = snapshot
+    let (first, last) = snapshot
         .rows
         .iter()
         .filter(|r| r.s("assigned_employee_id").is_some())
         .filter_map(|r| {
             let a = LocalDateTime::parse(r.s("actual_start_datetime")?).ok()?;
             let b = LocalDateTime::parse(r.s("actual_end_datetime")?).ok()?;
-            let i = LocalInterval::new(a, b).ok()?;
             let duration = crate::local_values::wall_clock_minutes(a, b).ok()?;
             if !(1..=1439).contains(&duration) {
                 return None;
             }
-            Some(i)
+            Some((a.date(), b.date()))
         })
-        .collect();
-    let first = intervals
-        .iter()
-        .map(|i| i.start().date())
-        .min()
-        .unwrap_or(start);
-    let last = intervals
-        .iter()
-        .map(|i| i.end().date())
-        .max()
-        .unwrap_or(end);
+        .reduce(|(first, last), (a, b)| (first.min(a), last.max(b)))
+        .unwrap_or((start, end));
     let first = first.subtract_days(1).unwrap_or(first);
-    // Seven consecutive dates cover every weekday. Bound this selection even
-    // when corrupt assignment dates make the actual envelope unusually wide.
-    let mut weekdays = BTreeSet::new();
-    for offset in 0..=last.days_since(first).min(6) {
-        weekdays.insert(first.add_days(offset)?.weekday().as_str());
-    }
-    let restriction_days = generation_inputs::json_ids(weekdays)?;
+    let restriction_days = generation_inputs::restriction_weekdays(first, last)?;
     let first = first.format();
     let last = last.format();
     let mut budget = SourceRowBudget {
         count: 0,
         limit: limits.sources,
     };
-    let mut reads = 0;
     macro_rules! sources {
-        ($table:literal,$cols:expr,$filter:literal,$type:ty,$target:ident,$verify:expr,$hard:expr) => {{
+        ($table:literal,$cols:expr,$filter:expr,$type:ty,$target:ident,$verify:expr,$hard:expr) => {{
             let rows = load_rows(
                 tx,
                 &mut budget,
-                &mut reads,
                 ($table, $cols, $filter),
                 (&first, &last, &ids, &restriction_days),
                 schedule_id,
@@ -410,7 +390,7 @@ pub async fn load_validation_snapshot(
                                 && id.len() <= crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
                                 && ($verify)(v)
                         }) {
-                            Some(v) => snapshot.$target.push(v),
+                            Some(v) => snapshot.rule_sources.$target.push(v),
                             None => snapshot.source_problems.push(SourceProblem {
                                 employee,
                                 id,
@@ -444,7 +424,7 @@ pub async fn load_validation_snapshot(
     sources!(
         "availability_entries",
         generation_inputs::AVAILABILITY_COLUMNS,
-        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND (start_date<=?2 AND end_date>=?1 OR date(start_date,'+0 days') IS NULL OR date(end_date,'+0 days') IS NULL OR date(start_date,'+0 days')<>start_date OR date(end_date,'+0 days')<>end_date OR start_date>end_date)",
+        generation_inputs::AVAILABILITY_FILTER,
         AvailabilityEntry,
         availability,
         |r: &AvailabilityEntry| crate::availability_pto::verify_availability(r).is_ok(),
@@ -463,7 +443,7 @@ pub async fn load_validation_snapshot(
     sources!(
         "pto_entries",
         generation_inputs::PTO_COLUMNS,
-        "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND (status IN ('requested','approved') OR status IS NULL OR status NOT IN ('denied','canceled')) AND (start_date<=?2 AND end_date>=?1 OR date(start_date,'+0 days') IS NULL OR date(end_date,'+0 days') IS NULL OR date(start_date,'+0 days')<>start_date OR date(end_date,'+0 days')<>end_date OR start_date>end_date)",
+        generation_inputs::PTO_FILTER,
         PtoEntry,
         pto,
         |r: &PtoEntry| crate::availability_pto::verify_pto(r).is_ok(),
@@ -471,7 +451,7 @@ pub async fn load_validation_snapshot(
     );
     sources!(
         "employee_shift_template_restrictions",
-        "id,employee_id,shift_template_id,restriction_type,active_status,NULL AS notes,created_at,updated_at,archived_at,revision",
+        generation_inputs::TEMPLATE_BLOCK_COLUMNS,
         "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_template_id IN (SELECT shift_template_id FROM schedule_assignments WHERE schedule_id IN (SELECT id FROM schedules WHERE id=?4)) AND shift_template_id IN (SELECT id FROM shift_templates WHERE active_status='active' AND archived_at IS NULL)",
         TemplateRestriction,
         template_blocks,
@@ -480,7 +460,7 @@ pub async fn load_validation_snapshot(
     );
     sources!(
         "employee_position_restrictions",
-        "id,employee_id,shift_position_id,restriction_type,active_status,NULL AS notes,created_at,updated_at,archived_at,revision",
+        generation_inputs::POSITION_BLOCK_COLUMNS,
         "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND shift_position_id IN (SELECT shift_position_id FROM schedule_assignments WHERE schedule_id IN (SELECT id FROM schedules WHERE id=?4)) AND shift_position_id IN (SELECT id FROM shift_positions WHERE active_status='active' AND archived_at IS NULL)",
         PositionRestriction,
         position_blocks,
@@ -489,7 +469,7 @@ pub async fn load_validation_snapshot(
     );
     // Legacy fallback is selected only for absent snapshots; current source edits
     // never override a present (even malformed) historical snapshot.
-    for (table, key, columns, missing) in [
+    let fallbacks = [
         (
             "shift_templates",
             "shift_template_id",
@@ -536,7 +516,23 @@ pub async fn load_validation_snapshot(
             &["id", "holiday_set", "coverage_behavior"][..],
             "holiday_id IS NOT NULL AND (holiday_set_snapshot IS NULL OR holiday_coverage_behavior_snapshot IS NULL)",
         ),
-    ] {
+    ];
+    // Normal schedules have complete snapshots. Check all legacy conditions
+    // in a single pass before doing any source-specific counts or lookups.
+    let conditions = fallbacks.map(|(_, _, _, missing)| missing).join(" OR ");
+    let check = format!(
+        "SELECT EXISTS(SELECT 1 FROM schedule_assignments WHERE schedule_id=? AND ({conditions}))"
+    );
+    let needs_fallback: bool = sqlx::QueryBuilder::<Sqlite>::new("")
+        .push(&check)
+        .build_query_scalar()
+        .bind(schedule_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if !needs_fallback {
+        return Ok(snapshot);
+    }
+    for (table, key, columns, missing) in fallbacks {
         let filter = format!(
             "id IN (SELECT {key} FROM schedule_assignments WHERE schedule_id=?1 AND ({missing}))"
         );
@@ -555,6 +551,9 @@ pub async fn load_validation_snapshot(
             ));
             return Ok(snapshot);
         }
+        if count == 0 {
+            continue;
+        }
         snapshot.fallback.insert(
             table,
             facts(tx, table, columns, &filter, schedule_id)
@@ -569,13 +568,16 @@ pub async fn load_validation_snapshot(
 async fn load_rows(
     tx: &mut Transaction<'_, Sqlite>,
     budget: &mut SourceRowBudget,
-    reads: &mut i64,
     source: (&str, &str, &str),
     window: (&str, &str, &str, &str),
     schedule_id: &str,
 ) -> AppResult<Vec<SqliteRow>> {
     let (table, columns, filter) = source;
     let (first, last, ids, restriction_days) = window;
+    // Every source query below is scoped to the assigned employee IDs.
+    if ids == "[]" {
+        return Ok(Vec::new());
+    }
     let count_sql = format!(
         "SELECT count(*) FROM {table} WHERE ({filter}) AND ?1<=?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL"
     );
@@ -590,7 +592,9 @@ async fn load_rows(
         .fetch_one(&mut **tx)
         .await?;
     budget.reserve(count)?;
-    *reads += 2;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
     let numeric = generation_inputs::numeric_valid(table);
     let material_columns: &[&str] = match table {
         "employee_restrictions" => &[
@@ -632,7 +636,7 @@ async fn load_rows(
     };
     let sql = format!(
         "SELECT {columns}, {numeric} AS validation_numeric_valid, {} AS validation_material FROM {table} WHERE ({filter}) AND ?1<=?2 AND ?3 IS NOT NULL AND ?4 IS NOT NULL AND ?5 IS NOT NULL ORDER BY id",
-        projection(material_columns)
+        projection(material_columns, "")
     );
     Ok(sqlx::QueryBuilder::<Sqlite>::new("")
         .push(&sql)

@@ -1,3 +1,4 @@
+import { capitalize } from "../lib/text";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { LoadError, RecordFeedback } from "../RecordControls";
@@ -12,12 +13,7 @@ import { formatHours } from "../lib/duration";
 import { editorFindingLabels } from "../lib/editorText";
 import { factEntries } from "../lib/findings";
 import { exclusionLabels, type GenerationWarning } from "../lib/generation";
-import {
-  addLocalDays,
-  displayLocalDate,
-  formatLocalDate,
-  parseLocalDate,
-} from "../lib/localDate";
+import { displayLocalDate, inclusiveEnd } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
 import type { Feedback } from "../lib/recordFeedback";
 import type {
@@ -33,18 +29,8 @@ import {
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 import type { Employee } from "../lib/employees";
+import { staffIdSearchIndex } from "../lib/staffLabels";
 import type { Assignment } from "../lib/schedules";
-
-function inclusiveEnd(endExclusive: string | null): string | null {
-  if (!endExclusive) return null;
-  const parsed = parseLocalDate(endExclusive);
-  if (!parsed.ok) return displayLocalDate(endExclusive);
-  const last = addLocalDays(parsed.value, -1);
-  return last.ok ? formatLocalDate(last.value) : displayLocalDate(endExclusive);
-}
-
-const capitalized = (text: string) =>
-  text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 
 const shortFindingLabels: Readonly<Record<string, string>> = {
   approved_pto_conflict: "Approved PTO",
@@ -97,9 +83,11 @@ function candidateFitSummary(
   if (c.status === "blocked")
     return { ...hours, label: reason || "Blocked", tone: "danger" };
   if (c.warnings.length || c.status === "requires_confirmation") {
+    // The backend reports total overtime after assignment. Someone already
+    // above the threshold can add at most this shift's paid minutes.
     const label =
       c.weekly_overtime_minutes > 0
-        ? `+${formatHours(c.weekly_overtime_minutes)} overtime`
+        ? `+${formatHours(Math.min(c.weekly_overtime_minutes, row.shift_paid_minutes_snapshot))} overtime`
         : reason || "Review warnings";
     return {
       ...hours,
@@ -143,21 +131,12 @@ function CandidateRest({
     restBeforeMinutes: before,
     restAfterMinutes: after,
     workweekNightCount: nights,
-    recoveryBefore,
+    overlap,
+    short,
   } = useMemo(
-    () => computeCandidateRestContext(id, row, rows, policy.workweekStart),
-    [id, row, rows, policy.workweekStart],
+    () => computeCandidateRestContext(id, row, rows, policy),
+    [id, row, rows, policy],
   );
-  const overlap =
-    (before !== null && before < 0) || (after !== null && after < 0);
-  const short =
-    !overlap &&
-    ((before !== null &&
-      before < policy.minimumRestMinutes &&
-      (policy.quickTurnaroundRuleEnabled || recoveryBefore)) ||
-      (after !== null &&
-        after < policy.minimumRestMinutes &&
-        (policy.quickTurnaroundRuleEnabled || row.shift_recovery_snapshot)));
   return (
     <div className={`cand-rest${short || overlap ? " is-short" : ""}`}>
       <p>
@@ -253,9 +232,8 @@ function AnalysisDetails({ value }: { value: Analysis }) {
           <span className="sheet-metric-label">This workweek</span>
           <span className="sheet-metric-val">
             {formatHours(value.weekly_paid_minutes)}
-            {value.weekly_overtime_minutes > 0
-              ? ` (+${formatHours(value.weekly_overtime_minutes)} OT)`
-              : " (0h OT)"}
+            {" ("}
+            {formatHours(value.weekly_overtime_minutes)} OT total)
           </span>
         </div>
         <div className="sheet-metric">
@@ -306,6 +284,9 @@ function AnalysisDetails({ value }: { value: Analysis }) {
 type CandFilter =
   "available" | "all" | "eligible" | "requires_confirmation" | "blocked";
 
+const CANDIDATE_PAGE_SIZE = 50;
+const SWAP_PAGE_SIZE = 24;
+
 /** The contents of the assignment inspector (docked pane or modal drawer). */
 export function AssignmentSheet({
   row,
@@ -332,6 +313,7 @@ export function AssignmentSheet({
   onClose,
   generationWarnings,
   swapTargets,
+  byPerson,
   onSwap,
   onPrevShift,
   onNextShift,
@@ -362,6 +344,7 @@ export function AssignmentSheet({
   onClose: () => void;
   generationWarnings?: readonly GenerationWarning[] | undefined;
   swapTargets?: readonly Assignment[] | undefined;
+  byPerson: ReadonlyMap<string, readonly Assignment[]>;
   onSwap?: ((target: Assignment) => void) | undefined;
   onPrevShift?: (() => void) | undefined;
   onNextShift?: (() => void) | undefined;
@@ -375,8 +358,10 @@ export function AssignmentSheet({
 
   const [candSearch, setCandSearch] = useState("");
   const [candFilter, setCandFilter] = useState<CandFilter>("available");
+  const [candLimit, setCandLimit] = useState(CANDIDATE_PAGE_SIZE);
   const [swapOpen, setSwapOpen] = useState(false);
   const [swapSearch, setSwapSearch] = useState("");
+  const [swapLimit, setSwapLimit] = useState(SWAP_PAGE_SIZE);
 
   const when = {
     day: row.operational_day_label,
@@ -442,33 +427,53 @@ export function AssignmentSheet({
     return { all: allCandidates.length, eligible, warn, blocked };
   }, [allCandidates]);
 
+  const findStaffIds = useMemo(
+    () => staffIdSearchIndex(employees),
+    [employees],
+  );
   const filteredCandidates = useMemo(() => {
-    const q = candSearch.trim().toLowerCase();
-    return allCandidates
-      .filter((c) => {
-        if (
-          candFilter === "available"
-            ? c.status === "blocked"
-            : candFilter !== "all" && c.status !== candFilter
-        )
-          return false;
-        return !q || c.display_name.toLowerCase().includes(q);
-      })
-      .map((candidate) => {
+    const matches = findStaffIds(candSearch);
+    return allCandidates.filter((c) => {
+      if (
+        candFilter === "available"
+          ? c.status === "blocked"
+          : candFilter !== "all" && c.status !== candFilter
+      )
+        return false;
+      return !matches || matches.has(c.employee_id);
+    });
+  }, [candSearch, candFilter, allCandidates, findStaffIds]);
+
+  // A recommendation from Minimums can select a person beyond the first page.
+  // Keep that row visible even after its analysis is collapsed.
+  const selectedIndex = useMemo(
+    () =>
+      candidateId
+        ? filteredCandidates.findIndex((c) => c.employee_id === candidateId)
+        : -1,
+    [candidateId, filteredCandidates],
+  );
+  if (selectedIndex >= candLimit) setCandLimit(selectedIndex + 1);
+
+  const visibleCandidates = useMemo(
+    () =>
+      filteredCandidates.slice(0, candLimit).map((candidate) => {
         const employee = employeesById.get(candidate.employee_id);
         return {
           candidate,
           employee,
           fit: candidateFitSummary(candidate, row, employee),
         };
-      });
-  }, [candSearch, candFilter, allCandidates, employeesById, row]);
+      }),
+    [filteredCandidates, candLimit, employeesById, row],
+  );
 
   const notesDirty = notes !== savedNotes;
 
   const filteredSwapTargets = useMemo(() => {
     if (!swapOpen || !swapTargets || readOnly || row.locked) return [];
     const q = swapSearch.trim().toLowerCase();
+    const staffIds = findStaffIds(swapSearch);
     const matches: Assignment[] = [];
     for (const other of swapTargets) {
       if (other.id === row.id || other.locked) continue;
@@ -477,19 +482,37 @@ export function AssignmentSheet({
         other.open_shift === row.open_shift
       )
         continue;
-      if (q) {
+      if (
+        q &&
+        !(
+          other.assigned_employee_id &&
+          staffIds?.has(other.assigned_employee_id)
+        )
+      ) {
         const label = other.open_shift ? "Open shift" : employeeLabel(other);
         const text = `${label} ${positionLabel(other)} ${other.schedule_date} ${shiftClock(other)} ${boardShiftClock(other)}`;
         if (!text.toLowerCase().includes(q)) continue;
       }
       matches.push(other);
-      if (matches.length === 24) break;
+      if (matches.length > swapLimit) break;
     }
     return matches;
-  }, [swapOpen, swapTargets, swapSearch, readOnly, row]);
+  }, [
+    swapOpen,
+    swapTargets,
+    swapSearch,
+    swapLimit,
+    readOnly,
+    row,
+    findStaffIds,
+  ]);
 
   const stepLabel =
-    stepNoun === "open" ? "open" : stepNoun === "issue" ? "issue" : "shift";
+    stepNoun === "open"
+      ? "open shift"
+      : stepNoun === "issue"
+        ? "flagged shift"
+        : "shift";
 
   return (
     <>
@@ -504,9 +527,7 @@ export function AssignmentSheet({
               {row.open_shift ? (
                 <span className="tag tag-warn">Open</span>
               ) : (
-                <span className="tag">
-                  {row.employee_display_name_snapshot ?? "Assigned"}
-                </span>
+                <span className="tag">{employeeLabel(row)}</span>
               )}
               {row.locked && <span className="tag">Locked</span>}
             </div>
@@ -530,7 +551,7 @@ export function AssignmentSheet({
         </div>
 
         <div className="sheet-header-bar">
-          {onPrevShift && onNextShift ? (
+          {shiftIndexLabel ? (
             <div
               className="dock-stepper"
               role="group"
@@ -540,18 +561,18 @@ export function AssignmentSheet({
                 type="button"
                 className="btn btn-sm"
                 onClick={onPrevShift}
+                disabled={busy || !onPrevShift}
                 aria-label={`Previous ${stepLabel}`}
                 title={`Previous ${stepLabel}`}
               >
                 ‹ Prev {stepLabel}
               </button>
-              {shiftIndexLabel && (
-                <span className="dock-step-count">{shiftIndexLabel}</span>
-              )}
+              <span className="dock-step-count">{shiftIndexLabel}</span>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={onNextShift}
+                disabled={busy || !onNextShift}
                 aria-label={`Next ${stepLabel}`}
                 title={`Next ${stepLabel}`}
               >
@@ -630,7 +651,7 @@ export function AssignmentSheet({
             <CandidateRest
               id={assigned.employee_id}
               row={row}
-              rows={swapTargets ?? []}
+              rows={byPerson.get(assigned.employee_id) ?? []}
               policy={policy}
             />
             <AnalysisDetails value={assigned} />
@@ -692,6 +713,7 @@ export function AssignmentSheet({
                           aria-pressed={candFilter === val}
                           onClick={() => {
                             onCandidateChange("");
+                            setCandLimit(CANDIDATE_PAGE_SIZE);
                             setCandFilter(val);
                           }}
                         >
@@ -700,7 +722,7 @@ export function AssignmentSheet({
                       ))}
                     </div>
 
-                    {allCandidates.length > 5 && (
+                    {(allCandidates.length > 5 || candSearch !== "") && (
                       <div className="cand-search">
                         <input
                           type="search"
@@ -709,6 +731,7 @@ export function AssignmentSheet({
                           value={candSearch}
                           onChange={(e) => {
                             onCandidateChange("");
+                            setCandLimit(CANDIDATE_PAGE_SIZE);
                             setCandSearch(e.target.value);
                           }}
                         />
@@ -719,7 +742,7 @@ export function AssignmentSheet({
                       role="group"
                       aria-label="Staff candidates"
                     >
-                      {filteredCandidates.map(
+                      {visibleCandidates.map(
                         ({ candidate: e, employee: emp, fit }) => {
                           const isSelected = e.employee_id === candidateId;
                           const canAssignDirect =
@@ -807,7 +830,7 @@ export function AssignmentSheet({
                                   <CandidateRest
                                     id={e.employee_id}
                                     row={row}
-                                    rows={swapTargets ?? []}
+                                    rows={byPerson.get(e.employee_id) ?? []}
                                     policy={policy}
                                   />
                                   <AnalysisDetails value={e} />
@@ -817,12 +840,25 @@ export function AssignmentSheet({
                           );
                         },
                       )}
+                      {filteredCandidates.length > candLimit && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            setCandLimit((limit) => limit + CANDIDATE_PAGE_SIZE)
+                          }
+                        >
+                          Show more staff ({candLimit} of{" "}
+                          {filteredCandidates.length} shown)
+                        </button>
+                      )}
                       {candFilter === "available" && counts.blocked > 0 && (
                         <button
                           type="button"
                           className="btn btn-sm btn-quiet"
                           onClick={() => {
                             onCandidateChange("");
+                            setCandLimit(CANDIDATE_PAGE_SIZE);
                             setCandFilter("blocked");
                           }}
                         >
@@ -847,7 +883,9 @@ export function AssignmentSheet({
           <dl className="facts" style={{ marginTop: 8 }}>
             <dt>Assigned</dt>
             <dd>
-              {row.employee_display_name_snapshot ?? (
+              {row.assigned_employee_id ? (
+                employeeLabel(row)
+              ) : (
                 <span className="tag tag-warn">Open shift</span>
               )}
             </dd>
@@ -857,7 +895,7 @@ export function AssignmentSheet({
             <dd className="display">{when.end}</dd>
             <dt>Category</dt>
             <dd>
-              {capitalized(row.shift_category_snapshot)} shift ·{" "}
+              {capitalize(row.shift_category_snapshot)} shift ·{" "}
               {row.manually_edited ? "Edited manually" : "Generated"}
             </dd>
             <dt>Shift slot</dt>
@@ -868,8 +906,7 @@ export function AssignmentSheet({
             <dt>Coverage</dt>
             <dd>
               {row.coverage_template_name_snapshot} (
-              {capitalized(row.coverage_day_type_snapshot.replaceAll("_", " "))}
-              )
+              {capitalize(row.coverage_day_type_snapshot.replaceAll("_", " "))})
               {row.coverage_item_display_snapshot
                 ? ` · ${row.coverage_item_display_snapshot}`
                 : ""}
@@ -907,11 +944,14 @@ export function AssignmentSheet({
                 placeholder="Search by staff, position, or date…"
                 aria-label="Search shift to swap with"
                 value={swapSearch}
-                onChange={(e) => setSwapSearch(e.target.value)}
+                onChange={(e) => {
+                  setSwapSearch(e.target.value);
+                  setSwapLimit(SWAP_PAGE_SIZE);
+                }}
               />
             </div>
             <div className="cand-list">
-              {filteredSwapTargets.map((other) => (
+              {filteredSwapTargets.slice(0, swapLimit).map((other) => (
                 <div key={other.id} className="cand-row-wrap">
                   <div className="cand-card" style={{ cursor: "default" }}>
                     <div className="cand-card-top">
@@ -935,6 +975,17 @@ export function AssignmentSheet({
                   </button>
                 </div>
               ))}
+              {filteredSwapTargets.length > swapLimit && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    setSwapLimit((limit) => limit + SWAP_PAGE_SIZE)
+                  }
+                >
+                  Show more shifts
+                </button>
+              )}
               {filteredSwapTargets.length === 0 && (
                 <p className="muted">No unlocked shifts match your search.</p>
               )}
@@ -975,6 +1026,16 @@ export function AssignmentSheet({
               >
                 {notesDirty ? "Save note" : "Note saved"}
               </button>
+              {notesDirty && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  disabled={disabled}
+                  onClick={() => onNotesChange(savedNotes)}
+                >
+                  Discard note edits
+                </button>
+              )}
               {notesDirty && (
                 <span className="field-help">
                   {row.locked

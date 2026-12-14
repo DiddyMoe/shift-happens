@@ -43,6 +43,13 @@ export interface PartialMinimumPeriod {
   readonly employee_count: number;
 }
 export interface GenerationReadiness {
+  readonly adjusted_dates: readonly string[];
+  readonly capacity: {
+    paid_minutes: number;
+    peak: number;
+    daily_shortfalls: { date: string; open: number }[];
+    gaps: { at: string; required: number; coverage_dates: string[] }[];
+  };
   readonly active_employee_count: number;
   readonly planned_slot_count: number;
   readonly candidate_evaluation_count: number;

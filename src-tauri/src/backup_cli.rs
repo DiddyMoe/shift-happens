@@ -9,11 +9,7 @@ use crate::{
     metadata::SystemMetadataClock,
 };
 use sqlx::Connection;
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 async fn run(source: String, destination: String) -> AppResult<()> {
     let main = PathBuf::from(source);
@@ -56,70 +52,33 @@ async fn run(source: String, destination: String) -> AppResult<()> {
         None
     };
     let runtime = BackupRuntime::default();
-    let first = manual_backup(
-        classified.path.clone(),
-        pool.as_ref(),
-        clock.clone(),
-        &runtime,
-        ManualBackupRequest {
-            destination_path: Some(destination),
-            overwrite_token: None,
+    let result = crate::cli::with_overwrite(
+        destination,
+        async |path, overwrite_token| {
+            manual_backup(
+                classified.path.clone(),
+                pool.as_ref(),
+                clock.clone(),
+                &runtime,
+                ManualBackupRequest {
+                    destination_path: Some(path),
+                    overwrite_token,
+                },
+            )
+            .await
+        },
+        || {
+            AppError::new(
+                ErrorCode::InvalidDestination,
+                "The confirmation could not be formatted.",
+            )
         },
     )
     .await;
-    let result = match first {
-        CommandResult::RequiresOverwrite {
-            destination_path,
-            overwrite_token,
-        } => {
-            println!(
-                "{}",
-                serde_json::to_string(&CommandResult::<()>::RequiresOverwrite {
-                    destination_path: destination_path.clone(),
-                    overwrite_token: overwrite_token.clone()
-                })
-                .map_err(|_| AppError::new(
-                    ErrorCode::InvalidDestination,
-                    "The confirmation could not be formatted."
-                ))?
-            );
-            eprintln!(
-                "Type REPLACE to replace exactly this observed file; any other response cancels."
-            );
-            io::stdout().flush().map_err(|_| {
-                AppError::new(
-                    ErrorCode::FileWriteFailed,
-                    "The confirmation could not be displayed.",
-                )
-            })?;
-            let answer = tauri::async_runtime::spawn_blocking(|| {
-                let mut answer = String::new();
-                io::stdin()
-                    .read_line(&mut answer)
-                    .map(|_| answer.trim() == "REPLACE")
-            })
-            .await;
-            if matches!(answer, Ok(Ok(true))) {
-                manual_backup(
-                    classified.path,
-                    pool.as_ref(),
-                    clock,
-                    &runtime,
-                    ManualBackupRequest {
-                        destination_path: Some(destination_path),
-                        overwrite_token: Some(overwrite_token),
-                    },
-                )
-                .await
-            } else {
-                CommandResult::Canceled
-            }
-        }
-        result => result,
-    };
     if let Some(pool) = pool {
         pool.close().await;
     }
+    let result = result?;
     let failed = matches!(
         result,
         CommandResult::Failure { .. }
@@ -148,10 +107,5 @@ pub fn execute(mut args: impl Iterator<Item = String>) {
             "Usage: ShiftHappens --backup-database ABSOLUTE_DATABASE_PATH ABSOLUTE_DESTINATION_PATH. Existing destinations require interactive confirmation.",
         )),
     };
-    if let Err(error) = result {
-        if let Ok(output) = serde_json::to_string(&CommandResult::<()>::Failure { error }) {
-            eprintln!("{output}");
-        }
-        std::process::exit(1);
-    }
+    crate::cli::finish_file_command(result);
 }

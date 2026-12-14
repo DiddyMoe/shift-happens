@@ -1,6 +1,9 @@
+import { shortWeekdays } from "../lib/calendar";
+import { useLocalToday } from "../hooks/useLocalToday";
+import { LabelSelect } from "../employees/LabelSelect";
 import { useTimelineKeys } from "./useTimelineKeys";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useCommandQuery } from "../hooks/useCommandQuery";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import {
@@ -8,14 +11,16 @@ import {
   availabilityLabels,
   entryData,
   getEntry,
-  listAvailability,
+  loadSchedulingEntries,
   listPto,
   ptoLabels,
   saveEntry,
   updatePto,
   type AvailabilityEntry,
+  type AvailabilityType,
   type Entry,
   type EntryDraft,
+  type Occurrence,
   type PtoEntry,
 } from "../lib/availabilityPto";
 import { trapDialogFocus } from "../lib/dialogFocus";
@@ -30,20 +35,25 @@ import {
 import { errorText } from "../lib/recordFeedback";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
 import {
+  entryDatesInWindow,
   entryHours,
-  entryWindow,
+  entryHoursOnDate,
+  approvedWindows,
   lastTouchedDate,
-  previousDate,
-  windowsOverlap,
+  overlappingCoworkers,
 } from "./intervalPreview";
 import { EntryForm } from "./EntryForm";
 
-const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+type Selection = {
+  employeeId: string;
+  anchorDate: string;
+  hoverDate: string;
+};
 
-function localToday(): string {
-  const now = new Date();
-  return `${String(now.getFullYear()).padStart(4, "0")}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
+type DayEntries = {
+  pto: PtoEntry[];
+  availability: AvailabilityEntry[];
+};
 
 /**
  * Team-wide visual Availability & PTO Timeline (Staff × Dates):
@@ -52,6 +62,14 @@ function localToday(): string {
  * - Click-and-drag across dates to create an entry pre-filled with that span
  */
 export function AvailabilityTimeline({
+  start,
+  setStartDate,
+  horizon,
+  setHorizon,
+  newKind,
+  setNewKind,
+  newType,
+  setNewType,
   employees,
   allEmployees,
   selectedEmployeeId,
@@ -62,6 +80,14 @@ export function AvailabilityTimeline({
   onActiveOnlyChange,
   onClearSelectedEmployee,
 }: {
+  start: string | null;
+  setStartDate: (date: string | null) => void;
+  horizon: 14 | 28;
+  setHorizon: (days: 14 | 28) => void;
+  newKind: "availability" | "pto";
+  setNewKind: (kind: "availability" | "pto") => void;
+  newType: AvailabilityType;
+  setNewType: (value: AvailabilityType) => void;
   employees: readonly Employee[];
   allEmployees: readonly Employee[];
   selectedEmployeeId: string | null;
@@ -72,16 +98,12 @@ export function AvailabilityTimeline({
   onActiveOnlyChange: (value: boolean) => void;
   onClearSelectedEmployee: () => void;
 }) {
-  const [horizon, setHorizon] = useState<14 | 28>(14);
-  const [startDate, setStartDate] = useState(() => localToday());
-  const [newKind, setNewKind] = useState<"pto" | "availability">("pto");
+  const today = useLocalToday();
+  const startDate = start ?? today;
+  const newLabel = newKind === "pto" ? "PTO" : availabilityLabels[newType];
 
   // Click-and-drag cell range creation state
-  const [dragRange, setDragRange] = useState<{
-    employeeId: string;
-    anchorDate: string;
-    hoverDate: string;
-  } | null>(null);
+  const [dragRange, setDragRange] = useState<Selection | null>(null);
 
   // Selected entry drawer state
   const [draft, setDraft] = useState<{
@@ -100,6 +122,13 @@ export function AvailabilityTimeline({
   const drawerRef = useRef<HTMLDialogElement>(null);
   const formHeading = useRef<HTMLHeadingElement>(null);
 
+  // Opening an empty dialog before React commits the form leaves focus on
+  // the dialog itself, especially after a drag across multiple dates.
+  useEffect(() => {
+    const drawer = drawerRef.current;
+    if (draft && drawer && !drawer.open) drawer.showModal();
+  }, [draft]);
+
   const days = useMemo(() => {
     const parsed = parseLocalDate(startDate);
     if (!parsed.ok) return [];
@@ -117,51 +146,49 @@ export function AvailabilityTimeline({
 
   const firstDate = days[0]?.date ?? startDate;
   const lastDate = days.at(-1)?.date ?? startDate;
-  const today = localToday();
 
-  const timelineQuery = useCommandQuery(
-    `timeline:${firstDate}:${lastDate}`,
+  const timelineQuery = useAsyncQuery(
+    JSON.stringify([firstDate, lastDate, selectedEmployeeId]),
     async () => {
-      // Keep coworkers in the overlap calculation when opened from one
-      // employee's profile. Include overnight entries from the preceding day.
+      // A profile only needs that employee's timeline entries. Coworkers
+      // matter for approval conflicts, which are read separately below.
       const filters = {
-        employee_id: null,
+        employee_id: selectedEmployeeId,
         filter: "active" as const,
-        start_date: previousDate(firstDate),
+        start_date: firstDate,
         end_date: lastDate,
       };
-      const [availRes, ptoRes] = await Promise.all([
-        listAvailability(filters, null),
-        listPto(filters, null),
-      ]);
-      const availability = readCommandResult(availRes);
-      const pto = readCommandResult(ptoRes);
+      const { availability, pto } = await loadSchedulingEntries(filters);
       // Approval applies to the entire request, even outside the displayed dates.
-      let start = filters.start_date,
-        end = lastDate;
+      let start: string | null = null;
+      let end: string | null = null;
       for (const request of pto) {
-        if (
-          request.status !== "requested" ||
-          lastTouchedDate(request) < firstDate
-        )
-          continue;
-        const prior = previousDate(request.start_date);
+        if (request.status !== "requested") continue;
         const last = lastTouchedDate(request);
-        if (prior < start) start = prior;
-        if (last > end) end = last;
+        if (!start || request.start_date < start) start = request.start_date;
+        if (!end || last > end) end = last;
       }
-      const approved =
-        start < filters.start_date || end > lastDate
-          ? readCommandResult(
-              await listPto(
-                { ...filters, start_date: start, end_date: end },
-                "approved",
-              ),
-            )
-          : pto.filter((p) => p.status === "approved");
+      let approved: readonly PtoEntry[] = [];
+      if (start && end) {
+        approved =
+          selectedEmployeeId || start < firstDate || end > lastDate
+            ? readCommandResult(
+                await listPto(
+                  {
+                    ...filters,
+                    employee_id: null,
+                    start_date: start,
+                    end_date: end,
+                  },
+                  "approved",
+                ),
+              )
+            : pto.filter((p) => p.status === "approved");
+      }
       return {
-        status: "success" as const,
-        data: { availability, pto, approved },
+        availability,
+        pto,
+        approved,
       };
     },
   );
@@ -183,27 +210,19 @@ export function AvailabilityTimeline({
   const employeeName = (id: string) =>
     staffById.get(id)?.display_name ?? "Employee";
 
-  const { pendingPto, cells, dailyOutCounts } = useMemo(() => {
-    const visible = new Set(visibleStaff.map((e) => e.id));
-    const pendingPto: { entry: PtoEntry; overlap: number }[] = [];
-    const cells = new Map<
-      string,
-      { pto: PtoEntry[]; availability: AvailabilityEntry[] }
-    >();
-    const dailyOutCounts = new Map<
-      string,
-      { approved: number; requested: number; blocked: number }
-    >();
+  // A name filter changes which rows count toward the daily totals, but it
+  // never changes a request's overlap with the rest of the department.
+  const { requests, cells } = useMemo(() => {
+    const requests: { entry: PtoEntry; overlap: number }[] = [];
+    const cells = new Map<string, DayEntries>();
     if (data) {
+      const datesFor = entryDatesInWindow(days.map((d) => d.date));
       const active = (id: string) => {
         const e = staffById.get(id);
         return e?.active_status === "active" && !e.archived_at;
       };
-      const approved = data.approved
-        .filter((p) => active(p.employee_id))
-        .map((p) => ({ id: p.employee_id, window: entryWindow(p) }));
+      const approved = approvedWindows(data.approved, active);
       const place = (entry: Entry) => {
-        if (!visible.has(entry.employee_id)) return;
         const last = lastTouchedDate(entry);
         if (last < firstDate) return;
         if (
@@ -211,19 +230,12 @@ export function AvailabilityTimeline({
           entry.status === "requested" &&
           active(entry.employee_id)
         ) {
-          const window = entryWindow(entry);
-          const others = new Set<string>();
-          for (const other of approved) {
-            if (
-              other.id !== entry.employee_id &&
-              windowsOverlap(window, other.window)
-            )
-              others.add(other.id);
-          }
-          pendingPto.push({ entry, overlap: others.size });
+          requests.push({
+            entry,
+            overlap: overlappingCoworkers(entry, approved),
+          });
         }
-        for (const { date } of days) {
-          if (date < entry.start_date || date > last) continue;
+        for (const date of datesFor(entry, last)) {
           const key = date + entry.employee_id;
           const cell = cells.get(key) ?? { pto: [], availability: [] };
           if ("status" in entry) cell.pto.push(entry);
@@ -234,28 +246,41 @@ export function AvailabilityTimeline({
       for (const p of data.pto)
         if (p.status === "approved" || p.status === "requested") place(p);
       for (const a of data.availability) place(a);
-      // Each visible person contributes at most once per day.
-      for (const [key, cell] of cells) {
-        const date = key.slice(0, 10);
-        const counts = dailyOutCounts.get(date) ?? {
-          approved: 0,
-          requested: 0,
-          blocked: 0,
-        };
-        if (cell.pto.some((p) => p.status === "approved")) counts.approved++;
-        else if (
-          cell.availability.some(
-            (a) =>
-              a.entry_type === "unavailable" || a.entry_type === "hard_block",
-          )
-        )
-          counts.blocked++;
-        else if (cell.pto.length) counts.requested++;
-        dailyOutCounts.set(date, counts);
-      }
     }
-    return { pendingPto, cells, dailyOutCounts };
-  }, [data, visibleStaff, staffById, firstDate, days]);
+    return { requests, cells };
+  }, [data, staffById, firstDate, days]);
+
+  const { pendingPto, dailyOutCounts } = useMemo(() => {
+    const visible = new Set(visibleStaff.map((e) => e.id));
+    const pendingPto = requests.filter(({ entry }) =>
+      visible.has(entry.employee_id),
+    );
+    const dailyOutCounts = new Map<
+      string,
+      { approved: number; requested: number; blocked: number }
+    >();
+    // Each visible person contributes at most once per day.
+    for (const [key, cell] of cells) {
+      if (!visible.has(key.slice(10))) continue;
+      const date = key.slice(0, 10);
+      const counts = dailyOutCounts.get(date) ?? {
+        approved: 0,
+        requested: 0,
+        blocked: 0,
+      };
+      if (cell.pto.some((p) => p.status === "approved")) counts.approved++;
+      else if (
+        cell.availability.some(
+          (a) =>
+            a.entry_type === "unavailable" || a.entry_type === "hard_block",
+        )
+      )
+        counts.blocked++;
+      else if (cell.pto.length) counts.requested++;
+      dailyOutCounts.set(date, counts);
+    }
+    return { pendingPto, dailyOutCounts };
+  }, [requests, cells, visibleStaff]);
 
   // Releasing outside the table must not leave the next click armed.
   useEffect(() => {
@@ -287,62 +312,54 @@ export function AvailabilityTimeline({
     )
       cell.focus();
   }, [draft, busy, timelineQuery.loading]);
-  function rememberCell() {
+  const rememberCell = useCallback(() => {
     originCell.current =
       document.activeElement?.closest<HTMLTableCellElement>(
         ".timeline-table td",
       ) ?? null;
-  }
+  }, []);
 
-  function openNewEntry(
-    kind: "availability" | "pto",
-    employeeId: string,
-    from: string,
-    to: string,
-  ) {
-    rememberCell();
-    const [a, b] = from <= to ? [from, to] : [to, from];
-    const base = {
-      employee_id: employeeId,
-      start_date: a,
-      end_date: b,
-      is_full_day: true,
-      start_time: null,
-      end_time: null,
-      active_status: "active" as const,
-      notes: null,
-    };
-    setDraft({
-      kind,
-      row: null,
-      data:
-        kind === "availability"
-          ? { ...base, entry_type: "unavailable" }
-          : { ...base, status: "requested" },
-    });
-    setFormKey((k) => k + 1);
-    setFeedback(null);
-    queueMicrotask(() => {
-      if (drawerRef.current && !drawerRef.current.open) {
-        drawerRef.current.showModal();
-      }
-    });
-  }
+  const openNewEntry = useCallback(
+    (employeeId: string, from: string, to: string) => {
+      const kind = newKind;
+      rememberCell();
+      const [a, b] = from <= to ? [from, to] : [to, from];
+      const base = {
+        employee_id: employeeId,
+        start_date: a,
+        end_date: b,
+        is_full_day: true,
+        start_time: null,
+        end_time: null,
+        active_status: "active" as const,
+        notes: null,
+      };
+      setDraft({
+        kind,
+        row: null,
+        data:
+          kind === "availability"
+            ? { ...base, entry_type: newType }
+            : { ...base, status: "requested" },
+      });
+      setFormKey((k) => k + 1);
+      setFeedback(null);
+    },
+    [newKind, newType, rememberCell, setFeedback],
+  );
 
-  function openExisting(row: Entry, approve = false) {
-    rememberCell();
-    const kind = "entry_type" in row ? "availability" : "pto";
-    const data = entryData(row);
-    if (approve && "status" in data) data.status = "approved";
-    setDraft({ kind, row, data });
-    setFormKey((k) => k + 1);
-    setFeedback(null);
-    queueMicrotask(() => {
-      if (drawerRef.current && !drawerRef.current.open) {
-        drawerRef.current.showModal();
-      }
-    });
-  }
+  const openExisting = useCallback(
+    (row: Entry, approve = false) => {
+      rememberCell();
+      const kind = "entry_type" in row ? "availability" : "pto";
+      const data = entryData(row);
+      if (approve && "status" in data) data.status = "approved";
+      setDraft({ kind, row, data });
+      setFormKey((k) => k + 1);
+      setFeedback(null);
+    },
+    [rememberCell, setFeedback],
+  );
 
   function closeDrawer() {
     if (drawerRef.current?.open) drawerRef.current.close();
@@ -350,15 +367,21 @@ export function AvailabilityTimeline({
     setFeedback(null);
   }
 
-  function save(formDraft: EntryDraft, dates?: readonly string[]) {
+  function save(
+    formDraft: EntryDraft,
+    dates?: readonly string[],
+    following?: readonly Occurrence[],
+  ) {
     const row = draft?.row ?? null;
     const label = "entry_type" in formDraft ? "Availability" : "PTO";
-    void run(() => saveEntry(row, formDraft, dates), {
-      success: dates
-        ? `Saved availability for ${dates.length} ${dates.length === 1 ? "date" : "dates"}.`
-        : `${label} entry saved.`,
+    void run(() => saveEntry(row, formDraft, dates, following), {
+      success: following
+        ? `Updated availability for ${following.length} ${following.length === 1 ? "date" : "dates"}.`
+        : dates
+          ? `Saved availability for ${dates.length} ${dates.length === 1 ? "date" : "dates"}.`
+          : `${label} entry saved.`,
       onSuccess: (saved) => {
-        if (dates) {
+        if (dates || following) {
           closeDrawer();
           timelineQuery.reload();
           return;
@@ -429,9 +452,7 @@ export function AvailabilityTimeline({
     }
   }
 
-  const keys = useTimelineKeys(visibleStaff, days, (employee, from, to) =>
-    openNewEntry(newKind, employee, from, to),
-  );
+  const keys = useTimelineKeys(visibleStaff, days, openNewEntry);
   const selection = dragRange ?? keys.range;
 
   return (
@@ -461,7 +482,7 @@ export function AvailabilityTimeline({
             <button
               type="button"
               className="btn btn-sm"
-              onClick={() => setStartDate(today)}
+              onClick={() => setStartDate(null)}
             >
               Today
             </button>
@@ -523,7 +544,7 @@ export function AvailabilityTimeline({
         </div>
 
         <div className="cluster">
-          <span className="fine-print">Drag cells:</span>
+          <span className="fine-print">Drag to add</span>
           <div
             className="segmented"
             role="group"
@@ -544,16 +565,28 @@ export function AvailabilityTimeline({
               Availability
             </button>
           </div>
+          {newKind === "availability" && (
+            <div className="timeline-type">
+              <LabelSelect
+                label="New entry type"
+                labels={availabilityLabels}
+                value={newType}
+                onChange={setNewType}
+                disabled={busy}
+              />
+            </div>
+          )}
           <button
             type="button"
             className="btn btn-primary btn-sm"
             disabled={busy || !visibleStaff.length}
             onClick={() => {
-              const targetEmp = selectedEmployeeId ?? visibleStaff[0]?.id ?? "";
-              openNewEntry(newKind, targetEmp, firstDate, firstDate);
+              const targetEmp =
+                visibleStaff.length === 1 ? (visibleStaff[0]?.id ?? "") : "";
+              openNewEntry(targetEmp, firstDate, firstDate);
             }}
           >
-            + Add {newKind === "pto" ? "PTO" : "availability"}
+            + Add {newLabel}
           </button>
         </div>
       </div>
@@ -562,7 +595,10 @@ export function AvailabilityTimeline({
         <RecordFeedback
           feedback={feedback}
           busy={busy}
-          onReload={() => timelineQuery.reload()}
+          onReload={() => {
+            setFeedback(null);
+            timelineQuery.reload();
+          }}
           reloadLabel="Reload"
         />
       )}
@@ -643,8 +679,8 @@ export function AvailabilityTimeline({
       )}
       <p className="field-help" id="timeline-keys">
         Use arrows to move, Shift + Left or Right to select dates and Enter to
-        add {newKind === "pto" ? "PTO" : "availability"}. F2 focuses existing
-        entries. Use Up or Down to browse them and Escape to return.
+        add {newLabel}. F2 focuses existing entries. Use Up or Down to browse
+        them and Escape to return.
       </p>
       <div className="visually-hidden" aria-live="polite">
         {keys.range &&
@@ -666,6 +702,7 @@ export function AvailabilityTimeline({
           style={
             {
               "--staff-count": Math.max(1, visibleStaff.length),
+              "--day-count": days.length,
             } as React.CSSProperties
           }
         >
@@ -692,7 +729,7 @@ export function AvailabilityTimeline({
                     .join(" ")}
                 >
                   <span className="timeline-day-wd">
-                    {DAY_NAMES[d.weekday]}
+                    {shortWeekdays[d.weekday]}
                   </span>
                   <span className="timeline-day-num">{d.date.slice(8)}</span>
                 </th>
@@ -727,153 +764,25 @@ export function AvailabilityTimeline({
               })}
             </tr>
           </thead>
-          <tbody>
-            {visibleStaff.map((emp, staffIndex) => {
-              const selStart =
-                selection?.employeeId === emp.id
-                  ? selection.anchorDate <= selection.hoverDate
-                    ? selection.anchorDate
-                    : selection.hoverDate
-                  : null;
-              const selEnd =
-                selection?.employeeId === emp.id
-                  ? selection.anchorDate <= selection.hoverDate
-                    ? selection.hoverDate
-                    : selection.anchorDate
-                  : null;
-              return (
-                <tr key={emp.id}>
-                  <th scope="row" className="timeline-staff-name">
-                    <span>{emp.display_name}</span>
-                  </th>
-                  {days.map((d, dayIndex) => {
-                    const bucket = cells.get(d.date + emp.id);
-                    const ptoHere = bucket?.pto ?? [];
-                    const availHere = bucket?.availability ?? [];
-                    const inSelection =
-                      selStart !== null &&
-                      selEnd !== null &&
-                      d.date >= selStart &&
-                      d.date <= selEnd;
-                    const isWeekend = d.weekday === 0 || d.weekday === 6;
-
-                    return (
-                      <td
-                        key={d.date}
-                        className={[
-                          isWeekend ? "is-weekend" : "",
-                          inSelection ? "is-selecting" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                        tabIndex={
-                          keys.active.employee === emp.id &&
-                          keys.active.date === d.date
-                            ? 0
-                            : -1
-                        }
-                        aria-selected={inSelection}
-                        aria-label={[
-                          `${emp.display_name}, ${d.date}`,
-                          ...ptoHere.map(
-                            (p) =>
-                              `${ptoLabels[p.status]} PTO ${entryHours(p)}`,
-                          ),
-                          ...availHere.map(
-                            (a) =>
-                              `${availabilityLabels[a.entry_type]} ${entryHours(a)}`,
-                          ),
-                        ].join(", ")}
-                        onKeyDown={(e) =>
-                          keys.navigate(e, staffIndex, dayIndex)
-                        }
-                        onFocus={(e) => {
-                          if (
-                            e.target === e.currentTarget &&
-                            (keys.active.employee !== emp.id ||
-                              keys.active.date !== d.date)
-                          )
-                            keys.select(emp.id, d.date);
-                        }}
-                        onMouseDown={(e) => {
-                          if (
-                            e.button !== 0 ||
-                            (e.target as HTMLElement).closest("button")
-                          )
-                            return;
-                          e.preventDefault();
-                          e.currentTarget.focus();
-                          keys.select(emp.id, d.date);
-                          setDragRange({
-                            employeeId: emp.id,
-                            anchorDate: d.date,
-                            hoverDate: d.date,
-                          });
-                        }}
-                        onMouseEnter={() => {
-                          if (dragRange?.employeeId === emp.id) {
-                            setDragRange((prev) =>
-                              prev ? { ...prev, hoverDate: d.date } : null,
-                            );
-                          }
-                        }}
-                        onMouseUp={(event) => {
-                          if (
-                            event.button === 0 &&
-                            dragRange?.employeeId === emp.id &&
-                            !busy
-                          ) {
-                            // Let the trailing click finish. WebView2 otherwise
-                            // treats it as a click outside the new dialog.
-                            requestAnimationFrame(() =>
-                              openNewEntry(
-                                newKind,
-                                emp.id,
-                                dragRange.anchorDate,
-                                d.date,
-                              ),
-                            );
-                          }
-                        }}
-                      >
-                        <div className="timeline-cell-stack">
-                          {ptoHere.map((p) => (
-                            <button
-                              tabIndex={-1}
-                              key={p.id}
-                              type="button"
-                              className={`timeline-pill is-pto-${p.status}`}
-                              title={`${ptoLabels[p.status]} PTO (${p.start_date} – ${p.end_date}, ${entryHours(p)})`}
-                              onClick={() => openExisting(p)}
-                            >
-                              {p.status === "approved" ? "PTO" : "PTO?"}
-                            </button>
-                          ))}
-                          {availHere.map((a) => (
-                            <button
-                              tabIndex={-1}
-                              key={a.id}
-                              type="button"
-                              className={`timeline-pill is-avail-${a.entry_type}`}
-                              title={`${availabilityLabels[a.entry_type]} (${a.start_date} – ${a.end_date}, ${entryHours(a)})`}
-                              onClick={() => openExisting(a)}
-                            >
-                              {a.entry_type === "available"
-                                ? "Avail"
-                                : a.entry_type === "preferred"
-                                  ? "Pref"
-                                  : a.entry_type === "hard_block"
-                                    ? "Block"
-                                    : "Unavail"}
-                            </button>
-                          ))}
-                        </div>
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
+          <tbody onKeyDown={keys.navigate}>
+            {visibleStaff.map((emp) => (
+              <TimelineRow
+                key={emp.id}
+                emp={emp}
+                days={days}
+                cells={cells}
+                activeDate={
+                  keys.active.employee === emp.id ? keys.active.date : undefined
+                }
+                selection={selection?.employeeId === emp.id ? selection : null}
+                dragRange={dragRange?.employeeId === emp.id ? dragRange : null}
+                setDragRange={setDragRange}
+                select={keys.select}
+                openNewEntry={openNewEntry}
+                openExisting={openExisting}
+                busy={busy}
+              />
+            ))}
             {visibleStaff.length === 0 && (
               <tr>
                 <td colSpan={days.length + 1} className="muted">
@@ -910,8 +819,12 @@ export function AvailabilityTimeline({
           (warns)
         </span>
         <span>
-          <span className="timeline-pill is-avail-hard_block">Block</span>{" "}
-          Unavailable / Hard block
+          <span className="timeline-pill is-avail-unavailable">Away</span>{" "}
+          Unavailable
+        </span>
+        <span>
+          <span className="timeline-pill is-avail-hard_block">Block</span> Hard
+          block
         </span>
         <span>
           <span className="timeline-pill is-avail-available">Avail</span>{" "}
@@ -967,7 +880,13 @@ export function AvailabilityTimeline({
             <div className="sheet-body">
               <EntryForm
                 coworkerCount={
-                  pendingPto.find((p) => p.entry.id === draft.row?.id)?.overlap
+                  timelineQuery.loading
+                    ? undefined
+                    : pendingPto.find(
+                        ({ entry }) =>
+                          entry.id === draft.row?.id &&
+                          entry.revision === draft.row.revision,
+                      )?.overlap
                 }
                 key={formKey}
                 noun={draft.kind === "pto" ? "PTO" : "availability"}
@@ -1001,11 +920,160 @@ export function AvailabilityTimeline({
         >
           <p>
             The entry for {employeeName(confirmation.employee_id)},{" "}
-            {confirmation.start_date} through {confirmation.end_date}, will stop
-            affecting schedules. Archiving can&rsquo;t be undone.
+            {confirmation.start_date} through {confirmation.end_date} (
+            {entryHours(confirmation)}), will stop affecting schedules.
+            Archiving can&rsquo;t be undone. Any unsaved edits will be
+            discarded.
           </p>
         </Confirmation>
       )}
     </div>
   );
 }
+
+// Arrow keys and dragging only change the rows containing the cursor or
+// selection. Keep the other staff rows intact, including existing entries.
+const TimelineRow = memo(function TimelineRow({
+  emp,
+  days,
+  cells,
+  activeDate,
+  selection,
+  dragRange,
+  setDragRange,
+  select,
+  openNewEntry,
+  openExisting,
+  busy,
+}: {
+  emp: Employee;
+  days: readonly { date: string; weekday: number }[];
+  cells: ReadonlyMap<string, DayEntries>;
+  activeDate: string | undefined;
+  selection: Selection | null;
+  dragRange: Selection | null;
+  setDragRange: React.Dispatch<React.SetStateAction<Selection | null>>;
+  select: (employee: string, date: string) => void;
+  openNewEntry: (employee: string, from: string, to: string) => void;
+  openExisting: (entry: Entry) => void;
+  busy: boolean;
+}) {
+  const selStart = selection
+    ? selection.anchorDate <= selection.hoverDate
+      ? selection.anchorDate
+      : selection.hoverDate
+    : null;
+  const selEnd = selection
+    ? selection.anchorDate <= selection.hoverDate
+      ? selection.hoverDate
+      : selection.anchorDate
+    : null;
+  return (
+    <tr>
+      <th scope="row" className="timeline-staff-name" title={emp.display_name}>
+        <span>{emp.display_name}</span>
+      </th>
+      {days.map((d) => {
+        const bucket = cells.get(d.date + emp.id);
+        const ptoHere = bucket?.pto ?? [];
+        const availHere = bucket?.availability ?? [];
+        const inSelection =
+          selStart !== null &&
+          selEnd !== null &&
+          d.date >= selStart &&
+          d.date <= selEnd;
+        const isWeekend = d.weekday === 0 || d.weekday === 6;
+
+        return (
+          <td
+            key={d.date}
+            className={[
+              isWeekend ? "is-weekend" : "",
+              inSelection ? "is-selecting" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            tabIndex={activeDate === d.date ? 0 : -1}
+            aria-selected={inSelection}
+            aria-label={[
+              `${emp.display_name}, ${d.date}`,
+              ...ptoHere.map(
+                (p) =>
+                  `${ptoLabels[p.status]} PTO ${entryHoursOnDate(p, d.date)}`,
+              ),
+              ...availHere.map(
+                (a) =>
+                  `${availabilityLabels[a.entry_type]} ${entryHoursOnDate(a, d.date)}`,
+              ),
+            ].join(", ")}
+            onFocus={(e) => {
+              if (e.target === e.currentTarget && activeDate !== d.date)
+                select(emp.id, d.date);
+            }}
+            onMouseDown={(e) => {
+              if (e.button !== 0 || (e.target as HTMLElement).closest("button"))
+                return;
+              e.preventDefault();
+              e.currentTarget.focus();
+              select(emp.id, d.date);
+              setDragRange({
+                employeeId: emp.id,
+                anchorDate: d.date,
+                hoverDate: d.date,
+              });
+            }}
+            onMouseEnter={() => {
+              if (dragRange) {
+                setDragRange((prev) =>
+                  prev ? { ...prev, hoverDate: d.date } : null,
+                );
+              }
+            }}
+            onMouseUp={(event) => {
+              if (event.button === 0 && dragRange && !busy) {
+                // Let the trailing click finish. WebView2 otherwise
+                // treats it as a click outside the new dialog.
+                requestAnimationFrame(() =>
+                  openNewEntry(emp.id, dragRange.anchorDate, d.date),
+                );
+              }
+            }}
+          >
+            <div className="timeline-cell-stack">
+              {ptoHere.map((p) => (
+                <button
+                  tabIndex={-1}
+                  key={p.id}
+                  type="button"
+                  className={`timeline-pill is-pto-${p.status}`}
+                  title={`${ptoLabels[p.status]} PTO · ${d.date} · ${entryHoursOnDate(p, d.date)}`}
+                  onClick={() => openExisting(p)}
+                >
+                  {p.status === "approved" ? "PTO" : "PTO?"}
+                </button>
+              ))}
+              {availHere.map((a) => (
+                <button
+                  tabIndex={-1}
+                  key={a.id}
+                  type="button"
+                  className={`timeline-pill is-avail-${a.entry_type}`}
+                  title={`${availabilityLabels[a.entry_type]} · ${d.date} · ${entryHoursOnDate(a, d.date)}`}
+                  onClick={() => openExisting(a)}
+                >
+                  {a.entry_type === "available"
+                    ? "Avail"
+                    : a.entry_type === "preferred"
+                      ? "Pref"
+                      : a.entry_type === "hard_block"
+                        ? "Block"
+                        : "Away"}
+                </button>
+              ))}
+            </div>
+          </td>
+        );
+      })}
+    </tr>
+  );
+});

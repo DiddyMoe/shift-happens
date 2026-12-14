@@ -1,60 +1,31 @@
+import { positionRestrictions } from "./components/restrictionTargets";
 import { Activity, useState } from "react";
 import { useSearchParams } from "react-router";
-import { LoadError } from "./RecordControls";
-import {
-  RestrictionsPanel,
-  type RestrictionTarget,
-  type RestrictionValues,
-} from "./components/RestrictionsPanel";
+import { DirtyPageGuard, DirtySwitchDialog, LoadError } from "./RecordControls";
+import { RestrictionsPanel } from "./components/RestrictionsPanel";
+import { useDraftSwitch } from "./hooks/useDraftSwitch";
 import { CoverageTemplates } from "./coverage/CoverageTemplates";
 import { PositionsSection } from "./coverage/PositionsSection";
 import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
-import { useTablistKeys } from "./hooks/useTablistKeys";
+import { tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import { listShiftTemplates } from "./lib/shiftTemplates";
-import {
-  archivePositionRestriction,
-  createPositionRestriction,
-  listCoverageTemplates,
-  listPositionRestrictions,
-  listPositions,
-  updatePositionRestriction,
-  type Position,
-  type PositionRestriction,
-  type PositionRestrictionData,
-} from "./lib/positionsCoverage";
-
-const restrictionData = (v: RestrictionValues): PositionRestrictionData => ({
-  shift_position_id: v.targetId,
-  restriction_type: "cannot_work",
-  active_status: v.active_status,
-  notes: v.notes,
-});
-const positionRestrictions: RestrictionTarget<Position, PositionRestriction> = {
-  noun: "position",
-  sectionId: "position-restrictions",
-  listTargets: () => listPositions("all"),
-  list: listPositionRestrictions,
-  create: (employeeId, values) =>
-    createPositionRestriction(employeeId, restrictionData(values)),
-  update: (row, values) =>
-    updatePositionRestriction(row, restrictionData(values)),
-  archive: archivePositionRestriction,
-  targetOf: (row) => row.shift_position_id,
-};
+import { listCoverageTemplates, listPositions } from "./lib/positionsCoverage";
 
 type TabKey = "positions" | "coverage" | "restrictions";
 
 export function PositionsCoverage() {
+  const edits = useDraftSwitch();
+  const [positionDirty, setPositionDirty] = useState(false);
   const [params] = useSearchParams();
   const employeeParam = params.get("employee");
-  const [activeTab, setActiveTab] = useState<TabKey>(() =>
-    employeeParam ? "restrictions" : "coverage",
-  );
-  const [seenEmployee, setSeenEmployee] = useState(employeeParam);
-  if (employeeParam !== seenEmployee) {
-    setSeenEmployee(employeeParam);
-    if (employeeParam) setActiveTab("restrictions");
+  const dateParam = params.get("date");
+  const target = employeeParam ? "restrictions" : "coverage";
+  const [activeTab, setActiveTab] = useState<TabKey>(target);
+  const [seen, setSeen] = useState({ employeeParam, dateParam });
+  if (employeeParam !== seen.employeeParam || dateParam !== seen.dateParam) {
+    setSeen({ employeeParam, dateParam });
+    setActiveTab(target);
   }
   // Bumped after each change here, so every tab works from fresh records.
   const [version, setVersion] = useState(0);
@@ -65,10 +36,15 @@ export function PositionsCoverage() {
   const error = positions.error || templates.error || shifts.error;
   const refreshSources = () => setVersion((v) => v + 1);
   useOtherScreenChanges(refreshSources);
+  const editSubject =
+    activeTab === "restrictions" ? "this restriction" : "daily coverage";
+  const switchTab = (tab: TabKey) => {
+    if (tab !== activeTab) edits.change(() => setActiveTab(tab));
+  };
   const onTabKeyDown = useTablistKeys(
     ["coverage", "positions", "restrictions"] as const,
     activeTab,
-    setActiveTab,
+    switchTab,
   );
   const activePosCount =
     positions.data?.filter((p) => p.archived_at === null).length ?? null;
@@ -78,6 +54,24 @@ export function PositionsCoverage() {
       className={`page${activeTab === "coverage" ? " page-wide" : ""}`}
       aria-labelledby="page-title"
     >
+      <DirtyPageGuard
+        dirty={positionDirty || edits.dirty}
+        guardSearch={activeTab === "coverage" || edits.dirty}
+        subject={
+          positionDirty && edits.dirty
+            ? `this position and ${editSubject}`
+            : edits.dirty
+              ? editSubject
+              : "this position"
+        }
+      />
+      {edits.pending && (
+        <DirtySwitchDialog
+          subject={editSubject}
+          onCancel={edits.cancel}
+          onDiscard={edits.discard}
+        />
+      )}
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Positions &amp; coverage</h1>
@@ -96,28 +90,25 @@ export function PositionsCoverage() {
       >
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "coverage"}
-          onClick={() => setActiveTab("coverage")}
+          {...tabProps(activeTab === "coverage")}
+          onClick={() => switchTab("coverage")}
         >
           Daily coverage
         </button>
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "positions"}
-          onClick={() => setActiveTab("positions")}
+          {...tabProps(activeTab === "positions")}
+          onClick={() => switchTab("positions")}
         >
           Positions{activePosCount !== null ? ` (${activePosCount})` : ""}
         </button>
         <button
           type="button"
-          role="tab"
           className="tab"
-          aria-selected={activeTab === "restrictions"}
-          onClick={() => setActiveTab("restrictions")}
+          {...tabProps(activeTab === "restrictions")}
+          onClick={() => switchTab("restrictions")}
         >
           Staff position restrictions
         </button>
@@ -128,6 +119,8 @@ export function PositionsCoverage() {
       {positions.data && (
         <Activity mode={activeTab === "positions" ? "visible" : "hidden"}>
           <PositionsSection
+            formDirty={positionDirty}
+            setFormDirty={setPositionDirty}
             positions={positions.data}
             refreshSources={refreshSources}
           />
@@ -135,6 +128,7 @@ export function PositionsCoverage() {
       )}
       {activeTab === "restrictions" && (
         <RestrictionsPanel
+          edits={edits}
           target={positionRestrictions}
           sourceRefresh={version}
         />
@@ -152,6 +146,8 @@ export function PositionsCoverage() {
         templates.data &&
         shifts.data && (
           <CoverageTemplates
+            key={dateParam}
+            edits={edits}
             positions={positions.data}
             templates={templates.data}
             shifts={shifts.data}

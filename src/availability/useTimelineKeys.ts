@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useCallback, useState, type KeyboardEvent } from "react";
 import type { Employee } from "../lib/employees";
 
 interface Cursor {
@@ -31,16 +31,17 @@ export function useTimelineKeys(
           hoverDate: active.date,
         }
       : null;
-  function select(employee: string, date: string) {
+  const select = useCallback((employee: string, date: string) => {
     setCursor({ employee, date, anchor: date });
-  }
-  function navigate(
-    e: KeyboardEvent<HTMLTableCellElement>,
-    r: number,
-    c: number,
-  ) {
-    if (e.altKey || e.metaKey) return;
-    const cell = e.currentTarget;
+  }, []);
+  function navigate(e: KeyboardEvent<HTMLTableSectionElement>) {
+    if (e.altKey || e.metaKey || !(e.target instanceof Element)) return;
+    const cell = e.target.closest("td");
+    const rowElement = cell?.parentElement;
+    if (!cell || !(rowElement instanceof HTMLTableRowElement)) return;
+    const r = rowElement.sectionRowIndex;
+    const c = cell.cellIndex - 1; // Staff name occupies the first column.
+    if (c < 0) return;
     const buttons = Array.from(cell.querySelectorAll("button"));
     if (e.target !== cell) {
       if (e.key === "Escape" || e.key === "F2") {

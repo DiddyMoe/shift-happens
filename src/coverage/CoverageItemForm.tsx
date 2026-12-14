@@ -1,10 +1,13 @@
-import { useId, useRef, useState } from "react";
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
+import { useId, useRef } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useRevealOnMount } from "../lib/reveal";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
 import {
   dayLabels,
   isActive,
+  isOvernightShift,
   statusSuffix,
   type CoverageItem,
   type CoverageItemData,
@@ -26,6 +29,7 @@ export function CoverageItemForm({
   templates,
   shifts,
   row,
+  edits,
   initial,
   busy,
   onSave,
@@ -37,17 +41,22 @@ export function CoverageItemForm({
   templates: readonly CoverageTemplate[];
   shifts: readonly ShiftTemplate[];
   row: CoverageItem | null;
+  edits: DraftSwitch;
   initial: CoverageItemData;
   busy: boolean;
   onSave: (data: CoverageItemData) => void;
   onCancel: () => void;
 }) {
-  const [data, setData] = useState(initial);
+  const [data, setData] = useGuardedDraft(initial, edits);
   const templateHelp = useId();
   const archived = row !== null && row.archived_at !== null;
   const chosenTemplate = templates.find(
     (t) => t.id === data.coverage_template_id,
   );
+  const shift = shifts.find((s) => s.id === data.shift_template_id);
+  const timingValue = `${data.actual_start_day_offset},${data.actual_end_day_offset}`;
+  const validTiming = (t: (typeof timings)[number]) =>
+    !shift || isOvernightShift(shift) === (t.start !== t.end);
   const root = useRef<HTMLFormElement>(null);
   useRevealOnMount(root);
   // The template, position and shift lists keep the saved and the chosen
@@ -139,9 +148,23 @@ export function CoverageItemForm({
             <select
               required
               value={data.shift_template_id}
-              onChange={(e) =>
-                setData((d) => ({ ...d, shift_template_id: e.target.value }))
-              }
+              onChange={(e) => {
+                const next = shifts.find((s) => s.id === e.target.value);
+                if (!next) return;
+                // Keep an explicit next-day start when switching between
+                // daytime shifts. Overnight shifts can only span 0 → 1.
+                const overnight = isOvernightShift(next);
+                setData((d) => ({
+                  ...d,
+                  shift_template_id: next.id,
+                  actual_start_day_offset: overnight
+                    ? 0
+                    : d.actual_start_day_offset,
+                  actual_end_day_offset: overnight
+                    ? 1
+                    : d.actual_start_day_offset,
+                }));
+              }}
             >
               {shifts
                 .filter(
@@ -161,7 +184,7 @@ export function CoverageItemForm({
           <label>
             Timing
             <select
-              value={`${data.actual_start_day_offset},${data.actual_end_day_offset}`}
+              value={timingValue}
               onChange={(e) => {
                 const timing = timings.find((t) => t.value === e.target.value);
                 if (timing)
@@ -172,11 +195,18 @@ export function CoverageItemForm({
                   }));
               }}
             >
-              {timings.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
+              {timings.map((t) => {
+                // Show an incompatible saved offset on an inactive record
+                // until the manager explicitly changes the timing or shift.
+                const valid = validTiming(t);
+                if (!valid && t.value !== timingValue) return null;
+                return (
+                  <option key={t.value} value={t.value} disabled={!valid}>
+                    {t.label}
+                    {!valid && " (incompatible with shift)"}
+                  </option>
+                );
+              })}
             </select>
           </label>
           <label>
@@ -244,7 +274,7 @@ export function CoverageItemForm({
             <textarea
               rows={3}
               maxLength={8000}
-              placeholder="Scheduling notes only — no patient or medical details."
+              placeholder={NOTES_PLACEHOLDER}
               value={data.notes ?? ""}
               onChange={(e) =>
                 setData((d) => ({ ...d, notes: e.target.value || null }))

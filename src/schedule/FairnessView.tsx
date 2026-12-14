@@ -2,7 +2,11 @@ import { lazy, Suspense, useMemo, useState } from "react";
 import { formatHours } from "../lib/duration";
 import { employmentLabels, holidayGroupLabels } from "../lib/employees";
 import { displayLocalDate } from "../lib/localDate";
-import type { FairnessRow, FairnessSummary } from "../lib/schedulingPolicy";
+import {
+  shiftShare,
+  type FairnessRow,
+  type FairnessSummary,
+} from "../lib/schedulingPolicy";
 
 const FairnessHistory = lazy(() =>
   import("./FairnessHistory").then((m) => ({ default: m.FairnessHistory })),
@@ -17,6 +21,7 @@ export function FairnessView({
   endDate,
   totalDays,
   filterText,
+  matchingStaff,
   onSelectStaff,
 }: {
   summary: FairnessSummary;
@@ -24,9 +29,10 @@ export function FairnessView({
   endDate?: string | undefined;
   totalDays?: number | undefined;
   filterText: string;
-  onSelectStaff: (displayName: string) => void;
+  matchingStaff: ReadonlySet<string> | null;
+  onSelectStaff: (row: FairnessRow) => void;
 }) {
-  const [history, setHistory] = useState(false);
+  const [history, setHistory] = useState<"history" | "coverage" | null>(null);
   const [sortBy, setSortBy] = useState<SortColumn>("name");
   const [sortAsc, setSortAsc] = useState(true);
 
@@ -41,7 +47,11 @@ export function FairnessView({
   const rows = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     const filtered = q
-      ? summary.rows.filter((r) => r.displayName.toLowerCase().includes(q))
+      ? summary.rows.filter(
+          (r) =>
+            matchingStaff?.has(r.employeeId) ||
+            r.displayName.toLowerCase().includes(q),
+        )
       : [...summary.rows];
     filtered.sort((a, b) => {
       let cmp = 0;
@@ -72,16 +82,7 @@ export function FairnessView({
       return sortAsc ? cmp : -cmp;
     });
     return filtered;
-  }, [summary.rows, filterText, sortBy, sortAsc]);
-
-  const maxWeekends = useMemo(
-    () => Math.max(0, ...summary.rows.map((r) => r.weekendShifts)),
-    [summary.rows],
-  );
-  const maxNights = useMemo(
-    () => Math.max(0, ...summary.rows.map((r) => r.nightShifts)),
-    [summary.rows],
-  );
+  }, [summary.rows, filterText, matchingStaff, sortBy, sortAsc]);
 
   const sortHeader = (col: SortColumn, label: string, numeric = false) => {
     const active = sortBy === col;
@@ -109,39 +110,31 @@ export function FairnessView({
     );
   };
 
-  const renderHoursBar = (row: FairnessRow) => {
-    const pct =
-      row.targetMinutes && row.targetMinutes > 0
-        ? Math.min(100, Math.round((row.paidMinutes / row.targetMinutes) * 100))
-        : row.paidMinutes > 0
-          ? 100
-          : 0;
-    const tone =
-      row.overtimeMinutes > 0 ? "is-danger" : row.underMinimum ? "is-warn" : "";
+  const renderHours = (row: FairnessRow) => {
+    const m = row.minimum;
     return (
       <div className="fairness-hours-cell">
         <div className="fairness-hours-text">
           <strong>{formatHours(row.paidMinutes)}</strong>
-          {row.targetMinutes !== null && (
-            <span className="muted"> / {formatHours(row.targetMinutes)}</span>
-          )}
           <span className="muted">
             {" "}
             ({row.shiftCount} {row.shiftCount === 1 ? "shift" : "shifts"})
           </span>
         </div>
-        {row.underMinimum && (
-          <span className="tag tag-warn">
-            Below minimum in a complete period
+        {m && (
+          <span className={m.under ? "tag tag-warn" : "muted"}>
+            {m.hours
+              ? formatHours(m.required)
+              : m.required + (m.required === 1 ? " shift" : " shifts")}{" "}
+            met in {m.met} of {m.count}{" "}
+            {m.weekly
+              ? m.count === 1
+                ? "week"
+                : "weeks"
+              : m.count === 1
+                ? "two-week period"
+                : "two-week periods"}
           </span>
-        )}
-        {row.targetMinutes !== null && (
-          <div className="staff-hours-track" aria-hidden="true">
-            <div
-              className={`staff-hours-fill ${tone}`}
-              style={{ width: `${pct}%` }}
-            />
-          </div>
         )}
       </div>
     );
@@ -154,15 +147,19 @@ export function FairnessView({
       {history && (
         <Suspense fallback={<p role="status">Loading history…</p>}>
           <FairnessHistory
+            mode={history}
             initialEnd={endDate}
-            onClose={() => setHistory(false)}
+            onClose={() => setHistory(null)}
           />
         </Suspense>
       )}
       {startDate && endDate && (
         <div className="fairness-scope-bar">
-          <button className="btn btn-sm" onClick={() => setHistory(true)}>
+          <button className="btn btn-sm" onClick={() => setHistory("history")}>
             Fairness history…
+          </button>
+          <button className="btn btn-sm" onClick={() => setHistory("coverage")}>
+            Coverage history…
           </button>
           <span className="tag fairness-scope-pill">
             Scope: Full schedule ·{" "}
@@ -174,7 +171,8 @@ export function FairnessView({
               : ""}
           </span>
           <span className="fine-print">
-            Click any staff member to filter the board to their shifts.
+            Select a name to see shifts. Weekend and night percentages use each
+            person’s scheduled shifts.
           </span>
         </div>
       )}
@@ -240,14 +238,12 @@ export function FairnessView({
           </thead>
           <tbody>
             {rows.map((row) => {
-              const wkPct =
-                maxWeekends > 0
-                  ? Math.round((row.weekendShifts / maxWeekends) * 100)
-                  : 0;
-              const ntPct =
-                maxNights > 0
-                  ? Math.round((row.nightShifts / maxNights) * 100)
-                  : 0;
+              const wkPct = row.shiftCount
+                ? (100 * row.weekendShifts) / row.shiftCount
+                : 0;
+              const ntPct = row.shiftCount
+                ? (100 * row.nightShifts) / row.shiftCount
+                : 0;
               const isWeekendOutlier =
                 weekendSpread >= 2 &&
                 row.weekendShifts === summary.maxWeekends &&
@@ -256,7 +252,7 @@ export function FairnessView({
                 <tr
                   key={row.employeeId}
                   className="fairness-row"
-                  onClick={() => onSelectStaff(row.displayName)}
+                  onClick={() => onSelectStaff(row)}
                 >
                   <th scope="row">
                     <button
@@ -264,7 +260,7 @@ export function FairnessView({
                       className="btn-link fairness-staff-btn"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onSelectStaff(row.displayName);
+                        onSelectStaff(row);
                       }}
                     >
                       {row.displayName}
@@ -282,7 +278,7 @@ export function FairnessView({
                         : "Staff"}
                     </span>
                   </td>
-                  <td>{renderHoursBar(row)}</td>
+                  <td>{renderHours(row)}</td>
                   <td className="is-num">
                     {row.overtimeMinutes > 0 ? (
                       <span className="tag tag-danger display">
@@ -303,7 +299,8 @@ export function FairnessView({
                       <span
                         className={`display${isWeekendOutlier ? " fairness-outlier" : row.weekendShifts === 0 ? " muted" : ""}`}
                       >
-                        {row.weekendShifts}
+                        {row.shiftCount ? row.weekendShifts + " · " : ""}
+                        {shiftShare(row.weekendShifts, row.shiftCount)}
                       </span>
                     </div>
                   </td>
@@ -318,7 +315,8 @@ export function FairnessView({
                       <span
                         className={`display${row.nightShifts === 0 ? " muted" : ""}`}
                       >
-                        {row.nightShifts}
+                        {row.shiftCount ? row.nightShifts + " · " : ""}
+                        {shiftShare(row.nightShifts, row.shiftCount)}
                       </span>
                     </div>
                   </td>
@@ -356,7 +354,7 @@ export function FairnessView({
       <p className="fine-print">
         Click any staff member to filter the Staffing Board to their shifts.
         Totals include active employees with zero shifts and count this schedule
-        only.
+        only. Minimums are checked separately for each complete period.
       </p>
     </div>
   );

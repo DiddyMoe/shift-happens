@@ -1,29 +1,215 @@
-//! Read-only review data. None of these operations modify assignments.
+//! Review data and publication dates. None of these operations modify assignments.
 use crate::{
     availability_pto::PtoData,
-    error::AppResult,
+    error::{AppResult, ErrorCode},
     local_values::{LocalDate, LocalDateTime, LocalInterval},
+    roster_labels::{Labels, Source},
+    schedule_assignments::{Assignment, verify_assignment},
     schedules::ScheduleStatus,
 };
+use futures_util::TryStreamExt;
 use serde::Serialize;
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Serialize, FromRow)]
-pub struct PreviousSlot {
-    assignment_id: String,
+#[derive(FromRow)]
+struct ChangedAssignment {
     employee_id: Option<String>,
     employee_name: Option<String>,
-    final_revision: i64,
+    #[sqlx(flatten)]
+    current: Assignment,
 }
 
-pub async fn previous(pool: &SqlitePool, id: &str) -> AppResult<Vec<PreviousSlot>> {
-    Ok(sqlx::query_as(
-        "SELECT assignment_id,employee_id,employee_name,final_revision
-        FROM reopened_roster WHERE schedule_id=?",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await?)
+#[derive(Serialize)]
+struct ShiftChange {
+    assignment_id: String,
+    // Only slots of the same coverage item on the same operational date
+    // are interchangeable. Overnight shifts can share a clock date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slot_group: Option<(String, String)>,
+    employee_id: Option<String>,
+    employee_name: Option<String>,
+    current_id: Option<String>,
+    current_name: Option<String>,
+    actual_start_datetime: String,
+    actual_end_datetime: String,
+    position: String,
+}
+
+#[derive(Serialize, PartialEq, Eq, PartialOrd, Ord)]
+struct LabelChange {
+    before: String,
+    after: String,
+    employee_id: String,
+}
+
+#[derive(Serialize)]
+pub struct RosterChanges {
+    current_date: Option<String>,
+    published_on: Option<String>,
+    final_revision: Option<i64>,
+    changes: Vec<ShiftChange>,
+    label_changes: BTreeSet<LabelChange>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Baseline {
+    Published,
+    Reopened,
+}
+
+/// Read the comparison and its shift details at one revision. Only changed
+/// assignments need full validation and only printable fields leave Rust.
+pub async fn compare(
+    pool: &SqlitePool,
+    request: crate::employees::RevisionRequest,
+    baseline: Baseline,
+) -> AppResult<RosterChanges> {
+    let mut tx = pool.begin().await?;
+    let row = crate::schedules::read_schedule(&mut tx, &request.id).await?;
+    crate::employees::check_revision(&row.id, row.revision, request.expected_revision)?;
+    let (table, source, published_on, final_revision) = match baseline {
+        Baseline::Published => {
+            let saved = sqlx::query_as::<_, (String, i64)>(
+                "SELECT published_on, final_revision FROM published_roster WHERE schedule_id=?",
+            )
+            .bind(&row.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let (date, revision) = saved.unzip();
+            ("published_slots", Source::Published, date, revision)
+        }
+        Baseline::Reopened => {
+            let revision = sqlx::query_scalar::<_, i64>(
+                "SELECT final_revision FROM reopened_roster WHERE schedule_id=? LIMIT 1",
+            )
+            .bind(&row.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            ("reopened_roster", Source::Reopened, None, revision)
+        }
+    };
+    let mut report = RosterChanges {
+        current_date: row.published_on.clone(),
+        published_on,
+        final_revision,
+        changes: Vec::new(),
+        label_changes: BTreeSet::new(),
+    };
+    if final_revision.is_none() {
+        tx.rollback().await?;
+        return Ok(report);
+    }
+    // Slots cannot be added, removed or moved after generation. Refuse a
+    // partial comparison if the stored baseline is missing any of them.
+    let join = format!(
+        "FROM schedule_assignments a LEFT JOIN {table} p
+        ON p.schedule_id=a.schedule_id AND p.assignment_id=a.id WHERE a.schedule_id=?"
+    );
+    // IS NOT includes newly open shifts and openings filled since publication.
+    let differs = "p.employee_id IS NOT a.assigned_employee_id OR p.employee_name IS NOT a.employee_display_name_snapshot";
+    let counts = format!(
+        "SELECT (SELECT json_extract(generation_settings_snapshot,'$.expected_assignment_count') FROM schedules WHERE id=?),
+        (SELECT count(*) FROM {table} WHERE schedule_id=?),
+        count(*), count(p.assignment_id), count(*) FILTER (WHERE {differs}) {join}"
+    );
+    let (expected, saved, current, paired, changed) = sqlx::QueryBuilder::<Sqlite>::new("")
+        .push(&counts)
+        .build_query_as::<(i64, i64, i64, i64, i64)>()
+        .bind(&row.id)
+        .bind(&row.id)
+        .bind(&row.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if current != expected || saved != expected || paired != expected {
+        return Err(crate::error::AppError::new(
+            ErrorCode::InvalidSchedule,
+            "The saved roster and current schedule have different shifts. Check the schedule before sharing.",
+        ));
+    }
+
+    if changed > 0 {
+        let before = Labels::read(&mut tx, &row.id, source).await?;
+        let after = Labels::read(&mut tx, &row.id, Source::Assignments).await?;
+        // A colleague joining or leaving can renumber a retained employee.
+        // Show the label transition once, without counting a reassignment.
+        if before != after {
+            let sql = format!("SELECT DISTINCT p.employee_id,p.employee_name {join}
+                AND p.employee_id=a.assigned_employee_id AND p.employee_name=a.employee_display_name_snapshot");
+            let retained = sqlx::QueryBuilder::<Sqlite>::new("")
+                .push(&sql)
+                .build_query_as::<(String, String)>()
+                .bind(&row.id)
+                .fetch_all(&mut *tx)
+                .await?;
+            for (id, mut name) in retained {
+                let mut current = name.clone();
+                before.apply(&id, &mut name);
+                after.apply(&id, &mut current);
+                if name != current {
+                    report.label_changes.insert(LabelChange {
+                        before: name,
+                        after: current,
+                        employee_id: id,
+                    });
+                }
+            }
+        }
+        // Use the board's indexed slot order. Stream full rows so even a
+        // large revision retains only the small printable fields per change.
+        let sql = format!(
+            "SELECT p.employee_id,p.employee_name,a.* {join}
+            AND ({differs}) ORDER BY a.schedule_date,a.coverage_sort_order_snapshot,
+            a.coverage_slot_index_snapshot,a.actual_start_datetime,a.id"
+        );
+        let mut query = sqlx::QueryBuilder::<Sqlite>::new("");
+        let mut rows = query
+            .push(&sql)
+            .build_query_as::<ChangedAssignment>()
+            .bind(&row.id)
+            .fetch(&mut *tx);
+        while let Some(item) = rows.try_next().await? {
+            let a = item.current;
+            verify_assignment(&a, &row)?;
+            let mut old = item.employee_name;
+            let mut new = a.editable.employee_display_name_snapshot;
+            if let (Some(id), Some(name)) = (&item.employee_id, &mut old) {
+                before.apply(id, name);
+            }
+            if let (Some(id), Some(name)) = (&a.editable.assigned_employee_id, &mut new) {
+                after.apply(id, name);
+            }
+            if item.employee_id == a.editable.assigned_employee_id {
+                if let (Some(employee_id), Some(old), Some(new)) = (item.employee_id, old, new)
+                    && old != new
+                {
+                    report.label_changes.insert(LabelChange {
+                        before: old,
+                        after: new,
+                        employee_id,
+                    });
+                }
+                continue;
+            }
+            report.changes.push(ShiftChange {
+                assignment_id: a.id,
+                slot_group: (a.structure.coverage_required_count_snapshot > 1)
+                    .then_some((a.structure.schedule_date, a.structure.coverage_item_id)),
+                employee_id: item.employee_id,
+                employee_name: old,
+                current_id: a.editable.assigned_employee_id,
+                current_name: new,
+                actual_start_datetime: a.structure.actual_start_datetime,
+                actual_end_datetime: a.structure.actual_end_datetime,
+                position: a
+                    .structure
+                    .position_display_snapshot
+                    .unwrap_or(a.structure.position_name_snapshot),
+            });
+        }
+    }
+    tx.rollback().await?;
+    Ok(report)
 }
 
 #[derive(Serialize, FromRow)]
@@ -35,9 +221,30 @@ pub struct Impact {
     position: String,
     actual_start_datetime: String,
     actual_end_datetime: String,
+    locked: bool,
+    #[sqlx(skip)]
+    replacements: Option<ReplacementSummary>,
 }
 
-pub async fn impact(pool: &SqlitePool, entry: PtoData) -> AppResult<Vec<Impact>> {
+#[derive(Serialize)]
+struct ReplacementSummary {
+    count: usize,
+    shared: usize,
+    preview: Vec<ReplacementName>,
+}
+
+#[derive(Serialize)]
+struct ReplacementName {
+    employee_id: String,
+    review: bool,
+    shared: bool,
+}
+
+pub async fn impact(
+    pool: &SqlitePool,
+    entry: PtoData,
+    edited_id: Option<String>,
+) -> AppResult<Vec<Impact>> {
     let shape = entry.shape()?;
     let first = LocalDate::parse(&entry.start_date)?;
     let last = LocalDate::parse(&entry.end_date)?;
@@ -45,8 +252,9 @@ pub async fn impact(pool: &SqlitePool, entry: PtoData) -> AppResult<Vec<Impact>>
     let end = shape.on_date(last)?.end();
     // The employee/actual-start index also covers prior-night assignments.
     // A shift is shorter than a civil day, so bound the scan on both sides.
+    let mut tx = pool.begin().await?;
     let rows = sqlx::query_as::<_, Impact>(
-        "SELECT a.schedule_id,s.name AS schedule_name,s.status,a.id,
+        "SELECT a.schedule_id,s.name AS schedule_name,s.status,a.id,a.locked,
          coalesce(a.position_display_snapshot,a.position_name_snapshot) AS position,
          a.actual_start_datetime,a.actual_end_datetime
          FROM schedule_assignments a JOIN schedules s ON a.schedule_id=s.id
@@ -58,7 +266,7 @@ pub async fn impact(pool: &SqlitePool, entry: PtoData) -> AppResult<Vec<Impact>>
     .bind(first.subtract_days(1).unwrap_or(first).format())
     .bind(end.format())
     .bind(start.format())
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let mut hits = Vec::new();
     for row in rows {
@@ -77,6 +285,89 @@ pub async fn impact(pool: &SqlitePool, entry: PtoData) -> AppResult<Vec<Impact>>
             date = date.add_days(1)?;
         }
     }
+    let mut targets = BTreeMap::<String, BTreeSet<String>>::new();
+    for row in &hits {
+        if !row.locked {
+            targets
+                .entry(row.schedule_id.clone())
+                .or_default()
+                .insert(row.id.clone());
+        }
+    }
+    let mut options = BTreeMap::new();
+    let mut remaining = crate::local_values::GENERATION_CANDIDATE_LIMIT;
+    for (id, slots) in targets {
+        let schedule = crate::schedules::read_schedule(&mut tx, &id).await?;
+        // Replacement suggestions are advisory. A roster beyond the editor's
+        // analysis limits must still be visible when reviewing leave.
+        let sources = match crate::editor_analysis::load(&mut tx, &schedule).await {
+            Err(e) if matches!(e.code, ErrorCode::InputLimitExceeded) => continue,
+            result => result?,
+        };
+        let Some(left) = remaining.checked_sub(sources.pto_cost(slots.len())) else {
+            break;
+        };
+        remaining = left;
+        let edited_id = edited_id.clone();
+        let choices = tauri::async_runtime::spawn_blocking(move || {
+            sources.pto_options(&schedule, &slots, edited_id.as_deref())
+        })
+        .await
+        .map_err(|_| crate::generation_inputs::arithmetic_error())?;
+        match choices {
+            Err(e) if matches!(e.code, ErrorCode::InputLimitExceeded) => continue,
+            result => options.extend(result?),
+        }
+    }
+    tx.rollback().await?;
+    // Rows are ordered by actual start. The farthest prior end is enough to
+    // flag both sides of every overlap, even across alternate rosters.
+    let mut latest = BTreeMap::<&str, usize>::new();
+    let mut shared = vec![BTreeSet::new(); hits.len()];
+    for (index, row) in hits.iter().enumerate() {
+        let Some(choices) = options.get(&row.id) else {
+            continue;
+        };
+        for (id, _) in choices {
+            if let Some(&prior) = latest.get(id.as_ref()) {
+                let end = &hits[prior].actual_end_datetime;
+                if end > &row.actual_start_datetime {
+                    shared[index].insert(id.as_ref());
+                    shared[prior].insert(id.as_ref());
+                }
+                if end >= &row.actual_end_datetime {
+                    continue;
+                }
+            }
+            latest.insert(id.as_ref(), index);
+        }
+    }
+    for (row, shared) in hits.iter_mut().zip(shared) {
+        let Some(choices) = options.get(&row.id) else {
+            continue;
+        };
+        let preview = choices
+            .iter()
+            .filter(|(_, review)| !review)
+            .chain(choices.iter().filter(|(_, review)| *review))
+            .take(8)
+            .map(|(id, review)| ReplacementName {
+                employee_id: id.to_string(),
+                review: *review,
+                shared: shared.contains(id.as_ref()),
+            })
+            .collect();
+        row.replacements = Some(ReplacementSummary {
+            count: choices.len(),
+            shared: shared.len(),
+            preview,
+        });
+    }
+    hits.sort_by_key(|row| match &row.replacements {
+        Some(summary) if summary.count == 0 => (0, 0),
+        None => (1, 0),
+        Some(summary) => (2, summary.count),
+    });
     Ok(hits)
 }
 
@@ -99,12 +390,22 @@ pub struct BoundaryShift {
     assignment_source: String,
 }
 
-/// Only a workweek at the chosen edge can contribute. Also covers the
-/// maximum 48-hour rest setting and the next-day coverage offsets.
-pub async fn boundary(
-    pool: &SqlitePool,
-    request: BoundaryRequest,
-) -> AppResult<Vec<BoundaryShift>> {
+#[derive(Default, Serialize)]
+struct EdgeRun {
+    work: i64,
+    night: i64,
+    long: i64,
+}
+
+#[derive(Serialize)]
+pub struct Boundary {
+    shifts: Vec<BoundaryShift>,
+    runs: BTreeMap<String, EdgeRun>,
+}
+
+/// Rest and weekly hours need one week of detail. For longer runs return
+/// only consecutive day counts from the selected final's adjoining edge.
+pub async fn boundary(pool: &SqlitePool, request: BoundaryRequest) -> AppResult<Boundary> {
     let mut tx = pool.begin().await?;
     let row = crate::schedules::read_schedule(&mut tx, &request.schedule.id).await?;
     crate::employees::check_revision(&row.id, row.revision, request.schedule.expected_revision)?;
@@ -132,8 +433,35 @@ pub async fn boundary(
     .bind(b.format())
     .fetch_all(&mut *tx)
     .await?;
+    let edge = if request.previous { last } else { first };
+    let days = sqlx::query_as::<_, (String, i64, bool, bool)>(
+        "SELECT assigned_employee_id, CAST(abs(julianday(schedule_date)-julianday(?)) AS INTEGER) AS distance,
+         max(shift_night_snapshot), max(unixepoch(actual_end_datetime)-unixepoch(actual_start_datetime) >= 43200)
+         FROM schedule_assignments WHERE schedule_id=? AND assigned_employee_id IS NOT NULL AND open_shift=0
+         GROUP BY assigned_employee_id,schedule_date ORDER BY distance",
+    )
+    .bind(edge.format())
+    .bind(&row.id)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(shifts)
+    let mut runs = BTreeMap::<String, EdgeRun>::new();
+    for (id, distance, night, long) in days {
+        if distance != 0 && !runs.contains_key(&id) {
+            continue;
+        }
+        let run = runs.entry(id).or_default();
+        if run.work == distance {
+            run.work += 1;
+        }
+        if night && run.night == distance {
+            run.night += 1;
+        }
+        if long && run.long == distance {
+            run.long += 1;
+        }
+    }
+    Ok(Boundary { shifts, runs })
 }
 
 #[derive(serde::Deserialize)]
@@ -155,9 +483,19 @@ pub struct DailyWork {
     pub holidays: i64,
 }
 
-/// Retain only daily totals, so reviewing a few weeks doesn't transfer whole
-/// years of assignment details or notes. Never count competing finals together.
-pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<Vec<DailyWork>> {
+#[derive(Serialize)]
+struct HistoryRange {
+    id: String,
+    first: String,
+    last: String,
+}
+
+// Both reports use the same revision, window and overlap checks within
+// the transaction that reads the aggregates.
+async fn history_ranges(
+    tx: &mut Transaction<'_, Sqlite>,
+    request: HistoryRequest,
+) -> AppResult<String> {
     use crate::error::{AppError, ErrorCode};
     let start = LocalDate::parse(&request.start)?;
     let end = LocalDate::parse(&request.end)?;
@@ -171,11 +509,13 @@ pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<Ve
             "Choose final schedules within an eight-week window.",
         ));
     }
-    let mut tx = pool.begin().await?;
     let mut dates = std::collections::BTreeSet::new();
-    let mut days = Vec::new();
+    let mut ranges = Vec::new();
+    let schedules = crate::schedules::read_history_schedules(tx, &request.schedules).await?;
     for selected in request.schedules {
-        let row = crate::schedules::read_schedule(&mut tx, &selected.id).await?;
+        let row = schedules.get(&selected.id).ok_or_else(|| {
+            AppError::new(ErrorCode::NotFound, "The schedule could not be found.")
+        })?;
         crate::employees::check_revision(&row.id, row.revision, selected.expected_revision)?;
         let first = start.max(LocalDate::parse(&row.start_date)?);
         let last = end.min(LocalDate::parse(&row.end_date)?);
@@ -193,23 +533,189 @@ pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<Ve
                 ));
             }
         }
-        let totals=sqlx::query_as::<_,DailyWork>(
-            "SELECT assigned_employee_id AS employee_id, max(employee_display_name_snapshot) AS name,
-            schedule_date AS date, sum(shift_paid_minutes_snapshot) AS minutes, count(*) AS shifts,
-            sum(shift_night_snapshot) AS nights, count(holiday_id) AS holidays
-            FROM schedule_assignments WHERE schedule_id=? AND schedule_date BETWEEN ? AND ?
-            AND assigned_employee_id IS NOT NULL AND open_shift=0
-            GROUP BY schedule_date, assigned_employee_id LIMIT ?"
-        ).bind(row.id).bind(first.format()).bind(last.format()).bind((100001-days.len()) as i64).fetch_all(&mut *tx).await?;
-        days.extend(totals);
-        if days.len() > 100000 {
-            return Err(crate::local_values::input_limit_error(
-                "daily_totals",
-                100000,
-                days.len(),
-            ));
-        }
+        ranges.push(HistoryRange {
+            id: selected.id,
+            first: first.format(),
+            last: last.format(),
+        });
+    }
+    // Bind the validated windows together to drive the assignment index once
+    // per range without a database round trip for each selected final.
+    serde_json::to_string(&ranges).map_err(|_| {
+        AppError::new(
+            ErrorCode::InvalidSchedule,
+            "Could not prepare the history window.",
+        )
+    })
+}
+
+/// Retain only daily totals, so reviewing a few weeks doesn't transfer whole
+/// years of assignment details or notes.
+pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<Vec<DailyWork>> {
+    let mut tx = pool.begin().await?;
+    let windows = history_ranges(&mut tx, request).await?;
+    let days = sqlx::query_as::<_, DailyWork>(
+        "SELECT a.assigned_employee_id AS employee_id, max(a.employee_display_name_snapshot) AS name,
+         a.schedule_date AS date, sum(a.shift_paid_minutes_snapshot) AS minutes, count(*) AS shifts,
+         sum(a.shift_night_snapshot) AS nights, count(a.holiday_id) AS holidays
+         FROM json_each(?) AS w CROSS JOIN schedule_assignments AS a
+         WHERE a.schedule_id=(w.value->>'id')
+           AND a.schedule_date BETWEEN (w.value->>'first') AND (w.value->>'last')
+           AND a.assigned_employee_id IS NOT NULL AND a.open_shift=0
+         GROUP BY w.key, a.schedule_date, a.assigned_employee_id
+         ORDER BY w.key, a.schedule_date, a.assigned_employee_id LIMIT 100001",
+    )
+    .bind(windows)
+    .fetch_all(&mut *tx)
+    .await?;
+    if days.len() > 100000 {
+        return Err(crate::local_values::input_limit_error(
+            "daily_totals",
+            100000,
+            days.len(),
+        ));
     }
     tx.commit().await?;
     Ok(days)
+}
+
+#[derive(Serialize, FromRow)]
+pub struct PositionDay {
+    date: String,
+    position_id: String,
+    position: String,
+    slots: i64,
+    open_slots: i64,
+    edited: i64,
+}
+
+#[derive(Serialize)]
+pub struct CoverageHistory {
+    days: Vec<PositionDay>,
+    publications: std::collections::BTreeMap<String, String>,
+}
+
+pub async fn coverage_history(
+    pool: &SqlitePool,
+    request: HistoryRequest,
+) -> AppResult<CoverageHistory> {
+    let mut tx = pool.begin().await?;
+    let windows = history_ranges(&mut tx, request).await?;
+    let publications = sqlx::query_as::<_, (String, String)>(
+        "SELECT schedule_id, published_on FROM roster_publication
+         WHERE schedule_id IN (SELECT value->>'id' FROM json_each(?))",
+    )
+    .bind(&windows)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (_, date) in &publications {
+        LocalDate::parse(date)?;
+    }
+    let publications = publications.into_iter().collect();
+    let days = sqlx::query_as::<_, PositionDay>(
+        "SELECT a.schedule_date AS date, a.shift_position_id AS position_id,
+         max(coalesce(a.position_display_snapshot,a.position_name_snapshot)) AS position,
+         count(*) AS slots, sum(a.open_shift) AS open_slots, sum(a.manually_edited) AS edited
+         FROM json_each(?) AS w CROSS JOIN schedule_assignments AS a
+         WHERE a.schedule_id=(w.value->>'id')
+           AND a.schedule_date BETWEEN (w.value->>'first') AND (w.value->>'last')
+         GROUP BY a.schedule_date,a.shift_position_id LIMIT 100001",
+    )
+    .bind(&windows)
+    .fetch_all(&mut *tx)
+    .await?;
+    if days.len() > 100000 {
+        return Err(crate::local_values::input_limit_error(
+            "position_days",
+            100000,
+            days.len(),
+        ));
+    }
+    tx.commit().await?;
+    Ok(CoverageHistory { days, publications })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicationRequest {
+    schedule_id: String,
+    expected_revision: i64,
+    expected_date: Option<String>,
+    published_on: Option<String>,
+}
+
+pub async fn update_publication(
+    pool: &SqlitePool,
+    request: PublicationRequest,
+) -> AppResult<Option<String>> {
+    use crate::error::{AppError, ErrorCode};
+    let (_guard, mut tx) = crate::schedule_write::SCHEDULE_WRITES.begin(pool).await?;
+    let row = crate::schedules::read_schedule(&mut tx, &request.schedule_id).await?;
+    crate::employees::check_revision(&row.id, row.revision, request.expected_revision)?;
+    crate::employees::require_not_archived(&row.archived_at)?;
+    if row.status != ScheduleStatus::Final {
+        return Err(AppError::new(
+            ErrorCode::InvalidSchedule,
+            "Select an active final roster.",
+        ));
+    }
+    let previous = row.published_on;
+    if previous != request.expected_date {
+        return Err(AppError::new(
+            ErrorCode::StaleRevision,
+            "This date changed. Reopen coverage history before editing it.",
+        ));
+    }
+    if let Some(date) = &request.published_on {
+        LocalDate::parse(date)?;
+        let today: String = sqlx::query_scalar("SELECT date('now','localtime')")
+            .fetch_one(&mut *tx)
+            .await?;
+        if date > &today {
+            return Err(AppError::new(
+                ErrorCode::InvalidSchedule,
+                "Publication cannot be in the future.",
+            ));
+        }
+        if previous.is_some() {
+            // Correcting a date does not require copying the roster again.
+            sqlx::query("UPDATE published_roster SET published_on=? WHERE schedule_id=?")
+                .bind(date)
+                .bind(&row.id)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            sqlx::query("DELETE FROM published_roster WHERE schedule_id=?")
+                .bind(&row.id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO published_roster (schedule_id, published_on, final_revision) VALUES (?, ?, ?)")
+                .bind(&row.id)
+                .bind(date)
+                .bind(row.revision)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(
+            "INSERT INTO roster_publication (schedule_id, published_on) VALUES (?, ?)
+            ON CONFLICT(schedule_id) DO UPDATE SET published_on=excluded.published_on",
+        )
+        .bind(&row.id)
+        .bind(date)
+        .execute(&mut *tx)
+        .await?;
+    } else if previous.is_some() {
+        // Explicitly retracting a mistaken publication also retracts its
+        // comparison. The automatic date reset on reopen leaves it intact.
+        sqlx::query("DELETE FROM published_roster WHERE schedule_id=?")
+            .bind(&row.id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM roster_publication WHERE schedule_id=?")
+            .bind(&row.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(request.published_on)
 }

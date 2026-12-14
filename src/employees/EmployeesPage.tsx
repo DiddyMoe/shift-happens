@@ -1,11 +1,14 @@
+import { pendingDrafts, useWindowDraft } from "../hooks/useWindowDraft";
+import { useDraftSwitch } from "../hooks/useDraftSwitch";
 import { RosterImport } from "./RosterImport";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useMemo, useRef, useState } from "react";
+import { staffLabels, staffSearchIndex } from "../lib/staffLabels";
+import { useBlocker, useSearchParams } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
-import { useTablistKeys } from "../hooks/useTablistKeys";
+import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import { formatHours } from "../lib/duration";
 import {
   archiveEmployee,
@@ -40,8 +43,7 @@ import {
 } from "../RecordControls";
 import {
   getScheduleDashboard,
-  listAssignments,
-  type Assignment,
+  listEmployeeAssignments,
 } from "../lib/schedules";
 import { EmployeeSchedule } from "./EmployeeSchedule";
 import { EmployeeForm } from "./EmployeeForm";
@@ -55,19 +57,8 @@ type SwitchTarget =
   | { kind: "employee"; employee: Employee }
   | { kind: "new" }
   | { kind: "close" }
-  | { kind: "link"; to: string };
+  | { kind: "link"; proceed: () => void };
 const typeFilterLabels = { all: "All types", ...employmentLabels };
-
-/** The value after it has stopped changing for `delay` ms, so typing in the
- * search box runs one query per pause instead of one per keystroke. */
-function useSettledValue<T>(value: T, delay: number): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(value), delay);
-    return () => window.clearTimeout(timer);
-  }, [value, delay]);
-  return settled;
-}
 
 /** The minimum for a list row, e.g. "minimum 40 h each workweek". */
 function MinimumPhrase({ rule }: { rule: EmploymentDefaults }) {
@@ -113,33 +104,24 @@ function newEmployee(defaults: EmploymentDefaults): EmployeeData {
 }
 
 export function Employees() {
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const dashboard = useCommandQuery("schedule", getScheduleDashboard);
-  const schedule = dashboard.data?.shown?.schedule ?? null;
-  const assigned = useCommandQuery(schedule?.id ?? null, () =>
-    listAssignments(schedule?.id ?? ""),
+  const [params] = useSearchParams();
+  // A new profile link starts with its own filters, selection and tab.
+  return <EmployeeDirectory key={params.toString()} searchParams={params} />;
+}
+
+function EmployeeDirectory({
+  searchParams,
+}: {
+  searchParams: URLSearchParams;
+}) {
+  const dashboard = useCommandQuery("schedule", () =>
+    getScheduleDashboard(false, true),
   );
-  const scheduled = useMemo(() => {
-    const byEmployee = new Map<
-      string,
-      { minutes: number; shifts: Assignment[] }
-    >();
-    if (!schedule || assigned.stale) return byEmployee;
-    for (const a of assigned.data ?? []) {
-      const id = a.assigned_employee_id;
-      if (!id || a.open_shift) continue;
-      const item = byEmployee.get(id) ?? { minutes: 0, shifts: [] };
-      item.minutes += a.shift_paid_minutes_snapshot;
-      item.shifts.push(a);
-      byEmployee.set(id, item);
-    }
-    for (const item of byEmployee.values())
-      item.shifts.sort((a, b) =>
-        a.actual_start_datetime.localeCompare(b.actual_start_datetime),
-      );
-    return byEmployee;
-  }, [assigned.data, assigned.stale, schedule]);
+  const schedule = dashboard.data?.shown?.schedule ?? null;
+  const minutes =
+    !dashboard.loading && !dashboard.error
+      ? dashboard.data?.employee_minutes
+      : null;
   const [filter, setFilter] = useState<RecordFilter>(() =>
     searchParams.get("show") === "archived" ? "archived" : "current",
   );
@@ -147,25 +129,24 @@ export function Employees() {
     "all",
   );
   const [search, setSearch] = useState("");
-  const searchQuery = useSettledValue(search, 200);
-  const list = useCommandQuery(
-    JSON.stringify([filter, employmentType, searchQuery]),
-    () =>
-      listEmployees(
-        filter,
-        employmentType === "all" ? null : employmentType,
-        searchQuery,
-      ),
+  const list = useCommandQuery(filter, () => listEmployees(filter, null, ""));
+  const { label } = useMemo(() => staffLabels(list.data ?? []), [list.data]);
+  const findStaff = useMemo(
+    () => staffSearchIndex(list.data ?? [], label),
+    [list.data, label],
   );
+  const visible = useMemo(() => {
+    const matches = findStaff(search);
+    return employmentType === "all"
+      ? matches
+      : matches.filter((e) => e.employment_type === employmentType);
+  }, [findStaff, search, employmentType]);
   // A save that finishes after you left and came back shows in the list.
   useOtherScreenChanges(() => {
     list.reload();
     dashboard.reload();
-    assigned.reload();
   });
-  const [detailTab, setDetailTab] = useState<EmployeeTab>(() =>
-    searchParams.get("tab") === "restrictions" ? "restrictions" : "profile",
-  );
+  const [detailTab, setDetailTab] = useState<EmployeeTab>("profile");
   const [selection, setSelection] = useState<{
     employee: Employee | null;
     draft: EmployeeData;
@@ -173,15 +154,30 @@ export function Employees() {
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState(0);
   const [formDirty, setFormDirty] = useState(false);
-  const [pendingSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
+  const [localSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
   const saveActionRef = useRef<(() => boolean) | null>(null);
   const afterSaveRef = useRef<SwitchTarget | null>(null);
-  function leaveProfile(to: string) {
-    if (busy) return false;
-    if (!formDirty) return true;
-    setPendingSwitch({ kind: "link", to });
-    return false;
-  }
+  const restrictions = useDraftSwitch();
+  const dirty = formDirty || restrictions.dirty;
+  useWindowDraft(
+    dirty,
+    (restrictions.dirty
+      ? formDirty
+        ? "profile and restrictions for "
+        : "restrictions for "
+      : "profile for ") +
+      (selection?.employee?.display_name ?? "a new employee"),
+  );
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !!pendingDrafts() &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        nextLocation.search !== currentLocation.search),
+  );
+  const pendingSwitch: SwitchTarget | null =
+    blocker.state === "blocked"
+      ? { kind: "link", proceed: blocker.proceed }
+      : localSwitch;
   // Changes only when a different record is opened, not when one is saved.
   const [formKey, setFormKey] = useState(0);
   const [reading, setReading] = useState(false);
@@ -200,28 +196,43 @@ export function Employees() {
   const focusAfterRender = useFocusAfterRender();
 
   // Support `?employee=<id>&tab=restrictions` deep-links from other screens.
-  const deepLinkedId = searchParams.get("employee");
+  const [deepLinkedId, setDeepLinkedId] = useState(
+    searchParams.get("employee"),
+  );
   const deepLinkedTab = searchParams.get("tab");
-  const deepLinkKey = deepLinkedId
-    ? `${deepLinkedId}:${deepLinkedTab ?? ""}`
-    : null;
-  const [appliedDeepLink, setAppliedDeepLink] = useState<string | null>(null);
-  if (deepLinkKey && deepLinkKey !== appliedDeepLink && list.data) {
+  // Resolve once. A later filter change must never replace an open draft.
+  if (
+    deepLinkedId &&
+    list.data &&
+    !list.loading &&
+    !list.error &&
+    !list.stale
+  ) {
+    setDeepLinkedId(null);
     const found = list.data.find((e) => e.id === deepLinkedId);
     if (found) {
-      setAppliedDeepLink(deepLinkKey);
       setSelection({ employee: found, draft: employeeData(found) });
       setFormKey((k) => k + 1);
       if (deepLinkedTab === "schedule") setDetailTab("schedule");
       else if (deepLinkedTab === "restrictions") setDetailTab("restrictions");
       else if (deepLinkedTab === "eligibility") setDetailTab("eligibility");
+    } else {
+      setFeedback({
+        failed: true,
+        stale: false,
+        message:
+          "The linked employee isn’t in this list. Check the status filter or select another employee.",
+      });
     }
   }
 
   const availableTabs: readonly EmployeeTab[] = selection?.employee
     ? ["profile", "eligibility", "restrictions", "schedule"]
     : ["profile", "eligibility"];
-  const onTabKeyDown = useTablistKeys(availableTabs, detailTab, setDetailTab);
+  function switchTab(tab: EmployeeTab) {
+    if (tab !== detailTab) restrictions.change(() => setDetailTab(tab));
+  }
+  const onTabKeyDown = useTablistKeys(availableTabs, detailTab, switchTab);
 
   function open(employee: Employee | null, draft: EmployeeData) {
     setSelection({ employee, draft });
@@ -238,7 +249,7 @@ export function Employees() {
     const current = selection?.employee;
     if (current?.id === employee.id && employee.revision <= current.revision)
       return;
-    if (formDirty) {
+    if (dirty) {
       setPendingSwitch({ kind: "employee", employee });
       return;
     }
@@ -262,7 +273,7 @@ export function Employees() {
     );
   }
   function close() {
-    if (formDirty) {
+    if (dirty) {
       setPendingSwitch({ kind: "close" });
       return;
     }
@@ -280,6 +291,7 @@ export function Employees() {
     }
   }
   function addEmployeeImmediate() {
+    setDeepLinkedId(null);
     void read(async () => {
       const defaults = readCommandResult(
         await getEmploymentDefaults("full_time"),
@@ -288,7 +300,7 @@ export function Employees() {
     });
   }
   function addEmployee() {
-    if (formDirty) {
+    if (dirty) {
       setPendingSwitch({ kind: "new" });
       return;
     }
@@ -327,8 +339,11 @@ export function Employees() {
           if (next) {
             list.reload();
             if (next.kind === "close") closeImmediate();
-            else if (next.kind === "new") addEmployeeImmediate();
-            else if (next.kind === "link") void navigate(next.to);
+            else if (next.kind === "new") {
+              setSelection({ employee: saved, draft: employeeData(saved) });
+              setFormDirty(false);
+              addEmployeeImmediate();
+            } else if (next.kind === "link") next.proceed();
             else open(next.employee, employeeData(next.employee));
             return;
           }
@@ -337,6 +352,7 @@ export function Employees() {
         },
         onFailure: () => {
           afterSaveRef.current = null;
+          blocker.reset?.();
         },
       },
     );
@@ -382,9 +398,14 @@ export function Employees() {
     });
   }
 
-  const selectedSchedule = selection?.employee
-    ? scheduled.get(selection.employee.id)
-    : null;
+  const selectedEmployeeId =
+    detailTab === "schedule" ? selection?.employee?.id : null;
+  const assigned = useCommandQuery(
+    selectedEmployeeId && schedule
+      ? JSON.stringify([schedule.id, schedule.revision, selectedEmployeeId])
+      : null,
+    () => listEmployeeAssignments(schedule!, selectedEmployeeId!),
+  );
   return (
     <section aria-labelledby="page-title" className="page">
       <header className="page-header">
@@ -422,6 +443,7 @@ export function Employees() {
         <RosterImport
           onClose={() => setImporting(false)}
           onSaved={(n) => {
+            setDeepLinkedId(null);
             setImported(n);
             setImporting(false);
             setSearch("");
@@ -457,7 +479,10 @@ export function Employees() {
         <RecordFilterSelect
           label="Status"
           value={filter}
-          onChange={setFilter}
+          onChange={(next) => {
+            setDeepLinkedId(null);
+            setFilter(next);
+          }}
         />
         <LabelSelect
           label="Employment type"
@@ -472,6 +497,7 @@ export function Employees() {
             type="button"
             className="btn btn-sm btn-quiet"
             onClick={() => {
+              setDeepLinkedId(null);
               setFilter("current");
               setEmploymentType("all");
               setSearch("");
@@ -494,13 +520,13 @@ export function Employees() {
             <div className="emp-list-state">
               <LoadError message={list.error} onRetry={list.reload} />
             </div>
-          ) : list.data === null ? (
+          ) : list.data === null || list.stale ? (
             <div className="emp-list-state">
               <p role="status" className="status-line">
                 Loading employees…
               </p>
             </div>
-          ) : list.data.length === 0 ? (
+          ) : visible.length === 0 ? (
             <div className="emp-list-state">
               <p className="muted">No employees match these filters.</p>
             </div>
@@ -508,17 +534,26 @@ export function Employees() {
             <>
               <p className="split-list-header">
                 <span>
-                  <span className="display">{list.data.length}</span>{" "}
-                  {list.data.length === 1 ? "employee" : "employees"}
+                  <span className="display">{visible.length}</span>{" "}
+                  {visible.length === 1 ? "employee" : "employees"}
                 </span>
               </p>
+              {schedule && minutes && (
+                <p className="field-help">
+                  Hours on{" "}
+                  {dashboard.data?.current.kind === "current"
+                    ? "current schedule"
+                    : "most recent schedule"}{" "}
+                  · {schedule.name} ({schedule.status})
+                </p>
+              )}
               <ul
                 ref={listRef}
                 className="record-list"
                 aria-label="Employees"
                 aria-busy={list.loading}
               >
-                {list.data.map((employee) => {
+                {visible.map((employee) => {
                   const selected = selection?.employee?.id === employee.id;
                   return (
                     <li key={employee.id}>
@@ -531,8 +566,8 @@ export function Employees() {
                         onClick={() => choose(employee)}
                       >
                         <span className="record-title">
-                          {employee.display_name}
-                          {selected && formDirty && (
+                          {label(employee.id, employee.display_name)}
+                          {selected && dirty && (
                             <span
                               className="dirty-dot"
                               title="Unsaved changes"
@@ -543,14 +578,12 @@ export function Employees() {
                         </span>
                         <span className="record-meta">
                           {employmentLabels[employee.employment_type]}{" "}
-                          {schedule && assigned.data && !assigned.stale && (
+                          {schedule && minutes && (
                             <span
                               className="tag employee-hours"
                               title={schedule.name + " scheduled hours"}
                             >
-                              {formatHours(
-                                scheduled.get(employee.id)?.minutes ?? 0,
-                              )}
+                              {formatHours(minutes[employee.id] ?? 0)}
                             </span>
                           )}{" "}
                           ·
@@ -571,12 +604,15 @@ export function Employees() {
                 <div>
                   <h2 ref={heading} tabIndex={-1}>
                     {selection.employee
-                      ? selection.employee.display_name
+                      ? label(
+                          selection.employee.id,
+                          selection.employee.display_name,
+                        )
                       : "New employee"}
                   </h2>
                 </div>
                 <div className="cluster">
-                  <SaveStatusPill dirty={formDirty} feedback={feedback} />
+                  <SaveStatusPill dirty={dirty} feedback={feedback} />
                   {selection.employee && (
                     <RecordStatusTag record={selection.employee} />
                   )}
@@ -598,29 +634,26 @@ export function Employees() {
               >
                 <button
                   type="button"
-                  role="tab"
                   className="tab"
-                  aria-selected={detailTab === "profile"}
-                  onClick={() => setDetailTab("profile")}
+                  {...tabProps(detailTab === "profile")}
+                  onClick={() => switchTab("profile")}
                 >
                   Profile &amp; Hours
                 </button>
                 <button
                   type="button"
-                  role="tab"
                   className="tab"
-                  aria-selected={detailTab === "eligibility"}
-                  onClick={() => setDetailTab("eligibility")}
+                  {...tabProps(detailTab === "eligibility")}
+                  onClick={() => switchTab("eligibility")}
                 >
                   Eligibility &amp; Rotation
                 </button>
                 {selection.employee && (
                   <button
                     type="button"
-                    role="tab"
                     className="tab"
-                    aria-selected={detailTab === "restrictions"}
-                    onClick={() => setDetailTab("restrictions")}
+                    {...tabProps(detailTab === "restrictions")}
+                    onClick={() => switchTab("restrictions")}
                   >
                     Restrictions
                   </button>
@@ -628,10 +661,9 @@ export function Employees() {
                 {selection.employee && (
                   <button
                     type="button"
-                    role="tab"
                     className="tab"
-                    aria-selected={detailTab === "schedule"}
-                    onClick={() => setDetailTab("schedule")}
+                    {...tabProps(detailTab === "schedule")}
+                    onClick={() => switchTab("schedule")}
                   >
                     Schedule &amp; Time Off
                   </button>
@@ -674,20 +706,20 @@ export function Employees() {
                 <EmployeeSchedule
                   employeeId={selection.employee.id}
                   schedule={schedule}
-                  minutes={selectedSchedule?.minutes ?? 0}
-                  shifts={selectedSchedule?.shifts ?? []}
+                  minutes={minutes?.[selection.employee.id] ?? 0}
+                  shifts={assigned.stale ? [] : (assigned.data ?? [])}
                   loading={dashboard.loading || assigned.loading}
                   error={dashboard.error || assigned.error}
                   onRetry={() => {
                     dashboard.reload();
                     assigned.reload();
                   }}
-                  onLeave={leaveProfile}
                 />
               )}
               {detailTab === "restrictions" && selection.employee && (
                 <EmployeeRestrictions
-                  key={selection.employee.id}
+                  edits={restrictions}
+                  key={formKey}
                   employee={selection.employee}
                 />
               )}
@@ -705,7 +737,7 @@ export function Employees() {
       </div>
       {confirmation?.kind === "archive" && (
         <Confirmation
-          title={`Archive ${confirmation.employee.display_name}?`}
+          title={`Archive ${label(confirmation.employee.id, confirmation.employee.display_name)}?`}
           confirmLabel="Archive"
           busyLabel="Archiving…"
           danger
@@ -722,7 +754,7 @@ export function Employees() {
       )}
       {confirmation?.kind === "delete" && (
         <Confirmation
-          title={`Delete ${confirmation.preview.display_name}?`}
+          title={`Delete ${label(confirmation.employee.id, confirmation.preview.display_name)}?`}
           confirmLabel="Delete employee"
           busyLabel="Deleting…"
           danger
@@ -774,26 +806,53 @@ export function Employees() {
           </p>
         </Confirmation>
       )}
+      {restrictions.pending && (
+        <DirtySwitchDialog
+          subject="this restriction"
+          onCancel={restrictions.cancel}
+          onDiscard={restrictions.discard}
+        />
+      )}
       {pendingSwitch && (
         <DirtySwitchDialog
-          subject={selection?.employee?.display_name ?? "this new employee"}
+          subject={
+            pendingSwitch.kind === "link"
+              ? pendingDrafts()
+              : restrictions.dirty
+                ? formDirty
+                  ? "this employee and restriction"
+                  : "this restriction"
+                : (selection?.employee?.display_name ?? "this new employee")
+          }
           busy={busy}
-          onSaveAndContinue={() => {
-            const next = pendingSwitch;
-            setPendingSwitch(null);
-            afterSaveRef.current = next;
-            const started = saveActionRef.current?.() ?? false;
-            if (!started) afterSaveRef.current = null;
-          }}
+          onSaveAndContinue={
+            restrictions.dirty || importing
+              ? undefined
+              : () => {
+                  const next = pendingSwitch;
+                  setPendingSwitch(null);
+                  afterSaveRef.current = next;
+                  const started = saveActionRef.current?.() ?? false;
+                  if (!started) {
+                    afterSaveRef.current = null;
+                    blocker.reset?.();
+                  }
+                }
+          }
           onDiscard={() => {
             const next = pendingSwitch;
             setPendingSwitch(null);
             if (next.kind === "close") closeImmediate();
             else if (next.kind === "new") addEmployeeImmediate();
-            else if (next.kind === "link") void navigate(next.to);
-            else open(next.employee, employeeData(next.employee));
+            else if (next.kind === "link") {
+              setImporting(false);
+              next.proceed();
+            } else open(next.employee, employeeData(next.employee));
           }}
-          onCancel={() => setPendingSwitch(null)}
+          onCancel={() => {
+            setPendingSwitch(null);
+            blocker.reset?.();
+          }}
         />
       )}
     </section>

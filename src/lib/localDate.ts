@@ -198,3 +198,24 @@ export function calendarMonthRange(month: string): LocalValueResult<{
 export function currentLocalCalendarMonth(clock: Date = new Date()): string {
   return `${String(clock.getFullYear()).padStart(4, "0")}-${String(clock.getMonth() + 1).padStart(2, "0")}`;
 }
+
+export function localToday(clock = new Date()): string {
+  return (
+    currentLocalCalendarMonth(clock) +
+    "-" +
+    String(clock.getDate()).padStart(2, "0")
+  );
+}
+
+/** Shift a wire-format civil date. Empty means invalid or outside the calendar. */
+export function moveDate(date: string, days: number) {
+  const parsed = parseLocalDate(date);
+  if (!parsed.ok) return "";
+  const moved = addLocalDays(parsed.value, days);
+  return moved.ok ? formatLocalDate(moved.value) : "";
+}
+
+export function inclusiveEnd(endExclusive: string | null) {
+  if (!endExclusive) return null;
+  return moveDate(endExclusive, -1) || displayLocalDate(endExclusive);
+}

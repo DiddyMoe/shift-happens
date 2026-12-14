@@ -1,4 +1,6 @@
-import { useState, type RefObject } from "react";
+import { NOTES_PLACEHOLDER } from "../lib/appManifest";
+import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
+import { type RefObject } from "react";
 import {
   dayLabels,
   dayTypes,
@@ -8,6 +10,7 @@ import {
 
 export function CoverageTemplateForm({
   row,
+  edits,
   initial,
   busy,
   headingRef,
@@ -15,6 +18,7 @@ export function CoverageTemplateForm({
   onCancel,
 }: {
   row: CoverageTemplate | null;
+  edits: DraftSwitch;
   initial: CoverageTemplateData;
   busy: boolean;
   /** The form's heading, which takes focus after a failed save. */
@@ -22,7 +26,7 @@ export function CoverageTemplateForm({
   onSave: (data: CoverageTemplateData) => void;
   onCancel: () => void;
 }) {
-  const [data, setData] = useState(initial);
+  const [data, setData] = useGuardedDraft(initial, edits);
   return (
     <form
       className="panel"
@@ -94,7 +98,7 @@ export function CoverageTemplateForm({
             <textarea
               rows={3}
               maxLength={8000}
-              placeholder="Scheduling notes only — no patient or medical details."
+              placeholder={NOTES_PLACEHOLDER}
               value={data.notes ?? ""}
               onChange={(e) =>
                 setData((d) => ({ ...d, notes: e.target.value || null }))
