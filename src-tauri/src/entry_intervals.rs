@@ -75,32 +75,42 @@ impl EntryShape {
         windows: &EvaluationWindows,
         budget: &mut ExpandedIntervalBudget,
     ) -> AppResult<Vec<LocalInterval>> {
-        let ranges: Vec<_> = windows
-            .source_days
+        let mut intervals = Vec::new();
+        self.expand_into(windows, budget, |interval| intervals.push(interval))?;
+        Ok(intervals)
+    }
+
+    /// Stream directly into the employee index after reserving the full budget.
+    pub(crate) fn expand_into(
+        &self,
+        windows: &EvaluationWindows,
+        budget: &mut ExpandedIntervalBudget,
+        mut push: impl FnMut(LocalInterval),
+    ) -> AppResult<()> {
+        // Source days are sorted and disjoint. Skip unrelated windows without
+        // allocating a second list of date ranges for every entry.
+        let days = windows.source_days();
+        let begin = days.partition_point(|&(_, end)| end < self.first);
+        let ranges = days[begin..]
             .iter()
-            .filter_map(|&(a, b)| {
-                let first = a.max(self.first);
-                let last = b.min(self.last);
-                (first <= last).then_some((first, last))
-            })
-            .collect();
-        for &(first, last) in &ranges {
+            .take_while(|&&(start, _)| start <= self.last)
+            .map(|&(a, b)| (a.max(self.first), b.min(self.last)));
+        for (first, last) in ranges.clone() {
             budget.reserve_occurrences(usize::try_from(last.days_since(first) + 1).map_err(
                 |_| input_limit_error("expanded_intervals", budget.limit, usize::MAX),
             )?)?;
         }
-        let mut intervals = Vec::new();
         for (first, last) in ranges {
             let mut date = first;
             loop {
-                intervals.push(self.on_date(date)?);
+                push(self.on_date(date)?);
                 if date == last {
                     break;
                 }
                 date = date.add_days(1)?;
             }
         }
-        Ok(intervals)
+        Ok(())
     }
 }
 

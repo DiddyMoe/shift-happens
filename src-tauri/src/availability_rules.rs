@@ -17,9 +17,11 @@ use crate::{
     rule_facts::MaterialFacts,
     text::canonical_notes,
 };
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub use crate::error::AvailabilityRuleCode as RuleCode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -69,7 +71,7 @@ enum SourceKind {
 }
 #[derive(Debug)]
 struct SourceInterval {
-    id: String,
+    id: Arc<str>,
     kind: SourceKind,
     interval: LocalInterval,
 }
@@ -161,7 +163,7 @@ impl AvailabilityPtoIndex {
             };
             if applies {
                 if intervals.len() < DIAGNOSTIC_SOURCE_ID_LIMIT {
-                    intervals.push(serde_json::json!({"source_id":source.id,"start":source.interval.start().format(),"end":source.interval.end().format()}));
+                    intervals.push(serde_json::json!({"source_id":source.id.as_ref(),"start":source.interval.start().format(),"end":source.interval.end().format()}));
                 } else {
                     omitted += 1;
                 }
@@ -224,11 +226,8 @@ impl AvailabilityPtoIndex {
         employee: &str,
         candidate: LocalInterval,
     ) -> AppResult<AvailabilityAssessment> {
-        // Same checks, day arithmetic and errors as `relevant_sources`.
+        // Construction already checked the prior-day lookback for every window.
         self.windows.require_contains(candidate)?;
-        let (first, last) = touched_days(candidate)?;
-        first.subtract_days(1)?;
-        let first_midnight = first.midnight();
         let mut result = AvailabilityAssessment {
             facts: AvailabilityFacts {
                 has_available_overlap: false,
@@ -248,19 +247,23 @@ impl AvailabilityPtoIndex {
             first_ending_after(union, candidate.start())
                 .is_some_and(|u| u.start() < candidate.end())
         };
-        result.facts.has_available_overlap = overlaps_any(&t.available_union);
-        result.facts.has_relevant_preferred_entries =
-            first_ending_after(&t.preferred_union, first_midnight)
-                .is_some_and(|u| u.start().date() <= last);
-        result.facts.has_preferred_overlap = overlaps_any(&t.preferred_union);
+        // Only the first interval ending after the start can cover the
+        // whole shift, since touching availability has already been merged.
+        if let Some(available) = first_ending_after(&t.available_union, candidate.start()) {
+            result.facts.has_available_overlap = available.start() < candidate.end();
+            result.facts.has_full_available_coverage =
+                available.start() <= candidate.start() && available.end() >= candidate.end();
+        }
+        if !t.preferred_union.is_empty() {
+            let (first, last) = touched_days(candidate)?;
+            result.facts.has_relevant_preferred_entries =
+                first_ending_after(&t.preferred_union, first.midnight())
+                    .is_some_and(|u| u.start().date() <= last);
+            result.facts.has_preferred_overlap = overlaps_any(&t.preferred_union);
+        }
         result.hard_block = overlaps_any(&t.hard_union);
         result.approved_pto = overlaps_any(&t.approved_pto_union);
         result.requested_pto = overlaps_any(&t.requested_pto_union);
-        let end = t
-            .available_union
-            .partition_point(|i| i.start() <= candidate.start());
-        result.facts.has_full_available_coverage =
-            end > 0 && t.available_union[end - 1].end() >= candidate.end();
         Ok(result)
     }
     /// Stream complete canonical material into the shared identity, with bounded
@@ -297,13 +300,13 @@ impl AvailabilityPtoIndex {
             }
             material.text(&source.id);
             material.interval(source.interval);
-            if previous != Some(source.id.as_str()) {
+            if previous != Some(source.id.as_ref()) {
                 if ids.len() < DIAGNOSTIC_SOURCE_ID_LIMIT {
-                    ids.push(source.id.clone());
+                    ids.push(source.id.to_string());
                 } else {
                     omitted = omitted.checked_add(1).ok_or_else(duplicate_source)?;
                 }
-                previous = Some(source.id.as_str());
+                previous = Some(source.id.as_ref());
             }
         }
         Ok((ids, omitted))
@@ -313,6 +316,14 @@ impl AvailabilityPtoIndex {
         availability: &[AvailabilityEntry],
         pto: &[PtoEntry],
         windows: &[LocalInterval],
+        budget: &mut ExpandedIntervalBudget,
+    ) -> AppResult<Self> {
+        Self::build_for_windows(availability, pto, EvaluationWindows::new(windows)?, budget)
+    }
+    pub(crate) fn build_for_windows(
+        availability: &[AvailabilityEntry],
+        pto: &[PtoEntry],
+        windows: EvaluationWindows,
         budget: &mut ExpandedIntervalBudget,
     ) -> AppResult<Self> {
         let count = availability
@@ -326,7 +337,6 @@ impl AvailabilityPtoIndex {
                 count,
             ));
         }
-        let windows = EvaluationWindows::new(windows)?;
         let mut employees: BTreeMap<String, EmployeeIntervals> = BTreeMap::new();
         let mut add_source =
             |employee_id: &str, id: &str, kind: SourceKind, shape: EntryShape| -> AppResult<()> {
@@ -340,14 +350,14 @@ impl AvailabilityPtoIndex {
                     ));
                 }
                 let target = employees.entry(employee_id.to_owned()).or_default();
-                for interval in shape.expand(&windows, budget)? {
+                let id = Arc::<str>::from(id);
+                shape.expand_into(&windows, budget, |interval| {
                     target.sources.push(SourceInterval {
-                        id: id.to_owned(),
+                        id: Arc::clone(&id),
                         kind,
                         interval,
                     });
-                }
-                Ok(())
+                })
             };
         // Identities are table-local. Check duplicates even for inactive records.
         let mut seen = BTreeSet::new();
@@ -558,13 +568,13 @@ fn finding(
         }
         facts.text(&source.id);
         facts.interval(source.interval);
-        if previous_id != Some(source.id.as_str()) {
+        if previous_id != Some(source.id.as_ref()) {
             if source_ids.len() < DIAGNOSTIC_SOURCE_ID_LIMIT {
-                source_ids.push(source.id.clone());
+                source_ids.push(source.id.to_string());
             } else {
                 omitted_source_id_count += 1;
             }
-            previous_id = Some(source.id.as_str());
+            previous_id = Some(source.id.as_ref());
         }
     }
     Ok(EligibilityFinding {
@@ -618,17 +628,21 @@ async fn load_retained(
     let ids: BTreeSet<_> = employee_ids.iter().collect();
     for id in ids {
         for &(first, last) in windows.source_days() {
-            // Bounded keyset batches; a spanning row selected by separate windows
-            // counts once before retention. No oversized source collection is returned.
-            let mut after: Option<String> = None;
-            loop {
-                let rows = sqlx::query_as::<_, AvailabilityEntry>("SELECT * FROM availability_entries WHERE employee_id=?1 AND active_status='active' AND archived_at IS NULL AND start_date<=?2 AND end_date>=?3 AND (?4 IS NULL OR id>?4) ORDER BY id LIMIT 128")
-                    .bind(id).bind(last.format()).bind(first.format()).bind(&after).fetch_all(&mut **tx).await?;
-                if rows.is_empty() {
-                    break;
-                }
-                for mut row in rows {
-                    after = Some(row.id.clone());
+            // The maps already order by ID. Stream each date range once and
+            // charge a spanning entry only the first time we retain it.
+            let first = first.format();
+            let last = last.format();
+            {
+                let mut rows = sqlx::query_as::<_, AvailabilityEntry>(
+                    "SELECT * FROM availability_entries WHERE employee_id=?1
+                     AND active_status='active' AND archived_at IS NULL
+                     AND start_date<=?2 AND end_date>=?3",
+                )
+                .bind(id)
+                .bind(&last)
+                .bind(&first)
+                .fetch(&mut **tx);
+                while let Some(mut row) = rows.try_next().await? {
                     if !availability.contains_key(&row.id) {
                         budget.reserve(1)?;
                         if drop_valid_notes {
@@ -638,15 +652,18 @@ async fn load_retained(
                     }
                 }
             }
-            let mut after: Option<String> = None;
-            loop {
-                let rows = sqlx::query_as::<_, PtoEntry>("SELECT * FROM pto_entries WHERE employee_id=?1 AND active_status='active' AND archived_at IS NULL AND status IN ('requested','approved') AND start_date<=?2 AND end_date>=?3 AND (?4 IS NULL OR id>?4) ORDER BY id LIMIT 128")
-                    .bind(id).bind(last.format()).bind(first.format()).bind(&after).fetch_all(&mut **tx).await?;
-                if rows.is_empty() {
-                    break;
-                }
-                for mut row in rows {
-                    after = Some(row.id.clone());
+            {
+                let mut rows = sqlx::query_as::<_, PtoEntry>(
+                    "SELECT * FROM pto_entries WHERE employee_id=?1
+                     AND active_status='active' AND archived_at IS NULL
+                     AND status IN ('requested','approved')
+                     AND start_date<=?2 AND end_date>=?3",
+                )
+                .bind(id)
+                .bind(&last)
+                .bind(&first)
+                .fetch(&mut **tx);
+                while let Some(mut row) = rows.try_next().await? {
                     if !pto.contains_key(&row.id) {
                         budget.reserve(1)?;
                         if drop_valid_notes {

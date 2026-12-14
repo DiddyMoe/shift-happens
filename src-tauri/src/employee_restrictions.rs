@@ -2,6 +2,7 @@ use crate::{
     employees::{
         ActiveStatus, RecordFilter, RevisionRequest, TimeOfDay, read_employee, require_not_archived,
     },
+    entry_intervals::{EvaluationWindows, touched_days},
     error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
     local_values::{
         ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDate, LocalDateTime, LocalInterval,
@@ -15,6 +16,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -275,7 +277,7 @@ pub async fn archive_restriction(
 
 #[derive(Debug)]
 struct Occurrence {
-    id: String,
+    id: Arc<str>,
     interval: LocalInterval,
 }
 #[derive(Default)]
@@ -299,7 +301,7 @@ impl RestrictionIndex {
         material: &mut crate::rule_facts::MaterialFacts,
     ) -> AppResult<()> {
         let first = candidate.start().date().subtract_days(1)?;
-        let first_start = LocalDateTime::from_date_time(first, LocalTime::parse("0000")?, 0)?;
+        let first_start = first.midnight();
         if let Some(employee) = self.employees.get(employee_id) {
             for (id, blocked) in &employee.categories {
                 if *blocked == category {
@@ -329,34 +331,22 @@ impl RestrictionIndex {
         windows: &[LocalInterval],
         budget: &mut ExpandedIntervalBudget,
     ) -> AppResult<Self> {
+        if windows.is_empty() {
+            return Self::build_for_days(rows, &[], budget);
+        }
+        Self::build_for_days(rows, EvaluationWindows::new(windows)?.source_days(), budget)
+    }
+    pub(crate) fn build_for_days(
+        rows: &[EmployeeRestriction],
+        source_days: &[(LocalDate, LocalDate)],
+        budget: &mut ExpandedIntervalBudget,
+    ) -> AppResult<Self> {
         if rows.len() > ANALYSIS_SOURCE_LIMIT {
             return Err(input_limit_error(
                 "source_rows",
                 ANALYSIS_SOURCE_LIMIT,
                 rows.len(),
             ));
-        }
-        if windows.len() > ANALYSIS_SOURCE_LIMIT {
-            return Err(input_limit_error(
-                "evaluation_windows",
-                ANALYSIS_SOURCE_LIMIT,
-                windows.len(),
-            ));
-        }
-        let mut ranges = windows
-            .iter()
-            .map(|w| Ok((w.start().date().subtract_days(1)?, w.end().date())))
-            .collect::<AppResult<Vec<_>>>()?;
-        ranges.sort_unstable();
-        let mut merged: Vec<(LocalDate, LocalDate)> = Vec::new();
-        for (start, end) in ranges {
-            if let Some(last) = merged.last_mut()
-                && start.days_since(last.1) <= 1
-            {
-                last.1 = last.1.max(end);
-            } else {
-                merged.push((start, end));
-            }
         }
         let mut employees: BTreeMap<String, EmployeeIntervals> = BTreeMap::new();
         let mut source_ids = BTreeSet::new();
@@ -380,7 +370,8 @@ impl RestrictionIndex {
             let weekday = Weekday::parse(row.data.weekday.as_deref().ok_or_else(invalid)?)?;
             let start_time = LocalTime::parse(row.data.start_time.as_deref().ok_or_else(invalid)?)?;
             let end_time = LocalTime::parse(row.data.end_time.as_deref().ok_or_else(invalid)?)?;
-            for &(first, last) in &merged {
+            let mut recurring_id = None;
+            for &(first, last) in source_days {
                 let distance = (weekday as i64 - first.weekday() as i64).rem_euclid(7);
                 if distance > last.days_since(first) {
                     continue;
@@ -397,7 +388,9 @@ impl RestrictionIndex {
                         )?,
                     )?;
                     target.occurrences.push(Occurrence {
-                        id: row.id.clone(),
+                        id: Arc::clone(
+                            recurring_id.get_or_insert_with(|| Arc::from(row.id.as_str())),
+                        ),
                         interval,
                     });
                     if last.days_since(date) < 7 {
@@ -418,7 +411,7 @@ impl RestrictionIndex {
         }
         Ok(Self {
             employees,
-            windows: merged,
+            windows: source_days.to_vec(),
         })
     }
     fn matching(
@@ -427,8 +420,8 @@ impl RestrictionIndex {
         category: TimeOfDay,
         candidate: LocalInterval,
     ) -> AppResult<impl Iterator<Item = &str>> {
-        let first = candidate.start().date().subtract_days(1)?;
-        let last = candidate.end().date();
+        let (start, last) = touched_days(candidate)?;
+        let first = start.subtract_days(1)?;
         let index = self.windows.partition_point(|&(_, end)| end < last);
         if self
             .windows
@@ -454,7 +447,7 @@ impl RestrictionIndex {
                 let times = occurrences[begin..]
                     .iter()
                     .take_while(move |o| o.interval.start() < candidate.end())
-                    .filter_map(move |o| o.interval.overlaps(candidate).then_some(o.id.as_str()));
+                    .filter_map(move |o| o.interval.overlaps(candidate).then_some(o.id.as_ref()));
                 categories.chain(times)
             }))
     }
