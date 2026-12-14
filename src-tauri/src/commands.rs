@@ -388,7 +388,7 @@ async fn get_pto_impact(
     state: tauri::State<'_, AppState>,
     request: availability_pto::PtoData,
     edited_id: Option<String>,
-) -> Result<CommandResult<Vec<crate::roster_review::Impact>>, ()> {
+) -> Result<CommandResult<crate::roster_review::ImpactReview>, ()> {
     logged(
         "get_pto_impact",
         crate::roster_review::impact(&state.pool, request, edited_id)

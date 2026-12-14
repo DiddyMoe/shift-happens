@@ -5,6 +5,11 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { desktopInvoke } from "../lib/ipc";
 import { listPto, type EntryDraft, type PtoData } from "../lib/availabilityPto";
 import {
+  planChoiceDetails,
+  type Assignment,
+  type PlanChoice,
+} from "../lib/schedules";
+import {
   addLocalDays,
   formatLocalDate,
   localDateOrdinal,
@@ -14,12 +19,15 @@ import {
 
 import { lastTouchedDate } from "./intervalPreview";
 
-interface Impact {
+interface Impact extends Pick<
+  Assignment,
+  | "position_name_snapshot"
+  | "position_display_snapshot"
+  | "coverage_required_count_snapshot"
+  | "coverage_slot_index_snapshot"
+> {
   schedule_id: string;
-  schedule_name: string;
   id: string;
-  position: string;
-  status: "draft" | "final";
   actual_start_datetime: string;
   actual_end_datetime: string;
   locked: boolean;
@@ -30,15 +38,20 @@ interface Impact {
   } | null;
 }
 
+interface ImpactReview {
+  shifts: Impact[];
+  plans: PlanChoice[];
+}
+
 export function useImpact(
   data: EntryDraft,
-  archived: boolean,
+  canReview: boolean,
   coworkerCount: number | undefined,
   editedId: string | null,
 ) {
   const pto =
     "status" in data &&
-    !archived &&
+    canReview &&
     data.active_status === "active" &&
     (data.status === "approved" || data.status === "requested")
       ? data
@@ -66,9 +79,29 @@ export function useImpact(
           request.end_time,
         ])
       : null,
-    () => desktopInvoke<Impact[]>("get_pto_impact", { request, editedId }),
+    () => desktopInvoke<ImpactReview>("get_pto_impact", { request, editedId }),
     200,
   );
+  const plans = query.currentData?.plans;
+  const labels = useMemo(() => {
+    const labels = new Map<string, string>();
+    if (!plans) return labels;
+    const details = planChoiceDetails(plans);
+    for (const plan of plans) {
+      labels.set(
+        plan.id,
+        [
+          plan.name,
+          plan.status === "draft" ? "Draft" : "Final",
+          plan.start_date + " – " + plan.end_date,
+          details.get(plan.id),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
+    }
+    return labels;
+  }, [plans]);
   // Reuse the timeline count when possible. Otherwise load just the
   // dates touched by the draft, including the last overnight spill.
   const start = request?.start_date ?? null;
@@ -80,6 +113,7 @@ export function useImpact(
     () =>
       listPto(
         {
+          omit_notes: true,
           employee_id: null,
           filter: "active",
           start_date: start,
@@ -95,6 +129,7 @@ export function useImpact(
   });
   return {
     query,
+    labels,
     approved,
     coworkerCount,
     visible: !!request,

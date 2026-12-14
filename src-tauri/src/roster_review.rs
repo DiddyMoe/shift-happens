@@ -212,13 +212,31 @@ pub async fn compare(
     Ok(report)
 }
 
+#[derive(Serialize)]
+pub struct ImpactReview {
+    shifts: Vec<Impact>,
+    plans: Vec<ImpactPlan>,
+}
+
 #[derive(Serialize, FromRow)]
-pub struct Impact {
-    schedule_id: String,
-    schedule_name: String,
-    status: ScheduleStatus,
+struct ImpactPlan {
     id: String,
-    position: String,
+    name: String,
+    start_date: String,
+    end_date: String,
+    created_at: String,
+    revision: i64,
+    status: ScheduleStatus,
+}
+
+#[derive(Serialize, FromRow)]
+struct Impact {
+    schedule_id: String,
+    id: String,
+    position_name_snapshot: String,
+    position_display_snapshot: Option<String>,
+    coverage_required_count_snapshot: i64,
+    coverage_slot_index_snapshot: i64,
     actual_start_datetime: String,
     actual_end_datetime: String,
     locked: bool,
@@ -244,7 +262,7 @@ pub async fn impact(
     pool: &SqlitePool,
     entry: PtoData,
     edited_id: Option<String>,
-) -> AppResult<Vec<Impact>> {
+) -> AppResult<ImpactReview> {
     let shape = entry.shape()?;
     let first = LocalDate::parse(&entry.start_date)?;
     let last = LocalDate::parse(&entry.end_date)?;
@@ -252,10 +270,12 @@ pub async fn impact(
     let end = shape.on_date(last)?.end();
     // The employee/actual-start index also covers prior-night assignments.
     // A shift is shorter than a civil day, so bound the scan on both sides.
+    let earliest_day = first.subtract_days(1).unwrap_or(first).format();
     let mut tx = pool.begin().await?;
     let rows = sqlx::query_as::<_, Impact>(
-        "SELECT a.schedule_id,s.name AS schedule_name,s.status,a.id,a.locked,
-         coalesce(a.position_display_snapshot,a.position_name_snapshot) AS position,
+        "SELECT a.schedule_id,a.id,a.locked,
+         a.position_name_snapshot,a.position_display_snapshot,
+         a.coverage_required_count_snapshot,a.coverage_slot_index_snapshot,
          a.actual_start_datetime,a.actual_end_datetime
          FROM schedule_assignments a JOIN schedules s ON a.schedule_id=s.id
          WHERE a.assigned_employee_id=? AND s.archived_at IS NULL
@@ -263,7 +283,7 @@ pub async fn impact(
          ORDER BY a.actual_start_datetime,s.name,a.id",
     )
     .bind(entry.employee_id)
-    .bind(first.subtract_days(1).unwrap_or(first).format())
+    .bind(&earliest_day)
     .bind(end.format())
     .bind(start.format())
     .fetch_all(&mut *tx)
@@ -285,6 +305,21 @@ pub async fn impact(
             date = date.add_days(1)?;
         }
     }
+    // Number same-name copies even when only one has an affected shift.
+    // Use the same read view as the shifts and omit notes and generation
+    // snapshots. Operational dates can precede actual times by one day.
+    let plans = if hits.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as::<_, ImpactPlan>(
+            "SELECT id,name,start_date,end_date,created_at,revision,status
+             FROM schedules WHERE archived_at IS NULL AND end_date>=? AND start_date<=?",
+        )
+        .bind(earliest_day)
+        .bind(end.date().format())
+        .fetch_all(&mut *tx)
+        .await?
+    };
     let mut targets = BTreeMap::<String, BTreeSet<String>>::new();
     for row in &hits {
         if !row.locked {
@@ -368,7 +403,10 @@ pub async fn impact(
         None => (1, 0),
         Some(summary) => (2, summary.count),
     });
-    Ok(hits)
+    Ok(ImpactReview {
+        shifts: hits,
+        plans,
+    })
 }
 
 #[derive(serde::Deserialize)]

@@ -77,6 +77,16 @@ export function EntryForm({
     setData(initial);
   }
   const archived = row !== null && row.archived_at !== null;
+  const employee = useMemo(
+    () => employees.find((e) => e.id === data.employee_id),
+    [employees, data.employee_id],
+  );
+  const unavailable =
+    employee &&
+    (employee.archived_at !== null || employee.active_status !== "active");
+  const missingEmployee = !!data.employee_id && !employee;
+  const invalidEmployee =
+    missingEmployee || (!!unavailable && data.active_status === "active");
   const unchangedWindow =
     row &&
     row.employee_id === data.employee_id &&
@@ -87,7 +97,7 @@ export function EntryForm({
     row.end_time === data.end_time;
   const impact = useImpact(
     data,
-    archived,
+    !archived && !invalidEmployee,
     unchangedWindow ? coworkerCount : undefined,
     row?.id ?? null,
   );
@@ -133,6 +143,7 @@ export function EntryForm({
   const disabled =
     busy ||
     archived ||
+    invalidEmployee ||
     impact.waiting ||
     (following && (!occurrences?.length || !dirty)) ||
     series.selected?.length === 0 ||
@@ -151,15 +162,6 @@ export function EntryForm({
       )),
     [employees],
   );
-  const employee = useMemo(
-    () => employees.find((e) => e.id === data.employee_id),
-    [employees, data.employee_id],
-  );
-  const unavailable =
-    employee &&
-    (employee.archived_at !== null || employee.active_status !== "active")
-      ? employee
-      : null;
   useWindowDraft(
     dirty,
     noun +
@@ -271,13 +273,12 @@ export function EntryForm({
             )}
           </fieldset>
         )}
-        {unavailable && !archived && (
-          <div className="notice notice-warn">
-            <p>
-              {unavailable.display_name} is inactive or archived, so this entry
-              can only be saved as inactive.
-            </p>
-          </div>
+        {invalidEmployee && !archived && (
+          <p className="notice notice-warn" role="alert">
+            {missingEmployee
+              ? "This employee is no longer listed. Choose another employee."
+              : `${employee?.display_name} is inactive or archived. Set Entry status to Inactive or choose an active employee.`}
+          </p>
         )}
         <fieldset className="form-section" disabled={busy || archived}>
           <legend>Details</legend>

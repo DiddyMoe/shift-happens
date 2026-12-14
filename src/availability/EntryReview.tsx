@@ -1,5 +1,6 @@
 import { displayShiftInterval } from "../lib/localDateTime";
 import { shortWeekdays } from "../lib/calendar";
+import { positionWithSlot } from "../lib/board";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import type { EntryDraft } from "../lib/availabilityPto";
@@ -55,7 +56,9 @@ export function ImpactPreview({
         </p>
       )}
       <AffectedShifts
-        shifts={query.currentData}
+        shifts={query.currentData.shifts}
+        labels={impact.labels}
+        employeeId={data.employee_id}
         employees={employees}
         onLeave={onLeave}
       />
@@ -66,10 +69,14 @@ export function ImpactPreview({
 // Notes and approval status do not change the replacement review.
 const AffectedShifts = memo(function AffectedShifts({
   shifts,
+  labels,
+  employeeId,
   employees,
   onLeave,
 }: {
-  shifts: NonNullable<ReturnType<typeof useImpact>["query"]["data"]>;
+  shifts: NonNullable<ReturnType<typeof useImpact>["query"]["data"]>["shifts"];
+  labels: ReadonlyMap<string, string>;
+  employeeId: string;
   employees: readonly Employee[];
   onLeave: (to: string) => void;
 }) {
@@ -92,79 +99,85 @@ const AffectedShifts = memo(function AffectedShifts({
             each roster and checked again when assigning.
           </p>
           <ul className="impact-list">
-            {shifts.map((a) => (
-              <li key={a.id}>
-                <Link
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onLeave(e.currentTarget.hash.slice(1));
-                  }}
-                  to={`/?id=${encodeURIComponent(a.schedule_id)}&assignment=${encodeURIComponent(a.id)}`}
-                >
-                  {displayShiftInterval(a)} · {a.position}
-                </Link>
-                <small>
-                  {a.schedule_name} · {a.status === "draft" ? "Draft" : "Final"}
-                </small>
-                {a.locked ? (
-                  <strong>Locked · Unlock before replacing</strong>
-                ) : !a.replacements ? (
-                  <strong>
-                    This review exceeds the analysis limit. Check the shift
-                    directly.
-                  </strong>
-                ) : a.replacements.count === 0 ? (
-                  <strong className="tag tag-warn">
-                    No eligible replacement
-                  </strong>
-                ) : (
-                  <details>
-                    <summary>
-                      {a.replacements.count} possible{" "}
-                      {a.replacements.count === 1
-                        ? "replacement"
-                        : "replacements"}
-                    </summary>
-                    <ul>
-                      {a.replacements.preview.map((option) => (
-                        <li key={option.employee_id}>
-                          {names.get(option.employee_id) ?? "Employee"}
-                          {option.review && " · Review rules"}
-                          {option.shared && " · Shared"}
-                        </li>
-                      ))}
-                    </ul>
-                    {a.replacements.count > a.replacements.preview.length && (
-                      <small>
-                        Showing {a.replacements.preview.length}. Open the shift
-                        for the full list.
-                      </small>
-                    )}
-                  </details>
-                )}
-                {!!a.replacements?.shared && (
-                  <span className="tag tag-warn">
-                    {a.replacements.shared} also listed for overlapping shifts
-                  </span>
-                )}
-                <Link
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onLeave(e.currentTarget.hash.slice(1));
-                  }}
-                  to={
-                    "/?" +
-                    new URLSearchParams({
-                      id: a.schedule_id,
-                      open: "calloff",
-                      assignment: a.id,
-                    }).toString()
-                  }
-                >
-                  Cover this shift…
-                </Link>
-              </li>
-            ))}
+            {shifts.map((a) => {
+              const roster = labels.get(a.schedule_id) ?? "Schedule";
+              const shift =
+                displayShiftInterval(a) + " · " + positionWithSlot(a);
+              return (
+                <li key={a.id}>
+                  <Link
+                    aria-label={shift + " · " + roster}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onLeave(e.currentTarget.hash.slice(1));
+                    }}
+                    to={`/?id=${encodeURIComponent(a.schedule_id)}&assignment=${encodeURIComponent(a.id)}`}
+                  >
+                    {shift}
+                  </Link>
+                  <small>{roster}</small>
+                  {a.locked ? (
+                    <strong>Locked · Unlock before replacing</strong>
+                  ) : !a.replacements ? (
+                    <strong>
+                      This review exceeds the analysis limit. Check the shift
+                      directly.
+                    </strong>
+                  ) : a.replacements.count === 0 ? (
+                    <strong className="tag tag-warn">
+                      No eligible replacement
+                    </strong>
+                  ) : (
+                    <details>
+                      <summary>
+                        {a.replacements.count} possible{" "}
+                        {a.replacements.count === 1
+                          ? "replacement"
+                          : "replacements"}
+                      </summary>
+                      <ul>
+                        {a.replacements.preview.map((option) => (
+                          <li key={option.employee_id}>
+                            {names.get(option.employee_id) ?? "Employee"}
+                            {option.review && " · Review rules"}
+                            {option.shared && " · Shared"}
+                          </li>
+                        ))}
+                      </ul>
+                      {a.replacements.count > a.replacements.preview.length && (
+                        <small>
+                          Showing {a.replacements.preview.length}. Open the
+                          shift for the full list.
+                        </small>
+                      )}
+                    </details>
+                  )}
+                  {!!a.replacements?.shared && (
+                    <span className="tag tag-warn">
+                      {a.replacements.shared} also listed for overlapping shifts
+                    </span>
+                  )}
+                  <Link
+                    aria-label={"Cover this shift · " + shift + " · " + roster}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onLeave(e.currentTarget.hash.slice(1));
+                    }}
+                    to={
+                      "/?" +
+                      new URLSearchParams({
+                        id: a.schedule_id,
+                        open: "calloff",
+                        assignment: a.id,
+                        absent: employeeId,
+                      }).toString()
+                    }
+                  >
+                    Cover this shift…
+                  </Link>
+                </li>
+              );
+            })}
           </ul>
           <small>Save any changes before opening a shift.</small>
         </>
