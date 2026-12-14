@@ -14,6 +14,7 @@ import {
   employeeLabel,
   isOpen,
   positionLabel,
+  positionWithSlot,
   shiftClock,
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
@@ -188,7 +189,7 @@ export const Magnet = memo(function Magnet({
   const showPosition = view === "employees" || open;
   const title = showPosition ? position : employeeLabel(assignment);
   const description = [
-    position,
+    positionWithSlot(assignment),
     assignment.shift_name_snapshot,
     assignment.shift_name_snapshot.includes(shiftClock(assignment))
       ? null
@@ -364,7 +365,8 @@ export const Magnet = memo(function Magnet({
         <ShiftDetails id={tooltipId} dismiss={() => setShowDetails(false)}>
           <div className="magnet-hover-head">
             <strong>
-              {position} · {open ? "Open shift" : employeeLabel(assignment)}
+              {positionWithSlot(assignment)} ·{" "}
+              {open ? "Open shift" : employeeLabel(assignment)}
             </strong>
             <span className="display">
               {formatHours(assignment.shift_paid_minutes_snapshot)}

@@ -1,18 +1,21 @@
 import { formatLocalTimestamp } from "../lib/fileDetails";
+import { slotLabel } from "../lib/board";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog } from "../RecordControls";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Navigate } from "react-router";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 import { exclusionLabels } from "../lib/generation";
-import { planLabel, type Schedule } from "../lib/schedules";
+import { planChoiceDetails, planLabel, type Schedule } from "../lib/schedules";
 import { moveDate } from "../lib/localDate";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 interface Decision {
   date: string;
   position: string;
+  slot_index: number;
+  required_count: number;
   start: string;
   end: string;
   employee: string | null;
@@ -41,7 +44,15 @@ export function CopyWeek({
   onClose: () => void;
 }) {
   const [createdId, setCreatedId] = useState("");
-  const sources = plans.filter((p) => moveDate(p.end_date, -6) >= p.start_date);
+  const sources = useMemo(() => {
+    const details = planChoiceDetails(plans);
+    return plans
+      .filter((p) => moveDate(p.end_date, -6) >= p.start_date)
+      .map((p) => ({
+        ...p,
+        label: `${planLabel(p)} · ${p.status === "final" ? "Final" : "Draft"} · ${details.get(p.id) ?? formatLocalTimestamp(p.created_at)}`,
+      }));
+  }, [plans]);
   const [sourceId, setSourceId] = useState("");
   const source = sources.find((p) => p.id === sourceId) ?? sources[0];
   const [from, setFrom] = useState(source?.start_date ?? "");
@@ -98,11 +109,17 @@ export function CopyWeek({
       setBusy(false);
     }
   }
+  const open = useMemo(
+    () => preview?.rows.reduce((n, row) => (row.copied ? n : n + 1), 0) ?? 0,
+    [preview],
+  );
+  const shown = useMemo(
+    () =>
+      (exceptions ? preview?.rows.filter(isException) : preview?.rows) ?? [],
+    [preview, exceptions],
+  );
   if (createdId)
     return <Navigate to={"/?id=" + encodeURIComponent(createdId)} />;
-  const open = preview?.rows.filter((r) => !r.copied).length ?? 0;
-  const shown =
-    preview?.rows.filter((r) => !exceptions || isException(r)) ?? [];
   return (
     <ReviewDialog title="Copy a week" busy={busy} onClose={requestClose}>
       {confirmation && <DirtySwitchDialog {...confirmation} />}
@@ -131,8 +148,7 @@ export function CopyWeek({
               >
                 {sources.map((p) => (
                   <option value={p.id} key={p.id}>
-                    {planLabel(p)} · {p.status === "final" ? "Final" : "Draft"}{" "}
-                    · {formatLocalTimestamp(p.created_at)}
+                    {p.label}
                   </option>
                 ))}
               </select>
@@ -209,7 +225,9 @@ export function CopyWeek({
                   render={(r) => (
                     <>
                       <td>{r.date}</td>
-                      <td>{r.position}</td>
+                      <td>
+                        {slotLabel(r.position, r.slot_index, r.required_count)}
+                      </td>
                       <td>
                         {r.start.slice(11, 16)}–{r.end.slice(11, 16)}
                         {r.start.slice(0, 10) !== r.date

@@ -8,7 +8,7 @@ import {
   upcomingEntries,
   ptoLabels,
 } from "../lib/availabilityPto";
-import { boardShiftClock, positionLabel } from "../lib/board";
+import { boardShiftClock, positionWithSlot } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { useLocalToday } from "../hooks/useLocalToday";
 import type { Assignment, Schedule } from "../lib/schedules";
@@ -101,7 +101,7 @@ function AssignedShifts({
                 <Link to={to}>
                   <span>
                     {a.operational_day_label}, {a.schedule_date} ·{" "}
-                    {positionLabel(a)} · {boardShiftClock(a)}
+                    {positionWithSlot(a)} · {boardShiftClock(a)}
                   </span>
                   {tags.map((f) => (
                     <span

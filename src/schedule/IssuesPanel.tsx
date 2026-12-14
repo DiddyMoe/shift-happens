@@ -5,7 +5,7 @@ import type { Schedule } from "../lib/schedules";
 import { useEffect, useMemo, type RefObject } from "react";
 import { HowItWorks, LoadError } from "../RecordControls";
 import { trapDialogFocus } from "../lib/dialogFocus";
-import { positionLabel, type AssignmentIndex } from "../lib/board";
+import { positionWithSlot, type AssignmentIndex } from "../lib/board";
 import { FindingDetails } from "./FindingDetails";
 import { displayLocalDate } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
@@ -186,13 +186,7 @@ export function IssuesPanel({
     if (finding.code !== "open_shift" || !finding.assignment_id) return null;
     const row = roster?.get(finding.assignment_id);
     if (!row?.open_shift) return null;
-    return (
-      <p className="iss-when">
-        {positionLabel(row)}
-        {row.coverage_required_count_snapshot > 1 &&
-          ` · Slot ${row.coverage_slot_index_snapshot} of ${row.coverage_required_count_snapshot}`}
-      </p>
-    );
+    return <p className="iss-when">{positionWithSlot(row)}</p>;
   }
 
   const inner = (

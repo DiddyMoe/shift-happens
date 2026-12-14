@@ -1,7 +1,11 @@
 import { useMemo, useState } from "react";
 import { previousDate } from "../availability/intervalPreview";
 import { useCommandQuery } from "../hooks/useCommandQuery";
-import { boardShiftClock, positionLabel } from "../lib/board";
+import {
+  assignmentsInRange,
+  boardShiftClock,
+  positionWithSlot,
+} from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { desktopInvoke } from "../lib/ipc";
 import { displayLocalDate } from "../lib/localDate";
@@ -83,14 +87,12 @@ export function Shortfalls({
       const openings = new Map<string, Assignment>();
       let locked = 0;
       if (group)
-        for (const row of assignments) {
-          if (
-            !row.open_shift ||
-            row.assigned_employee_id ||
-            row.schedule_date < group.start ||
-            row.schedule_date >= group.end
-          )
-            continue;
+        for (const row of assignmentsInRange(
+          assignments,
+          group.start,
+          previousDate(group.end),
+        )) {
+          if (!row.open_shift || row.assigned_employee_id) continue;
           if (row.locked) locked++;
           else openings.set(row.id, row);
         }
@@ -252,7 +254,7 @@ export function Shortfalls({
                       onClick={() => onOpenAssignment(focus, row.id, id)}
                     >
                       <strong>
-                        {positionLabel(row)} ·{" "}
+                        {positionWithSlot(row)} ·{" "}
                         {displayLocalDate(row.schedule_date)} ·{" "}
                         {boardShiftClock(row)}
                       </strong>

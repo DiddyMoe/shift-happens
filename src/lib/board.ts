@@ -2,8 +2,26 @@ import type { Employee } from "./employees";
 import type { Assignment } from "./schedules";
 import { staffIdSearchIndex, staffLabels, staffNameKey } from "./staffLabels";
 
-export const positionLabel = (a: Assignment) =>
+type PositionSnapshot = Pick<
+  Assignment,
+  "position_display_snapshot" | "position_name_snapshot"
+>;
+export const positionLabel = (a: PositionSnapshot) =>
   a.position_display_snapshot ?? a.position_name_snapshot;
+export const slotLabel = (position: string, index: number, count: number) =>
+  count > 1 ? `${position} · Slot ${index} of ${count}` : position;
+export const positionWithSlot = (
+  a: PositionSnapshot &
+    Pick<
+      Assignment,
+      "coverage_required_count_snapshot" | "coverage_slot_index_snapshot"
+    >,
+) =>
+  slotLabel(
+    positionLabel(a),
+    a.coverage_slot_index_snapshot,
+    a.coverage_required_count_snapshot,
+  );
 export const employeeLabel = (a: Assignment) =>
   a.roster_label ??
   a.employee_display_name_snapshot ??

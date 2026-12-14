@@ -45,6 +45,8 @@ pub struct Preview {
 pub struct Decision {
     date: String,
     position: String,
+    slot_index: i64,
+    required_count: i64,
     start: String,
     end: String,
     employee: Option<String>,
@@ -220,6 +222,8 @@ async fn prepare(
                     .position_display_snapshot
                     .clone()
                     .unwrap_or_else(|| s.position_name_snapshot.clone()),
+                slot_index: s.coverage_slot_index_snapshot,
+                required_count: s.coverage_required_count_snapshot,
                 start: s.actual_start_datetime.clone(),
                 end: s.actual_end_datetime.clone(),
                 employee: label,
