@@ -8,6 +8,7 @@ import {
   formatLocalDate,
   localDateOrdinal,
   localWeekday,
+  moveDate,
   parseLocalDate,
 } from "./localDate";
 import { wallClockMinutes } from "./localDateTime";
@@ -197,6 +198,51 @@ function periodCalendar(
   };
 }
 
+type PaidShift = Pick<
+  Assignment,
+  | "assigned_employee_id"
+  | "actual_start_datetime"
+  | "actual_end_datetime"
+  | "shift_paid_minutes_snapshot"
+> &
+  Partial<Pick<Assignment, "open_shift">>;
+
+/**
+ * Paid minutes for each shift, paying time two of a person's shifts share
+ * once, as in a double shift. The later shift, or the shorter on a tied
+ * start, loses the shared minutes; each shift keeps its own unpaid lunch.
+ * Matches the desktop's hours rule.
+ */
+export function paidOnce<T extends PaidShift>(
+  assignments: Iterable<T>,
+): (a: T) => number {
+  type Timed = { a: T; start: number; end: number };
+  const byPerson = new Map<string, Timed[]>();
+  for (const a of assignments) {
+    const id = a.assigned_employee_id;
+    const start = wallClockMinutes(a.actual_start_datetime);
+    const end = wallClockMinutes(a.actual_end_datetime);
+    if (a.open_shift || !id || start === null || end === null) continue;
+    const list = byPerson.get(id);
+    if (list) list.push({ a, start, end });
+    else byPerson.set(id, [{ a, start, end }]);
+  }
+  const paid = new Map<T, number>();
+  for (const list of byPerson.values()) {
+    if (list.length < 2) continue;
+    list.sort((x, y) => x.start - y.start || y.end - x.end);
+    let reach = -Infinity;
+    for (const { a, start, end } of list) {
+      if (reach > start) {
+        const shared = Math.min(reach, end) - start;
+        paid.set(a, Math.max(0, a.shift_paid_minutes_snapshot - shared));
+      }
+      reach = Math.max(reach, end);
+    }
+  }
+  return (a) => paid.get(a) ?? a.shift_paid_minutes_snapshot;
+}
+
 type Totals = Map<string, { minutes: number; shifts: number }>;
 function recordShift(totals: Totals, period: PeriodRange, paid: number) {
   const total = totals.get(period.start) ?? { minutes: 0, shifts: 0 };
@@ -220,6 +266,7 @@ export function draftWorkload(
 ) {
   const weeks = new Map<string, PeriodRange | null>();
   const staff = new Map<string, Totals>();
+  const paid = paidOnce(assignments);
   let openSlots = 0;
   for (const a of assignments) {
     const id = a.assigned_employee_id;
@@ -238,7 +285,7 @@ export function draftWorkload(
       totals = new Map();
       staff.set(id, totals);
     }
-    recordShift(totals, week, a.shift_paid_minutes_snapshot);
+    recordShift(totals, week, paid(a));
   }
   let totalOvertimeMinutes = 0;
   for (const totals of staff.values())
@@ -328,11 +375,17 @@ export function computeStaffWindowMetrics(
     string,
     { minutes: number; shifts: number; weekly: Totals; twoWeekly: Totals }
   >();
-  for (const a of assignmentsInPeriod(earliest, latest)) {
+  // A shift from the day before can run into the first day, as in a double.
+  const shifts = assignmentsInPeriod(
+    moveDate(earliest, -1) || earliest,
+    latest,
+  );
+  const paidMinutes = paidOnce(shifts);
+  for (const a of shifts) {
     if (a.schedule_date < earliest || a.schedule_date > latest) continue;
     const id = a.assigned_employee_id;
     if (a.open_shift || !id) continue;
-    const paid = a.shift_paid_minutes_snapshot;
+    const paid = paidMinutes(a);
     const staff = totals.get(id) ?? {
       minutes: 0,
       shifts: 0,
@@ -436,13 +489,14 @@ export function computeFairnessSummary(
     const shifts = roster.byPerson.get(employeeId) ?? [];
     const byWeek: Totals = new Map();
     const byTwoWeek: Totals = new Map();
+    const paidOf = paidOnce(shifts);
     let paidMinutes = 0;
     let weekendShifts = 0;
     let nightShifts = 0;
     let holidayShifts = 0;
     let prefHits = 0;
     for (const a of shifts) {
-      const paid = a.shift_paid_minutes_snapshot;
+      const paid = paidOf(a);
       paidMinutes += paid;
       if (weekends.has(a.schedule_date)) weekendShifts++;
       if (a.shift_night_snapshot) nightShifts++;

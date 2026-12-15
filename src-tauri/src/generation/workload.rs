@@ -4,7 +4,7 @@ use crate::{
     employees::RulePeriod,
     error::AppResult,
     generation_inputs::{PlannedSlot, add, arithmetic_error},
-    local_values::{LocalDate, LocalDateTime, LocalInterval},
+    local_values::{LocalDate, LocalDateTime, LocalInterval, whole_minutes_between},
 };
 use std::collections::BTreeMap;
 
@@ -118,8 +118,37 @@ impl Workload {
             .map_or(date, |(_, last)| *last);
         (first, last)
     }
-    pub(crate) fn select(&mut self, slot: &PlannedSlot, index: usize) -> AppResult<()> {
+    /// Paid minutes the slot adds: its own, less any time it shares with the
+    /// person's other selected shifts, which is paid once. Each shift keeps
+    /// its own lunch. `index` names the slot, which a workload that already
+    /// holds it skips.
+    pub(crate) fn paid(&self, slot: &PlannedSlot, index: usize) -> AppResult<i64> {
+        let (start, end) = (slot.interval.start(), slot.interval.end());
+        let mut shared: Vec<_> = self
+            .intervals
+            .range(..(end, 0))
+            .rev()
+            .take_while(|((other, _), _)| start.date().days_since(other.date()) <= 1)
+            .filter(|(_, other)| other.slot != index && other.end > start)
+            .map(|((other, _), selected)| ((*other).max(start), selected.end.min(end)))
+            .collect();
         let paid = slot.slot.structure().shift_paid_minutes_snapshot;
+        if shared.is_empty() {
+            return Ok(paid);
+        }
+        shared.sort_unstable();
+        let (mut minutes, mut reach) = (0, start);
+        for (from, to) in shared {
+            let from = from.max(reach);
+            if to > from {
+                minutes = add(minutes, whole_minutes_between(from, to))?;
+                reach = to;
+            }
+        }
+        Ok(paid.saturating_sub(minutes).max(0))
+    }
+    pub(crate) fn select(&mut self, slot: &PlannedSlot, index: usize) -> AppResult<()> {
+        let paid = self.paid(slot, index)?;
         let week = self.weeks.entry(slot.week.start).or_default();
         *week = week.projected(paid)?;
         if let Some(period) = &slot.two_week {

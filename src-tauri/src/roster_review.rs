@@ -655,34 +655,87 @@ async fn history_ranges(
     })
 }
 
+#[derive(FromRow)]
+struct HistoryShift {
+    range_key: i64,
+    employee_id: String,
+    name: Option<String>,
+    date: String,
+    start_at: String,
+    end_at: String,
+    paid: i64,
+    night: i64,
+    holiday: i64,
+}
+
 /// Retain only daily totals, so reviewing a few weeks doesn't transfer whole
-/// years of assignment details or notes.
+/// years of assignment details or notes. Time a person's shifts share, as in
+/// a double, is paid once, including across adjacent finals.
 pub async fn history(pool: &SqlitePool, request: HistoryRequest) -> AppResult<Vec<DailyWork>> {
     let mut tx = pool.begin().await?;
     let HistorySelection { windows, .. } = history_ranges(&mut tx, request).await?;
-    let days = sqlx::query_as::<_, DailyWork>(
-        "SELECT a.assigned_employee_id AS employee_id, max(a.employee_display_name_snapshot) AS name,
-         a.schedule_date AS date, sum(a.shift_paid_minutes_snapshot) AS minutes, count(*) AS shifts,
-         sum(a.shift_night_snapshot) AS nights, count(a.holiday_id) AS holidays
+    let rows = sqlx::query_as::<_, HistoryShift>(
+        "SELECT w.key AS range_key, a.assigned_employee_id AS employee_id,
+         a.employee_display_name_snapshot AS name, a.schedule_date AS date,
+         a.actual_start_datetime AS start_at, a.actual_end_datetime AS end_at,
+         a.shift_paid_minutes_snapshot AS paid, a.shift_night_snapshot AS night,
+         a.holiday_id IS NOT NULL AS holiday
          FROM json_each(?) AS w CROSS JOIN schedule_assignments AS a
          WHERE a.schedule_id=(w.value->>'id')
            AND a.schedule_date BETWEEN (w.value->>'first') AND (w.value->>'last')
            AND a.assigned_employee_id IS NOT NULL AND a.open_shift=0
-         GROUP BY w.key, a.schedule_date, a.assigned_employee_id
          ORDER BY w.key, a.schedule_date, a.assigned_employee_id LIMIT 100001",
     )
     .bind(windows)
     .fetch_all(&mut *tx)
     .await?;
-    if days.len() > 100000 {
+    tx.commit().await?;
+    if rows.len() > 100000 {
         return Err(crate::local_values::input_limit_error(
-            "daily_totals",
+            "assignments",
             100000,
-            days.len(),
+            rows.len(),
         ));
     }
-    tx.commit().await?;
-    Ok(days)
+    let mut paid: Vec<i64> = rows.iter().map(|row| row.paid).collect();
+    let mut timed = BTreeMap::<&str, Vec<(usize, (LocalInterval, i64))>>::new();
+    for (index, row) in rows.iter().enumerate() {
+        let interval = LocalDateTime::parse(&row.start_at)
+            .and_then(|start| LocalInterval::new(start, LocalDateTime::parse(&row.end_at)?));
+        // A row whose times can't be read keeps its own paid minutes.
+        if let Ok(interval) = interval {
+            timed
+                .entry(row.employee_id.as_str())
+                .or_default()
+                .push((index, (interval, row.paid)));
+        }
+    }
+    for list in timed.values() {
+        let shifts: Vec<_> = list.iter().map(|(_, shift)| *shift).collect();
+        for ((index, _), minutes) in list.iter().zip(crate::shift_time::paid_once(&shifts)) {
+            paid[*index] = minutes;
+        }
+    }
+    let mut days = BTreeMap::<(i64, String, String), DailyWork>::new();
+    for (row, minutes) in rows.into_iter().zip(paid) {
+        let day = days
+            .entry((row.range_key, row.date.clone(), row.employee_id.clone()))
+            .or_insert_with(|| DailyWork {
+                employee_id: row.employee_id,
+                name: None,
+                date: row.date,
+                minutes: 0,
+                shifts: 0,
+                nights: 0,
+                holidays: 0,
+            });
+        day.name = day.name.take().max(row.name);
+        day.minutes += minutes;
+        day.shifts += 1;
+        day.nights += row.night;
+        day.holidays += row.holiday;
+    }
+    Ok(days.into_values().collect())
 }
 
 #[derive(Serialize, FromRow)]

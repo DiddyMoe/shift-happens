@@ -72,11 +72,10 @@ impl Projection {
 
 // Edits build workloads without the slot. PTO previews reuse the intact
 // workload across all affected shifts, considering each removal separately.
-enum MinimumChange<'a> {
+// Each names slots by index, so paid minutes can leave out the slot itself.
+enum MinimumChange {
     Assign,
-    RemoveVacated {
-        replacement: Option<&'a PlannedSlot>,
-    },
+    RemoveVacated { replacement: Option<usize> },
     RemoveIncluded,
 }
 
@@ -89,6 +88,9 @@ pub struct Analysis {
     pub projected_assignment_count: i64,
     pub weekly_paid_minutes: i64,
     pub weekly_overtime_minutes: i64,
+    /// Paid minutes the shift adds for the person, after time it shares with
+    /// their other shifts.
+    pub added_paid_minutes: i64,
     pub workweek_start: Option<String>,
     pub workweek_end_exclusive: Option<String>,
     pub workweek_complete: bool,
@@ -128,6 +130,7 @@ impl Default for Analysis {
             projected_assignment_count: 0,
             weekly_paid_minutes: 0,
             weekly_overtime_minutes: 0,
+            added_paid_minutes: 0,
             workweek_start: None,
             workweek_end_exclusive: None,
             workweek_complete: false,
@@ -415,9 +418,7 @@ pub async fn shortfall_matches(
             page.checked += 1;
             for &employee_index in &staff {
                 let employee = &review.rules.employees[employee_index];
-                let Some(p) =
-                    review.minimum(employee, &review.rules.slots[index], MinimumChange::Assign)?
-                else {
+                let Some(p) = review.minimum(employee, index, MinimumChange::Assign)? else {
                     continue;
                 };
                 if !p.complete
@@ -515,7 +516,7 @@ impl Sources {
                 Some(source) => review
                     .minimum(
                         &review.rules.employees[source],
-                        &review.rules.slots[index],
+                        index,
                         MinimumChange::RemoveIncluded,
                     )?
                     .is_some_and(|p| p.worsens_minimum()),
@@ -662,9 +663,10 @@ impl Replacement {
     fn minimum(
         &self,
         employee: &Employee,
-        slot: &PlannedSlot,
-        change: MinimumChange<'_>,
+        index: usize,
+        change: MinimumChange,
     ) -> AppResult<Option<Projection>> {
+        let slot = &self.rules.slots[index];
         let e = &employee.data;
         if !active(employee) || e.minimum_period == RulePeriod::None {
             return Ok(None);
@@ -680,7 +682,7 @@ impl Replacement {
             (
                 "paid_minutes",
                 total.paid,
-                slot.slot.structure().shift_paid_minutes_snapshot,
+                state.paid(slot, index)?,
                 required,
             )
         } else {
@@ -696,11 +698,11 @@ impl Replacement {
             MinimumChange::RemoveVacated { replacement } => {
                 // Swap workloads omit both slots. Credit the gained shift only
                 // when it contributes to the same weekly or two-week minimum.
-                let after = if let Some(gained) = replacement
-                    && gained.period(e.minimum_period)?.start == period.start
+                let after = if let Some(other) = replacement
+                    && self.rules.slots[other].period(e.minimum_period)?.start == period.start
                 {
                     let credit = if e.minimum_paid_minutes.is_some() {
-                        gained.slot.structure().shift_paid_minutes_snapshot
+                        state.paid(&self.rules.slots[other], other)?
                     } else {
                         1
                     };
@@ -736,7 +738,6 @@ impl Replacement {
     }
     pub fn evaluate(&self, target: Option<&str>, operation: &str) -> AppResult<Analysis> {
         let row = &self.rows[self.index];
-        let slot = &self.rules.slots[self.index];
         let mut result = Analysis::default();
         let same = row.assigned_employee_id.as_deref() == target;
         if row.locked && !same {
@@ -760,7 +761,7 @@ impl Replacement {
             result.source_assignment_count = Some(state.whole.assignments);
             result.source_minimum = self.minimum(
                 source,
-                slot,
+                self.index,
                 MinimumChange::RemoveVacated { replacement: None },
             )?;
             if let Some(p) = &result.source_minimum
@@ -805,14 +806,15 @@ impl Replacement {
         let employee = &self.rules.employees[employee_index];
         let empty = Workload::default();
         let state = self.workloads.get(target).unwrap_or(&empty);
-        let whole = state
-            .whole
-            .projected(slot.slot.structure().shift_paid_minutes_snapshot)?;
+        // Time shared with another of the person's shifts is paid once.
+        let paid = state.paid(slot, self.index)?;
+        let whole = state.whole.projected(paid)?;
         let before_week = state.total(slot, RulePeriod::Week)?;
-        let week = before_week.projected(slot.slot.structure().shift_paid_minutes_snapshot)?;
+        let week = before_week.projected(paid)?;
         result.projected_paid_minutes = whole.paid;
         result.projected_assignment_count = whole.assignments;
         result.weekly_paid_minutes = week.paid;
+        result.added_paid_minutes = paid;
         result.workweek_start = Some(slot.week.start.format());
         result.workweek_end_exclusive = Some(slot.week.end_exclusive.format());
         result.workweek_complete = slot.week.complete_in(self.start, self.end);
@@ -821,7 +823,7 @@ impl Replacement {
             .checked_sub(self.rules.policy.overtime)
             .ok_or_else(arithmetic_error)?
             .max(0);
-        result.minimum = self.minimum(employee, slot, MinimumChange::Assign)?;
+        result.minimum = self.minimum(employee, self.index, MinimumChange::Assign)?;
         if same {
             if let Some(minimum) = &mut result.minimum {
                 minimum.before = minimum.after;
@@ -900,6 +902,7 @@ impl Replacement {
                 combined.projected_assignment_count = leg.projected_assignment_count;
                 combined.weekly_paid_minutes = leg.weekly_paid_minutes;
                 combined.weekly_overtime_minutes = leg.weekly_overtime_minutes;
+                combined.added_paid_minutes = leg.added_paid_minutes;
                 combined.workweek_start = leg.workweek_start;
                 combined.workweek_end_exclusive = leg.workweek_end_exclusive;
                 combined.workweek_complete = leg.workweek_complete;
@@ -917,10 +920,10 @@ impl Replacement {
             let Some(employee) = self.employee_index(id) else {
                 continue;
             };
-            let replacement = (other_target == Some(id)).then(|| &self.rules.slots[other]);
+            let replacement = (other_target == Some(id)).then_some(other);
             if let Some(p) = self.minimum(
                 &self.rules.employees[employee],
-                &self.rules.slots[lost],
+                lost,
                 MinimumChange::RemoveVacated { replacement },
             )? && p.worsens_minimum()
             {

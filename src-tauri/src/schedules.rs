@@ -2,7 +2,7 @@ use crate::{
     employees::{IdRequest, RevisionRequest, require_not_archived},
     error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
     generation_snapshot::GenerationSettingsSnapshot,
-    local_values::LocalDate,
+    local_values::{LocalDate, LocalDateTime, LocalInterval},
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, parse_metadata_instant,
         validate_revision, verify_metadata,
@@ -428,15 +428,31 @@ pub async fn dashboard(
     // The employee list needs totals for the same revision as the heading,
     // without transferring every slot, snapshot and note to the webview.
     let employee_minutes = if include_employee_minutes && let Some(plan) = &shown {
-        let totals = sqlx::query_as::<_, (String, i64)>(
-            "SELECT assigned_employee_id, sum(shift_paid_minutes_snapshot)
-             FROM schedule_assignments WHERE schedule_id=? AND open_shift=0
-             AND assigned_employee_id IS NOT NULL GROUP BY assigned_employee_id",
+        let rows = sqlx::query_as::<_, (String, String, String, i64)>(
+            "SELECT assigned_employee_id, actual_start_datetime, actual_end_datetime,
+             shift_paid_minutes_snapshot FROM schedule_assignments WHERE schedule_id=?
+             AND open_shift=0 AND assigned_employee_id IS NOT NULL",
         )
         .bind(&plan.schedule.id)
         .fetch_all(&mut *tx)
         .await?;
-        Some(totals.into_iter().collect())
+        // Time an employee's shifts share, as in a double shift, is paid
+        // once. A row without readable times keeps its own paid minutes.
+        let mut totals = std::collections::BTreeMap::<String, i64>::new();
+        let mut shifts = std::collections::BTreeMap::<String, Vec<(LocalInterval, i64)>>::new();
+        for (id, start, end, paid) in rows {
+            let interval = LocalDateTime::parse(&start)
+                .and_then(|s| LocalInterval::new(s, LocalDateTime::parse(&end)?));
+            match interval {
+                Ok(interval) => shifts.entry(id).or_default().push((interval, paid)),
+                Err(_) => *totals.entry(id).or_default() += paid,
+            }
+        }
+        for (id, list) in shifts {
+            *totals.entry(id).or_default() +=
+                crate::shift_time::paid_once(&list).iter().sum::<i64>();
+        }
+        Some(totals)
     } else {
         None
     };

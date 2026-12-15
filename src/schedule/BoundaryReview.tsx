@@ -15,7 +15,11 @@ import {
   type Schedule,
 } from "../lib/schedules";
 import { staffLabels } from "../lib/staffLabels";
-import { workweekRange, type SchedulingPolicy } from "../lib/schedulingPolicy";
+import {
+  paidOnce,
+  workweekRange,
+  type SchedulingPolicy,
+} from "../lib/schedulingPolicy";
 import { LoadError } from "../RecordControls";
 
 type RunKind = "work" | "night" | "long";
@@ -198,6 +202,8 @@ function analyze(
   if (after && last && last.endInclusive > schedule.end_date)
     weeks.set(last.start, new Map());
   const grouped = new Map<string, Shift[]>();
+  // Time a person's shifts share, as in a double shift, is paid once.
+  const paid = paidOnce<Shift>([...rows, ...(before ?? []), ...(after ?? [])]);
   const startLimit = offset(schedule.start_date, 6) || schedule.end_date;
   const endLimit = offset(schedule.end_date, -6) || schedule.start_date;
   function add(a: Shift) {
@@ -229,8 +235,7 @@ function analyze(
       draft: 0,
       final: 0,
     };
-    item[a.schedule_id === schedule.id ? "draft" : "final"] +=
-      a.shift_paid_minutes_snapshot;
+    item[a.schedule_id === schedule.id ? "draft" : "final"] += paid(a);
     totals.set(id, item);
   }
   for (const a of rows)

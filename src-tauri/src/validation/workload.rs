@@ -4,8 +4,8 @@ use crate::{
     employees::{Employee, EmploymentType, RulePeriod},
     error::AppResult,
     generation_inputs::Policy,
-    local_values::{LocalDate, LocalDateTime},
-    scheduling_rules,
+    local_values::{LocalDate, LocalDateTime, LocalInterval},
+    scheduling_rules, shift_time,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -100,8 +100,29 @@ pub(super) fn totals<'a>(
             }
         }
     }
-    for row in rows {
-        let (Some(id), Some(date), Some(paid)) = (&row.employee, row.date, row.paid) else {
+    // Time an employee's shifts share, as in a double shift, is paid once.
+    let mut paid: Vec<Option<i64>> = rows.iter().map(|row| row.paid).collect();
+    let mut shifts = BTreeMap::<&str, Vec<(usize, (LocalInterval, i64))>>::new();
+    for (i, row) in rows.iter().enumerate() {
+        if let (Some(id), Some(interval), Some(minutes)) = (
+            &row.employee,
+            row.interval.filter(|_| row.membership),
+            row.paid,
+        ) {
+            shifts
+                .entry(id.as_str())
+                .or_default()
+                .push((i, (interval, minutes)));
+        }
+    }
+    for list in shifts.values().filter(|list| list.len() > 1) {
+        let times: Vec<_> = list.iter().map(|(_, shift)| *shift).collect();
+        for ((i, _), minutes) in list.iter().zip(shift_time::paid_once(&times)) {
+            paid[*i] = Some(minutes);
+        }
+    }
+    for (row, paid) in rows.iter().zip(paid) {
+        let (Some(id), Some(date), Some(paid)) = (&row.employee, row.date, paid) else {
             continue;
         };
         if !row.membership || assignments.tainted.contains(id) || assignments.unknown_membership {

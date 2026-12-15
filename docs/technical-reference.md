@@ -563,7 +563,16 @@ and hour rules before generating.
   - **Lunch rule:** Shifts of 8 hours (`480` min) or longer deduct exactly 30
     unpaid lunch minutes; shorter shifts deduct 0. An 8-hour shift therefore has
     7.5 paid hours (`450` min).
-- Eleven built-in shift templates are seeded with immutable `seed_key` values;
+  - **Double shifts:** Time that two of a person's shifts share is paid once
+    (`paid_once`). The later shift, or the shorter on a tied start, loses the
+    shared minutes; each shift keeps its own lunch, and a shift inside another
+    adds nothing. A T3 (0900–1730) and T4 (1500–2330) double is 14.5 hours on
+    site, less two lunches: 13.5 paid hours. A T1 (0645–1515) and T4 double
+    is 15.75. Every hours total applies this rule, including generation,
+    editor analysis, validation, the board, fairness, Fairness history,
+    Compare drafts, the boundary review and the dashboard's employee list. A
+    shift's own label still shows its full paid hours.
+- Thirteen built-in shift templates are seeded with immutable `seed_key` values;
   manager edits, inactive flags, and archives are preserved across startups.
 - Board colors are decorative; shift category and flags always have text labels.
 - Retiring a shift template, position, or coverage template checks active
@@ -728,7 +737,8 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
 - **Fairness history** reads daily totals by employee from selected final
   rosters, including archived finals when selected. Both the UI and backend
   reject overlapping selections. Missing dates are listed for the 56-day
-  window. Hours represent scheduled paid time. Peer filters use current
+  window. Hours represent scheduled paid time; time a person's shifts share
+  is paid once, also where finals meet. Peer filters use current
   eligibility and employment type. There is no adjustment for contracted hours.
 - **Copy a week** creates a separate seven-day draft starting on the same
   weekday as the source week. The destination uses current coverage, including

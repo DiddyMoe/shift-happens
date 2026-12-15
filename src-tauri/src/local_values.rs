@@ -236,6 +236,11 @@ impl LocalDateTime {
     }
 }
 
+/// Whole wall-clock minutes from `start` to `end`, rounded toward zero.
+pub fn whole_minutes_between(start: LocalDateTime, end: LocalDateTime) -> i64 {
+    (end.0 - start.0).whole_minutes()
+}
+
 /// Exact whole scheduled wall-clock minutes; reject a nonintegral minute gap.
 pub fn wall_clock_minutes(start: LocalDateTime, end: LocalDateTime) -> AppResult<i64> {
     let seconds = (end.0 - start.0).whole_seconds();

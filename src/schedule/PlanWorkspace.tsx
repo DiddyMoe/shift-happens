@@ -475,7 +475,7 @@ export function PlanWorkspace({
       targetDisplayName: proposed.display_name,
       targetWeeklyMinutesBefore: Math.max(
         0,
-        proposed.weekly_paid_minutes - row.shift_paid_minutes_snapshot,
+        proposed.weekly_paid_minutes - proposed.added_paid_minutes,
       ),
       targetWeeklyMinutesAfter: proposed.weekly_paid_minutes,
       targetStatus: proposed.status,

@@ -34,6 +34,8 @@ export interface Analysis {
   readonly projected_assignment_count: number;
   readonly weekly_paid_minutes: number;
   readonly weekly_overtime_minutes: number;
+  /** Paid minutes the shift adds, after time shared with the person's other shifts. */
+  readonly added_paid_minutes: number;
   readonly workweek_start: string | null;
   readonly workweek_end_exclusive: string | null;
   readonly workweek_complete: boolean;

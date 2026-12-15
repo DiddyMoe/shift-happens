@@ -1,8 +1,9 @@
 use crate::{
     error::{AppError, AppResult, ErrorCode},
-    local_values::LocalTime,
+    local_values::{LocalDateTime, LocalInterval, LocalTime, whole_minutes_between},
 };
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ShiftTimeCalculation {
@@ -28,6 +29,27 @@ fn invalid() -> AppError {
 
 pub(crate) fn required_lunch_minutes(elapsed: i64) -> i64 {
     if elapsed >= 480 { 30 } else { 0 }
+}
+
+/// Paid minutes for each of one person's shifts, paying any time two of
+/// them share once, as in a double shift. The later shift, or the shorter
+/// on a tied start, loses the shared minutes; each shift keeps its own
+/// unpaid lunch. A shift inside another adds nothing. Results follow the
+/// input order.
+pub(crate) fn paid_once(shifts: &[(LocalInterval, i64)]) -> Vec<i64> {
+    let mut order: Vec<usize> = (0..shifts.len()).collect();
+    order.sort_by_key(|&i| (shifts[i].0.start(), Reverse(shifts[i].0.end()), i));
+    let mut paid: Vec<i64> = shifts.iter().map(|(_, minutes)| *minutes).collect();
+    let mut reach: Option<LocalDateTime> = None;
+    for i in order {
+        let (interval, minutes) = shifts[i];
+        if let Some(reach) = reach.filter(|r| *r > interval.start()) {
+            let shared = whole_minutes_between(interval.start(), reach.min(interval.end()));
+            paid[i] = minutes.saturating_sub(shared).max(0);
+        }
+        reach = Some(reach.map_or(interval.end(), |r| r.max(interval.end())));
+    }
+    paid
 }
 
 /// Template duration only. Operational coverage supplies its own explicit offsets.
