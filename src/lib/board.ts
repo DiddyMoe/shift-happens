@@ -191,11 +191,19 @@ export function initials(label: string) {
   return (first + (words.length > 1 ? last : second)).toUpperCase();
 }
 
+/** The department schedule's codes for the built-in long position names, for
+ * schedules made before those positions had these codes as display labels. */
+const scheduleCodes: readonly (readonly [RegExp, string])[] = [
+  [/^midnight\b/i, "M"],
+  [/^ortho.*\bor\b/i, "OR"],
+  [/^buyer$/i, "B"],
+  [/^project$/i, "P"],
+];
+
 export function shortPositionCode(a: Assignment) {
   const label = positionLabel(a).trim().normalize("NFC");
   const parts = label.match(/[\p{L}\d]+/gu) ?? [];
-  if (/^(midnight|night)\b/i.test(label)) return "N";
-  if (/^ortho.*\bor\b/i.test(label)) return "OR";
+  for (const [name, code] of scheduleCodes) if (name.test(label)) return code;
   const [first = "", second = ""] = label;
   if (parts.length <= 1)
     return (/^\w\d\d$/.test(label) ? label : first + second).toUpperCase();

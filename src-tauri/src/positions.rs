@@ -289,16 +289,24 @@ pub async fn archive_position(
     })
     .await
 }
-const POSITION_SEEDS: &[(&str, &str)] = &[
-    ("position_t1", "T1"),
-    ("position_t2", "T2"),
-    ("position_t3", "T3"),
-    ("position_t4", "T4"),
-    ("position_t5", "T5"),
-    ("position_t8", "T8"),
-    ("position_t12", "T12"),
-    ("position_ortho_or", "ORTHO & OR"),
-    ("position_midnight_night_shift", "Midnight / Night Shift"),
+/// Seed key, name, and the code the department's schedule uses when the name
+/// is longer. Migration 0018 gives existing installations the same codes.
+const POSITION_SEEDS: &[(&str, &str, Option<&str>)] = &[
+    ("position_t1", "T1", None),
+    ("position_t2", "T2", None),
+    ("position_t3", "T3", None),
+    ("position_t4", "T4", None),
+    ("position_t5", "T5", None),
+    ("position_t8", "T8", None),
+    ("position_t12", "T12", None),
+    ("position_ortho_or", "ORTHO & OR", Some("OR")),
+    (
+        "position_midnight_night_shift",
+        "Midnight / Night Shift",
+        Some("M"),
+    ),
+    ("position_buyer", "Buyer", Some("B")),
+    ("position_project", "Project", Some("P")),
 ];
 pub async fn seed_positions(
     tx: &mut Transaction<'_, Sqlite>,
@@ -310,7 +318,7 @@ pub async fn seed_positions(
         "SELECT seed_key,id FROM shift_positions WHERE seed_key IS NOT NULL",
     )
     .await?;
-    for (index, (key, name)) in POSITION_SEEDS.iter().enumerate() {
+    for (index, (key, name, label)) in POSITION_SEEDS.iter().enumerate() {
         if retained.contains_key(*key) {
             continue;
         }
@@ -319,7 +327,7 @@ pub async fn seed_positions(
             seed_key: Some((*key).to_owned()),
             data: PositionData {
                 name: (*name).to_owned(),
-                display_label: None,
+                display_label: label.map(str::to_owned),
                 sort_order: (index as i64 + 1) * 10,
                 active_status: ActiveStatus::Active,
                 notes: None,

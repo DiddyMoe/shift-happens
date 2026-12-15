@@ -214,8 +214,8 @@ export const Magnet = memo(function Magnet({
     // Keep short manager-defined labels intact before abbreviating longer names.
     if (horizon === "4w" && position.length > 3)
       label = shortPositionCode(assignment);
-    else if (position === "Midnight / Night Shift")
-      label = horizon === "1w" ? "Midnight" : "Night";
+    else if (horizon === "1w" && position === "Midnight / Night Shift")
+      label = "Midnight";
     else if (horizon === "2w" && position.length > 5)
       label = shortPositionCode(assignment);
   } else if (horizon !== "1w") label = initials(title);

@@ -425,10 +425,11 @@ and development launches:
 7. **Open pool & initialize:** Sets WAL mode only when needed; opens a 4-connection
    pool verifying `WAL`, `foreign_keys = ON`, `synchronous = FULL`, and a
    5,000 ms busy timeout. Runs the single post-schema initializer transaction:
-   seeds settings, 11 built-in shift templates, 9 positions, 7 weekday coverage
-   templates (42 items), and 8 holidays, then validates all retained invariants
+   seeds settings, 13 built-in shift templates, 11 positions, 7 weekday coverage
+   templates (47 items), and 8 holidays, then validates all retained invariants
    and commits once. Existing manager edits, inactive records, and archives are
-   always preserved.
+   always preserved. A built-in line added by a newer release is skipped while
+   its day's built-in template is retired or SQLite would refuse it.
 
 ### When startup is blocked
 
@@ -585,11 +586,16 @@ and hour rules before generating.
 
 ## Positions and coverage
 
-- **Built-in defaults:** Nine department positions and seven default weekday
-  coverage templates (42 items total across Monday through Sunday, including
-  weekday, weekend, and overnight coverage). Overnight shifts record explicit
-  day offsets so shifts crossing midnight or starting just after midnight stay
-  linked to their operational day.
+- **Built-in defaults:** Eleven department positions and seven default weekday
+  coverage templates (47 items total across Monday through Sunday, including
+  weekday, weekend, and overnight coverage). Buyer (0700–1530, 8 paid hours)
+  is covered Monday through Friday. Project (0900–1730) is selectable but has
+  no default coverage. Positions with longer names carry the department
+  schedule's codes as display labels: B (Buyer), M (Midnight / Night Shift),
+  P (Project) and OR (ORTHO & OR). Migration 0018 adds them to existing
+  positions that still have the built-in name and no label. Overnight shifts
+  record explicit day offsets so shifts crossing midnight or starting just
+  after midnight stay linked to their operational day.
 - **Day offsets:** Each coverage item stores explicit start/end day offsets
   (`0, 0` same day, `0, 1` ends next day, `1, 1` starts next day), sort order,
   and required count (`1–100`). Elapsed time must match the linked shift

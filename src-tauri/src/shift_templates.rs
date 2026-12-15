@@ -508,6 +508,30 @@ const SEEDS: &[Seed] = &[
         night: true,
         color: "#CBD5E1",
     },
+    Seed {
+        key: "shift_buyer_0700_1530",
+        name: "Buyer 0700–1530",
+        start: "0700",
+        end: "1530",
+        category: TimeOfDay::Day,
+        lunch: 30,
+        paid: 480,
+        recovery: false,
+        night: false,
+        color: "#FFEDD5",
+    },
+    Seed {
+        key: "shift_project_0900_1730",
+        name: "Project 0900–1730",
+        start: "0900",
+        end: "1730",
+        category: TimeOfDay::Day,
+        lunch: 30,
+        paid: 480,
+        recovery: false,
+        night: false,
+        color: "#ECFCCB",
+    },
 ];
 
 /// The caller owns the initializer transaction. Retained seeds are validated, never reset.

@@ -1129,8 +1129,8 @@ pub async fn seed_coverage(
     let mut sources = None;
     for day in DayType::WEEKDAYS {
         let key = format!("coverage_{}", day.as_str());
-        let template_id = if let Some(id) = templates.get(&key) {
-            id.clone()
+        let (template_id, retained_template) = if let Some(id) = templates.get(&key) {
+            (id.clone(), true)
         } else {
             let has_default:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coverage_templates WHERE day_type=? AND is_default=1 AND active_status='active' AND archived_at IS NULL)").bind(day).fetch_one(&mut **tx).await?;
             let title = match day {
@@ -1159,9 +1159,11 @@ pub async fn seed_coverage(
                 revision: 1,
             };
             write_template(tx, &row, true).await?;
-            row.id
+            (row.id, false)
         };
         // This matrix is used only for initial stored rows, never runtime coverage selection.
+        // Append new lines at the end: each key includes its sort order, so
+        // inserting one earlier would duplicate retained lines.
         let mut matrix = vec![
             ("position_t1", "shift_day_0645_1515", 0, 0),
             (
@@ -1215,6 +1217,9 @@ pub async fn seed_coverage(
             if day == DayType::Wednesday { 1 } else { 0 },
             1,
         ));
+        if !matches!(day, DayType::Saturday | DayType::Sunday) {
+            matrix.push(("position_buyer", "shift_buyer_0700_1530", 0, 0));
+        }
         for (index, (position_key, shift_key, start, end)) in matrix.iter().enumerate() {
             let sort_order = (index as i64 + 1) * 10;
             let item_key = format!("{key}:{position_key}:{shift_key}:{sort_order}");
@@ -1264,12 +1269,41 @@ pub async fn seed_coverage(
                 archived_at: None,
                 revision: 1,
             };
+            if retained_template && !seed_item_fits(tx, &row.data).await? {
+                continue;
+            }
             write_item(tx, &row, true)
                 .await
                 .map_err(|_| configuration_error())?;
         }
     }
     Ok(())
+}
+// A newer release can add a line to a built-in day the manager has already
+// changed. Add it only where SQLite would accept it: the template and both
+// sources are in use, the offsets match the shift, and no active line has the
+// same structure. Otherwise skip it so startup still succeeds; it is added at a
+// later startup once the template is back in use.
+async fn seed_item_fits(
+    tx: &mut Transaction<'_, Sqlite>,
+    data: &CoverageItemData,
+) -> AppResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM coverage_templates WHERE id=?1 AND active_status='active' AND archived_at IS NULL)
+            AND EXISTS(SELECT 1 FROM shift_positions WHERE id=?2 AND active_status='active' AND archived_at IS NULL)
+            AND EXISTS(SELECT 1 FROM shift_templates WHERE id=?3 AND active_status='active' AND archived_at IS NULL
+                AND ?5-?4 = CASE WHEN end_time < start_time THEN 1 ELSE 0 END)
+            AND NOT EXISTS(SELECT 1 FROM coverage_template_items WHERE coverage_template_id=?1
+                AND shift_position_id=?2 AND shift_template_id=?3 AND actual_start_day_offset=?4
+                AND actual_end_day_offset=?5 AND active_status='active' AND archived_at IS NULL)",
+    )
+    .bind(&data.coverage_template_id)
+    .bind(&data.shift_position_id)
+    .bind(&data.shift_template_id)
+    .bind(data.actual_start_day_offset)
+    .bind(data.actual_end_day_offset)
+    .fetch_one(&mut **tx)
+    .await?)
 }
 pub async fn validate_coverage(
     tx: &mut Transaction<'_, Sqlite>,
