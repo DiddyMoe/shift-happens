@@ -254,9 +254,10 @@ function analyze(
     return prior;
   }
   function checkRest(prior: Shift, current: Shift, name: string) {
+    // A shift that overlaps or starts as the last ends, as in a double, owes no rest.
     if (
       prior.schedule_id === current.schedule_id ||
-      prior.actual_end_datetime > current.actual_start_datetime ||
+      prior.actual_end_datetime >= current.actual_start_datetime ||
       (!policy.quickTurnaroundRuleEnabled && !prior.shift_recovery_snapshot)
     )
       return;
