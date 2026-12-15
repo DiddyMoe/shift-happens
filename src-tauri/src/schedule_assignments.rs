@@ -39,7 +39,9 @@ pub struct AssignmentStructure {
     pub actual_start_datetime: String,
     pub actual_end_datetime: String,
     pub coverage_template_id: String,
-    pub coverage_item_id: String,
+    /// None for an extra shift: one a manager put on a day that no coverage
+    /// line calls for. It is a single slot with no coverage line snapshots.
+    pub coverage_item_id: Option<String>,
     pub shift_position_id: String,
     pub shift_template_id: String,
     pub coverage_template_seed_key_snapshot: Option<String>,
@@ -144,12 +146,16 @@ impl AssignmentStructure {
             || !(1..=100).contains(&self.coverage_required_count_snapshot)
             || !(1..=self.coverage_required_count_snapshot)
                 .contains(&self.coverage_slot_index_snapshot)
+            || (self.coverage_item_id.is_none()
+                && (self.coverage_required_count_snapshot != 1
+                    || self.coverage_slot_index_snapshot != 1
+                    || self.coverage_item_seed_key_snapshot.is_some()
+                    || self.coverage_item_display_snapshot.is_some()))
         {
             return Err(invalid());
         }
         for value in [
             &self.coverage_template_id,
-            &self.coverage_item_id,
             &self.shift_position_id,
             &self.shift_template_id,
             &self.coverage_template_name_snapshot,
@@ -159,6 +165,7 @@ impl AssignmentStructure {
             exact_text(value)?;
         }
         for value in [
+            &self.coverage_item_id,
             &self.coverage_template_seed_key_snapshot,
             &self.coverage_item_seed_key_snapshot,
             &self.coverage_item_display_snapshot,
@@ -259,7 +266,7 @@ async fn verify_retained_links(
     // Source identities are retained, but their current names, clocks, links and
     // active state are not historical authority. All relationships inside this
     // slot are checked against its immutable snapshots, not today's configuration.
-    let complete: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coverage_templates WHERE id=?1) AND EXISTS(SELECT 1 FROM coverage_template_items WHERE id=?2) AND EXISTS(SELECT 1 FROM shift_positions WHERE id=?3) AND EXISTS(SELECT 1 FROM shift_templates WHERE id=?4) AND (?5 IS NULL OR EXISTS(SELECT 1 FROM holidays WHERE id=?5)) AND (?6 IS NULL OR EXISTS(SELECT 1 FROM employees WHERE id=?6))")
+    let complete: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coverage_templates WHERE id=?1) AND (?2 IS NULL OR EXISTS(SELECT 1 FROM coverage_template_items WHERE id=?2)) AND EXISTS(SELECT 1 FROM shift_positions WHERE id=?3) AND EXISTS(SELECT 1 FROM shift_templates WHERE id=?4) AND (?5 IS NULL OR EXISTS(SELECT 1 FROM holidays WHERE id=?5)) AND (?6 IS NULL OR EXISTS(SELECT 1 FROM employees WHERE id=?6))")
         .bind(&s.coverage_template_id).bind(&s.coverage_item_id).bind(&s.shift_position_id).bind(&s.shift_template_id)
         .bind(&s.holiday_id).bind(&row.editable.assigned_employee_id).fetch_one(&mut **tx).await?;
     if !complete {
@@ -476,7 +483,7 @@ impl ValidatedCoverageSlot {
             actual_start_datetime: interval.start().format(),
             actual_end_datetime: interval.end().format(),
             coverage_template_id: coverage.id.clone(),
-            coverage_item_id: item.id.clone(),
+            coverage_item_id: Some(item.id.clone()),
             shift_position_id: position.id.clone(),
             shift_template_id: shift.id.clone(),
             coverage_template_seed_key_snapshot: coverage.seed_key.clone(),
@@ -528,10 +535,85 @@ impl ValidatedCoverageSlot {
             }
         })
     }
+    /// An extra shift on the same day as `base`, a slot of that day's
+    /// coverage. It keeps the day's coverage and holiday facts and takes its
+    /// position and clocks from current active sources. An end at or before
+    /// the start finishes the next morning.
+    pub(crate) fn extra(
+        base: &Self,
+        position: &positions::Position,
+        shift: &shift_templates::ShiftTemplate,
+    ) -> AppResult<(Self, LocalInterval)> {
+        positions::verify_position(position)?;
+        shift_templates::verify_template(shift)?;
+        if [
+            (position.data.active_status, &position.archived_at),
+            (shift.data.active_status, &shift.archived_at),
+        ]
+        .iter()
+        .any(|(active, archived)| *active != ActiveStatus::Active || archived.is_some())
+        {
+            return Err(invalid());
+        }
+        let b = &base.structure;
+        let date = LocalDate::parse(&b.schedule_date)?;
+        let (start, end) = (&shift.data.start_time, &shift.data.end_time);
+        let (end_offset, (interval, _)) = match coverage::shift_interval(date, start, end, 0, 0) {
+            Ok(found) => (0, found),
+            Err(_) => (1, coverage::shift_interval(date, start, end, 0, 1)?),
+        };
+        let structure = AssignmentStructure {
+            schedule_date: b.schedule_date.clone(),
+            actual_start_datetime: interval.start().format(),
+            actual_end_datetime: interval.end().format(),
+            coverage_template_id: b.coverage_template_id.clone(),
+            coverage_item_id: None,
+            shift_position_id: position.id.clone(),
+            shift_template_id: shift.id.clone(),
+            coverage_template_seed_key_snapshot: b.coverage_template_seed_key_snapshot.clone(),
+            coverage_template_name_snapshot: b.coverage_template_name_snapshot.clone(),
+            coverage_day_type_snapshot: b.coverage_day_type_snapshot,
+            coverage_item_seed_key_snapshot: None,
+            coverage_item_display_snapshot: None,
+            coverage_sort_order_snapshot: EXTRA_SORT_ORDER,
+            coverage_required_count_snapshot: 1,
+            coverage_slot_index_snapshot: 1,
+            coverage_start_offset_snapshot: 0,
+            coverage_end_offset_snapshot: end_offset,
+            position_seed_key_snapshot: position.seed_key.clone(),
+            position_name_snapshot: position.data.name.clone(),
+            position_display_snapshot: position.data.display_label.clone(),
+            shift_seed_key_snapshot: shift.seed_key.clone(),
+            shift_name_snapshot: shift.data.name.clone(),
+            shift_display_snapshot: shift.data.display_label.clone(),
+            shift_start_snapshot: shift.data.start_time.clone(),
+            shift_end_snapshot: shift.data.end_time.clone(),
+            shift_category_snapshot: shift.data.time_of_day,
+            shift_color_snapshot: shift.data.color_hex.clone(),
+            shift_lunch_minutes_snapshot: shift.unpaid_lunch_minutes,
+            shift_paid_minutes_snapshot: shift.paid_minutes,
+            shift_recovery_snapshot: shift.data.requires_recovery_after_shift,
+            shift_night_snapshot: shift.data.is_night_shift,
+            holiday_id: b.holiday_id.clone(),
+            holiday_seed_key_snapshot: b.holiday_seed_key_snapshot.clone(),
+            holiday_name_snapshot: b.holiday_name_snapshot.clone(),
+            holiday_set_snapshot: b.holiday_set_snapshot,
+            holiday_coverage_behavior_snapshot: b.holiday_coverage_behavior_snapshot,
+        };
+        Ok((
+            Self {
+                structure,
+                coverage_revision: base.coverage_revision,
+            },
+            interval,
+        ))
+    }
     pub fn structure(&self) -> &AssignmentStructure {
         &self.structure
     }
 }
+/// Extra shifts list after every coverage line of their day.
+pub const EXTRA_SORT_ORDER: i64 = 1_000_000;
 pub struct GeneratedEmployee {
     id: String,
     first_name: String,
@@ -787,6 +869,14 @@ async fn persist_edits<const N: usize>(
             ));
         }
     }
+    touch_schedule(tx, schedule, previous_schedule).await
+}
+// Store the schedule's advanced revision, only if no other write moved it.
+async fn touch_schedule(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+    previous_revision: i64,
+) -> AppResult<()> {
     let result = sqlx::query(
         "UPDATE schedules SET updated_at=?,revision=?
          WHERE id=? AND revision=? AND status='draft' AND archived_at IS NULL",
@@ -794,7 +884,7 @@ async fn persist_edits<const N: usize>(
     .bind(&schedule.updated_at)
     .bind(schedule.revision)
     .bind(&schedule.id)
-    .bind(previous_schedule)
+    .bind(previous_revision)
     .execute(&mut **tx)
     .await?;
     if result.rows_affected() != 1 {
@@ -804,6 +894,83 @@ async fn persist_edits<const N: usize>(
         ));
     }
     Ok(())
+}
+/// Add one open extra shift to a draft whose revision the caller checked,
+/// inside the caller's coordinator and transaction.
+pub(crate) async fn insert_extra(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    schedule: &mut Schedule,
+    id: String,
+    slot: ValidatedCoverageSlot,
+) -> AppResult<Assignment> {
+    if slot.structure.coverage_item_id.is_some() {
+        return Err(invalid());
+    }
+    let previous = schedule.revision;
+    advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
+    let row = Assignment {
+        id,
+        schedule_id: schedule.id.clone(),
+        structure: slot.structure,
+        editable: AssignmentEditable {
+            assigned_employee_id: None,
+            employee_first_name_snapshot: None,
+            employee_last_name_snapshot: None,
+            employee_display_name_snapshot: None,
+            locked: false,
+            open_shift: true,
+            manually_edited: true,
+            assignment_source: AssignmentSource::Manual,
+            notes: None,
+        },
+        created_at: schedule.updated_at.clone(),
+        updated_at: schedule.updated_at.clone(),
+        revision: 1,
+    };
+    verify_assignment(&row, schedule)?;
+    insert_assignments(tx, std::slice::from_ref(&row)).await?;
+    touch_schedule(tx, schedule, previous).await?;
+    Ok(row)
+}
+/// Remove one extra shift from a draft whose revision the caller checked.
+/// Coverage slots are the schedule's structure and are never removed.
+pub(crate) async fn delete_extra(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    schedule: &mut Schedule,
+    row: &Assignment,
+) -> AppResult<()> {
+    if row.structure.coverage_item_id.is_some() {
+        return Err(AppError::new(
+            ErrorCode::InvalidAssignment,
+            "Only an added shift can be removed.",
+        ));
+    }
+    if row.editable.locked {
+        return Err(AppError::new(
+            ErrorCode::AssignmentLocked,
+            "Unlock this shift before removing it.",
+        ));
+    }
+    let previous = schedule.revision;
+    advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
+    let result = sqlx::query(
+        "DELETE FROM schedule_assignments
+         WHERE id=? AND schedule_id=? AND revision=? AND coverage_item_id IS NULL",
+    )
+    .bind(&row.id)
+    .bind(&schedule.id)
+    .bind(row.revision)
+    .execute(&mut **tx)
+    .await?;
+    if result.rows_affected() != 1 {
+        return Err(AppError::new(
+            ErrorCode::StaleRevision,
+            "Reload the assignment before editing.",
+        ));
+    }
+    touch_schedule(tx, schedule, previous).await
 }
 
 pub(crate) struct PairWriteContext<'a> {
@@ -1073,9 +1240,12 @@ pub async fn store_generated_plan(
         {
             return Err(invalid());
         }
+        let Some(item) = &s.coverage_item_id else {
+            continue;
+        };
         dates.insert(s.schedule_date.as_str());
         let group = groups
-            .entry((&s.schedule_date, &s.coverage_item_id))
+            .entry((&s.schedule_date, item))
             .or_insert((s.coverage_required_count_snapshot, BTreeSet::new()));
         if group.0 != s.coverage_required_count_snapshot
             || !group.1.insert(s.coverage_slot_index_snapshot)

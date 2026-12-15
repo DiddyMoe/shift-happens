@@ -61,16 +61,9 @@ const shortFindingLabels: Readonly<Record<string, string>> = {
   source_employee_minimum_shortfall_worsened: "Prev. min gap",
 };
 
-function candidateFitSummary(
-  c: Candidate,
-  row: Assignment,
-  employee?: Employee,
-) {
+function candidateFitSummary(c: Candidate, employee?: Employee) {
   const hours = {
-    before: Math.max(
-      0,
-      c.weekly_paid_minutes - row.shift_paid_minutes_snapshot,
-    ),
+    before: Math.max(0, c.weekly_paid_minutes - c.added_paid_minutes),
     after: c.weekly_paid_minutes,
   };
   const first = c.blockers[0] ?? c.warnings[0];
@@ -83,10 +76,10 @@ function candidateFitSummary(
     return { ...hours, label: reason || "Blocked", tone: "danger" };
   if (c.warnings.length || c.status === "requires_confirmation") {
     // The backend reports total overtime after assignment. Someone already
-    // above the threshold can add at most this shift's paid minutes.
+    // above the threshold can add at most what this shift adds for them.
     const label =
       c.weekly_overtime_minutes > 0
-        ? `+${formatHours(Math.min(c.weekly_overtime_minutes, row.shift_paid_minutes_snapshot))} overtime`
+        ? `+${formatHours(Math.min(c.weekly_overtime_minutes, c.added_paid_minutes))} overtime`
         : reason || "Review warnings";
     return {
       ...hours,
@@ -140,6 +133,7 @@ export function AssignmentSheet({
   onNotesChange,
   feedback,
   onEdit,
+  onRemove,
   onReload,
   closeLabel,
   onClose,
@@ -169,6 +163,8 @@ export function AssignmentSheet({
   onNotesChange: (notes: string) => void;
   feedback: Feedback | null;
   onEdit: (action: EditorAction) => void;
+  /** Removes a shift added to the draft. Coverage slots stay. */
+  onRemove: () => void;
   onReload: () => void;
   closeLabel: string;
   onClose: () => void;
@@ -289,12 +285,13 @@ export function AssignmentSheet({
       return {
         candidate,
         employee,
-        fit: candidateFitSummary(candidate, row, employee),
+        fit: candidateFitSummary(candidate, employee),
       };
     });
-  }, [filteredCandidates, candLimit, extraId, employeesById, row]);
+  }, [filteredCandidates, candLimit, extraId, employeesById]);
 
   const notesDirty = notes !== savedNotes;
+  const added = row.coverage_item_id === null;
 
   const stepLabel =
     stepNoun === "open"
@@ -318,6 +315,7 @@ export function AssignmentSheet({
                 <span className="tag">{employeeLabel(row)}</span>
               )}
               {row.locked && <span className="tag">Locked</span>}
+              {added && <span className="tag">Added</span>}
             </div>
             <p className="sheet-header-sub">
               {when.day} {when.date} · {boardShiftClock(row)} (
@@ -373,6 +371,21 @@ export function AssignmentSheet({
 
           {!readOnly && !row.locked && (
             <div className="cluster" style={{ gap: 4 }}>
+              {added && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  disabled={disabled || notesDirty}
+                  title={
+                    notesDirty
+                      ? "Save or discard the shift note first"
+                      : undefined
+                  }
+                  onClick={onRemove}
+                >
+                  Remove shift
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm btn-quiet"
@@ -698,8 +711,9 @@ export function AssignmentSheet({
             </dd>
             <dt>Shift slot</dt>
             <dd>
-              {row.coverage_slot_index_snapshot} of{" "}
-              {row.coverage_required_count_snapshot}
+              {added
+                ? "Added to this draft"
+                : `${row.coverage_slot_index_snapshot} of ${row.coverage_required_count_snapshot}`}
             </dd>
             <dt>Coverage</dt>
             <dd>

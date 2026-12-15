@@ -20,6 +20,8 @@ interface ShiftChange {
   actual_start_datetime: string;
   actual_end_datetime: string;
   position: string;
+  /** A shift added to, or removed from, the schedule since the baseline. */
+  change?: "added" | "removed";
 }
 
 interface RosterReport {
@@ -100,14 +102,16 @@ function summarize({ changes, label_changes }: RosterReport) {
   let newlyOpen = 0,
     filled = 0;
   for (const row of changes) {
-    if (!retainedBefore.has(row)) {
+    // An added shift had no one before; a removed one has no one now.
+    if (!retainedBefore.has(row) && row.change !== "added") {
       if (row.employee_id) {
         const group = person(row.employee_id);
         if (row.employee_name) group.previous.add(row.employee_name);
         group.removed.push(row);
-      } else filled++;
+      } else if (row.change === "removed") person(null).removed.push(row);
+      else filled++;
     }
-    if (retainedAfter.has(row)) continue;
+    if (retainedAfter.has(row) || row.change === "removed") continue;
     if (row.current_id) {
       const name = row.current_name;
       const group = person(row.current_id);
@@ -141,7 +145,9 @@ function summarize({ changes, label_changes }: RosterReport) {
     const previousLabel = [...previous].sort().join(" / ");
     const label = id
       ? [...current].sort().join(" / ") || previousLabel || "Employee"
-      : "Newly open shifts";
+      : removed.length
+        ? "Open shifts"
+        : "Newly open shifts";
     return { id, label, previousLabel, removed, added };
   });
   return {
@@ -160,6 +166,11 @@ function shifts(rows: ShiftChange[]) {
     ? rows.map((row) => (
         <div key={row.assignment_id}>
           {displayShiftInterval(row)} · {row.position}
+          {row.change === "added"
+            ? " · added shift"
+            : row.change === "removed"
+              ? " · shift removed"
+              : ""}
         </div>
       ))
     : "—";

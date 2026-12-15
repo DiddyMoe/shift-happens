@@ -288,6 +288,7 @@ export const howTo = [
       "Automatic drafting never schedules two shifts for the same person on one day, breaks your minimum rest or recovery settings, or exceeds your consecutive-day limit. Whenever no eligible staff member fits within those rules, the shift stays open so you can review it directly.",
       "Open shifts still need coverage. Select one to review candidates and warnings before assigning it manually.",
       "To reuse a week, open All schedules and choose Copy a week. Review changes to staffing and coverage before creating a separate draft. The current schedule stays selected.",
+      "To add a one-off shift, such as a Project day, choose More schedule actions → Add a shift on a draft. Only added shifts can be removed; mark a coverage shift open instead.",
     ],
   },
   {

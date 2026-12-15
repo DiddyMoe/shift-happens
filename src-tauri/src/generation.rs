@@ -210,7 +210,7 @@ pub struct GenerationResult {
 struct SlotIdentity<'a> {
     actual_end: &'a str,
     actual_start: &'a str,
-    coverage_item_id: &'a str,
+    coverage_item_id: Option<&'a str>,
     coverage_template_id: &'a str,
     schedule_date: &'a str,
     slot_index: i64,
@@ -220,7 +220,7 @@ fn slot_identity(slot: &PlannedSlot) -> SlotIdentity<'_> {
     SlotIdentity {
         actual_end: &s.actual_end_datetime,
         actual_start: &s.actual_start_datetime,
-        coverage_item_id: &s.coverage_item_id,
+        coverage_item_id: s.coverage_item_id.as_deref(),
         coverage_template_id: &s.coverage_template_id,
         schedule_date: &s.schedule_date,
         slot_index: s.coverage_slot_index_snapshot,

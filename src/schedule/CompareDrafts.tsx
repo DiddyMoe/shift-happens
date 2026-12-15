@@ -75,10 +75,11 @@ function summarize(
   ];
 }
 
+// An added shift has no coverage slot to pair with another draft's.
 function slotKey(a: Assignment) {
   return JSON.stringify([
     a.schedule_date,
-    a.coverage_item_id,
+    a.coverage_item_id ?? "added:" + a.id,
     a.coverage_slot_index_snapshot,
   ]);
 }

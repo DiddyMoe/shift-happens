@@ -20,6 +20,8 @@ pub(super) struct Checked {
     pub(super) employee: Option<String>,
     pub(super) membership: bool,
     pub(super) structural: bool,
+    /// An extra shift: one with no coverage line, outside the slot counts.
+    pub(super) extra: bool,
     pub(super) paid: Option<i64>,
     elapsed: Option<i64>,
     pub(super) lunch_ok: bool,
@@ -226,7 +228,8 @@ pub(super) fn check(
     let index = raw.n("coverage_slot_index_snapshot");
     let slot = count.is_some_and(|n| (1..=100).contains(&n))
         && index.zip(count).is_some_and(|(i, n)| i >= 1 && i <= n);
-    if !slot {
+    let extra = raw.absent("coverage_item_id");
+    if !slot || (extra && (count != Some(1) || index != Some(1))) {
         bad.push("slot_index_or_count".to_owned());
     }
     let custom = raw.s("holiday_coverage_behavior_snapshot") == Some("custom");
@@ -248,6 +251,9 @@ pub(super) fn check(
         "shift_position_id",
         "shift_template_id",
     ] {
+        if key == "coverage_item_id" && extra {
+            continue;
+        }
         if raw.s(key).is_none_or(|v| {
             v.trim().is_empty() || v.len() > crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
         }) {
@@ -307,7 +313,7 @@ pub(super) fn check(
         .is_some_and(|(a, b)| a == b);
     let structural = slot
         && date.is_some_and(|d| d >= start && d <= end)
-        && raw.s("coverage_item_id").is_some_and(|v| !v.is_empty())
+        && (extra || raw.s("coverage_item_id").is_some_and(|v| !v.is_empty()))
         && day_type_ok;
     bad.sort();
     bad.dedup();
@@ -324,6 +330,7 @@ pub(super) fn check(
         employee,
         membership,
         structural,
+        extra,
         paid,
         elapsed,
         lunch_ok,
@@ -561,14 +568,15 @@ fn check_coverage(
     let Audit {
         known, expected, ..
     } = *audit;
-    let count_bad = known && expected.is_none_or(|n| n as usize != rows.len());
+    let slot_rows = rows.iter().filter(|r| !r.extra).count();
+    let count_bad = known && expected.is_none_or(|n| n as usize != slot_rows);
     let incomplete_slots = count_bad || !missing_dates.is_empty() || !bad_groups.is_empty();
     if incomplete_slots {
         let context = json!({
             "missing_dates": limited(&missing_dates),
             "invalid_groups": limited(&bad_groups),
             "expected_assignment_count": expected,
-            "observed_assignment_count": rows.len(),
+            "observed_assignment_count": slot_rows,
             "recognized_count_format": known,
             "count_invalid_or_mismatched": count_bad
         });

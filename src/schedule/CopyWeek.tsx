@@ -27,6 +27,7 @@ interface Preview {
   token: string;
   rows: Decision[];
   unmatched: number;
+  extras: number;
 }
 const isException = (row: Decision) => !!row.copy_as || row.reasons.length > 0;
 const labels: Readonly<Record<string, string>> = {
@@ -201,6 +202,8 @@ export function CopyWeek({
                 <strong>
                   {preview.rows.length - open} copied · {open} open ·{" "}
                   {preview.unmatched} source slots absent from new coverage
+                  {preview.extras > 0 &&
+                    ` · ${preview.extras} extra ${preview.extras === 1 ? "shift" : "shifts"} not copied`}
                 </strong>
                 <label>
                   <input

@@ -815,3 +815,242 @@ pub async fn replay(
         }
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddShiftRequest {
+    pub schedule_id: String,
+    pub expected_schedule_revision: i64,
+    /// A new lowercase UUID from the caller. Resending it after a warning
+    /// keeps the warning IDs the same.
+    pub assignment_id: String,
+    pub schedule_date: String,
+    pub shift_position_id: String,
+    pub shift_template_id: String,
+    pub employee_id: Option<String>,
+    pub acknowledged_warning_ids: Option<Vec<String>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveShiftRequest {
+    pub schedule_id: String,
+    pub expected_schedule_revision: i64,
+    pub assignment_id: String,
+    pub expected_assignment_revision: i64,
+}
+#[derive(Serialize)]
+pub struct RemovedShift {
+    pub schedule: Schedule,
+    pub assignment_id: String,
+    pub history: HistoryState,
+}
+/// Undo and redo hold per-shift edits. Adding or removing a shift changes the
+/// schedule's structure, so the history starts over.
+fn restart_history(schedule_id: &str) -> (HistoryState, Vec<AppError>) {
+    let warning = editor_history::invalidate_after_commit(schedule_id);
+    (
+        editor_history::state(schedule_id),
+        warning.into_iter().collect(),
+    )
+}
+/// Add a one-off shift to a day of a draft, open or for one employee. It is
+/// the draft's own: generation never makes one and a week copy leaves it out.
+pub async fn add_shift(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    request: AddShiftRequest,
+) -> CommandResult<EditorOutcome> {
+    async fn apply(
+        pool: &SqlitePool,
+        clock: &dyn MetadataClock,
+        request: AddShiftRequest,
+    ) -> AppResult<CommandResult<EditorOutcome>> {
+        let ids = acknowledgement(request.acknowledged_warning_ids, DIAGNOSTIC_LIMIT)?;
+        if uuid::Uuid::parse_str(&request.assignment_id)
+            .map(|id| id.hyphenated().to_string())
+            .ok()
+            .as_deref()
+            != Some(request.assignment_id.as_str())
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidAssignment,
+                "A new shift needs a new lowercase UUID.",
+            ));
+        }
+        let employee = match request.employee_id.as_deref() {
+            Some(id) if trimmed_required_text(id)? != id => {
+                return Err(AppError::new(
+                    ErrorCode::InvalidEmployee,
+                    "Choose an employee from the list.",
+                ));
+            }
+            other => other,
+        };
+        let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
+        let mut schedule = read_draft(
+            &mut tx,
+            &request.schedule_id,
+            request.expected_schedule_revision,
+        )
+        .await?;
+        editor_history::verify_live(&mut tx, &schedule).await?;
+        let date = crate::local_values::LocalDate::parse(&request.schedule_date)?;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM schedule_assignments WHERE schedule_id=?")
+                .bind(&schedule.id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if count >= crate::generation_snapshot::ASSIGNMENT_LIMIT as i64 {
+            return Err(AppError::new(
+                ErrorCode::InvalidSchedule,
+                "This schedule has as many shifts as it can hold.",
+            ));
+        }
+        // Any coverage slot of the day carries the day's coverage and holiday.
+        let base = sqlx::query_as::<_, Assignment>(
+            "SELECT * FROM schedule_assignments
+             WHERE schedule_id=? AND schedule_date=? AND coverage_item_id IS NOT NULL
+             ORDER BY coverage_sort_order_snapshot,coverage_slot_index_snapshot,id LIMIT 1",
+        )
+        .bind(&schedule.id)
+        .bind(date.format())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::InvalidDate,
+                "Choose a date inside this schedule.",
+            )
+        })?;
+        let (base, ..) =
+            schedule_assignments::ValidatedCoverageSlot::from_assignment(base, &schedule)?;
+        let position = crate::positions::read_position(&mut tx, &request.shift_position_id).await?;
+        let shift =
+            crate::shift_templates::read_template(&mut tx, &request.shift_template_id).await?;
+        let (slot, _) = schedule_assignments::ValidatedCoverageSlot::extra(
+            &base, &position, &shift,
+        )
+        .map_err(|_| {
+            AppError::new(
+                ErrorCode::InvalidAssignment,
+                "Choose an active position and shift.",
+            )
+        })?;
+        let row = schedule_assignments::insert_extra(
+            &mut tx,
+            clock,
+            &mut schedule,
+            request.assignment_id,
+            slot,
+        )
+        .await?;
+        let Some(employee) = employee else {
+            tx.commit().await?;
+            let (history, warnings) = restart_history(&schedule.id);
+            return Ok(CommandResult::Success {
+                data: EditorOutcome {
+                    schedule,
+                    assignment: row,
+                    secondary_assignment: None,
+                    history,
+                    analysis: Analysis::default(),
+                    action: None,
+                    replay: None,
+                },
+                warnings,
+            });
+        };
+        let analysis = analyze_change(
+            &mut tx,
+            &schedule,
+            &row,
+            Some(employee),
+            None,
+            "replace_assignment".into(),
+        )
+        .await?;
+        if !confirmed(&analysis, &ids)? {
+            tx.rollback().await?;
+            return Ok(CommandResult::RequiresConfirmation {
+                data: EditorOutcome {
+                    history: editor_history::state(&schedule.id),
+                    schedule,
+                    assignment: row,
+                    secondary_assignment: None,
+                    analysis,
+                    action: None,
+                    replay: None,
+                },
+            });
+        }
+        let (after, _) = schedule_assignments::write_assignment(
+            &mut tx,
+            clock,
+            AssignmentWriteIntent::Edit {
+                schedule_id: &schedule.id,
+                assignment_id: &row.id,
+                expected_schedule_revision: schedule.revision,
+                expected_assignment_revision: row.revision,
+                target: EditableTarget::Employee(EmployeeTarget::Assign(employee.to_owned())),
+            },
+        )
+        .await?;
+        let schedule = schedules::read_schedule(&mut tx, &schedule.id).await?;
+        tx.commit().await?;
+        let (history, warnings) = restart_history(&schedule.id);
+        Ok(CommandResult::Success {
+            data: EditorOutcome {
+                schedule,
+                assignment: after,
+                secondary_assignment: None,
+                history,
+                analysis,
+                action: None,
+                replay: None,
+            },
+            warnings,
+        })
+    }
+    match apply(pool, clock, request).await {
+        Ok(result) => result,
+        Err(error) => Err(editor_analysis::editor_error(error)).into(),
+    }
+}
+/// Remove a shift that was added to a draft. Coverage slots stay; mark one
+/// open instead.
+pub async fn remove_shift(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    request: RemoveShiftRequest,
+) -> CommandResult<RemovedShift> {
+    async fn apply(
+        pool: &SqlitePool,
+        clock: &dyn MetadataClock,
+        request: RemoveShiftRequest,
+    ) -> AppResult<CommandResult<RemovedShift>> {
+        let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
+        let mut schedule = read_draft(
+            &mut tx,
+            &request.schedule_id,
+            request.expected_schedule_revision,
+        )
+        .await?;
+        let row = schedule_assignments::read_assignment(&mut tx, &schedule, &request.assignment_id)
+            .await?;
+        check_revision(&row.id, row.revision, request.expected_assignment_revision)?;
+        schedule_assignments::delete_extra(&mut tx, clock, &mut schedule, &row).await?;
+        tx.commit().await?;
+        let (history, warnings) = restart_history(&schedule.id);
+        Ok(CommandResult::Success {
+            data: RemovedShift {
+                schedule,
+                assignment_id: row.id,
+                history,
+            },
+            warnings,
+        })
+    }
+    match apply(pool, clock, request).await {
+        Ok(result) => result,
+        Err(error) => Err(error).into(),
+    }
+}

@@ -15,6 +15,7 @@ export function PlanMenu({
   onDetails,
   onChanges,
   onCallOff,
+  onAddShift,
   onArchive,
   onDelete,
 }: {
@@ -29,6 +30,7 @@ export function PlanMenu({
   onDetails: () => void;
   onChanges: (source: "final" | "published") => void;
   onCallOff: () => void;
+  onAddShift: () => void;
   onArchive: () => void;
   onDelete: () => void;
 }) {
@@ -61,6 +63,7 @@ export function PlanMenu({
       panelClassName="menu"
     >
       {!archived && item("Cover a call-off…", onCallOff, { dialog: true })}
+      {draft && item("Add a shift…", onAddShift, { dialog: true })}
       {onGenerate && (
         <>
           {item("Generate new draft…", onGenerate, { dialog: true })}

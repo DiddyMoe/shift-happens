@@ -287,7 +287,7 @@ export function desktopInvoke<T>(
   // Lets a screen tell its own changes from ones begun before it opened.
   const started = performance.now();
   const mutation =
-    /^(create_|update_|archive_|delete_|reset_|set_|clear_|edit_|swap_|copy_monday_coverage|replay_|generate_|finalize_|reopen_|export_)/.test(
+    /^(create_|update_|archive_|delete_|reset_|set_|clear_|edit_|swap_|copy_monday_coverage|replay_|generate_|finalize_|reopen_|export_|add_schedule_shift|remove_schedule_shift|remove_import_name)/.test(
       command,
     );
   if (mutation) sharedReads.clear();

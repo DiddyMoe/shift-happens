@@ -443,24 +443,26 @@ offered. Instead, the manager can:
 
 ### Migrations
 
-| #    | File                            | Tables / changes                                                                                     |
-| ---- | ------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 0001 | `0001_app_settings.sql`         | `app_settings`                                                                                       |
-| 0002 | `0002_employees.sql`            | `employees`, `employee_restrictions`                                                                 |
-| 0003 | `0003_shift_templates.sql`      | `shift_templates`, `employee_shift_template_restrictions`                                            |
-| 0004 | `0004_positions_coverage.sql`   | `shift_positions`, `coverage_templates`, `coverage_template_items`, `employee_position_restrictions` |
-| 0005 | `0005_availability_pto.sql`     | `availability_entries`, `pto_entries`                                                                |
-| 0006 | `0006_holidays.sql`             | `holidays`                                                                                           |
-| 0007 | `0007_schedule_storage.sql`     | `schedules`, `schedule_assignments`                                                                  |
-| 0008 | `0008_backup_runs.sql`          | `backup_runs`                                                                                        |
-| 0009 | `0009_schedule_deletion.sql`    | `schedules.finalized_once` and triggers protecting finalized records                                 |
-| 0010 | `0010_employee_shift_kinds.sql` | `employees.can_work_day_shift`, `can_work_evening_shift`, `can_work_weekdays` (PRN backfilled off)   |
-| 0011 | `0011_reopened_roster.sql`      | `reopened_roster` stores the last final revision and employee labels per slot at reopening           |
-| 0012 | `0012_availability_series.sql`  | `availability_entries.series_id` groups recurring availability dates                                 |
-| 0013 | `0013_roster_publication.sql`   | `roster_publication` stores the current publication date                                             |
-| 0014 | `0014_published_roster.sql`     | `published_roster` and `published_slots` retain the last shared schedule                             |
-| 0015 | `0015_date_coverage.sql`        | `date_coverage` stores headcounts that differ from the resolved template for a specific date         |
-| 0016 | `0016_set_schedules.sql`        | `set_schedules` and `set_schedule_shifts` store each employee's weekly or two-week set schedule      |
+| #    | File                                     | Tables / changes                                                                                                 |
+| ---- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 0001 | `0001_app_settings.sql`                  | `app_settings`                                                                                                   |
+| 0002 | `0002_employees.sql`                     | `employees`, `employee_restrictions`                                                                             |
+| 0003 | `0003_shift_templates.sql`               | `shift_templates`, `employee_shift_template_restrictions`                                                        |
+| 0004 | `0004_positions_coverage.sql`            | `shift_positions`, `coverage_templates`, `coverage_template_items`, `employee_position_restrictions`             |
+| 0005 | `0005_availability_pto.sql`              | `availability_entries`, `pto_entries`                                                                            |
+| 0006 | `0006_holidays.sql`                      | `holidays`                                                                                                       |
+| 0007 | `0007_schedule_storage.sql`              | `schedules`, `schedule_assignments`                                                                              |
+| 0008 | `0008_backup_runs.sql`                   | `backup_runs`                                                                                                    |
+| 0009 | `0009_schedule_deletion.sql`             | `schedules.finalized_once` and triggers protecting finalized records                                             |
+| 0010 | `0010_employee_shift_kinds.sql`          | `employees.can_work_day_shift`, `can_work_evening_shift`, `can_work_weekdays` (PRN backfilled off)               |
+| 0011 | `0011_reopened_roster.sql`               | `reopened_roster` stores the last final revision and employee labels per slot at reopening                       |
+| 0012 | `0012_availability_series.sql`           | `availability_entries.series_id` groups recurring availability dates                                             |
+| 0013 | `0013_roster_publication.sql`            | `roster_publication` stores the current publication date                                                         |
+| 0014 | `0014_published_roster.sql`              | `published_roster` and `published_slots` retain the last shared schedule                                         |
+| 0015 | `0015_date_coverage.sql`                 | `date_coverage` stores headcounts that differ from the resolved template for a specific date                     |
+| 0016 | `0016_set_schedules.sql`                 | `set_schedules` and `set_schedule_shifts` store each employee's weekly or two-week set schedule                  |
+| 0017 | `0017_extra_shifts_and_import_names.sql` | Extra shifts with no coverage line; saved rosters keep shift facts; `import_name_links` remembers imported names |
+| 0018 | `0018_position_codes.sql`                | Built-in Buyer, Midnight / Night Shift, Project and ORTHO & OR get the display labels B, M, P and OR             |
 
 ### Settings
 
@@ -797,9 +799,17 @@ Canceled, failed and unchanged operations keep the existing history.
   **Weekdays**), worsened previous employee minimum shortfall, overtime,
   exceeding maximum paid hours, second shift on the same day,
   consecutive-workday limit, and overlapping shifts (double shifts).
+- **Extra shifts:** `add_schedule_shift` adds a one-off shift to a draft day,
+  open or for one employee, with the usual warning confirmation. It has no
+  coverage line and copies the day's coverage and holiday facts from that
+  day's slots. Generation never makes one and Copy a week leaves it out.
+  `remove_schedule_shift` deletes only these shifts; coverage slots are marked
+  open instead. Both restart the undo history.
 - **Rest & recovery on manual shifts:** Generation strictly enforces rest and
   recovery, whereas manually assigned shifts (`assignment_source = 'manual'`)
-  skip rest/recovery checks so managers can cover call-offs.
+  skip rest/recovery checks so managers can cover call-offs. Validation treats
+  overlapping or back-to-back shifts, such as a double, as one stretch of
+  work: rest runs from the stretch's latest end to the next shift.
 - **Two-step confirmation:** The first warning-bearing attempt writes nothing
   and returns exact material-fact warning IDs (SHA-256 over relevant facts,
   excluding display names/notes). Confirming submits those exact IDs and

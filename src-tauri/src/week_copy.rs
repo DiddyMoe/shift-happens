@@ -40,6 +40,8 @@ pub struct Preview {
     pub token: String,
     pub rows: Vec<Decision>,
     pub unmatched: usize,
+    /// Extra shifts in the source week. They are not copied.
+    pub extras: usize,
 }
 #[derive(Serialize)]
 pub struct Decision {
@@ -121,11 +123,16 @@ async fn prepare(
         facts.text(&serde_json::to_string(&request).map_err(|_| arithmetic_error())?);
         facts.text(&inputs.snapshot.canonical_json()?);
         let mut old = BTreeMap::new();
+        let mut extras = 0;
         for row in rows {
             verify_assignment(&row, &source)?;
+            let Some(item) = row.structure.coverage_item_id.clone() else {
+                extras += 1;
+                continue;
+            };
             let key = (
                 LocalDate::parse(&row.structure.schedule_date)?.days_since(from),
-                row.structure.coverage_item_id.clone(),
+                item,
                 row.structure.coverage_slot_index_snapshot,
             );
             if old.insert(key, row).is_some() {
@@ -154,7 +161,7 @@ async fn prepare(
             facts.text(&serde_json::to_string(s).map_err(|_| arithmetic_error())?);
             let previous = old.remove(&(
                 slot.date.days_since(start),
-                s.coverage_item_id.clone(),
+                s.coverage_item_id.clone().ok_or_else(arithmetic_error)?,
                 s.coverage_slot_index_snapshot,
             ));
             let mut reasons = Vec::new();
@@ -272,6 +279,7 @@ async fn prepare(
                 token: facts.finish(),
                 rows: decisions,
                 unmatched: old.len(),
+                extras,
             },
             GeneratedSchedulePlan {
                 name,

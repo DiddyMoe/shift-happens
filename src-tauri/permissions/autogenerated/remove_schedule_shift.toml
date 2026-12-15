@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-schedule-shift"
+description = "Enables the remove_schedule_shift command without any pre-configured scope."
+commands.allow = ["remove_schedule_shift"]
+
+[[permission]]
+identifier = "deny-remove-schedule-shift"
+description = "Denies the remove_schedule_shift command without any pre-configured scope."
+commands.deny = ["remove_schedule_shift"]

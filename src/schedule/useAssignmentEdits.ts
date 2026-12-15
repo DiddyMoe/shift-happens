@@ -8,13 +8,17 @@ import {
 } from "../lib/ipc";
 import { errorText, type Feedback } from "../lib/recordFeedback";
 import {
+  addShift,
   editAssignment,
+  removeShift,
   replayAssignment,
   swapAssignments,
   type ActionRequest,
+  type AddShiftRequest,
   type EditorAction,
   type EditorOutcome,
   type Head,
+  type RemovedShift,
   type ReplayRequest,
   type SwapRequest,
 } from "../lib/scheduleEditor";
@@ -27,7 +31,8 @@ export type EditCommand =
   | {
       kind: "replay";
       request: Omit<ReplayRequest, "acknowledged_warning_ids">;
-    };
+    }
+  | { kind: "add"; request: Omit<AddShiftRequest, "acknowledged_warning_ids"> };
 type Pending = EditCommand & { outcome: EditorOutcome; advance: boolean };
 
 function editError(error: AppError) {
@@ -52,6 +57,8 @@ function send(
       return swapAssignments({ ...command.request, acknowledged_warning_ids });
     case "replay":
       return replayAssignment({ ...command.request, acknowledged_warning_ids });
+    case "add":
+      return addShift({ ...command.request, acknowledged_warning_ids });
   }
 }
 
@@ -60,6 +67,7 @@ export function useAssignmentEdits({
   runOperation,
   setFeedback,
   onSaved,
+  onRemoved,
   onAdvance,
   onOutdated,
 }: {
@@ -67,6 +75,7 @@ export function useAssignmentEdits({
   runOperation: RunOperation;
   setFeedback: (feedback: Feedback | null) => void;
   onSaved: (command: EditCommand, data: EditorOutcome) => void;
+  onRemoved: (data: RemovedShift) => void;
   onAdvance: (isCurrent: IsCurrent) => Promise<void>;
   onOutdated: () => void;
 }) {
@@ -87,7 +96,9 @@ export function useAssignmentEdits({
             result.status === "success"
               ? command.kind === "swap"
                 ? "Shifts swapped."
-                : "Saved."
+                : command.kind === "add"
+                  ? "Shift added."
+                  : "Saved."
               : "No changes were needed.",
             ...(result.status === "success"
               ? (result.warnings ?? []).map((w) => w.message)
@@ -204,6 +215,58 @@ export function useAssignmentEdits({
     }
   }
 
+  function addFor(request: Omit<AddShiftRequest, "acknowledged_warning_ids">) {
+    void submit({ kind: "add", request });
+  }
+
+  function remove(targetRow: Assignment) {
+    if (!schedule) return;
+    const request = {
+      schedule_id: schedule.id,
+      expected_schedule_revision: schedule.revision,
+      assignment_id: targetRow.id,
+      expected_assignment_revision: targetRow.revision,
+    };
+    void runOperation(async (isCurrent) => {
+      setFeedback(null);
+      cancelPending();
+      try {
+        const result = await removeShift(request);
+        if (!isCurrent()) {
+          if (result.status === "success") onOutdated();
+          return;
+        }
+        if (result.status === "success") {
+          setFeedback({
+            message: [
+              "Shift removed.",
+              ...(result.warnings ?? []).map((w) => w.message),
+            ].join(" "),
+            stale: false,
+            failed: false,
+          });
+          onRemoved(result.data);
+        } else
+          setFeedback(
+            "error" in result
+              ? {
+                  message: describeError(result.error),
+                  stale: result.status === "stale_revision",
+                  failed: true,
+                }
+              : {
+                  message: "Reload this schedule before removing the shift.",
+                  stale: true,
+                  failed: true,
+                },
+          );
+      } catch (e) {
+        if (isCurrent())
+          setFeedback({ message: errorText(e), stale: true, failed: true });
+      }
+    });
+  }
+
   function confirm() {
     if (
       !pending ||
@@ -214,5 +277,14 @@ export function useAssignmentEdits({
     const ids = pending.outcome.analysis.warnings.map((w) => w.warning_id);
     void submit(pending, pending.advance, ids);
   }
-  return { pending, cancelPending, editFor, performSwap, replay, confirm };
+  return {
+    pending,
+    cancelPending,
+    editFor,
+    performSwap,
+    replay,
+    addFor,
+    remove,
+    confirm,
+  };
 }

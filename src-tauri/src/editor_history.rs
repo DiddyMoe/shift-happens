@@ -222,7 +222,7 @@ pub(crate) async fn verify_live(
             "SELECT a.* FROM json_each(?) ids CROSS JOIN schedule_assignments a
              WHERE a.id = ids.value AND a.schedule_id = ?
                AND EXISTS (SELECT 1 FROM coverage_templates WHERE id = a.coverage_template_id)
-               AND EXISTS (SELECT 1 FROM coverage_template_items WHERE id = a.coverage_item_id)
+               AND (a.coverage_item_id IS NULL OR EXISTS (SELECT 1 FROM coverage_template_items WHERE id = a.coverage_item_id))
                AND EXISTS (SELECT 1 FROM shift_positions WHERE id = a.shift_position_id)
                AND EXISTS (SELECT 1 FROM shift_templates WHERE id = a.shift_template_id)
                AND (a.holiday_id IS NULL OR EXISTS (SELECT 1 FROM holidays WHERE id = a.holiday_id))

@@ -237,7 +237,7 @@ async fn load(
         )",
     )
     .bind(json_ids(rows.iter().map(|r| r.structure.coverage_template_id.as_str()))?)
-    .bind(json_ids(rows.iter().map(|r| r.structure.coverage_item_id.as_str()))?)
+    .bind(json_ids(rows.iter().filter_map(|r| r.structure.coverage_item_id.as_deref()))?)
     .bind(&position_ids)
     .bind(&shift_ids)
     .bind(json_ids(rows.iter().filter_map(|r| r.structure.holiday_id.as_deref()))?)

@@ -663,8 +663,11 @@ pub async fn reopen_schedule(
                 .await?;
             sqlx::query(
                 "INSERT INTO reopened_roster
-                (schedule_id,assignment_id,final_revision,employee_id,employee_name)
-                SELECT schedule_id,id,?,assigned_employee_id,employee_display_name_snapshot
+                (schedule_id,assignment_id,final_revision,employee_id,employee_name,
+                 actual_start_datetime,actual_end_datetime,position)
+                SELECT schedule_id,id,?,assigned_employee_id,employee_display_name_snapshot,
+                 actual_start_datetime,actual_end_datetime,
+                 coalesce(position_display_snapshot,position_name_snapshot)
                 FROM schedule_assignments WHERE schedule_id=?",
             )
             .bind(row.revision)

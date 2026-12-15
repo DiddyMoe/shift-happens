@@ -164,3 +164,27 @@ export const replayAssignment = (request: ReplayRequest) =>
     { request },
     keepsFindings,
   );
+export interface AddShiftRequest {
+  readonly schedule_id: string;
+  readonly expected_schedule_revision: number;
+  /** A new lowercase UUID. Resending it after warnings keeps their IDs. */
+  readonly assignment_id: string;
+  readonly schedule_date: string;
+  readonly shift_position_id: string;
+  readonly shift_template_id: string;
+  readonly employee_id: string | null;
+  readonly acknowledged_warning_ids: readonly string[] | null;
+}
+export interface RemovedShift {
+  readonly schedule: Schedule;
+  readonly assignment_id: string;
+  readonly history: HistoryState;
+}
+export const addShift = (request: AddShiftRequest) =>
+  desktopInvoke<EditorOutcome>("add_schedule_shift", { request });
+export const removeShift = (request: {
+  readonly schedule_id: string;
+  readonly expected_schedule_revision: number;
+  readonly assignment_id: string;
+  readonly expected_assignment_revision: number;
+}) => desktopInvoke<RemovedShift>("remove_schedule_shift", { request });

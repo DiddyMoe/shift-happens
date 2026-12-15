@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct ChangedAssignment {
     employee_id: Option<String>,
     employee_name: Option<String>,
+    added: bool,
     #[sqlx(flatten)]
     current: Assignment,
 }
@@ -31,6 +32,20 @@ struct ShiftChange {
     employee_name: Option<String>,
     current_id: Option<String>,
     current_name: Option<String>,
+    actual_start_datetime: String,
+    actual_end_datetime: String,
+    position: String,
+    /// Set for an extra shift added or removed since the baseline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<&'static str>,
+}
+
+/// An extra shift in the baseline that is no longer on the schedule.
+#[derive(FromRow)]
+struct RemovedShift {
+    assignment_id: String,
+    employee_id: Option<String>,
+    employee_name: Option<String>,
     actual_start_datetime: String,
     actual_end_datetime: String,
     position: String,
@@ -100,35 +115,50 @@ pub async fn compare(
         tx.rollback().await?;
         return Ok(report);
     }
-    // Slots cannot be added, removed or moved after generation. Refuse a
-    // partial comparison if the stored baseline is missing any of them.
+    // Coverage slots cannot be added, removed or moved after generation.
+    // Refuse a partial comparison if the stored baseline is missing any of
+    // them. Extra shifts can be added and removed, so they are compared
+    // as additions and removals.
     let join = format!(
         "FROM schedule_assignments a LEFT JOIN {table} p
         ON p.schedule_id=a.schedule_id AND p.assignment_id=a.id WHERE a.schedule_id=?"
     );
     // IS NOT includes newly open shifts and openings filled since publication.
-    let differs = "p.employee_id IS NOT a.assigned_employee_id OR p.employee_name IS NOT a.employee_display_name_snapshot";
+    // An added extra shift has no baseline row, even when it is open.
+    let differs = "p.assignment_id IS NULL OR p.employee_id IS NOT a.assigned_employee_id OR p.employee_name IS NOT a.employee_display_name_snapshot";
     let counts = format!(
         "SELECT (SELECT json_extract(generation_settings_snapshot,'$.expected_assignment_count') FROM schedules WHERE id=?),
-        (SELECT count(*) FROM {table} WHERE schedule_id=?),
-        count(*), count(p.assignment_id), count(*) FILTER (WHERE {differs}) {join}"
+        count(*) FILTER (WHERE a.coverage_item_id IS NOT NULL),
+        count(p.assignment_id) FILTER (WHERE a.coverage_item_id IS NOT NULL),
+        count(*) FILTER (WHERE {differs}) {join}"
     );
-    let (expected, saved, current, paired, changed) = sqlx::QueryBuilder::<Sqlite>::new("")
+    let (expected, current, paired, changed) = sqlx::QueryBuilder::<Sqlite>::new("")
         .push(&counts)
-        .build_query_as::<(i64, i64, i64, i64, i64)>()
-        .bind(&row.id)
+        .build_query_as::<(i64, i64, i64, i64)>()
         .bind(&row.id)
         .bind(&row.id)
         .fetch_one(&mut *tx)
         .await?;
-    if current != expected || saved != expected || paired != expected {
+    let removed = sqlx::QueryBuilder::<Sqlite>::new("")
+        .push(format!(
+            "SELECT p.assignment_id,p.employee_id,p.employee_name,p.actual_start_datetime,
+            p.actual_end_datetime,p.position FROM {table} p WHERE p.schedule_id=?
+            AND NOT EXISTS (SELECT 1 FROM schedule_assignments a
+                WHERE a.schedule_id=p.schedule_id AND a.id=p.assignment_id)
+            ORDER BY p.actual_start_datetime,p.assignment_id"
+        ))
+        .build_query_as::<RemovedShift>()
+        .bind(&row.id)
+        .fetch_all(&mut *tx)
+        .await?;
+    if current != expected || paired != expected {
         return Err(crate::error::AppError::new(
             ErrorCode::InvalidSchedule,
             "The saved roster and current schedule have different shifts. Check the schedule before sharing.",
         ));
     }
 
-    if changed > 0 {
+    if changed > 0 || !removed.is_empty() {
         let before = Labels::read(&mut tx, &row.id, source).await?;
         let after = Labels::read(&mut tx, &row.id, Source::Assignments).await?;
         // A colleague joining or leaving can renumber a retained employee.
@@ -158,7 +188,7 @@ pub async fn compare(
         // Use the board's indexed slot order. Stream full rows so even a
         // large revision retains only the small printable fields per change.
         let sql = format!(
-            "SELECT p.employee_id,p.employee_name,a.* {join}
+            "SELECT p.employee_id,p.employee_name,p.assignment_id IS NULL AS added,a.* {join}
             AND ({differs}) ORDER BY a.schedule_date,a.coverage_sort_order_snapshot,
             a.coverage_slot_index_snapshot,a.actual_start_datetime,a.id"
         );
@@ -179,7 +209,7 @@ pub async fn compare(
             if let (Some(id), Some(name)) = (&a.editable.assigned_employee_id, &mut new) {
                 after.apply(id, name);
             }
-            if item.employee_id == a.editable.assigned_employee_id {
+            if !item.added && item.employee_id == a.editable.assigned_employee_id {
                 if let (Some(employee_id), Some(old), Some(new)) = (item.employee_id, old, new)
                     && old != new
                 {
@@ -191,10 +221,14 @@ pub async fn compare(
                 }
                 continue;
             }
+            let added = item.added.then_some("added");
             report.changes.push(ShiftChange {
                 assignment_id: a.id,
-                slot_group: (a.structure.coverage_required_count_snapshot > 1)
-                    .then_some((a.structure.schedule_date, a.structure.coverage_item_id)),
+                slot_group: a
+                    .structure
+                    .coverage_item_id
+                    .filter(|_| a.structure.coverage_required_count_snapshot > 1)
+                    .map(|item| (a.structure.schedule_date, item)),
                 employee_id: item.employee_id,
                 employee_name: old,
                 current_id: a.editable.assigned_employee_id,
@@ -205,6 +239,26 @@ pub async fn compare(
                     .structure
                     .position_display_snapshot
                     .unwrap_or(a.structure.position_name_snapshot),
+                change: added,
+            });
+        }
+        drop(rows);
+        for r in removed {
+            let mut name = r.employee_name;
+            if let (Some(id), Some(name)) = (&r.employee_id, &mut name) {
+                before.apply(id, name);
+            }
+            report.changes.push(ShiftChange {
+                assignment_id: r.assignment_id,
+                slot_group: None,
+                employee_id: r.employee_id,
+                employee_name: name,
+                current_id: None,
+                current_name: None,
+                actual_start_datetime: r.actual_start_datetime,
+                actual_end_datetime: r.actual_end_datetime,
+                position: r.position,
+                change: Some("removed"),
             });
         }
     }

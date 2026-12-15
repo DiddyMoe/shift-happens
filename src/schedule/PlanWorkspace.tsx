@@ -28,7 +28,11 @@ import { trapDialogFocus } from "../lib/dialogFocus";
 import type { GenerationWarning } from "../lib/generation";
 import { displayShiftInterval } from "../lib/localDateTime";
 import { errorText, type Feedback } from "../lib/recordFeedback";
-import { type EditorAction, type EditorOutcome } from "../lib/scheduleEditor";
+import {
+  type EditorAction,
+  type EditorOutcome,
+  type RemovedShift,
+} from "../lib/scheduleEditor";
 import { useAssignmentEdits, type EditCommand } from "./useAssignmentEdits";
 import { useWorkspaceOperation, type IsCurrent } from "./useWorkspaceOperation";
 import {
@@ -40,6 +44,7 @@ import {
   type Schedule,
 } from "../lib/schedules";
 import { AssignmentSheet } from "./AssignmentSheet";
+import { AddShift } from "./AddShift";
 import { Findings, Minimum } from "./CandidateAnalysis";
 import { IssuesPanel, type IssueView } from "./IssuesPanel";
 import { PlanLifecycleDialog, type Lifecycle } from "./PlanLifecycleDialog";
@@ -176,6 +181,7 @@ export function PlanWorkspace({
     null,
   );
   const [output, setOutput] = useState<OutputDialogKind | null>(null);
+  const [adding, setAdding] = useState(false);
   const [titleFocus, setTitleFocus] = useState(0);
 
   // `?open=issues` opens Issues each time it appears in the address.
@@ -195,15 +201,24 @@ export function PlanWorkspace({
   const title = useRef<HTMLHeadingElement>(null);
   const planData = usePlanData(scheduleId, startRefresh, receiveRows);
   const { detail, loading, error, currentRefresh: candidateRefresh } = planData;
-  const { pending, cancelPending, editFor, performSwap, replay, confirm } =
-    useAssignmentEdits({
-      schedule: detail?.schedule,
-      runOperation,
-      setFeedback,
-      onSaved: applyEdit,
-      onAdvance: advanceAfterSave,
-      onOutdated: planData.reload,
-    });
+  const {
+    pending,
+    cancelPending,
+    editFor,
+    performSwap,
+    replay,
+    addFor,
+    remove,
+    confirm,
+  } = useAssignmentEdits({
+    schedule: detail?.schedule,
+    runOperation,
+    setFeedback,
+    onSaved: applyEdit,
+    onRemoved: applyRemoval,
+    onAdvance: advanceAfterSave,
+    onOutdated: planData.reload,
+  });
 
   function startRefresh() {
     clearCandidate();
@@ -369,6 +384,16 @@ export function PlanWorkspace({
   }
   function applyEdit(command: EditCommand, data: EditorOutcome) {
     onEdited(data.schedule);
+    if (command.kind === "add") {
+      // A new row changes the board's order. Reload, then show the shift.
+      clearCandidate();
+      linked.current = data.assignment.id;
+      setSheetFor(data.assignment.id);
+      setStepContext("shift");
+      setInspectorMode("shift");
+      planData.reload();
+      return;
+    }
     if (command.kind === "edit" && command.request.action.kind === "note")
       updateDraft(data.assignment.id);
     else if (command.kind === "replay") {
@@ -383,6 +408,15 @@ export function PlanWorkspace({
     setSelectedId(data.assignment.id);
     if (inspectorMode === "shift") setSheetFor(data.assignment.id);
     planData.applyEdit(command.request.expected_schedule_revision, data);
+  }
+
+  function applyRemoval(data: RemovedShift) {
+    onEdited(data.schedule);
+    clearCandidate();
+    setSelectedId((id) => (id === data.assignment_id ? "" : id));
+    setSheetFor((id) => (id === data.assignment_id ? null : id));
+    setInspectorMode((mode) => (mode === "shift" ? null : mode));
+    planData.reload();
   }
 
   async function advanceAfterSave(isCurrent: IsCurrent) {
@@ -735,6 +769,10 @@ export function PlanWorkspace({
               setInspectorMode(null);
               setCallOff({ shift: "", absent: null });
             }}
+            onAddShift={() => {
+              setFeedback(null);
+              setAdding(true);
+            }}
             onDetails={() => {
               setFeedback(null);
               setLifecycle({ kind: "details", schedule: plan });
@@ -801,6 +839,7 @@ export function PlanWorkspace({
       }
       feedback={feedback}
       onEdit={edit}
+      onRemove={() => remove(row)}
       onReload={reload}
       closeLabel={returnTo ? "Back to issues" : "Close"}
       onClose={isDocked ? closeInspector : () => sheet.current?.close()}
@@ -1027,6 +1066,19 @@ export function PlanWorkspace({
 
       {!isDocked && issuesContent}
 
+      {adding && detail && !readOnly && (
+        <AddShift
+          schedule={detail.schedule}
+          roster={detail.roster}
+          initialDate={row?.schedule_date ?? detail.schedule.start_date}
+          busy={busy}
+          onClose={() => setAdding(false)}
+          onAdd={(request) => {
+            setAdding(false);
+            addFor(request);
+          }}
+        />
+      )}
       {pending && (
         <Confirmation
           title="Review warnings before saving"
@@ -1040,13 +1092,15 @@ export function PlanWorkspace({
             {pending.kind === "swap"
               ? `Swap ${swapLabel(pending.outcome.assignment)} with ${pending.outcome.secondary_assignment ? swapLabel(pending.outcome.secondary_assignment) : "second shift"}.`
               : `${
-                  pending.kind === "replay"
-                    ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
-                    : pending.request.action.kind === "assign"
-                      ? `Assign ${detail?.roster.employeeNames.get(pending.request.action.employee_id) ?? "employee"}`
-                      : pending.request.action.kind === "open"
-                        ? "Mark shift open"
-                        : `Apply ${pending.request.action.kind}`
+                  pending.kind === "add"
+                    ? `Add ${detail?.roster.employeeNames.get(pending.request.employee_id ?? "") ?? "employee"}`
+                    : pending.kind === "replay"
+                      ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
+                      : pending.request.action.kind === "assign"
+                        ? `Assign ${detail?.roster.employeeNames.get(pending.request.action.employee_id) ?? "employee"}`
+                        : pending.request.action.kind === "open"
+                          ? "Mark shift open"
+                          : `Apply ${pending.request.action.kind}`
                 } for ${describeShift(pending.outcome.assignment)}.`}
           </p>
           <p>

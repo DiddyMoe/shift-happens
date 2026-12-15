@@ -295,7 +295,11 @@ pub(super) async fn build_row(
     })?;
     let day = budget.copy(weekday.english_label())?;
     let time = budget.derived(format!("{start}–{end}"))?;
-    let slot_text = budget.derived(format!("{slot} of {required}"))?;
+    let slot_text = if item_id.is_empty() {
+        budget.copy("Extra shift")?
+    } else {
+        budget.derived(format!("{slot} of {required}"))?
+    };
     let actual_start = budget.copy(&actual_start)?;
     let actual_end = budget.copy(&actual_end)?;
     let state = budget.copy(if open { "Open" } else { "Assigned" })?;

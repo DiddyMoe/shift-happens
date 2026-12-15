@@ -104,7 +104,8 @@ export interface Assignment {
   readonly coverage_template_seed_key_snapshot: string | null;
   readonly coverage_template_name_snapshot: string;
   readonly coverage_day_type_snapshot: DayType;
-  readonly coverage_item_id: string;
+  /** Null for a shift added to a draft outside its coverage. */
+  readonly coverage_item_id: string | null;
   readonly coverage_item_seed_key_snapshot: string | null;
   readonly coverage_item_display_snapshot: string | null;
   readonly coverage_sort_order_snapshot: number;

@@ -327,7 +327,7 @@ impl Preflight {
                 a.coverage_sort_order_snapshot,
                 a.coverage_item_seed_key_snapshot
                     .as_deref()
-                    .unwrap_or(&a.coverage_item_id),
+                    .or(a.coverage_item_id.as_deref()),
                 a.coverage_slot_index_snapshot,
                 &a.actual_start_datetime,
                 &a.coverage_item_id,
@@ -340,7 +340,7 @@ impl Preflight {
                     b.coverage_sort_order_snapshot,
                     b.coverage_item_seed_key_snapshot
                         .as_deref()
-                        .unwrap_or(&b.coverage_item_id),
+                        .or(b.coverage_item_id.as_deref()),
                     b.coverage_slot_index_snapshot,
                     &b.actual_start_datetime,
                     &b.coverage_item_id,
