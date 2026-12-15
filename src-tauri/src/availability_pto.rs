@@ -416,12 +416,21 @@ pub async fn create_availability(
     clock: &dyn MetadataClock,
     request: CreateAvailabilityRequest,
 ) -> AppResult<AvailabilityEntry> {
-    let data = request.entry.normalized()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
-    let row = availability_row(clock, data)?;
-    write_availability(&mut tx, &row, true).await?;
+    let row = insert_availability(&mut tx, clock, request.entry).await?;
     tx.commit().await?;
+    Ok(row)
+}
+/// Saves one new entry inside the caller's transaction.
+pub(crate) async fn insert_availability(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    data: AvailabilityData,
+) -> AppResult<AvailabilityEntry> {
+    let data = data.normalized()?;
+    require_entry_employee(tx, &data.employee_id, data.active_status).await?;
+    let row = availability_row(clock, data)?;
+    write_availability(tx, &row, true).await?;
     Ok(row)
 }
 pub async fn update_availability(
@@ -644,9 +653,19 @@ pub async fn create_pto(
     clock: &dyn MetadataClock,
     request: CreatePtoRequest,
 ) -> AppResult<PtoEntry> {
-    let data = request.entry.normalized()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    require_entry_employee(&mut tx, &data.employee_id, data.active_status).await?;
+    let row = insert_pto(&mut tx, clock, request.entry).await?;
+    tx.commit().await?;
+    Ok(row)
+}
+/// Saves one new entry inside the caller's transaction.
+pub(crate) async fn insert_pto(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    data: PtoData,
+) -> AppResult<PtoEntry> {
+    let data = data.normalized()?;
+    require_entry_employee(tx, &data.employee_id, data.active_status).await?;
     let stamp = clock_timestamp(clock)?;
     let row = PtoEntry {
         id: uuid::Uuid::new_v4().to_string(),
@@ -656,8 +675,7 @@ pub async fn create_pto(
         archived_at: None,
         revision: 1,
     };
-    write_pto(&mut tx, &row, true).await?;
-    tx.commit().await?;
+    write_pto(tx, &row, true).await?;
     Ok(row)
 }
 pub async fn update_pto(
