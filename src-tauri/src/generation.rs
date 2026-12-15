@@ -733,6 +733,7 @@ pub async fn generate_schedule(
                 notes: None,
                 snapshot: inputs.snapshot,
                 assignments,
+                extras: Vec::new(),
             },
         )
         .await?;

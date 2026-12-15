@@ -38,6 +38,7 @@ pub mod rule_facts;
 pub mod safe_destination;
 pub mod schedule_assignments;
 pub mod schedule_editor;
+mod schedule_import;
 mod schedule_sources;
 pub mod schedule_write;
 pub mod schedules;

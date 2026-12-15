@@ -23,7 +23,7 @@ use sqlx::{FromRow, Sqlite, Transaction};
 use std::collections::BTreeMap;
 
 mod findings;
-use findings::needs_confirmation;
+use findings::{import_warning_codes, needs_confirmation};
 
 pub(crate) fn editor_error(mut e: AppError) -> AppError {
     if matches!(e.code, ErrorCode::InputLimitExceeded) {
@@ -189,6 +189,21 @@ pub(crate) async fn load_pto(
     .await
 }
 
+/// Every staffed shift, for reviewing a schedule that was just imported.
+pub(crate) async fn load_assigned(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+) -> AppResult<Sources> {
+    load(tx, schedule, |rows| {
+        Ok(rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row.editable.assigned_employee_id.is_some().then_some(i))
+            .collect())
+    })
+    .await
+}
+
 async fn load(
     tx: &mut Transaction<'_, Sqlite>,
     schedule: &Schedule,
@@ -316,6 +331,13 @@ async fn load(
     )
     .await?;
     Ok(sources)
+}
+/// One imported shift's rule review: hard-rule codes that keep it off the
+/// schedule, or warning codes for a shift that stays.
+pub(crate) struct ImportCheck {
+    pub id: String,
+    pub blocked: Vec<String>,
+    pub warnings: Vec<&'static str>,
 }
 pub(crate) fn active(e: &Employee) -> bool {
     e.archived_at.is_none() && e.data.active_status == ActiveStatus::Active
@@ -565,6 +587,70 @@ impl Sources {
 
     pub fn build(self, schedule: &Schedule) -> AppResult<Replacement> {
         self.build_review(schedule, true)
+    }
+
+    /// Check imported shifts one at a time in schedule order, as if a manager
+    /// had entered each one. A shift a hard rule blocks is not counted towards
+    /// the person's later shifts.
+    pub(crate) fn review_import(self, schedule: &Schedule) -> AppResult<Vec<ImportCheck>> {
+        if self.targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut review = self.build_review(schedule, true)?;
+        let targets = std::mem::take(&mut review.targets);
+        let mut checks = Vec::with_capacity(targets.len());
+        for index in targets {
+            let row = &review.rows[index];
+            let mut check = ImportCheck {
+                id: row.id.clone(),
+                blocked: Vec::new(),
+                warnings: Vec::new(),
+            };
+            let Some(target) = row.assigned_employee_id.clone() else {
+                continue;
+            };
+            let Some(employee) = review
+                .employee_index(&target)
+                .filter(|&i| active(&review.rules.employees[i]))
+            else {
+                check.blocked.push("employee_ineligible".to_string());
+                checks.push(check);
+                continue;
+            };
+            let state = review.workloads.entry(target).or_default();
+            match generation::evaluate(
+                &review.rules,
+                state,
+                index,
+                employee,
+                review.start,
+                review.end,
+                generation::EvaluationMode::Manual,
+            ) {
+                Err(e) if matches!(e.code, ErrorCode::TwoWeekAnchorRequired) => check
+                    .blocked
+                    .push("candidate_eligibility_data_incomplete".to_string()),
+                Err(e) => return Err(e),
+                Ok(Err(_)) => return Err(arithmetic_error()),
+                Ok(Ok(candidate)) if !candidate.exclusions.is_empty() => {
+                    for &reason in &candidate.exclusions {
+                        check.blocked.push(
+                            serde_json::to_value(reason)
+                                .map_err(|_| arithmetic_error())?
+                                .as_str()
+                                .ok_or_else(arithmetic_error)?
+                                .to_string(),
+                        );
+                    }
+                }
+                Ok(Ok(candidate)) => {
+                    check.warnings = import_warning_codes(&candidate);
+                    state.select(&review.rules.slots[index], index)?;
+                }
+            }
+            checks.push(check);
+        }
+        Ok(checks)
     }
 
     fn build_review(self, schedule: &Schedule, vacate_targets: bool) -> AppResult<Replacement> {

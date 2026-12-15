@@ -40,6 +40,16 @@ desktop_commands! {
         => crate::week_copy::preview,
     create_week_copy(crate::week_copy::Confirm) -> schedules::Schedule
         => crate::week_copy::create [clock],
+    read_schedule_workbook(crate::schedule_import::ReadRequest) -> crate::schedule_import::Workbook
+        => crate::schedule_import::read,
+    preview_schedule_import(crate::schedule_import::Request) -> crate::schedule_import::Preview
+        => crate::schedule_import::preview [clock],
+    create_schedule_import(crate::schedule_import::Confirm) -> schedules::Schedule
+        => crate::schedule_import::create [clock],
+    list_import_names(crate::schedule_import::NamesRequest) -> Vec<crate::schedule_import::NameLink>
+        => crate::schedule_import::list_names,
+    remove_import_name(crate::schedule_import::RemoveNameRequest) -> ()
+        => crate::schedule_import::remove_name,
     get_generation_readiness(generation::GenerationReadinessRequest) -> crate::generation_inputs::GenerationReadiness
         => generation::get_generation_readiness,
 

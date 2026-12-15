@@ -147,3 +147,18 @@
     margin-bottom: 0;
   }
 }
+
+@layer components {
+  /* Sheet names a schedule import connects to this employee. */
+  .import-names-known {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin-top: 14px;
+    font-size: 13px;
+  }
+  .import-names-known .btn-link {
+    font-size: 12px;
+  }
+}

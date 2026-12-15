@@ -46,6 +46,40 @@ pub(super) fn needs_confirmation(candidate: &Candidate) -> bool {
     target_warnings(candidate).next().is_some()
 }
 
+/// Codes only, for the schedule import's review. The workbook's author already
+/// chose these shifts, so preferences are left out, and a deliberate double
+/// reports its overlap rather than also saying it is on the same day.
+pub(super) fn import_warning_codes(candidate: &Candidate) -> Vec<&'static str> {
+    let overlap = candidate
+        .overrides
+        .contains(&ExclusionReason::EmployeeAssignmentOverlap);
+    target_warnings(candidate)
+        .filter_map(|warning| {
+            Some(match warning {
+                TargetWarning::Override(reason) => match reason {
+                    ExclusionReason::WeekendOffRotation => "weekend_off_rotation",
+                    ExclusionReason::HolidayGroupMismatch => "holiday_group_mismatch",
+                    ExclusionReason::WeekdayAvailabilityMissing => "weekday_availability_missing",
+                    ExclusionReason::MaximumPaidMinutesExceeded => {
+                        ValidationCode::MaximumPaidMinutesExceeded.as_str()
+                    }
+                    ExclusionReason::EmployeeAssignmentOverlap => "employee_assignment_overlap",
+                    _ => return None,
+                },
+                TargetWarning::SameDay if overlap => return None,
+                TargetWarning::SameDay => ValidationCode::MultipleShiftsSameDay.as_str(),
+                TargetWarning::Incomplete => ValidationCode::IncompleteData.as_str(),
+                TargetWarning::Consecutive => "max_consecutive_workdays",
+                TargetWarning::RequestedPto => RuleCode::RequestedPtoOverlap.as_str(),
+                TargetWarning::Overtime => "projected_overtime",
+                TargetWarning::PreferredAvailability | TargetWarning::PreferredTime => {
+                    return None;
+                }
+            })
+        })
+        .collect()
+}
+
 impl Replacement {
     pub(super) fn finding(
         &self,

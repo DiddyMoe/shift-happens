@@ -1,0 +1,989 @@
+import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { Navigate } from "react-router";
+import { useDialogDraft } from "../hooks/useWindowDraft";
+import { DirtySwitchDialog } from "../RecordControls";
+import { desktopInvoke, readCommandResult } from "../lib/ipc";
+import { errorText } from "../lib/recordFeedback";
+import { exclusionLabels } from "../lib/generation";
+import { editorFindingLabel } from "../lib/editorText";
+import { employmentLabels, type EmploymentType } from "../lib/employees";
+import { shortMonths, shortWeekdays } from "../lib/calendar";
+import {
+  displayLocalDate,
+  localWeekday,
+  moveDate,
+  parseLocalDate,
+} from "../lib/localDate";
+import type { Schedule } from "../lib/schedules";
+import { ReviewDialog, ReviewTable } from "./ReviewDialog";
+
+type DayKind = "shift" | "day_off" | "unavailable" | "off" | "unknown";
+type Reason = "saved" | "same_name" | "initials" | "prefix" | "similar";
+interface Day {
+  date: string;
+  text: string;
+  kind: DayKind;
+}
+interface Person {
+  label: string;
+  days: Day[];
+  matched: {
+    tier: "saved" | "same_name" | "suggested" | "possible" | "none";
+    employee_id: string | null;
+    suggestions: { employee_id: string; reason: Reason }[];
+  };
+}
+interface StaffMember {
+  id: string;
+  first_name: string;
+  last_name: string;
+  display_name: string;
+}
+interface Workbook {
+  sheets: string[];
+  sheet: string;
+  start_date: string;
+  end_date: string;
+  people: Person[];
+  unknown_codes: string[];
+  employees: StaffMember[];
+}
+interface NewPerson {
+  first_name: string;
+  last_name: string;
+  employment_type: EmploymentType;
+}
+interface Issue {
+  person: number;
+  label: string;
+  /** Whose day it is, given only when the row is split between people. */
+  employee: string | null;
+  date: string;
+  text: string;
+  kind:
+    | "not_imported"
+    | "no_shift_time"
+    | "no_coverage"
+    | "unknown_code"
+    | "warning";
+  position: string | null;
+  codes: string[];
+}
+interface Preview {
+  token: string;
+  start_date: string;
+  end_date: string;
+  assigned: number;
+  open: number;
+  extras: number;
+  days_off: number;
+  unavailable: number;
+  new_employees: number;
+  people: {
+    person: number;
+    label: string;
+    employees: string[];
+    shifts: number;
+    days_off: number;
+    unavailable: number;
+  }[];
+  issues: Issue[];
+  remembered: { label: string; employee: string }[];
+}
+interface ImportRequest {
+  workbook: number[];
+  sheet: string;
+  name: string;
+  people: {
+    person: number;
+    parts: {
+      target: { employee: string } | { new: number };
+      dates: string[];
+    }[];
+  }[];
+  new_employees: NewPerson[];
+}
+
+/** Each sheet row's dates, keyed to "e:<employee id>", "n:<new person>" or "skip". */
+type Targets = Record<string, string>[];
+const SKIP = "skip";
+
+const reasons: Record<Reason, string> = {
+  saved: "Remembered from an earlier import",
+  same_name: "Same name",
+  initials: "Matching initials",
+  prefix: "Name starts the same",
+  similar: "Similar spelling",
+};
+const kindText: Partial<Record<DayKind, string>> = {
+  day_off: "Day off",
+  unavailable: "Unavailable",
+};
+
+const importable = (day: Day) => day.kind !== "off";
+const plural = (n: number, one: string, many = one + "s") =>
+  `${n} ${n === 1 ? one : many}`;
+
+function shortDate(date: string) {
+  const parsed = parseLocalDate(date);
+  if (!parsed.ok) return date;
+  const d = parsed.value;
+  return `${shortWeekdays[localWeekday(d)]} ${shortMonths[d.month - 1]} ${d.day}`;
+}
+
+/** The sheet label as a first and last name, without notes or a "-ABC" suffix. */
+function splitLabel(label: string): [string, string] {
+  let text = label.replace(/\([^)]*\)/g, " ").trim();
+  const [, head, code] = /^(.+?)\s*-\s*([A-Z0-9]{1,6})$/.exec(text) ?? [];
+  if (head && code && /[A-Z]/.test(code)) text = head;
+  const words = text.split(/\s+/).filter(Boolean);
+  return [words[0] ?? "", words.slice(1).join(" ")];
+}
+
+const nameKey = (text: string) =>
+  text.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+
+function startingTargets(book: Workbook): Targets {
+  return book.people.map((person) => {
+    const { tier, employee_id } = person.matched;
+    const known = (tier === "saved" || tier === "same_name") && employee_id;
+    const targets: Record<string, string> = {};
+    if (known)
+      for (const day of person.days)
+        if (importable(day)) targets[day.date] = "e:" + employee_id;
+    return targets;
+  });
+}
+
+function undecided(person: Person, targets: Record<string, string>) {
+  return person.days.filter((d) => importable(d) && !targets[d.date]);
+}
+
+/** Every date a calendar row needs, Sunday first. */
+function calendarWeeks(start: string, end: string): string[][] {
+  const parsed = parseLocalDate(start);
+  if (!parsed.ok) return [];
+  let date = moveDate(start, -localWeekday(parsed.value));
+  const weeks: string[][] = [];
+  while (date && date <= end && weeks.length < 60) {
+    const week: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      week.push(date);
+      date = moveDate(date, 1);
+    }
+    weeks.push(week);
+  }
+  return weeks;
+}
+
+async function readFile(file: File) {
+  if (file.size > 2_000_000)
+    throw new Error("Choose an Excel file under 2 MB.");
+  return Array.from(new Uint8Array(await file.arrayBuffer()));
+}
+
+export function ImportSchedule({ onClose }: { onClose: () => void }) {
+  const [bytes, setBytes] = useState<number[] | null>(null);
+  const [book, setBook] = useState<Workbook | null>(null);
+  const [targets, setTargets] = useState<Targets>([]);
+  const [newPeople, setNewPeople] = useState<Record<string, NewPerson>>({});
+  const nextNew = useRef(0);
+  const [current, setCurrent] = useState(0);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  const [name, setName] = useState("");
+  const [request, setRequest] = useState<ImportRequest | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [createdId, setCreatedId] = useState("");
+  const { requestClose, confirmation } = useDialogDraft(
+    !!book && !createdId,
+    "the schedule import",
+    onClose,
+  );
+
+  const staff = useMemo(
+    () => new Map(book?.employees.map((e) => [e.id, e]) ?? []),
+    [book],
+  );
+  const targetName = (key: string) =>
+    key === SKIP
+      ? "Skipped"
+      : key.startsWith("e:")
+        ? (staff.get(key.slice(2))?.display_name ?? "Unknown")
+        : (() => {
+            const p = newPeople[key];
+            return p ? `${p.first_name} ${p.last_name} (new)` : "Unknown";
+          })();
+
+  const statuses = useMemo(
+    () =>
+      book?.people.map((person, i) => {
+        const own = targets[i] ?? {};
+        const days = person.days.filter(importable);
+        const open = days.filter((d) => !own[d.date]).length;
+        const chosen = new Set(
+          days
+            .map((d) => own[d.date])
+            .filter((t): t is string => !!t && t !== SKIP),
+        );
+        return { days: days.length, open, chosen: [...chosen] };
+      }) ?? [],
+    [book, targets],
+  );
+  const waiting = statuses.filter((s) => s.open > 0).length;
+  const connected = statuses.some((s) => s.chosen.length > 0);
+
+  async function load(file: File | null, sheet: string | null) {
+    setError("");
+    setBusy("Reading the workbook…");
+    try {
+      const data = file ? await readFile(file) : bytes;
+      if (!data) return;
+      const result = readCommandResult(
+        await desktopInvoke<Workbook>("read_schedule_workbook", {
+          request: { workbook: data, sheet },
+        }),
+      );
+      setBytes(data);
+      setBook(result);
+      const first = startingTargets(result);
+      setTargets(first);
+      setNewPeople({});
+      setPreview(null);
+      setRequest(null);
+      const start = Math.max(
+        0,
+        result.people.findIndex(
+          (p, i) => undecided(p, first[i] ?? {}).length > 0,
+        ),
+      );
+      choosePerson(start, result, first);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function choosePerson(index: number, from = book, own = targets) {
+    const person = from?.people[index];
+    setCurrent(index);
+    anchor.current = null;
+    if (!person) return setSelected(new Set());
+    const open = undecided(person, own[index] ?? {});
+    const days = open.length ? open : person.days.filter(importable);
+    setSelected(new Set(days.map((d) => d.date)));
+  }
+
+  function clickDay(date: string, e: MouseEvent) {
+    const person = book?.people[current];
+    if (!person) return;
+    const next = new Set(selected);
+    if (e.shiftKey && anchor.current) {
+      const [a = date, b = date] = [anchor.current, date].sort();
+      for (const day of person.days)
+        if (importable(day) && day.date >= a && day.date <= b)
+          next.add(day.date);
+    } else if (next.has(date)) next.delete(date);
+    else next.add(date);
+    anchor.current = date;
+    setSelected(next);
+  }
+
+  function connect(key: string) {
+    const person = book?.people[current];
+    if (!book || !person || !selected.size) return;
+    const next = targets.map((t, i) =>
+      i === current
+        ? { ...t, ...Object.fromEntries([...selected].map((d) => [d, key])) }
+        : t,
+    );
+    // Drop new people nobody is connected to anymore.
+    const used = new Set(next.flatMap((t) => Object.values(t)));
+    setNewPeople((all) =>
+      Object.fromEntries(Object.entries(all).filter(([k]) => used.has(k))),
+    );
+    setTargets(next);
+    const left = undecided(person, next[current] ?? {});
+    if (left.length) {
+      setSelected(new Set(left.map((d) => d.date)));
+      anchor.current = null;
+      return;
+    }
+    const after = book.people.findIndex(
+      (p, i) => i > current && undecided(p, next[i] ?? {}).length > 0,
+    );
+    const any = book.people.findIndex(
+      (p, i) => undecided(p, next[i] ?? {}).length > 0,
+    );
+    choosePerson(after >= 0 ? after : any >= 0 ? any : current, book, next);
+  }
+
+  function addPerson(person: NewPerson) {
+    const key = "n:" + nextNew.current++;
+    setNewPeople((all) => ({ ...all, [key]: person }));
+    connect(key);
+  }
+
+  function buildRequest(): ImportRequest | null {
+    if (!book || !bytes) return null;
+    const used = new Map<string, number>();
+    const new_employees: NewPerson[] = [];
+    const people = book.people.flatMap((_, index) => {
+      const groups = new Map<string, string[]>();
+      for (const [date, key] of Object.entries(targets[index] ?? {}).sort()) {
+        if (key === SKIP) continue;
+        groups.set(key, [...(groups.get(key) ?? []), date]);
+      }
+      if (!groups.size) return [];
+      const parts = [...groups].map(([key, dates]) => {
+        if (key.startsWith("e:"))
+          return { target: { employee: key.slice(2) }, dates };
+        let i = used.get(key);
+        if (i === undefined) {
+          const p = newPeople[key] ?? {
+            first_name: "",
+            last_name: "",
+            employment_type: "full_time",
+          };
+          i = new_employees.length;
+          used.set(key, i);
+          new_employees.push({
+            first_name: p.first_name.trim(),
+            last_name: p.last_name.trim(),
+            employment_type: p.employment_type,
+          });
+        }
+        return { target: { new: i }, dates };
+      });
+      return [{ person: index, parts }];
+    });
+    return {
+      workbook: bytes,
+      sheet: book.sheet,
+      name: name.trim() || book.sheet.trim(),
+      people,
+      new_employees,
+    };
+  }
+
+  async function review() {
+    const next = buildRequest();
+    if (!next) return;
+    setError("");
+    setBusy("Checking the import…");
+    try {
+      const result = readCommandResult(
+        await desktopInvoke<Preview>("preview_schedule_import", {
+          request: next,
+        }),
+      );
+      setRequest(next);
+      setPreview(result);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function create() {
+    if (!request || !preview) return;
+    setError("");
+    setBusy("Importing…");
+    try {
+      const plan = readCommandResult(
+        await desktopInvoke<Schedule>("create_schedule_import", {
+          request: { request, token: preview.token },
+        }),
+      );
+      // Retire the draft before the router checks for unsaved edits.
+      setCreatedId(plan.id);
+    } catch (e) {
+      setError(errorText(e));
+      setPreview(null);
+      setRequest(null);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (createdId)
+    return <Navigate to={"/?id=" + encodeURIComponent(createdId)} />;
+  const person = book?.people[current];
+  return (
+    <ReviewDialog
+      title="Import a schedule"
+      className="schedule-import"
+      busy={!!busy}
+      onClose={requestClose}
+    >
+      {confirmation && <DirtySwitchDialog {...confirmation} />}
+      {!book ? (
+        <>
+          <p>
+            Choose an Excel schedule with names down the side and days across
+            the top. Cell text and fill colors are read: blue cells become days
+            off and grey cells become unavailable. Comments are never read.
+          </p>
+          <label className="import-file">
+            Excel file
+            <input
+              type="file"
+              accept=".xlsx"
+              disabled={!!busy}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void load(file, null);
+              }}
+            />
+          </label>
+        </>
+      ) : preview ? (
+        <ReviewStep preview={preview} />
+      ) : (
+        <>
+          <fieldset className="review-fields" disabled={!!busy}>
+            {book.sheets.length > 1 && (
+              <label>
+                Sheet
+                <select
+                  value={book.sheet}
+                  onChange={(e) => void load(null, e.target.value)}
+                >
+                  {book.sheets.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              New draft name
+              <input
+                value={name}
+                maxLength={240}
+                placeholder={book.sheet.trim()}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+          </fieldset>
+          <p className="fine-print">
+            {displayLocalDate(book.start_date)} to{" "}
+            {displayLocalDate(book.end_date)} ·{" "}
+            {plural(book.people.length, "name")} on this sheet. Connect each
+            name to someone on the staff list, or select some of their days and
+            connect those to someone else.
+          </p>
+          {book.unknown_codes.length > 0 && (
+            <p className="notice notice-warn">
+              <span>
+                Codes not recognized: {book.unknown_codes.join(", ")}. Days with
+                only these codes are listed in the review.
+              </span>
+            </p>
+          )}
+          <div className="import-match">
+            <ul className="import-names" aria-label="Names on the sheet">
+              {book.people.map((p, i) => {
+                const s = statuses[i];
+                return (
+                  <li key={i}>
+                    <button
+                      type="button"
+                      aria-current={i === current}
+                      onClick={() => choosePerson(i)}
+                    >
+                      <strong>{p.label}</strong>
+                      <PersonStatus status={s} name={targetName} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {person && (
+              <div className="import-person">
+                <Calendar
+                  book={book}
+                  person={person}
+                  targets={targets[current] ?? {}}
+                  selected={selected}
+                  targetName={targetName}
+                  onClick={clickDay}
+                />
+                <div className="cluster">
+                  <span>{plural(selected.size, "day")} selected</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      setSelected(
+                        new Set(
+                          person.days.filter(importable).map((d) => d.date),
+                        ),
+                      )
+                    }
+                  >
+                    Select all days
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!selected.size}
+                    onClick={() => setSelected(new Set())}
+                  >
+                    Clear selection
+                  </button>
+                </div>
+                {selected.size > 0 && (
+                  <Connect
+                    key={`${current}:${book.sheet}`}
+                    person={person}
+                    book={book}
+                    newPeople={newPeople}
+                    onConnect={connect}
+                    onAdd={addPerson}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="cluster">
+        {book && !preview && (
+          <>
+            <button
+              className="btn btn-primary"
+              disabled={!!busy || waiting > 0 || !connected}
+              onClick={() => void review()}
+            >
+              Review import
+            </button>
+            <span role="status">
+              {busy ||
+                (waiting
+                  ? `${plural(waiting, "name")} still need${waiting === 1 ? "s" : ""} a match.`
+                  : connected
+                    ? "Every name is matched."
+                    : "Connect at least one name.")}
+            </span>
+          </>
+        )}
+        {preview && (
+          <>
+            <button
+              className="btn btn-primary"
+              disabled={!!busy}
+              onClick={() => void create()}
+            >
+              Import as a draft
+            </button>
+            <button
+              className="btn"
+              disabled={!!busy}
+              onClick={() => {
+                setPreview(null);
+                setRequest(null);
+              }}
+            >
+              Back to names
+            </button>
+            {busy && <span role="status">{busy}</span>}
+          </>
+        )}
+        {!book && busy && <span role="status">{busy}</span>}
+      </div>
+    </ReviewDialog>
+  );
+}
+
+function PersonStatus({
+  status,
+  name,
+}: {
+  status: { days: number; open: number; chosen: string[] } | undefined;
+  name: (key: string) => string;
+}) {
+  if (!status) return null;
+  if (!status.days)
+    return <span className="tag tag-muted">Nothing to import</span>;
+  if (status.open)
+    return (
+      <span className="tag tag-warn">
+        {status.open < status.days
+          ? `${plural(status.open, "day")} left`
+          : "Needs a match"}
+      </span>
+    );
+  if (!status.chosen.length)
+    return <span className="tag tag-muted">Skipped</span>;
+  return (
+    <span className="tag tag-ok">
+      {status.chosen[0] && status.chosen.length === 1
+        ? name(status.chosen[0])
+        : `Split between ${status.chosen.length} people`}
+    </span>
+  );
+}
+
+function Calendar({
+  book,
+  person,
+  targets,
+  selected,
+  targetName,
+  onClick,
+}: {
+  book: Workbook;
+  person: Person;
+  targets: Record<string, string>;
+  selected: ReadonlySet<string>;
+  targetName: (key: string) => string;
+  onClick: (date: string, e: MouseEvent) => void;
+}) {
+  const weeks = useMemo(
+    () => calendarWeeks(book.start_date, book.end_date),
+    [book.start_date, book.end_date],
+  );
+  const days = useMemo(
+    () => new Map(person.days.map((d) => [d.date, d])),
+    [person],
+  );
+  return (
+    <div className="import-calendar">
+      <table>
+        <caption>{person.label}</caption>
+        <thead>
+          <tr>
+            {shortWeekdays.map((d) => (
+              <th scope="col" key={d}>
+                {d}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {weeks.map((week) => (
+            <tr key={week[0]}>
+              {week.map((date) => {
+                const day = days.get(date);
+                const label = date.slice(8) === "01" || date === week[0];
+                const number = label
+                  ? shortDate(date).slice(4)
+                  : String(Number(date.slice(8)));
+                if (!day || !importable(day))
+                  return (
+                    <td key={date}>
+                      <span
+                        className={day ? "import-day off" : "import-day out"}
+                      >
+                        <span>{number}</span>
+                        <span>{day?.text}</span>
+                      </span>
+                    </td>
+                  );
+                const target = targets[date];
+                const text = day.text || kindText[day.kind] || "";
+                return (
+                  <td key={date}>
+                    <button
+                      type="button"
+                      className={`import-day kind-${day.kind}${target === SKIP ? " skipped" : ""}`}
+                      aria-pressed={selected.has(date)}
+                      aria-label={`${shortDate(date)}: ${text}${target ? `, ${targetName(target)}` : ", not matched"}`}
+                      onClick={(e) => onClick(date, e)}
+                    >
+                      <span>{number}</span>
+                      <strong>{text}</strong>
+                      <small>{target ? targetName(target) : "—"}</small>
+                    </button>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="fine-print">
+        Click a day to select or clear it. Shift+click selects a run of days.
+      </p>
+    </div>
+  );
+}
+
+function Connect({
+  person,
+  book,
+  newPeople,
+  onConnect,
+  onAdd,
+}: {
+  person: Person;
+  book: Workbook;
+  newPeople: Record<string, NewPerson>;
+  onConnect: (key: string) => void;
+  onAdd: (person: NewPerson) => void;
+}) {
+  const [choice, setChoice] = useState("");
+  const [adding, setAdding] = useState(false);
+  // The panel stays open when days are left, so start each choice afresh.
+  const done = (act: () => void) => {
+    setChoice("");
+    setAdding(false);
+    act();
+  };
+  const [first, last] = splitLabel(person.label);
+  const [draft, setDraft] = useState<NewPerson>({
+    first_name: first,
+    last_name: last,
+    employment_type: "full_time",
+  });
+  const byId = new Map(book.employees.map((e) => [e.id, e]));
+  const suggestions = person.matched.suggestions.filter((s) =>
+    byId.has(s.employee_id),
+  );
+  const taken =
+    book.employees.some(
+      (e) =>
+        (nameKey(e.first_name) === nameKey(draft.first_name) &&
+          nameKey(e.last_name) === nameKey(draft.last_name)) ||
+        nameKey(e.display_name) ===
+          nameKey(`${draft.first_name} ${draft.last_name}`),
+    ) ||
+    Object.values(newPeople).some(
+      (p) =>
+        nameKey(p.first_name) === nameKey(draft.first_name) &&
+        nameKey(p.last_name) === nameKey(draft.last_name),
+    );
+  return (
+    <section className="import-connect" aria-label="Connect the selected days">
+      {suggestions.length > 0 && (
+        <div className="import-suggestions">
+          <span>Suggested</span>
+          {suggestions.map((s) => (
+            <button
+              key={s.employee_id}
+              type="button"
+              className="btn"
+              onClick={() => done(() => onConnect("e:" + s.employee_id))}
+            >
+              {byId.get(s.employee_id)?.display_name}
+              <small>{reasons[s.reason]}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="cluster">
+        <label>
+          Staff member{" "}
+          <select value={choice} onChange={(e) => setChoice(e.target.value)}>
+            <option value="">Choose…</option>
+            {Object.keys(newPeople).length > 0 && (
+              <optgroup label="New in this import">
+                {Object.entries(newPeople).map(([key, p]) => (
+                  <option key={key} value={key}>
+                    {p.first_name} {p.last_name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="Staff list">
+              {book.employees.map((e) => (
+                <option key={e.id} value={"e:" + e.id}>
+                  {e.display_name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
+        <button
+          type="button"
+          className="btn"
+          disabled={!choice}
+          onClick={() => done(() => onConnect(choice))}
+        >
+          Connect
+        </button>
+        <button
+          type="button"
+          className="btn"
+          aria-expanded={adding}
+          onClick={() => setAdding((a) => !a)}
+        >
+          New employee…
+        </button>
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={() => done(() => onConnect(SKIP))}
+        >
+          Skip these days
+        </button>
+      </div>
+      {adding && (
+        <fieldset className="import-new">
+          <legend>New employee</legend>
+          <div className="import-new-fields">
+            <label>
+              First name
+              <input
+                value={draft.first_name}
+                maxLength={240}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, first_name: e.target.value }))
+                }
+              />
+            </label>
+            <label>
+              Last name
+              <input
+                value={draft.last_name}
+                maxLength={240}
+                onChange={(e) =>
+                  setDraft((d) => ({ ...d, last_name: e.target.value }))
+                }
+              />
+            </label>
+            <label>
+              Employment type
+              <select
+                value={draft.employment_type}
+                onChange={(e) =>
+                  setDraft((d) => ({
+                    ...d,
+                    employment_type: e.target.value as EmploymentType,
+                  }))
+                }
+              >
+                {Object.entries(employmentLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                !draft.first_name.trim() || !draft.last_name.trim() || taken
+              }
+              onClick={() => done(() => onAdd(draft))}
+            >
+              Add and connect
+            </button>
+          </div>
+          {taken && (
+            <p className="field-help">
+              Someone with this name is already on the list. Connect to them
+              instead.
+            </p>
+          )}
+        </fieldset>
+      )}
+    </section>
+  );
+}
+
+function issueText(issue: Issue) {
+  const reasons = issue.codes
+    .map((c) => exclusionLabels[c] ?? editorFindingLabel(c))
+    .join("; ");
+  switch (issue.kind) {
+    case "not_imported":
+      return `${issue.position} not imported: ${reasons}`;
+    case "no_shift_time":
+      return `${issue.position} not imported: no shift time is set up for it`;
+    case "no_coverage":
+      return `${issue.position} not imported: no coverage is set up for this day`;
+    case "unknown_code":
+      return `Not recognized: ${issue.codes.join(", ")}`;
+    case "warning":
+      return `Imported with a warning: ${reasons}`;
+  }
+}
+
+function ReviewStep({ preview }: { preview: Preview }) {
+  return (
+    <>
+      <p>
+        <strong>
+          {displayLocalDate(preview.start_date)} to{" "}
+          {displayLocalDate(preview.end_date)}
+        </strong>
+        {" · "}
+        {plural(preview.assigned, "shift")} assigned
+        {preview.extras > 0 && ` (${preview.extras} as one-off shifts)`}
+        {" · "}
+        {plural(preview.open, "open slot")}
+        {" · "}
+        {plural(preview.days_off, "day")} off
+        {" · "}
+        {plural(preview.unavailable, "unavailable day")}
+        {preview.new_employees > 0 &&
+          ` · ${plural(preview.new_employees, "new employee")}`}
+      </p>
+      <ReviewTable
+        headers={[
+          "Sheet name",
+          "Imported as",
+          "Shifts",
+          "Days off",
+          "Unavailable",
+        ]}
+        rows={preview.people}
+        render={(p) => (
+          <>
+            <td>{p.label}</td>
+            <td>{p.employees.join(", ")}</td>
+            <td>{p.shifts}</td>
+            <td>{p.days_off}</td>
+            <td>{p.unavailable}</td>
+          </>
+        )}
+      />
+      {preview.issues.length > 0 && (
+        <details open>
+          <summary>{plural(preview.issues.length, "day")} to look at</summary>
+          <ReviewTable
+            headers={["Sheet name", "Date", "Cell", "What happens"]}
+            rows={preview.issues}
+            render={(i) => (
+              <>
+                <td>
+                  {i.label}
+                  {i.employee && ` (${i.employee})`}
+                </td>
+                <td>{shortDate(i.date)}</td>
+                <td>{i.text}</td>
+                <td>{issueText(i)}</td>
+              </>
+            )}
+          />
+        </details>
+      )}
+      {preview.remembered.length > 0 && (
+        <p className="fine-print">
+          Next time, these names will match on their own:{" "}
+          {preview.remembered
+            .map((r) => `${r.label} as ${r.employee}`)
+            .join(", ")}
+          .
+        </p>
+      )}
+      <p className="fine-print">
+        Days off become approved PTO and unavailable days become availability
+        entries. Slots nobody could take stay open.
+      </p>
+    </>
+  );
+}

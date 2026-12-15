@@ -22,7 +22,7 @@ export const managerRoutes = [
     label: "All schedules",
     group: "workspace",
     detail:
-      "Compare drafts, track publication deadlines, copy a week and review coverage or fairness history",
+      "Compare drafts, track publication deadlines, copy a week, import a schedule and review coverage or fairness history",
   },
   {
     path: "/employees",
@@ -265,6 +265,14 @@ export const howTo = [
     text: [
       "In Employees, choose Import roster. Download the header template or copy it into a spreadsheet. Enter one employee per row, using Full-time, Part-time or PRN. Display name and holiday group can be blank.",
       "Choose an XLSX file, CSV or TSV, or paste cells with the header. Preview the rows and decide each name match. Invalid rows are skipped. Import adds active profiles with standard defaults. Review eligibility and hours before generating.",
+    ],
+  },
+  {
+    title: "Import a schedule from Excel",
+    text: [
+      "In All schedules, choose Import a schedule and pick an XLSX file with one row per person and one column per date. Codes such as T1, B, P, M and OR become shifts. A cell with two codes, such as T1/T4, T2/T5, T3/T4 or T3/T5, is a double shift: each shift goes in at its own time, hours the shifts share count once, and each shift keeps its own lunch. Blue cells become approved days off and grey cells become unavailable days. Comments in the file are never read.",
+      "Connect each name on the sheet to someone on the staff list, add them as a new employee, or skip their days. Click days to connect only some of them. Names you connect are remembered for the next import and listed on the employee's profile, where you can forget them.",
+      "Review the shifts and issues before importing as a new draft. Project days and shifts with no open coverage line are added as extra shifts. A shift that can't be assigned, such as one during approved time off, stays open or is left out. Shifts with warnings are still imported.",
     ],
   },
   {

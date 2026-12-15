@@ -760,6 +760,65 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   the plan under the schedule write gate and checks the source revision and
   preview token before saving. The current schedule selection stays unchanged.
 
+### Schedule import (`schedule_import.rs`)
+
+**Import a schedule** on All schedules turns an Excel grid into a new draft.
+The grid has one row per person, one column per date and position codes in
+the cells. Only cell values and fill colours are read. Comments and notes in
+the workbook are never opened, because they can hold private details.
+
+- **Reading:** An unencrypted XLSX of at most 2 MB, 20 sheets, 300 rows,
+  128 columns and 200,000 cells. Without a chosen sheet the first sheet that
+  reads as a grid is used. The header is the longest run of at least seven
+  consecutive day numbers in the top 30 rows. Day numbers carry no month or
+  year, so the dates must agree with the weekday and month labels above them.
+  A year the sheet mentions wins, then the dates nearest to today.
+- **Cells:** A code is a position name or display label, or a short code:
+  B (Buyer), P (Project), M (Midnight night shift) and OR (ORTHO & OR). A code
+  ending in T, such as T1T, is that position. A cell with several codes is a
+  double (or more), with each shift at its own time: any combination works,
+  such as `T1/T4`, `T2/T5`, `T3/T4` or `T3/T5`. `/`, `\`, `+`, `,`, `&` and
+  `;` part codes. Spaces and hyphens do too (`T3 T5`, `T3-T5`), but only
+  when every word is a code, so a note such as "T1 per Jane" is listed as
+  unknown. The longest run that names a code wins, so a name holding a
+  separator, such as "ORTHO & OR", still matches. A code written twice in
+  one cell is one shift. Codes ignore case and spaces. Codes come first,
+  then the fill: blue is a day off and grey is unavailable. OFF and blank
+  cells import nothing. Anything else is listed as an unknown code and
+  imports nothing.
+- **Matching names:** A remembered name wins, then one active employee whose
+  first, display or full name equals the label (after dropping notes in
+  parentheses and a suffix such as `-PRN`). Otherwise the dialog suggests up
+  to five people by initials, name prefix or Jaro-Winkler similarity
+  (0.9 or more). Saved and same-name matches start connected; every other
+  name waits for a decision. The manager can split a row's dates between
+  people, connect dates to a new employee, or skip them.
+- **Placing shifts:** Each shift fills a free coverage slot for its position
+  and date first. Project days always become extra shifts, and so does a
+  shift with no free coverage line. An extra shift is timed by that day's
+  coverage for the position, else the position's most common coverage shift,
+  else a shift template named after it. A day with no coverage slots cannot
+  take an extra shift. Days off become approved PTO and unavailable days
+  become availability entries, except days that requested or approved PTO or
+  a full-day unavailable entry already covers. Slots nobody fills stay open.
+- **Review:** `preview_schedule_import` runs the whole import in a
+  transaction, checks every imported shift as a manual edit would and rolls
+  back. It lists the counts, each person's shifts and each issue: not
+  imported, no shift time, no coverage, unknown code or a rule warning.
+  An issue on a row split between people names whose day it is. A double's
+  overlap and same-day warnings are not listed, since the sheet asked for
+  them; the editor still shows them. Blocked coverage shifts stay open and
+  blocked extra shifts are dropped. Like generation, the import needs the
+  two-week pay period start when an active employee has a two-week rule or
+  set schedule.
+- **Saving:** `create_schedule_import` repeats the import under the schedule
+  write gate and refuses a result that differs from the preview token.
+  New employees start with weekdays on, without explicit availability, and
+  with night or ORTHO & OR when the sheet has them working those positions.
+  A sheet name connected to someone with a different name is saved in
+  `import_name_links`. The employee profile lists these names and **Forget**
+  removes one (`list_import_names`, `remove_import_name`).
+
 ### Lifecycle rules
 
 - **Draft:** Editable. Can be renamed, edited, finalized, archived, or (if never

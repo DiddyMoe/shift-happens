@@ -31,6 +31,7 @@ import {
 } from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
 import { LabelSelect } from "./LabelSelect";
+import { ImportNames } from "./ImportNames";
 
 type Change = <K extends keyof EmployeeData>(
   key: K,
@@ -336,6 +337,7 @@ export function EmployeeForm({
             data.employment_type !== employee.employment_type
           }
           isNew={employee === null}
+          employeeId={employee?.id ?? null}
           disabled={locked}
         />
         <HoursSection
@@ -473,6 +475,7 @@ function DetailsSection({
   onType,
   typeChanged,
   isNew,
+  employeeId,
   disabled,
 }: {
   data: EmployeeData;
@@ -480,6 +483,7 @@ function DetailsSection({
   onType: (type: EmploymentType) => void;
   typeChanged: boolean;
   isNew: boolean;
+  employeeId: string | null;
   disabled: boolean;
 }) {
   const helpId = useId();
@@ -529,6 +533,7 @@ function DetailsSection({
           {prn && <p className="field-help">{prnExplanation}</p>}
         </div>
       )}
+      {employeeId && <ImportNames employeeId={employeeId} />}
     </fieldset>
   );
 }

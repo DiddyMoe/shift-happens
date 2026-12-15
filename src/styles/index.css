@@ -23,4 +23,5 @@
 @import "./screens/settings.css";
 @import "./screens/roster-review.css";
 @import "./screens/plan-review.css";
+@import "./screens/schedule-import.css";
 @import "./print.css";

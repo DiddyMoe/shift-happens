@@ -101,6 +101,10 @@ impl LocalDate {
         i64::from(u8::from(self.0.month()))
     }
 
+    pub fn day(self) -> i64 {
+        i64::from(self.0.day())
+    }
+
     pub fn parse(value: &str) -> AppResult<Self> {
         let b = value.as_bytes();
         if b.len() != 10

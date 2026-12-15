@@ -288,6 +288,7 @@ async fn prepare(
                 notes: None,
                 snapshot: inputs.snapshot,
                 assignments,
+                extras: Vec::new(),
             },
         ))
     })

@@ -39,6 +39,11 @@ const RosterChanges = lazy(() =>
     default: m.RosterChanges,
   })),
 );
+const ImportSchedule = lazy(() =>
+  import("./schedule/ImportSchedule").then((m) => ({
+    default: m.ImportSchedule,
+  })),
+);
 const FairnessHistory = lazy(() =>
   import("./schedule/FairnessHistory").then((m) => ({
     default: m.FairnessHistory,
@@ -124,7 +129,7 @@ function ScheduleIndex() {
   )?.value;
   const lead = target?.kind === "integer" ? target.value : null;
   const [tool, setTool] = useState<
-    "compare" | "copy" | "history" | "coverage" | null
+    "compare" | "copy" | "import" | "history" | "coverage" | null
   >(null);
   const [search, setSearch] = useState("");
   // These pairs of tabs share a database query. Apply the narrower filter
@@ -248,6 +253,9 @@ function ScheduleIndex() {
         <button className="btn" onClick={() => setTool("copy")}>
           Copy a week…
         </button>
+        <button className="btn" onClick={() => setTool("import")}>
+          Import a schedule…
+        </button>
         <button className="btn" onClick={() => setTool("history")}>
           Fairness history…
         </button>
@@ -276,7 +284,9 @@ function ScheduleIndex() {
       )}
       {tool && (
         <Suspense fallback={<p role="status">Loading schedule tools…</p>}>
-          {tool === "history" || tool === "coverage" ? (
+          {tool === "import" ? (
+            <ImportSchedule onClose={() => setTool(null)} />
+          ) : tool === "history" || tool === "coverage" ? (
             <FairnessHistory
               mode={tool}
               onClose={() => {

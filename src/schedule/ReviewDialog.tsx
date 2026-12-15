@@ -4,17 +4,19 @@ export function ReviewDialog({
   title,
   onClose,
   busy = false,
+  className = "",
   children,
 }: {
   title: string;
   onClose: () => void;
   busy?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <ModalDialog
       portal
-      className="dialog plan-review"
+      className={`dialog plan-review ${className}`.trim()}
       aria-labelledby="plan-review-title"
       busy={busy}
       onClose={onClose}

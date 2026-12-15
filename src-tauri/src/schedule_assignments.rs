@@ -394,6 +394,7 @@ pub(crate) struct ReviewAssignment {
 
 /// Cannot be constructed from IPC or a raw snapshot. Sources are loaded and
 /// validated in the caller's consistent transaction before a slot is trusted.
+#[derive(Clone)]
 pub struct ValidatedCoverageSlot {
     structure: AssignmentStructure,
     coverage_revision: i64,
@@ -1185,6 +1186,8 @@ pub struct GeneratedSchedulePlan {
     pub notes: Option<String>,
     pub snapshot: GenerationSettingsSnapshot,
     pub assignments: Vec<PlannedAssignment>,
+    /// Extra shifts beyond the coverage plan, such as imported Project days.
+    pub extras: Vec<PlannedAssignment>,
 }
 /// Internal storage seam for schedule generation (not a public empty-schedule creator).
 /// The caller holds the process gate and immediate transaction. Persist the whole
@@ -1201,7 +1204,7 @@ pub async fn store_generated_plan(
     if start > end
         || end.days_since(start) >= crate::local_values::SCHEDULE_DAY_LIMIT as i64
         || plan.assignments.is_empty()
-        || plan.assignments.len() > ASSIGNMENT_LIMIT
+        || plan.assignments.len() + plan.extras.len() > ASSIGNMENT_LIMIT
         || plan.assignments.len() != plan.snapshot.expected_assignment_count as usize
     {
         return Err(AppError::new(
@@ -1227,7 +1230,7 @@ pub async fn store_generated_plan(
     };
     let mut dates = BTreeSet::new();
     let mut groups = std::collections::BTreeMap::<(&str, &str), (i64, BTreeSet<i64>)>::new();
-    for assignment in &plan.assignments {
+    for assignment in plan.assignments.iter().chain(&plan.extras) {
         let s = &assignment.slot.structure;
         let selected = plan
             .snapshot
@@ -1255,6 +1258,14 @@ pub async fn store_generated_plan(
     }
     if dates.len() as i64 != end.days_since(start) + 1
         || plan.snapshot.selected_coverage_by_date.len() != dates.len()
+        || plan
+            .assignments
+            .iter()
+            .any(|a| a.slot.structure.coverage_item_id.is_none())
+        || plan
+            .extras
+            .iter()
+            .any(|a| a.slot.structure.coverage_item_id.is_some())
         || groups
             .values()
             .any(|(count, slots)| slots.len() as i64 != *count)
@@ -1266,8 +1277,9 @@ pub async fn store_generated_plan(
         .bind(&schedule.generation_settings_snapshot).bind(&schedule.created_at).bind(&schedule.updated_at).execute(&mut **tx).await?;
     // generated_row validates every complete row before its batch is written.
     // A failure in any batch rolls back the schedule with the caller's transaction.
+    let expected = plan.assignments.len() + plan.extras.len();
     let mut batch = Vec::with_capacity(INSERT_BATCH);
-    for assignment in plan.assignments {
+    for assignment in plan.assignments.into_iter().chain(plan.extras) {
         batch.push(generated_row(&schedule, assignment)?);
         if batch.len() == INSERT_BATCH {
             insert_assignments(tx, &batch).await?;
@@ -1282,7 +1294,7 @@ pub async fn store_generated_plan(
             .bind(&schedule.id)
             .fetch_one(&mut **tx)
             .await?;
-    if count != i64::from(plan.snapshot.expected_assignment_count) {
+    if count != expected as i64 {
         return Err(invalid());
     }
     Ok(schedule)
