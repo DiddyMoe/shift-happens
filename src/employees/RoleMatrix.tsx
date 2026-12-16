@@ -391,7 +391,7 @@ export function RoleMatrix({
                       key={cap.key}
                       className={`rm-foot-count${idx === CAP_COLS.length - 1 ? " rm-group-end" : ""}${count <= 1 ? " is-low" : ""}`}
                     >
-                      {count <= 1 && <span aria-hidden="true">⚠ </span>}
+                      {count <= 1 && <span aria-hidden="true">▲ </span>}
                       {count}
                       {count <= 1 && (
                         <span className="visually-hidden"> (low)</span>
@@ -408,7 +408,7 @@ export function RoleMatrix({
                       key={pos.id}
                       className={`rm-foot-count${count <= 1 ? " is-low" : ""}`}
                     >
-                      {count <= 1 && <span aria-hidden="true">⚠ </span>}
+                      {count <= 1 && <span aria-hidden="true">▲ </span>}
                       {count}
                       {count <= 1 && (
                         <span className="visually-hidden"> (low)</span>

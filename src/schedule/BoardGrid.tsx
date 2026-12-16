@@ -436,7 +436,7 @@ export function BoardRowHeader({
       ? hasQuickTurn
         ? {
             tone: "is-danger",
-            text: `⚡${metrics.shortestQuickTurnaroundMinutes !== null ? formatHours(metrics.shortestQuickTurnaroundMinutes) : "Short"}`,
+            text: `${metrics.shortestQuickTurnaroundMinutes !== null ? formatHours(metrics.shortestQuickTurnaroundMinutes) : "Short"} rest`,
             title: `${metrics.quickTurnaroundCount} quick turnaround${metrics.quickTurnaroundCount === 1 ? "" : "s"} in view${highStreak ? ` · ${metrics.maxConsecutiveDays} consecutive days` : ""}`,
           }
         : highNights

@@ -24,7 +24,7 @@ import type { Assignment } from "../lib/schedules";
 import type { FatigueHighlight } from "../lib/schedulingPolicy";
 import type { BoardView, BoardHorizon } from "./useBoardPreferences";
 
-function LockIcon() {
+export function LockIcon() {
   return (
     <svg className="icon" viewBox="0 0 12 12" aria-hidden="true">
       <rect x="2" y="5.2" width="8" height="5.8" rx="1.2" fill="currentColor" />
@@ -38,7 +38,7 @@ function LockIcon() {
   );
 }
 
-function NoteIcon() {
+export function NoteIcon() {
   return (
     <svg className="icon" viewBox="0 0 12 12" aria-hidden="true">
       <rect

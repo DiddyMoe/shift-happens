@@ -57,7 +57,7 @@ function RestChip({
     minutes !== null && minutes < 0 ? " is-danger" : short ? " is-warn" : "";
   return (
     <span className={`cand-rest-chip${tone}`}>
-      {short ? "⚠ " : ""}
+      {short ? "▲ " : ""}
       {restText(minutes, side)}
     </span>
   );
@@ -440,7 +440,7 @@ export function CallOff({
                     >
                       {displayLocalDate(a.schedule_date)} ·{" "}
                       {positionWithSlot(a)} ({boardShiftClock(a, true)})
-                      {a.locked ? " 🔒" : ""}
+                      {a.locked ? " · Locked" : ""}
                     </button>
                   ))}
                 </div>

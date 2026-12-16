@@ -132,7 +132,7 @@ function RestChip({
         ? `Free ${side}`
         : minutes < 0
           ? "Overlap"
-          : `${short ? "⚠ " : ""}${formatHours(minutes)} ${side}`}
+          : `${short ? "▲ " : ""}${formatHours(minutes)} ${side}`}
     </span>
   );
 }

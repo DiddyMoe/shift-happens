@@ -49,7 +49,7 @@ function strainSummary(row: FairnessRow): {
         ? formatHours(row.shortestQuickTurnaroundMinutes)
         : "short";
     return {
-      label: `⚡ ${shortest} rest${row.quickTurnarounds > 1 ? ` ×${row.quickTurnarounds}` : ""}`,
+      label: `${shortest} rest${row.quickTurnarounds > 1 ? ` ×${row.quickTurnarounds}` : ""}`,
       tone: "danger",
       detail: `${row.quickTurnarounds} quick turnaround${row.quickTurnarounds === 1 ? "" : "s"} · max ${row.maxConsecutiveDays} consecutive days`,
     };

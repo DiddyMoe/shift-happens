@@ -10,6 +10,7 @@ import { handoffTimeline } from "../lib/handoffTimeline";
 import { moveDate } from "../lib/localDate";
 import { minutesClock } from "../lib/localTime";
 import { magnetStyle } from "../lib/magnetColor";
+import { LockIcon, NoteIcon } from "./Magnet";
 import { OnDuty } from "./OnDuty";
 import type { Assignment, Schedule } from "../lib/schedules";
 import type { AssignmentIssue } from "../lib/validation";
@@ -304,7 +305,7 @@ function OperationalDay({
                 className={`handoff-live-badge${currentSegment?.gap ? " is-gap" : " is-ok"}`}
                 role="status"
               >
-                ⏱ {clock(activeScrub)} ·{" "}
+                At {clock(activeScrub)} ·{" "}
                 {currentSegment
                   ? `${currentSegment.validCovered}/${currentSegment.required} on floor`
                   : "0 on floor"}
@@ -594,7 +595,9 @@ function OperationalDay({
                                   : issue
                                     ? "▲ "
                                     : ""}
-                                {name} {a.locked && "🔒"} {a.notes && "✎"}
+                                {name}
+                                {a.locked && <LockIcon />}
+                                {a.notes && <NoteIcon />}
                               </strong>
                               <small>{boardShiftClock(a)}</small>
                             </button>

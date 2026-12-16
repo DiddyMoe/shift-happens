@@ -311,6 +311,13 @@
   .handoff-bar small {
     font-size: 11px;
   }
+  .handoff-bar .icon {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-left: 4px;
+    vertical-align: -1px;
+  }
   .handoff-bar.warning,
   .handoff-bar.is-open {
     background: var(--warn-soft);

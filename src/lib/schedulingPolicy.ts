@@ -1,6 +1,7 @@
 import { weekdayOffset } from "./calendar";
 import type { SettingView, Weekday } from "./ipc";
 import type { AssignmentIndex } from "./board";
+import { formatHours } from "./duration";
 import type { Employee } from "./employees";
 import {
   addLocalDays,
@@ -356,11 +357,11 @@ export function computeFatigueHighlights(
 
     // 2. Quick turnarounds (highest priority — overrides streak highlights)
     for (const { prior, next, minutes } of shortRests(shifts, policy)) {
-      const hrs = Math.round((minutes / 60) * 10) / 10;
+      const rest = formatHours(minutes);
       const flag: FatigueHighlight = {
         kind: "clopening",
-        label: `⚡${hrs}h rest`,
-        detail: `Quick turnaround: only ${hrs}h rest between consecutive shifts`,
+        label: `${rest} rest`,
+        detail: `Quick turnaround: only ${rest} rest between consecutive shifts`,
       };
       result.set(prior.id, flag);
       result.set(next.id, flag);
