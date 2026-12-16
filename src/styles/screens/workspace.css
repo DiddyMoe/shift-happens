@@ -14,7 +14,6 @@
     justify-content: space-between;
     gap: 5px 10px;
     padding-bottom: 6px;
-    margin-bottom: 4px;
     border-bottom: 1px solid var(--rule-alpha);
   }
   .ws-calloff-btn {
@@ -84,9 +83,6 @@
   }
   .ws-health-seg.is-warn {
     color: var(--ink-2);
-  }
-  .ws-health-seg.is-ok {
-    color: var(--ok);
   }
   .iss-quickfix {
     display: flex;
@@ -343,9 +339,6 @@
   .page-workspace .board {
     margin-top: 0;
   }
-  .page-workspace .ws-command-header {
-    margin-bottom: 0;
-  }
   .page-workspace .board-controls {
     gap: 6px;
   }
@@ -431,9 +424,6 @@
     }
     .page-workspace .ws-dock-shell {
       gap: 10px;
-    }
-    .page-workspace .ws-title-picker {
-      font-size: 16px;
     }
     .page-workspace .ws-date-inline {
       font-size: 12px;
@@ -1014,10 +1004,6 @@
   @media (max-height: 700px), (max-width: 960px) {
     .page.page-workspace {
       padding: 8px;
-    }
-    .page-workspace .ws-command-header {
-      gap: 5px 10px;
-      padding-bottom: 6px;
     }
     .page-workspace .ws-title-row {
       gap: 4px 8px;

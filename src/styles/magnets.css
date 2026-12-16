@@ -58,9 +58,7 @@
     opacity: 0.9;
   }
 
-  :root:not([data-shift-cards="solid"])
-    .magnet:not(.is-open, .has-error)
-    .magnet-tab {
+  :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) .magnet-tab {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -78,19 +76,11 @@
     padding-left: 11px;
     background: var(--danger-soft);
     border: 1px solid color-mix(in oklab, var(--danger) 70%, transparent);
-    overflow: hidden;
   }
   :root:not([data-shift-cards="solid"])
     .magnet.has-error:not(.is-open)
     .magnet-tab {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
     width: 4px;
-    height: auto;
-    transform: none;
-    border-radius: 0;
     background: var(--danger);
   }
   .magnet-error-cause {
@@ -492,9 +482,6 @@
     gap: 1px;
   }
   .board-table.is-compact .magnet-issue-badge {
-    min-width: 15px;
-    height: 15px;
-    font-size: 10px;
     padding: 0 2px;
   }
   .board-table.is-horizon-4w .magnet-badges,

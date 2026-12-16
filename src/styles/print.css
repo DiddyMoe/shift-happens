@@ -48,9 +48,7 @@
   background: #eef1f3;
   font-weight: 650;
 }
-.schedule-print-table th:nth-child(1) {
-  width: 9%;
-}
+.schedule-print-table th:nth-child(1),
 .schedule-print-table th:nth-child(2),
 .schedule-print-table th:nth-child(3) {
   width: 9%;
@@ -61,9 +59,7 @@
 .schedule-print-table th:nth-child(5) {
   width: 11%;
 }
-.schedule-print-table th:nth-child(6) {
-  width: 13%;
-}
+.schedule-print-table th:nth-child(6),
 .schedule-print-table th:nth-child(7),
 .schedule-print-table th:nth-child(8) {
   width: 13%;
