@@ -18,7 +18,7 @@ import {
   listPositions,
   type PositionRestriction,
 } from "../lib/positionsCoverage";
-import { LoadError, RecordFeedback } from "../RecordControls";
+import { LoadError, RecordFeedback, SaveStatusPill } from "../RecordControls";
 
 type CapKey =
   | "can_work_day_shift"
@@ -178,11 +178,24 @@ export function RoleMatrix({
           active staff. Click a staff name to open their full profile.
         </p>
         <div className="role-matrix-legend">
+          {mutation.busy ? (
+            <span className="tag tag-muted" role="status" aria-live="polite">
+              Saving…
+            </span>
+          ) : (
+            <SaveStatusPill dirty={false} feedback={feedback} />
+          )}
           <span>
             <span className="rm-dot is-yes" aria-hidden="true">
               ✓
             </span>{" "}
             Eligible
+          </span>
+          <span>
+            <span className="rm-dot is-off" aria-hidden="true">
+              —
+            </span>{" "}
+            Off
           </span>
           <span>
             <span className="rm-dot is-no" aria-hidden="true">
@@ -194,10 +207,12 @@ export function RoleMatrix({
       </div>
 
       <RecordFeedback
+        errorsOnly
         feedback={feedback}
         busy={mutation.busy}
         onReload={() => {
           setFeedback(null);
+          setLocalPatch({ base: null, entries: new Map() });
           positions.reload();
           restrictions.reload();
           onEmployeesChanged();
