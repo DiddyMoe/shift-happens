@@ -325,14 +325,6 @@
     color: var(--danger);
   }
 
-  /* Fatigue Lens active toolbar pill */
-  .board-toolbar .pill.is-fatigue-on {
-    border-color: color-mix(in oklab, var(--warn) 68%, var(--rule-strong));
-    background: var(--warn-soft);
-    color: var(--warn);
-    font-weight: 650;
-  }
-
   /* Focus+Context Macro Heatmap Strip (3rd 4W/6W display option; leaves 4W/6W Code Grid untouched) */
   .fc-macro-strip {
     display: grid;

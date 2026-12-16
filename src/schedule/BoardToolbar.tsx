@@ -126,7 +126,7 @@ export interface BrushOption {
 interface ToolbarProps extends PeriodProps {
   filters: Omit<ReturnType<typeof useBoardRows>, "rows" | "matchingStaff">;
   readOnly: boolean;
-  overlay: { loading: boolean; error: string };
+  overlay: { loading: boolean };
   filterInputRef?: RefObject<HTMLInputElement | null> | undefined;
   brushMode?: string | null | undefined;
   brushOptions?: readonly BrushOption[] | undefined;
@@ -240,18 +240,18 @@ export function BoardToolbar({
             }
             title="Toggle Quick-Fill Stamp Brush (B) — click empty staff cells to fill matching open shifts or add shifts"
           >
-            {brushMode !== null ? "✓ Brush" : "Brush"}
+            Brush
           </button>
         )}
         {view === "employees" && (
           <button
             type="button"
-            className={`pill${fatigueLens ? " is-fatigue-on" : ""}`}
+            className="pill"
             aria-pressed={fatigueLens}
             onClick={() => setFatigueLens(!fatigueLens)}
             title="Highlight quick turnarounds, night streaks, and consecutive-day stretches on the board"
           >
-            {fatigueLens ? "⚡ Fatigue ✓" : "⚡ Fatigue"}
+            Fatigue
           </button>
         )}
         {view === "employees" && (
@@ -259,16 +259,11 @@ export function BoardToolbar({
             type="button"
             className="pill"
             aria-pressed={showOverlay}
+            aria-busy={overlay.loading}
             onClick={() => setShowOverlay(!showOverlay)}
             title="Show approved/requested PTO and availability overlays on empty cells"
           >
-            {overlay.loading
-              ? "Loading availability…"
-              : overlay.error
-                ? "Availability unavailable"
-                : showOverlay
-                  ? "✓ Availability"
-                  : "Availability"}
+            Availability
           </button>
         )}
         {gridView && (
