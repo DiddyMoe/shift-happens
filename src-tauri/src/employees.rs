@@ -728,7 +728,8 @@ pub async fn delete_employee(
             availability_count: counts[0],
             pto_count: counts[1],
             restriction_count: counts[2] + counts[3] + counts[4],
-            set_schedule_count: counts[6],
+            // A cleared set schedule keeps an empty row, which isn't one.
+            set_schedule_count: counts[6].min(counts[5]),
         };
         if !request.confirmed {
             tx.rollback().await?;

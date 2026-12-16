@@ -14,7 +14,8 @@ use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `days[week * 7 + weekday]`, with Sunday as weekday 0. Revision 0 means the
-/// employee has no set schedule yet.
+/// employee has never had a set schedule. A cleared one keeps counting, so a
+/// copy read before it was cleared can't be saved over what came after.
 #[derive(Serialize)]
 pub struct SetSchedule {
     repeat_weeks: i64,
@@ -121,21 +122,17 @@ pub async fn update(pool: &SqlitePool, request: Update) -> AppResult<SetSchedule
             "This set schedule changed. Reload the employee before saving.",
         ));
     }
-    let clear = request.days.iter().all(Option::is_none);
-    if clear || (current.repeat_weeks == request.repeat_weeks && current.days == request.days) {
-        if clear && current.revision > 0 {
-            delete(&mut tx, &employee.id).await?;
-            tx.commit().await?;
-            return Ok(SetSchedule {
-                repeat_weeks: 1,
-                days: vec![None; 7],
-                revision: 0,
-            });
-        }
+    // A cleared set schedule is stored as an empty weekly one.
+    let (repeat_weeks, days) = if request.days.iter().all(Option::is_none) {
+        (1, vec![None; 7])
+    } else {
+        (request.repeat_weeks, request.days)
+    };
+    if current.repeat_weeks == repeat_weeks && current.days == days {
         tx.rollback().await?;
         return Ok(current);
     }
-    if request.repeat_weeks == 2 {
+    if repeat_weeks == 2 {
         let settings = settings::read_in_transaction(&mut tx).await?;
         if Policy::from_settings(&settings)?.anchor.is_none() {
             return Err(AppError::new(
@@ -144,8 +141,9 @@ pub async fn update(pool: &SqlitePool, request: Update) -> AppResult<SetSchedule
             ));
         }
     }
-    let mut checked = BTreeSet::new();
-    for id in request.days.iter().flatten() {
+    // A shift already in the pattern may stay after it is made inactive.
+    let mut checked: BTreeSet<&str> = current.days.iter().flatten().map(String::as_str).collect();
+    for id in days.iter().flatten() {
         if checked.insert(id.as_str()) {
             let template = read_template(&mut tx, id).await?;
             if template.archived_at.is_some() || template.data.active_status != ActiveStatus::Active
@@ -161,11 +159,11 @@ pub async fn update(pool: &SqlitePool, request: Update) -> AppResult<SetSchedule
     let revision = current.revision + 1;
     sqlx::query("INSERT INTO set_schedules (employee_id, repeat_weeks, revision) VALUES (?,?,?)")
         .bind(&employee.id)
-        .bind(request.repeat_weeks)
+        .bind(repeat_weeks)
         .bind(revision)
         .execute(&mut *tx)
         .await?;
-    for (day, id) in request.days.iter().enumerate() {
+    for (day, id) in days.iter().enumerate() {
         if let Some(id) = id {
             sqlx::query(
                 "INSERT INTO set_schedule_shifts (employee_id, day, shift_template_id) VALUES (?,?,?)",
@@ -179,8 +177,8 @@ pub async fn update(pool: &SqlitePool, request: Update) -> AppResult<SetSchedule
     }
     tx.commit().await?;
     Ok(SetSchedule {
-        repeat_weeks: request.repeat_weeks,
-        days: request.days,
+        repeat_weeks,
+        days,
         revision,
     })
 }

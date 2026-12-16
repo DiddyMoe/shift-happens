@@ -1000,12 +1000,15 @@ target.
 ### Set schedules
 
 `set_schedules.rs` stores one optional pattern per employee that repeats every
-week or every two weeks. Each day names one shift template or none. Two-week
-patterns count week 1 from the two-week pay period start in Settings, so
-generation readiness requires that date while an active employee has one. A
+week or every two weeks. Each day names one shift template or none. Pattern
+weeks run Sunday to Saturday. Week 1 of a two-week pattern is the week that
+holds the two-week pay period start in Settings, so generation readiness
+requires that date while an active employee has one. A
 set schedule is a ranking preference only: every hard exclusion above still
-applies, and an inactive or archived shift template never matches. Deleting an
-employee deletes their set schedule.
+applies, and an inactive or archived shift template never matches. Clearing a
+set schedule keeps it as an empty weekly pattern whose revision keeps counting,
+so a save read before the clear is refused. Deleting an employee deletes their
+set schedule.
 
 ### Bounds
 
