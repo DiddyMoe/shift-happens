@@ -916,9 +916,15 @@ pub async fn add_shift(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| {
+            let day = date.format();
+            let inside = schedule.start_date <= day && day <= schedule.end_date;
             AppError::new(
                 ErrorCode::InvalidDate,
-                "Choose a date inside this schedule.",
+                if inside {
+                    "This day has no coverage, so a shift cannot be added to it."
+                } else {
+                    "Choose a date inside this schedule."
+                },
             )
         })?;
         let (base, ..) =
