@@ -13,11 +13,13 @@ export function useOutsideClick(
     let startedOutside = false;
     function outside(event: MouseEvent) {
       const target = event.target;
+      // The app sidebar re-lays out when the dock closes, which would move
+      // a menu opened by the same click.
       return (
         target instanceof Element &&
         !panel.current?.contains(target) &&
         !trigger.current?.contains(target) &&
-        !target.closest("dialog, [popover]")
+        !target.closest("dialog, [popover], .sidebar")
       );
     }
     function press(event: PointerEvent) {
