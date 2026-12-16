@@ -1,6 +1,7 @@
 import { capitalize } from "./text";
 // Rule context attached to findings, as people read it: record identifiers
-// are left out and durations, stored as whole minutes, read in hours.
+// and the setting revisions a rule read are left out, and durations, stored
+// as whole minutes, read in hours.
 import { formatHours } from "./duration";
 
 type Context = Readonly<Record<string, unknown>>;
@@ -18,8 +19,8 @@ const METRIC_AMOUNTS = new Set([
   "before",
 ]);
 
-const isIdentifier = (key: string) =>
-  key.endsWith("_id") || key.endsWith("_ids");
+const isHidden = (key: string) =>
+  key.endsWith("_id") || key.endsWith("_ids") || key === "policy_revisions";
 const isMinutes = (key: string, siblings: Context) =>
   key.endsWith("_minutes") ||
   (METRIC_AMOUNTS.has(key) && siblings.metric === "paid_minutes");
@@ -48,16 +49,18 @@ function factValue(
       .map(([label, text]) => `${label}: ${text}`)
       .join(", ");
   }
-  return String(value);
+  // What is left of a JSON value is text, a number or true/false.
+  const plain = value as string | number | boolean;
+  return String(plain);
 }
 
 export function hasFacts(context: Context): boolean {
-  return Object.keys(context).some((key) => !isIdentifier(key));
+  return Object.keys(context).some((key) => !isHidden(key));
 }
 
-/** Label/text pairs for a finding's context, without record identifiers. */
+/** Label/text pairs for a finding's context, without bookkeeping keys. */
 export function factEntries(context: Context): [string, string][] {
   return Object.entries(context)
-    .filter(([key]) => !isIdentifier(key))
+    .filter(([key]) => !isHidden(key))
     .map(([key, value]) => [factLabel(key), factValue(key, value, context)]);
 }
