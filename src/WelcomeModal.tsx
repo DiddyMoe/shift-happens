@@ -8,6 +8,7 @@ import { useAsyncQuery } from "./hooks/useCommandQuery";
 import { loadSetupStatus } from "./lib/setup";
 import {
   getThemeDefinition,
+  THEMES,
   WELCOME_CURATED_THEME_IDS,
   type ThemePreference,
 } from "./lib/themes";
@@ -151,9 +152,9 @@ export function WelcomeModal({
                     </h3>
                     <p className="field-help">
                       Click any theme below to preview and save it immediately.
-                      All 19 themes—including high-contrast and additional dark
-                      and light palettes—are available anytime in{" "}
-                      <strong>Settings</strong>.
+                      All {THEMES.length} themes—including high-contrast and
+                      additional dark and light palettes—are available anytime
+                      in <strong>Settings</strong>.
                     </p>
                   </div>
                   <div className="welcome-theme-grid">
