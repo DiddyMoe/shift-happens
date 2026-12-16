@@ -814,7 +814,10 @@ the workbook are never opened, because they can hold private details.
   else a shift template named after it. A day with no coverage slots cannot
   take an extra shift. Days off become approved PTO and unavailable days
   become availability entries, except days that requested or approved PTO or
-  a full-day unavailable entry already covers. Slots nobody fills stay open.
+  a full-day unavailable entry already covers. When an imported shift covers
+  part of the day, only the rest is recorded, and nothing if the day already
+  holds any time off, so importing a sheet again adds nothing twice. Slots
+  nobody fills stay open.
 - **Review:** `preview_schedule_import` runs the whole import in a
   transaction, checks every imported shift as a manual edit would and rolls
   back. It lists the counts, each person's shifts and each issue: not

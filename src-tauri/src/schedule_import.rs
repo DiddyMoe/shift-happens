@@ -1290,7 +1290,7 @@ fn place(
     jobs: &[Job],
     positions: &[Position],
     templates: &[ShiftTemplate],
-    existing: &BTreeSet<(String, LocalDate)>,
+    existing: &BTreeMap<(String, LocalDate), bool>,
     start: LocalDate,
     end: LocalDate,
 ) -> AppResult<Draft> {
@@ -1392,7 +1392,10 @@ fn place(
     requests.sort_unstable();
     let mut time_off: Vec<TimeOff> = Vec::new();
     for (employee, person, kind, date) in requests {
-        if existing.contains(&(inputs.employees[employee].id.clone(), date)) {
+        let held = existing
+            .get(&(inputs.employees[employee].id.clone(), date))
+            .copied();
+        if held == Some(true) {
             continue;
         }
         // A night shift can run into the morning of a day off. Record only
@@ -1412,7 +1415,9 @@ fn place(
             .map(|s| s.start())
             .min()
             .unwrap_or(day_end);
-        if lead >= trail {
+        // Part of a day off, next to a shift, is not added to a day that
+        // already holds part of one.
+        if lead >= trail || (held.is_some() && (lead != day_start || trail != day_end)) {
             continue;
         }
         if lead == day_start
@@ -1739,14 +1744,16 @@ async fn prepare(
 
     let start = parsed.dates[0];
     let end = parsed.dates[parsed.dates.len() - 1];
-    let mut existing = BTreeSet::new();
-    for (employee, from, through) in sqlx::query_as::<_, (String, String, String)>(
-        "SELECT employee_id,start_date,end_date FROM pto_entries
-         WHERE archived_at IS NULL AND active_status='active' AND is_full_day=1
+    // Each day that already holds time off, and whether that covers the whole
+    // day, so importing a sheet again adds nothing twice.
+    let mut existing: BTreeMap<(String, LocalDate), bool> = BTreeMap::new();
+    for (employee, from, through, whole) in sqlx::query_as::<_, (String, String, String, bool)>(
+        "SELECT employee_id,start_date,end_date,is_full_day FROM pto_entries
+         WHERE archived_at IS NULL AND active_status='active'
            AND status IN ('requested','approved') AND start_date<=? AND end_date>=?
          UNION ALL
-         SELECT employee_id,start_date,end_date FROM availability_entries
-         WHERE archived_at IS NULL AND active_status='active' AND is_full_day=1
+         SELECT employee_id,start_date,end_date,is_full_day FROM availability_entries
+         WHERE archived_at IS NULL AND active_status='active'
            AND entry_type IN ('unavailable','hard_block') AND start_date<=? AND end_date>=?",
     )
     .bind(end.format())
@@ -1759,7 +1766,7 @@ async fn prepare(
         let mut date = LocalDate::parse(&from)?.max(start);
         let through = LocalDate::parse(&through)?.min(end);
         while date <= through {
-            existing.insert((employee.clone(), date));
+            *existing.entry((employee.clone(), date)).or_default() |= whole;
             date = date.add_days(1)?;
         }
     }
