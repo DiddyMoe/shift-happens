@@ -24,6 +24,19 @@
   .avail-panel > .toolbar {
     margin-bottom: 12px;
   }
+  .avail-filter-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+  }
+  .avail-pager {
+    margin-top: 12px;
+    margin-bottom: 12px;
+  }
+  .avail-panel .timeline-undo-bar {
+    margin-bottom: 12px;
+  }
 
   .avail-empty {
     padding: 16px 18px;
@@ -40,6 +53,23 @@
   }
   .avail-window {
     gap: 6px;
+  }
+  .avail-status-cell {
+    gap: 6px;
+  }
+  .avail-notes-cell {
+    max-width: 24ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .avail-notes-empty {
+    color: var(--ink-3);
+  }
+  .avail-row {
+    cursor: pointer;
   }
   .avail-table tbody tr.is-selected td {
     background: var(--highlight-soft);

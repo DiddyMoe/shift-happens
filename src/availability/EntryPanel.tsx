@@ -1,11 +1,12 @@
 import { memo, useEffect, useMemo, useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
-import { LabelSelect } from "../employees/LabelSelect";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { useRecordMutation } from "../hooks/useRecordMutation";
 import {
   availabilityLabels,
   entryData,
+  entryTagClass,
   listAvailability,
   listPto,
   ptoLabels,
@@ -15,27 +16,28 @@ import {
   type PtoStatus,
 } from "../lib/availabilityPto";
 import type { Employee } from "../lib/employees";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { isActive } from "../lib/records";
 import { HowItWorks, LoadError, RecordFeedback } from "../RecordControls";
 import { EntryEditor } from "./EntryEditor";
-import { newEntry, useEntryEditor } from "./useEntryEditor";
+import { newEntry, useEntryEditor, usePtoDecision } from "./useEntryEditor";
 
-const typeFilterLabels = { "": "All types", ...availabilityLabels };
-const statusFilterLabels = { "": "All statuses", ...ptoLabels };
-// Tags match the Availability Timeline semantics: ok supplies coverage, plain
-// is a soft preference, warn is requested PTO, neutral strong-bordered block
-// marks unavailable/hard block, danger is reserved for approved PTO, and muted
-// has no scheduling effect.
-const effectTags: Record<AvailabilityType | PtoStatus, string> = {
-  available: "tag tag-ok",
-  preferred: "tag",
-  unavailable: "tag tag-block",
-  hard_block: "tag tag-block",
-  requested: "tag tag-warn",
-  approved: "tag tag-danger",
-  denied: "tag tag-muted",
-  canceled: "tag tag-muted",
-};
+const availabilityFilterItems: readonly {
+  value: AvailabilityType | "";
+  label: string;
+}[] = [
+  { value: "", label: "All" },
+  ...(Object.entries(availabilityLabels) as [AvailabilityType, string][]).map(
+    ([value, label]) => ({ value, label }),
+  ),
+];
 
+const ptoFilterItems: readonly { value: PtoStatus | ""; label: string }[] = [
+  { value: "", label: "All" },
+  ...(Object.entries(ptoLabels) as [PtoStatus, string][]).map(
+    ([value, label]) => ({ value, label }),
+  ),
+];
 const pageSize = 50;
 
 export const EntryPanel = memo(function EntryPanel({
@@ -75,7 +77,11 @@ export const EntryPanel = memo(function EntryPanel({
     setPage({ filterKey, offset: Math.max(0, offset - pageSize) });
   useOtherScreenChanges(entries.reload);
   const editor = useEntryEditor(entries.reload);
-  const { draft, busy, feedback, setFeedback, setConfirmation } = editor;
+  const quickAction = useRecordMutation();
+  const decision = usePtoDecision(quickAction.run, entries.reload);
+  const lastDecision = decision.last;
+  const { draft, feedback, setFeedback, setConfirmation } = editor;
+  const busy = editor.busy || quickAction.busy;
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const dialogOpen = !!draft || !!editor.confirmation;
@@ -100,13 +106,15 @@ export const EntryPanel = memo(function EntryPanel({
   const employeeName = (id: string) => names.get(id) ?? "Employee unavailable";
 
   function choose(row: Entry | null) {
+    const defaultType = type || newType;
+    if (type && type !== newType) setNewType(type);
     editor.open(
       row,
       row
         ? entryData(row)
         : newEntry(
             kind,
-            newType,
+            defaultType,
             defaultEmployeeId,
             filters.start_date ?? "",
             filters.end_date ?? filters.start_date ?? "",
@@ -117,6 +125,33 @@ export const EntryPanel = memo(function EntryPanel({
   const showEmployee = filters.employee_id === null;
   const rows = entries.data?.slice(0, pageSize) ?? null;
   const hasNext = (entries.data?.length ?? 0) > pageSize;
+  const showPagination =
+    rows && !entries.stale && !entries.error && (offset > 0 || hasNext);
+  const paginationBar = showPagination ? (
+    <div className="toolbar avail-pager">
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy || entries.loading || !offset}
+        onClick={() => setPage({ filterKey, offset: offset - pageSize })}
+      >
+        Previous
+      </button>
+      <span className="display" role="status">
+        {rows.length === 1
+          ? `Entry ${offset + 1}`
+          : `Entries ${offset + 1}–${offset + rows.length}`}
+      </span>
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy || entries.loading || !hasNext}
+        onClick={() => setPage({ filterKey, offset: offset + pageSize })}
+      >
+        Next
+      </button>
+    </div>
+  ) : null;
   return (
     <section className="avail-panel" aria-labelledby={titleId}>
       <h2 ref={heading} tabIndex={-1} id={titleId} className="visually-hidden">
@@ -158,32 +193,43 @@ export const EntryPanel = memo(function EntryPanel({
           morning. Entries ending exactly at midnight belong to the prior day.
         </p>
       </HowItWorks>
-      <div className="toolbar">
+      <div className="toolbar avail-filter-toolbar">
         {kind === "availability" ? (
-          <LabelSelect
-            label="Filter by type"
-            labels={typeFilterLabels}
-            value={type}
-            disabled={busy}
-            onChange={setType}
-          />
+          <div
+            className="segmented"
+            role="group"
+            aria-label="Filter by availability type"
+          >
+            {availabilityFilterItems.map((item) => (
+              <button
+                key={item.value || "all"}
+                type="button"
+                aria-pressed={type === item.value}
+                disabled={busy}
+                onClick={() => setType(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         ) : (
-          <LabelSelect
-            label="PTO status"
-            labels={statusFilterLabels}
-            value={status}
-            disabled={busy}
-            onChange={setStatus}
-          />
-        )}
-        {kind === "availability" && (
-          <LabelSelect
-            label="New entry type"
-            labels={availabilityLabels}
-            value={newType}
-            onChange={setNewType}
-            disabled={busy}
-          />
+          <div
+            className="segmented"
+            role="group"
+            aria-label="Filter by PTO status"
+          >
+            {ptoFilterItems.map((item) => (
+              <button
+                key={item.value || "all"}
+                type="button"
+                aria-pressed={status === item.value}
+                disabled={busy}
+                onClick={() => setStatus(item.value)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         )}
         <div className="toolbar-end">
           <button
@@ -192,47 +238,55 @@ export const EntryPanel = memo(function EntryPanel({
             disabled={busy || dateRangeInvalid || employees.length === 0}
             onClick={() => choose(null)}
           >
-            Add {kind === "availability" ? availabilityLabels[newType] : "PTO"}{" "}
-            entry
+            {kind === "availability"
+              ? "Add availability entry"
+              : "Add PTO entry"}
           </button>
         </div>
       </div>
       {!draft && (
         <RecordFeedback
-          feedback={feedback}
+          feedback={quickAction.feedback ?? feedback}
           busy={busy}
           onReload={() => {
             setFeedback(null);
+            quickAction.setFeedback(null);
             entries.reload();
           }}
           reloadLabel="Reload entries"
         />
       )}
-      {rows && !entries.stale && !entries.error && (offset > 0 || hasNext) && (
-        <div className="toolbar">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || entries.loading || !offset}
-            onClick={() => setPage({ filterKey, offset: offset - pageSize })}
-          >
-            Previous
-          </button>
-          <span role="status">
-            {rows.length === 1
-              ? `Entry ${offset + 1}`
-              : `Entries ${offset + 1}–${offset + rows.length}`}
+      {lastDecision && (
+        <div className="timeline-undo-bar" role="status">
+          <span>
+            {lastDecision.action === "approved" ? "Approved" : "Denied"} PTO for{" "}
+            <strong>{lastDecision.employeeName}</strong> (
+            {lastDecision.entry.start_date === lastDecision.entry.end_date
+              ? lastDecision.entry.start_date
+              : `${lastDecision.entry.start_date} – ${lastDecision.entry.end_date}`}
+            ).
           </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy || entries.loading || !hasNext}
-            onClick={() => setPage({ filterKey, offset: offset + pageSize })}
-          >
-            Next
-          </button>
+          <div className="cluster" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={decision.undo}
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet btn-sm"
+              disabled={busy}
+              onClick={decision.dismiss}
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
+      {paginationBar}
       {dateRangeInvalid ? null : entries.error ? (
         <LoadError message={entries.error} onRetry={entries.reload} />
       ) : rows === null || entries.stale ? (
@@ -263,7 +317,7 @@ export const EntryPanel = memo(function EntryPanel({
                 </th>
                 <th scope="col">Dates</th>
                 <th scope="col">Time</th>
-                <th scope="col">Entry status</th>
+                <th scope="col">Notes</th>
                 <th scope="col" className="actions">
                   <span className="visually-hidden">Actions</span>
                 </th>
@@ -281,27 +335,58 @@ export const EntryPanel = memo(function EntryPanel({
                   row.start_time !== null &&
                   row.end_time !== null &&
                   row.end_time < row.start_time;
+                const singleDay = row.start_date === row.end_date;
+                const canQuickTriage =
+                  !("entry_type" in row) &&
+                  row.status === "requested" &&
+                  isActive(row);
+                const recordDimmed = !isActive(row);
                 return (
                   <tr
                     key={row.id}
-                    className={selected ? "is-selected" : undefined}
+                    className={`avail-row${selected ? " is-selected" : ""}`}
                     aria-current={selected ? "true" : undefined}
+                    onClick={(e) => {
+                      if (
+                        busy ||
+                        (e.target instanceof Element &&
+                          e.target.closest("button, a, input, select"))
+                      )
+                        return;
+                      choose(row);
+                    }}
                   >
                     {showEmployee && <td>{name}</td>}
                     <td>
-                      <span
-                        className={
-                          effectTags[
-                            "entry_type" in row ? row.entry_type : row.status
-                          ]
-                        }
-                      >
-                        {label}
+                      <span className="cluster avail-status-cell">
+                        <span
+                          className={
+                            entryTagClass[
+                              "entry_type" in row ? row.entry_type : row.status
+                            ]
+                          }
+                        >
+                          {label}
+                        </span>
+                        {recordDimmed && <RecordStatusTag record={row} />}
                       </span>
                     </td>
                     <td>
-                      <span className="display">{row.start_date}</span> through{" "}
-                      <span className="display">{row.end_date}</span>
+                      {singleDay ? (
+                        <span className="display">
+                          {displayLocalDateWithWeekday(row.start_date)}
+                        </span>
+                      ) : (
+                        <>
+                          <span className="display">
+                            {displayLocalDateWithWeekday(row.start_date)}
+                          </span>{" "}
+                          –{" "}
+                          <span className="display">
+                            {displayLocalDateWithWeekday(row.end_date)}
+                          </span>
+                        </>
+                      )}
                     </td>
                     <td>
                       {row.is_full_day ? (
@@ -315,14 +400,49 @@ export const EntryPanel = memo(function EntryPanel({
                         </span>
                       )}
                     </td>
-                    <td>
-                      {row.archived_at || row.active_status === "inactive" ? (
-                        <RecordStatusTag record={row} />
+                    <td
+                      className="avail-notes-cell"
+                      title={row.notes ?? undefined}
+                    >
+                      {row.notes ? (
+                        row.notes
                       ) : (
-                        "Active"
+                        <span className="avail-notes-empty">—</span>
                       )}
                     </td>
                     <td className="actions">
+                      {canQuickTriage && (
+                        <>
+                          <button
+                            className="btn btn-sm btn-primary"
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              decision.decide(row, "approved", name, null)
+                            }
+                          >
+                            Approve
+                            <span className="visually-hidden">
+                              {" "}
+                              PTO for {name}
+                            </span>
+                          </button>
+                          <button
+                            className="btn btn-sm"
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              decision.decide(row, "denied", name, null)
+                            }
+                          >
+                            Deny
+                            <span className="visually-hidden">
+                              {" "}
+                              PTO for {name}
+                            </span>
+                          </button>
+                        </>
+                      )}
                       <button
                         className="btn btn-sm"
                         type="button"
@@ -332,13 +452,15 @@ export const EntryPanel = memo(function EntryPanel({
                         {row.archived_at ? "View" : "Edit"}
                         <span className="visually-hidden">
                           {" "}
-                          {label} entry for {name}, {row.start_date} through{" "}
-                          {row.end_date}
+                          {label} entry for {name},{" "}
+                          {singleDay
+                            ? row.start_date
+                            : `${row.start_date} through ${row.end_date}`}
                         </span>
                       </button>
                       {!row.archived_at && (
                         <button
-                          className="btn btn-sm"
+                          className="btn btn-sm btn-quiet"
                           type="button"
                           disabled={busy}
                           onClick={() => setConfirmation(row)}
@@ -354,6 +476,7 @@ export const EntryPanel = memo(function EntryPanel({
           </table>
         </div>
       )}
+      {paginationBar}
       <EntryEditor editor={editor} employees={employees} />
     </section>
   );
