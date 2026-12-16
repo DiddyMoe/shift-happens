@@ -375,6 +375,6 @@ pub(crate) fn replay_after_commit(
             }
             Some(history.state())
         })
-        .flatten()
-        .unwrap_or_else(disabled)
+        // A dropped history starts over empty; only a failed store is unavailable.
+        .map_or_else(disabled, Option::unwrap_or_default)
 }
