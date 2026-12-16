@@ -1,13 +1,12 @@
 import { weekdayNames } from "../lib/calendar";
-import { useMemo, useState } from "react";
+import { Activity, useMemo, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useLocalToday } from "../hooks/useLocalToday";
 import { desktopInvoke } from "../lib/ipc";
 import { localWeekday, parseLocalDate } from "../lib/localDate";
 
 import type { Schedule } from "../lib/schedules";
-import { LoadError } from "../RecordControls";
-import { ReviewTable } from "./ReviewDialog";
+import { HowItWorks, LoadError } from "../RecordControls";
 import { Publication } from "./Publication";
 
 interface PositionDay {
@@ -99,10 +98,13 @@ export function CoverageHistory({
     start,
     end,
   };
-  const report = useCommandQuery(JSON.stringify(request), () =>
-    desktopInvoke<Report>("get_coverage_history", { request }),
+  const report = useCommandQuery(
+    JSON.stringify(request),
+    () => desktopInvoke<Report>("get_coverage_history", { request }),
+    250,
   );
   const [gapsOnly, setGapsOnly] = useState(false);
+  const [subTab, setSubTab] = useState<"gaps" | "publications">("gaps");
   const summary = useMemo(
     () => (report.data ? summarize(report.data.days) : null),
     [report.data],
@@ -110,95 +112,176 @@ export function CoverageHistory({
   if (report.error)
     return <LoadError message={report.error} onRetry={report.reload} />;
   if (report.loading || report.stale || !report.data)
-    return <p role="status">Loading coverage…</p>;
+    return (
+      <p className="status-line" role="status">
+        Loading coverage…
+      </p>
+    );
   if (!summary)
-    return <p role="alert">A shift has an invalid operational date.</p>;
-  const rows = gapsOnly
-    ? summary.rows.filter((r) => r.gaps.length >= 2)
-    : summary.rows;
+    return (
+      <p className="notice notice-error" role="alert">
+        A shift has an invalid operational date.
+      </p>
+    );
+  const repeated = summary.rows.filter((r) => r.gaps.length >= 2);
+  const fillRate =
+    summary.slots > 0
+      ? Math.round(((summary.slots - summary.open) / summary.slots) * 100)
+      : 100;
+  const rows = gapsOnly ? repeated : summary.rows;
   return (
     <>
-      <div className="cluster">
-        <strong>
-          {summary.slots} scheduled slots · {summary.open} open ·{" "}
-          {summary.edited} manually edited
-        </strong>
-        <label>
-          <input
-            type="checkbox"
-            checked={gapsOnly}
-            onChange={(e) => setGapsOnly(e.target.checked)}
-          />
-          Repeated gaps only
-        </label>
+      <div className="kpi-strip">
+        <div className={`kpi-tile${fillRate === 100 ? " is-ok" : " is-warn"}`}>
+          <span className="kpi-label">Fill rate</span>
+          <span className="kpi-value">{fillRate}%</span>
+        </div>
+        <div className="kpi-tile">
+          <span className="kpi-label">Scheduled slots</span>
+          <span className="kpi-value">{summary.slots}</span>
+        </div>
+        <div className={`kpi-tile${summary.open > 0 ? " is-warn" : " is-ok"}`}>
+          <span className="kpi-label">Open slots</span>
+          <span className="kpi-value">{summary.open}</span>
+        </div>
+        <div className="kpi-tile">
+          <span className="kpi-label">Manually edited</span>
+          <span className="kpi-value">{summary.edited}</span>
+        </div>
+        <div
+          className={`kpi-tile${repeated.length > 0 ? " is-danger" : " is-ok"}`}
+        >
+          <span className="kpi-label">Repeated-gap days</span>
+          <span className="kpi-value">{repeated.length}</span>
+        </div>
       </div>
-      <p className="fine-print">
-        Scheduled figures only. Each slot counts once on its operational date.
-        Edits include saved changes to staffing, notes or locks. Open and edited
-        counts can overlap. Gaps show dates with open slots out of dates
-        requiring that position.
-      </p>
-      {rows.length ? (
-        <ReviewTable
-          key={JSON.stringify(request) + gapsOnly}
-          headers={[
-            "Position",
-            "Weekday",
-            "Dates with gaps",
-            "Open slots",
-            "Total slots",
-            "Edited",
-          ]}
-          rows={rows}
-          render={(r) => (
-            <>
-              <td>{r.name}</td>
-              <td>{weekdayNames[r.weekday]}</td>
-              <td>
-                {r.gaps.length ? (
-                  <details>
-                    <summary>
-                      {r.gaps.length} of {r.dates}
-                    </summary>
-                    {[...r.gaps].sort().join(", ")}
-                  </details>
-                ) : (
-                  "0 of " + r.dates
-                )}
-              </td>
-              <td>{r.open}</td>
-              <td>{r.slots}</td>
-              <td>{r.edited}</td>
-            </>
-          )}
-        />
-      ) : (
-        <p>
-          {gapsOnly
-            ? "No position had open slots on two or more occurrences of the same weekday."
-            : "No scheduled slots in this window."}
-        </p>
-      )}
-      <section className="publication-history">
-        <h3>Publication lead time</h3>
-        <p className="fine-print">
-          Record when staff received each final roster. Lead time uses the full
-          roster’s start date. Recording publication replaces the staff
-          comparison. Reopening resets the date but keeps the comparison.
-          Archived dates are read-only.
-        </p>
-        {plans.map((plan) => (
-          <Publication
-            key={plan.id + ":" + plan.revision}
-            plan={plan}
-            detail={details.get(plan.id)}
-            initial={report.data?.publications[plan.id] ?? null}
-            today={today}
-            onDirty={(dirty) => onDirty(plan.id, dirty)}
-            onBusy={onBusy}
-          />
-        ))}
-      </section>
+
+      <div className="hist-subbar">
+        <div
+          className="segmented"
+          role="group"
+          aria-label="Coverage history sections"
+        >
+          <button
+            type="button"
+            aria-pressed={subTab === "gaps"}
+            onClick={() => setSubTab("gaps")}
+          >
+            Coverage gaps ({summary.rows.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={subTab === "publications"}
+            onClick={() => setSubTab("publications")}
+          >
+            Publication lead times ({plans.length})
+          </button>
+        </div>
+        {subTab === "gaps" && (
+          <label className="choice-line">
+            <input
+              type="checkbox"
+              checked={gapsOnly}
+              onChange={(e) => setGapsOnly(e.target.checked)}
+            />
+            Repeated gaps only ({repeated.length})
+          </label>
+        )}
+      </div>
+
+      {/* Hidden, not unmounted, so open publication edits survive a tab switch. */}
+      <Activity mode={subTab === "gaps" ? "visible" : "hidden"}>
+        {rows.length ? (
+          <div className="review-results">
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Position</th>
+                    <th scope="col">Weekday</th>
+                    <th scope="col">Dates with gaps</th>
+                    <th scope="col" className="num">
+                      Open slots
+                    </th>
+                    <th scope="col" className="num">
+                      Total slots
+                    </th>
+                    <th scope="col" className="num">
+                      Edited
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={`${r.weekday}:${r.name}`}>
+                      <td>
+                        <strong>{r.name}</strong>
+                      </td>
+                      <td>{weekdayNames[r.weekday]}</td>
+                      <td>
+                        {r.gaps.length ? (
+                          <details className="fairness-dates">
+                            <summary>
+                              <span
+                                className={`tag ${r.gaps.length >= 2 ? "tag-danger" : "tag-warn"} display`}
+                              >
+                                {r.gaps.length} of {r.dates}
+                              </span>
+                            </summary>
+                            <div>{[...r.gaps].sort().join(", ")}</div>
+                          </details>
+                        ) : (
+                          <span className="tag tag-ok display">
+                            0 of {r.dates}
+                          </span>
+                        )}
+                      </td>
+                      <td className="num display">{r.open}</td>
+                      <td className="num display">{r.slots}</td>
+                      <td className="num display">{r.edited}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <p className="summary-line">
+            {gapsOnly
+              ? "No position had open slots on two or more occurrences of the same weekday."
+              : "No scheduled slots in this window."}
+          </p>
+        )}
+        <HowItWorks label="How coverage gaps are counted">
+          <p>
+            Scheduled figures only. Each slot counts once on its operational
+            date. Edits include saved changes to staffing, notes or locks. Open
+            and edited counts can overlap. Gaps show dates with open slots out
+            of dates requiring that position.
+          </p>
+        </HowItWorks>
+      </Activity>
+      <Activity mode={subTab === "publications" ? "visible" : "hidden"}>
+        <section className="publication-history">
+          <p className="fine-print">
+            Record when staff received each final roster. Lead time uses the
+            full roster&rsquo;s start date. Recording publication replaces the
+            staff comparison. Reopening resets the date but keeps the
+            comparison. Archived dates are read-only.
+          </p>
+          {plans.map((plan) => (
+            <Publication
+              key={plan.id + ":" + plan.revision}
+              plan={plan}
+              detail={details.get(plan.id)}
+              initial={report.data?.publications[plan.id] ?? null}
+              today={today}
+              onDirty={(dirty) => onDirty(plan.id, dirty)}
+              onBusy={onBusy}
+            />
+          ))}
+        </section>
+      </Activity>
     </>
   );
 }
