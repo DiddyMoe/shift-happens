@@ -478,12 +478,17 @@ function NavItems({
       badgeTone = scheduleBadge.errors > 0 ? "is-error" : "is-warn";
       badgeTitle =
         scheduleBadge.errors > 0
-          ? `${scheduleBadge.errors} blocking errors`
-          : `${scheduleBadge.openShifts} open shifts`;
+          ? `${scheduleBadge.errors} blocking ${scheduleBadge.errors === 1 ? "error" : "errors"}`
+          : scheduleBadge.openShifts > 0
+            ? `${scheduleBadge.openShifts} open ${scheduleBadge.openShifts === 1 ? "shift" : "shifts"}`
+            : "";
     } else if (route.key === "availability_pto" && attention) {
       badgeCount = attention.pendingPto.length;
       badgeTone = "is-warn";
-      badgeTitle = `${badgeCount} pending PTO ${badgeCount === 1 ? "request" : "requests"}`;
+      badgeTitle =
+        badgeCount > 0
+          ? `${badgeCount} pending PTO ${badgeCount === 1 ? "request" : "requests"}`
+          : "";
     } else if (route.key === "schedules" && attention) {
       const dueCount = attention.dueDrafts.length;
       const pubCount = attention.awaitingPublication.length;
