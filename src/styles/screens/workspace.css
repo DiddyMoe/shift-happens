@@ -968,10 +968,43 @@
 }
 
 @layer components {
+  .shortfall-card {
+    display: grid;
+    gap: 6px;
+  }
+  .shortfall-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .shortfall-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--well);
+    overflow: hidden;
+  }
+  .shortfall-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--warn);
+  }
+  .shortfall-match-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+  }
+  .shortfall-more-btn {
+    justify-self: start;
+    font-size: 12px;
+  }
   .minimum-match {
     display: grid;
     width: 100%;
-    margin-top: 6px;
+    margin-top: 4px;
     background: var(--board-2);
     color: var(--ink);
     border: 1px solid var(--rule);

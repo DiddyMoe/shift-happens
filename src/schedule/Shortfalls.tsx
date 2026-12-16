@@ -52,6 +52,10 @@ export function Shortfalls({
     period: initialPeriod,
     offset: Number(initialOffset) || 0,
   });
+  const [pageHistory, setPageHistory] = useState<number[]>([]);
+  const [expandedStaff, setExpandedStaff] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const { periods, keys, key, group, people, openings, locked } =
     useMemo(() => {
       const periods = new Map<string, Period>();
@@ -151,7 +155,10 @@ export function Shortfalls({
         Minimum period
         <select
           value={key}
-          onChange={(e) => setSelection({ period: e.target.value, offset: 0 })}
+          onChange={(e) => {
+            setPageHistory([]);
+            setSelection({ period: e.target.value, offset: 0 });
+          }}
         >
           {keys.map((k) => {
             const period = periods.get(k)!;
@@ -197,19 +204,38 @@ export function Shortfalls({
             type="button"
             className="btn btn-sm"
             disabled={!offset}
-            onClick={() => setSelection({ period: key, offset: 0 })}
+            onClick={() => {
+              setPageHistory([]);
+              setSelection({ period: key, offset: 0 });
+            }}
           >
-            First openings
+            First
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!offset}
+            onClick={() => {
+              const prevOffset =
+                pageHistory.length > 0
+                  ? pageHistory[pageHistory.length - 1]!
+                  : Math.max(0, offset - Math.max(1, page.checked));
+              setPageHistory((h) => h.slice(0, -1));
+              setSelection({ period: key, offset: prevOffset });
+            }}
+          >
+            ‹ Previous
           </button>
           <button
             type="button"
             className="btn btn-sm"
             disabled={!page.checked || offset + page.checked >= page.total}
-            onClick={() =>
-              setSelection({ period: key, offset: offset + page.checked })
-            }
+            onClick={() => {
+              setPageHistory((h) => [...h, offset]);
+              setSelection({ period: key, offset: offset + page.checked });
+            }}
           >
-            Next openings
+            Next ›
           </button>
         </div>
       )}
@@ -221,57 +247,89 @@ export function Shortfalls({
             metric === "paid_minutes"
               ? formatHours(Number(n))
               : `${Number(n)} shift${n === 1 ? "" : "s"}`;
-          const list = matches.get(id) ?? [];
+          const totalNum = Number(total) || 0;
+          const thresholdNum = Math.max(1, Number(threshold) || 1);
+          const pct = Math.min(
+            100,
+            Math.round((totalNum / thresholdNum) * 100),
+          );
+          const sortedList = [...(matches.get(id) ?? [])].sort(
+            (a, b) =>
+              a.status.localeCompare(b.status) || a.remaining - b.remaining,
+          );
+          const isExpanded = expandedStaff.has(id);
+          const visibleMatches = isExpanded
+            ? sortedList
+            : sortedList.slice(0, 3);
+          const hiddenCount = sortedList.length - visibleMatches.length;
           return (
-            <li key={id}>
-              <strong>{employeeNames.get(id) ?? "Unknown employee"}</strong>
-              <p>
-                {amount(shortfall)} short · {amount(total)} of{" "}
-                {amount(threshold)}
-              </p>
-              {page && !list.length && page.matches.length > 0 && (
+            <li key={id} className="shortfall-card">
+              <div className="shortfall-head">
+                <strong>{employeeNames.get(id) ?? "Unknown employee"}</strong>
+                <span className="tag tag-warn display">
+                  −{amount(shortfall)} ({amount(total)} / {amount(threshold)})
+                </span>
+              </div>
+              <div className="shortfall-track" aria-hidden="true">
+                <div className="shortfall-bar" style={{ width: `${pct}%` }} />
+              </div>
+              {page && !sortedList.length && page.matches.length > 0 && (
                 <p className="field-help">
                   {partial ? "No match on this page." : "No suitable opening."}
                 </p>
               )}
-              {list
-                .sort(
-                  (a, b) =>
-                    a.status.localeCompare(b.status) ||
-                    a.remaining - b.remaining,
-                )
-                .map((m) => {
-                  const row = openings.get(m.assignment_id);
-                  if (!row) return null;
-                  const focus =
-                    "minimum:" + key + ":" + offset + ":" + id + ":" + row.id;
-                  return (
-                    <button
-                      key={row.id}
-                      type="button"
-                      className="minimum-match"
-                      autoFocus={returnFocus === focus}
-                      data-finding-id={focus}
-                      onClick={() => onOpenAssignment(focus, row.id, id)}
-                    >
-                      <strong>
-                        {positionWithSlot(row)} ·{" "}
-                        {displayLocalDate(row.schedule_date)} ·{" "}
-                        {boardShiftClock(row)}
-                      </strong>
+              {visibleMatches.map((m) => {
+                const row = openings.get(m.assignment_id);
+                if (!row) return null;
+                const focus =
+                  "minimum:" + key + ":" + offset + ":" + id + ":" + row.id;
+                const clean = m.status === "eligible";
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className="minimum-match"
+                    autoFocus={returnFocus === focus}
+                    data-finding-id={focus}
+                    onClick={() => onOpenAssignment(focus, row.id, id)}
+                  >
+                    <strong>
+                      {positionWithSlot(row)} ·{" "}
+                      {displayLocalDate(row.schedule_date)} ·{" "}
+                      {boardShiftClock(row)}
+                    </strong>
+                    <span className="shortfall-match-meta">
+                      <span className={`tag ${clean ? "tag-ok" : "tag-warn"}`}>
+                        {clean ? "✓ Eligible" : "▲ Needs confirmation"}
+                      </span>
                       <span>
-                        {m.status === "eligible"
-                          ? "Eligible"
-                          : "Needs confirmation"}{" "}
-                        ·{" "}
                         {m.remaining
                           ? amount(m.remaining) + " still needed"
                           : "Meets minimum"}{" "}
                         →
                       </span>
-                    </button>
-                  );
-                })}
+                    </span>
+                  </button>
+                );
+              })}
+              {sortedList.length > 3 && (
+                <button
+                  type="button"
+                  className="btn-link shortfall-more-btn"
+                  onClick={() =>
+                    setExpandedStaff((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                >
+                  {isExpanded
+                    ? "Show fewer openings"
+                    : `Show ${hiddenCount} more ${hiddenCount === 1 ? "opening" : "openings"}`}
+                </button>
+              )}
             </li>
           );
         })}
