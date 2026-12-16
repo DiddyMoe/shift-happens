@@ -804,9 +804,28 @@ function Calendar({
           ))}
         </tbody>
       </table>
-      <p className="fine-print">
-        Click a day to select or clear it. Shift+click selects a run of days.
-      </p>
+      <div className="import-calendar-foot">
+        <p className="fine-print">
+          Click a day to select or clear it. Shift+click selects a run of days.
+        </p>
+        <div className="import-calendar-legend" aria-label="Cell color key">
+          <span>
+            <i className="import-swatch is-shift" aria-hidden="true" /> Shift
+          </span>
+          <span>
+            <i className="import-swatch is-day-off" aria-hidden="true" /> Day
+            off
+          </span>
+          <span>
+            <i className="import-swatch is-unavail" aria-hidden="true" />{" "}
+            Unavailable
+          </span>
+          <span>
+            <i className="import-swatch is-unknown" aria-hidden="true" />{" "}
+            Unknown
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
