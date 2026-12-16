@@ -941,6 +941,8 @@ pub async fn add_shift(
                 "Choose an active position and shift.",
             )
         })?;
+        // A rolled-back attempt must answer with the schedule as it is saved.
+        let saved = schedule.clone();
         let row = schedule_assignments::insert_extra(
             &mut tx,
             clock,
@@ -978,8 +980,8 @@ pub async fn add_shift(
             tx.rollback().await?;
             return Ok(CommandResult::RequiresConfirmation {
                 data: EditorOutcome {
-                    history: editor_history::state(&schedule.id),
-                    schedule,
+                    history: editor_history::state(&saved.id),
+                    schedule: saved,
                     assignment: row,
                     secondary_assignment: None,
                     analysis,
