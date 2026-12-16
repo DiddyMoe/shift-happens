@@ -371,6 +371,9 @@ under a policy requiring application-level encryption.
   It includes the end date whenever a shift crosses midnight.
 - **Two-week periods:** Anchored to the configured two-week pay period start
   date; dates before the anchor use floor division.
+- **Hours by period:** Weekly and two-week hours count each shift in full in
+  the workweek and pay period of its operational date, so a shift crossing
+  midnight at the end of a week counts in that week.
 - **Text & ordering (`text.rs`):** Normalizes notes, enforces Unicode length
   limits, and sorts by NFC lowercase with stable ID tiebreakers.
 - **Record metadata (`metadata.rs`):** Uses canonical UTC RFC 3339 timestamps

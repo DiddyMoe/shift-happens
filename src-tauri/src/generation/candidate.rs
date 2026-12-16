@@ -123,7 +123,7 @@ pub(super) fn evaluate_workload(
     // Maximum, overtime and minimum rules often use the same period.
     // Look up and project each period only when a rule needs it. Time the
     // shift shares with another of the person's shifts is paid once.
-    let paid = state.paid(slot, slot_index)?;
+    let added = state.paid(slot, slot_index)?;
     let mut week_totals = None;
     let mut two_week_totals = None;
     let mut project = |period| -> AppResult<(Totals, Totals)> {
@@ -136,7 +136,7 @@ pub(super) fn evaluate_workload(
             return Ok(totals);
         }
         let current = state.total(slot, period)?;
-        let totals = (current, current.projected(paid)?);
+        let totals = (current, current.projected(added.of(period))?);
         *cached = Some(totals);
         Ok(totals)
     };
@@ -219,7 +219,7 @@ pub(super) fn evaluate_workload(
         }
     }
     let (_, week) = project(RulePeriod::Week)?;
-    let whole = state.whole.projected(paid)?;
+    let whole = state.whole.projected(added.whole)?;
     // A partial or missing minimum has no authoritative completion ratio.
     let mut minimum = MinimumStatus::NotApplicable;
     let mut completion = 10_000;

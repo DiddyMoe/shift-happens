@@ -88,8 +88,9 @@ pub struct Analysis {
     pub projected_assignment_count: i64,
     pub weekly_paid_minutes: i64,
     pub weekly_overtime_minutes: i64,
-    /// Paid minutes the shift adds for the person, after time it shares with
-    /// their other shifts.
+    /// Paid minutes the shift adds to the person's workweek, after time it
+    /// shares with their other shifts. The sheet subtracts it from
+    /// `weekly_paid_minutes` to show the week before the change.
     pub added_paid_minutes: i64,
     pub workweek_start: Option<String>,
     pub workweek_end_exclusive: Option<String>,
@@ -768,7 +769,7 @@ impl Replacement {
             (
                 "paid_minutes",
                 total.paid,
-                state.paid(slot, index)?,
+                state.paid(slot, index)?.of(e.minimum_period),
                 required,
             )
         } else {
@@ -788,7 +789,9 @@ impl Replacement {
                     && self.rules.slots[other].period(e.minimum_period)?.start == period.start
                 {
                     let credit = if e.minimum_paid_minutes.is_some() {
-                        state.paid(&self.rules.slots[other], other)?
+                        state
+                            .paid(&self.rules.slots[other], other)?
+                            .of(e.minimum_period)
                     } else {
                         1
                     };
@@ -893,14 +896,14 @@ impl Replacement {
         let empty = Workload::default();
         let state = self.workloads.get(target).unwrap_or(&empty);
         // Time shared with another of the person's shifts is paid once.
-        let paid = state.paid(slot, self.index)?;
-        let whole = state.whole.projected(paid)?;
+        let added = state.paid(slot, self.index)?;
+        let whole = state.whole.projected(added.whole)?;
         let before_week = state.total(slot, RulePeriod::Week)?;
-        let week = before_week.projected(paid)?;
+        let week = before_week.projected(added.week)?;
         result.projected_paid_minutes = whole.paid;
         result.projected_assignment_count = whole.assignments;
         result.weekly_paid_minutes = week.paid;
-        result.added_paid_minutes = paid;
+        result.added_paid_minutes = added.week;
         result.workweek_start = Some(slot.week.start.format());
         result.workweek_end_exclusive = Some(slot.week.end_exclusive.format());
         result.workweek_complete = slot.week.complete_in(self.start, self.end);
