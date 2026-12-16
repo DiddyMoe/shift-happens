@@ -285,7 +285,7 @@ function DayCoverage({
   return (
     <div>
       <p
-        className={weekday && !current ? "notice notice-warn" : "status-line"}
+        className={weekday && !current ? "notice notice-warn" : "summary-line"}
         role="status"
       >
         {!weekday ? (

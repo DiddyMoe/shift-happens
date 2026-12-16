@@ -427,12 +427,16 @@ function DayEditor({
             </tbody>
           </table>
           {changesOnly && !count && editing === null && (
-            <p className="status-line">No changes from the default.</p>
+            <p className="summary-line date-empty-changes">
+              No changes from the default.
+            </p>
           )}
         </div>
       )}
       {valid && !total && day.lines.length > 0 && (
-        <p role="alert">Keep at least one required shift on this date.</p>
+        <p className="notice notice-error" role="alert">
+          Keep at least one required shift on this date.
+        </p>
       )}
       <div className="cluster">
         {stale ? (

@@ -677,12 +677,12 @@ export function CoverageBlueprintMatrix({
                 <LoadError message={loadError} onRetry={refreshSources} />
               )}
               {templateChanged && (
-                <p role="alert">
+                <p className="notice notice-error" role="alert">
                   The default template changed. Close and reopen this day.
                 </p>
               )}
               {!addPosition && (
-                <p role="alert">
+                <p className="notice notice-error" role="alert">
                   This position is no longer active. Reopen the matrix to choose
                   another.
                 </p>

@@ -405,7 +405,7 @@ function PositionForm({
             }}
           />
           {orderConflict && (
-            <p className="field-help" role="alert">
+            <p className="span-all notice notice-warn" role="alert">
               The weekly matrix changed the saved order to {initial.sort_order}.
               Saving will use the number you entered.{" "}
               <button
