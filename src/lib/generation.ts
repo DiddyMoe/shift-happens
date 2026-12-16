@@ -101,7 +101,9 @@ export interface GenerationWarning {
   readonly context: {
     readonly slot?: {
       readonly schedule_date: string;
-      readonly coverage_item_id: string;
+      /** Null for a one-off extra shift that belongs to no coverage item. */
+      readonly coverage_item_id: string | null;
+      readonly coverage_template_id: string;
       readonly slot_index: number;
       readonly actual_start: string;
       readonly actual_end: string;
