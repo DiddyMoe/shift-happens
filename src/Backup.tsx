@@ -152,11 +152,7 @@ export function Backup({
   }
   return (
     <section
-      className={
-        preservationFilename
-          ? "startup-card bk-preservation"
-          : "page page-narrow"
-      }
+      className={preservationFilename ? "startup-card" : "page page-narrow"}
       aria-labelledby={
         preservationFilename ? "preservation-title" : "page-title"
       }
@@ -519,10 +515,7 @@ export function RestoreSection({
     </>
   );
   return blocked ? (
-    <section
-      className="startup-card bk-preservation"
-      aria-labelledby="restore-title"
-    >
+    <section className="startup-card" aria-labelledby="restore-title">
       <div className="bk-intro">
         <h2 id="restore-title">Restore from a backup</h2>
         <p className="muted">
