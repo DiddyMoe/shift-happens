@@ -287,6 +287,7 @@ struct ImpactPlan {
 struct Impact {
     schedule_id: String,
     id: String,
+    position_seed_key_snapshot: Option<String>,
     position_name_snapshot: String,
     position_display_snapshot: Option<String>,
     coverage_required_count_snapshot: i64,
@@ -328,7 +329,7 @@ pub async fn impact(
     let mut tx = pool.begin().await?;
     let rows = sqlx::query_as::<_, Impact>(
         "SELECT a.schedule_id,a.id,a.locked,
-         a.position_name_snapshot,a.position_display_snapshot,
+         a.position_seed_key_snapshot,a.position_name_snapshot,a.position_display_snapshot,
          a.coverage_required_count_snapshot,a.coverage_slot_index_snapshot,
          a.actual_start_datetime,a.actual_end_datetime
          FROM schedule_assignments a JOIN schedules s ON a.schedule_id=s.id

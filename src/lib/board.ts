@@ -5,10 +5,31 @@ import { staffIdSearchIndex, staffLabels, staffNameKey } from "./staffLabels";
 
 type PositionSnapshot = Pick<
   Assignment,
-  "position_display_snapshot" | "position_name_snapshot"
+  | "position_seed_key_snapshot"
+  | "position_display_snapshot"
+  | "position_name_snapshot"
 >;
-export const positionLabel = (a: PositionSnapshot) =>
-  a.position_display_snapshot ?? a.position_name_snapshot;
+/** The department schedule's codes for the built-in long position names
+ * (migration 0018). Shifts made before a position had its code stored none. */
+const builtInCodes = new Map([
+  ["position_buyer", { name: "Buyer", code: "B" }],
+  [
+    "position_midnight_night_shift",
+    { name: "Midnight / Night Shift", code: "M" },
+  ],
+  ["position_project", { name: "Project", code: "P" }],
+  ["position_ortho_or", { name: "ORTHO & OR", code: "OR" }],
+]);
+export function positionLabel(a: PositionSnapshot) {
+  const builtIn = builtInCodes.get(a.position_seed_key_snapshot ?? "");
+  // A built-in position the manager has renamed keeps its own wording.
+  return (
+    a.position_display_snapshot ??
+    (builtIn?.name === a.position_name_snapshot
+      ? builtIn.code
+      : a.position_name_snapshot)
+  );
+}
 export const slotLabel = (position: string, index: number, count: number) =>
   count > 1 ? `${position} · Slot ${index} of ${count}` : position;
 export const positionWithSlot = (
@@ -211,19 +232,9 @@ export function initials(label: string) {
   return (first + (words.length > 1 ? last : second)).toUpperCase();
 }
 
-/** The department schedule's codes for the built-in long position names, for
- * schedules made before those positions had these codes as display labels. */
-const scheduleCodes: readonly (readonly [RegExp, string])[] = [
-  [/^midnight\b/i, "M"],
-  [/^ortho.*\bor\b/i, "OR"],
-  [/^buyer$/i, "B"],
-  [/^project$/i, "P"],
-];
-
 export function shortPositionCode(a: Assignment) {
   const label = positionLabel(a).trim().normalize("NFC");
   const parts = label.match(/[\p{L}\d]+/gu) ?? [];
-  for (const [name, code] of scheduleCodes) if (name.test(label)) return code;
   const [first = "", second = ""] = label;
   if (parts.length <= 1)
     return (/^\w\d\d$/.test(label) ? label : first + second).toUpperCase();

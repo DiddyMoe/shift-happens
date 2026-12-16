@@ -21,6 +21,7 @@ import { lastTouchedDate } from "./intervalPreview";
 
 interface Impact extends Pick<
   Assignment,
+  | "position_seed_key_snapshot"
   | "position_name_snapshot"
   | "position_display_snapshot"
   | "coverage_required_count_snapshot"

@@ -230,8 +230,6 @@ export const Magnet = memo(function Magnet({
     // Keep short manager-defined labels intact before abbreviating longer names.
     if ((horizon === "4w" || horizon === "6w") && position.length > 3)
       label = shortPositionCode(assignment);
-    else if (horizon === "1w" && position === "Midnight / Night Shift")
-      label = "Midnight";
     else if (horizon === "2w" && position.length > 5)
       label = shortPositionCode(assignment);
   } else if (horizon !== "1w") label = initials(title);
@@ -419,8 +417,7 @@ export const Magnet = memo(function Magnet({
             </span>
           </div>
           {shiftName && shiftName !== position && <p>{shiftName}</p>}
-          {assignment.position_display_snapshot &&
-            assignment.position_name_snapshot !== position &&
+          {assignment.position_name_snapshot !== position &&
             assignment.position_name_snapshot !== shiftName && (
               <p>{assignment.position_name_snapshot}</p>
             )}

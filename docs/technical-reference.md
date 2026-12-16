@@ -612,7 +612,9 @@ and hour rules before generating.
   no default coverage. Positions with longer names carry the department
   schedule's codes as display labels: B (Buyer), M (Midnight / Night Shift),
   P (Project) and OR (ORTHO & OR). Migration 0018 adds them to existing
-  positions that still have the built-in name and no label. Overnight shifts
+  positions that still have the built-in name and no label. The board shows
+  the code for shifts saved before then, too, unless the position was renamed.
+  Exports keep the wording each shift was saved with. Overnight shifts
   record explicit day offsets so shifts crossing midnight or starting just
   after midnight stay linked to their operational day.
 - **Day offsets:** Each coverage item stores explicit start/end day offsets

@@ -1,3 +1,4 @@
+import { positionLabel } from "./board";
 import { localDateOrdinal, parseLocalDate } from "./localDate";
 import { wallClockMinutes } from "./localDateTime";
 import type { Assignment } from "./schedules";
@@ -228,7 +229,7 @@ export function handoffTimeline(
     const id = a.shift_position_id;
     const lane: Lane = lanes.get(id) ?? {
       order: a.coverage_sort_order_snapshot,
-      name: a.position_display_snapshot ?? a.position_name_snapshot,
+      name: positionLabel(a),
       id,
       bars: [],
       ends: [],
