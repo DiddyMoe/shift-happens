@@ -7,6 +7,8 @@ import { Confirmation, LoadError } from "./RecordControls";
 import { useRef, useState } from "react";
 import {
   applyDatabaseRestore,
+  BACKUP_STALE_DAYS,
+  backupAgeDays,
   chooseBackupDestination,
   chooseRestoreSource,
   createManualBackup,
@@ -55,8 +57,23 @@ function FileResult({ file }: { file: BackupFile }) {
   );
 }
 function History({ run }: { run: BackupRun }) {
+  const ageDays =
+    run.status === "success" ? backupAgeDays(run.completed_at) : null;
   return (
     <>
+      <div className="cluster" style={{ marginBottom: 10 }}>
+        {run.destination_path && <CopyPath path={run.destination_path} />}
+        {ageDays !== null && ageDays > BACKUP_STALE_DAYS && (
+          <span className="tag tag-warn">
+            {ageDays} days ago · Backup recommended
+          </span>
+        )}
+        {ageDays !== null && ageDays <= 7 && (
+          <span className="tag tag-ok">
+            {ageDays === 0 ? "Backed up today" : `Fresh · ${ageDays}d ago`}
+          </span>
+        )}
+      </div>
       <dl className="facts">
         <dt>Result</dt>
         <dd>

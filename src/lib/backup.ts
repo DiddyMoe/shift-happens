@@ -38,6 +38,13 @@ export interface BackupScreen {
   readonly last_manual_backup: BackupRun | null;
   readonly history_available: boolean;
 }
+/** A successful backup older than this many days is due for a fresh one. */
+export const BACKUP_STALE_DAYS = 14;
+export function backupAgeDays(completedAt: string): number | null {
+  const ts = Date.parse(completedAt);
+  if (Number.isNaN(ts)) return null;
+  return Math.max(0, Math.floor((Date.now() - ts) / 86_400_000));
+}
 export const getBackupScreen = () =>
   desktopInvoke<BackupScreen>("get_backup_screen");
 export const createManualBackup = (
