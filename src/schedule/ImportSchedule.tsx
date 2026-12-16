@@ -132,11 +132,17 @@ function shortDate(date: string) {
   return `${shortWeekdays[localWeekday(d)]} ${shortMonths[d.month - 1]} ${d.day}`;
 }
 
-/** The sheet label as a first and last name, without notes or a "-ABC" suffix. */
+/**
+ * The sheet label as a first and last name, without notes or a "-ABC" suffix.
+ * An all-capitals label keeps its ending, because "MARY-ANN" is a name.
+ */
 function splitLabel(label: string): [string, string] {
-  let text = label.replace(/\([^)]*\)/g, " ").trim();
+  let text = label
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\(.*$/, " ")
+    .trim();
   const [, head, code] = /^(.+?)\s*-\s*([A-Z0-9]{1,6})$/.exec(text) ?? [];
-  if (head && code && /[A-Z]/.test(code)) text = head;
+  if (head && code && /[A-Z]/.test(code) && /[a-z]/.test(head)) text = head;
   const words = text.split(/\s+/).filter(Boolean);
   return [words[0] ?? "", words.slice(1).join(" ")];
 }

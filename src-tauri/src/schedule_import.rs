@@ -23,14 +23,15 @@ use crate::{
     rule_facts::MaterialFacts,
     schedule_assignments::{
         GeneratedEmployee, GeneratedSchedulePlan, PlannedAssignment, ValidatedCoverageSlot,
-        store_generated_plan,
+        store_imported_plan,
     },
     schedule_write::SCHEDULE_WRITES,
     schedules::Schedule,
     shift_templates::{self, ShiftTemplate},
-    text::{normalize_required_text, stable_text_order_key},
+    text::{name_key, normalize_required_text, stable_text_order_key},
+    workbook::{self, Refused},
 };
-use calamine::{DataRef, Reader, Xlsx};
+use calamine::{DataRef, Reader, SheetType, SheetVisible, Xlsx};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::{
@@ -38,7 +39,6 @@ use std::{
     io::Cursor,
 };
 
-const FILE_LIMIT: usize = 2_000_000;
 const CELL_LIMIT: usize = 200_000;
 const ROW_LIMIT: u32 = 300;
 const COLUMN_LIMIT: u32 = 128;
@@ -483,10 +483,13 @@ fn parse_grid(grid: &Grid, sheet: &str, today: LocalDate) -> AppResult<Parsed> {
         }
         blanks = 0;
         // Open shifts, totals and the colour legend follow the people.
-        if label.to_lowercase().starts_with("open") || label.contains('=') {
+        let first_word = label.split(|c: char| !c.is_alphanumeric()).next();
+        if first_word.is_some_and(|w| w.eq_ignore_ascii_case("open")) || label.contains('=') {
             break;
         }
-        if label.chars().count() > LABEL_LIMIT || !label.chars().any(char::is_alphabetic) {
+        if clean_label(label).chars().count() > LABEL_LIMIT
+            || !label.chars().any(char::is_alphabetic)
+        {
             continue;
         }
         let days: Vec<Day> = dates
@@ -524,11 +527,22 @@ fn parse_book(
     sheet: Option<&str>,
     today: LocalDate,
 ) -> AppResult<(Vec<String>, Parsed)> {
-    if bytes.len() > FILE_LIMIT {
-        return Err(import_error("Choose an Excel file under 2 MB."));
-    }
+    workbook::check(bytes).map_err(|refused| match refused {
+        Refused::TooLarge => import_error("Choose an Excel file under 2 MB with less in it."),
+        Refused::Unreadable => unreadable(),
+    })?;
     let mut book: Book<'_> = Xlsx::new(Cursor::new(bytes)).map_err(|_| unreadable())?;
-    let sheets: Vec<String> = book.sheet_names().into_iter().take(SHEET_LIMIT).collect();
+    let sheets: Vec<String> = book
+        .sheets_metadata()
+        .iter()
+        .filter(|s| s.typ == SheetType::WorkSheet && s.visible == SheetVisible::Visible)
+        .map(|s| s.name.clone())
+        .collect();
+    if sheets.len() > SHEET_LIMIT {
+        return Err(import_error(
+            "This workbook has more than 20 visible sheets. Hide the ones you don't need and choose the file again.",
+        ));
+    }
     if let Some(name) = sheet {
         if !sheets.iter().any(|s| s == name) {
             return Err(import_error(
@@ -766,10 +780,6 @@ fn position_label(p: &Position) -> String {
 // ---------------------------------------------------------------------------
 // Name matching
 
-fn name_key(text: &str) -> String {
-    stable_text_order_key(&text.split_whitespace().collect::<Vec<_>>().join(" "))
-}
-
 /// Drop notes in parentheses and a short capitalised suffix such as "-PRN".
 fn clean_label(label: &str) -> String {
     let mut out = String::new();
@@ -835,9 +845,9 @@ fn label_keys(label: &str) -> Vec<String> {
 }
 
 /// The one active employee whose first name, display name or full name is
-/// this label, if exactly one is.
+/// this label, if exactly one is. A cleaned label can cut "MARY-ANN" short.
 fn same_name<'a>(label: &str, staff: &'a [Named]) -> Option<&'a str> {
-    let keys = label_keys(label);
+    let keys = [name_key(label)];
     let mut found = staff.iter().filter(|s| s.same(&keys));
     let first = found.next()?;
     found.next().is_none().then_some(first.id.as_str())
@@ -1521,7 +1531,7 @@ async fn review(
     }
     let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
     let schedule: Schedule =
-        store_generated_plan(&mut savepoint, clock, draft.plan(name, &[], &[])?).await?;
+        store_imported_plan(&mut savepoint, clock, draft.plan(name, &[], &[])?).await?;
     let checks = editor_analysis::load_assigned(&mut savepoint, &schedule)
         .await?
         .review_import(&schedule)?;
@@ -2191,7 +2201,7 @@ pub async fn create(
             "Something changed since the preview. Review the import again.",
         ));
     }
-    let schedule = store_generated_plan(&mut tx, clock, plan).await?;
+    let schedule = store_imported_plan(&mut tx, clock, plan).await?;
     tx.commit().await?;
     Ok(schedule)
 }

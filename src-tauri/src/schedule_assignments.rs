@@ -1075,7 +1075,11 @@ pub(crate) async fn write_replay_pair(
     Ok((first, second, true))
 }
 
-fn generated_row(schedule: &Schedule, assignment: PlannedAssignment) -> AppResult<Assignment> {
+fn generated_row(
+    schedule: &Schedule,
+    assignment: PlannedAssignment,
+    source: AssignmentSource,
+) -> AppResult<Assignment> {
     let PlannedAssignment { slot, employee } = assignment;
     let mut state = AssignmentEditable {
         assigned_employee_id: None,
@@ -1094,6 +1098,7 @@ fn generated_row(schedule: &Schedule, assignment: PlannedAssignment) -> AppResul
         state.employee_last_name_snapshot = Some(employee.last_name);
         state.employee_display_name_snapshot = Some(employee.display_name);
         state.open_shift = false;
+        state.assignment_source = source;
     }
     let row = Assignment {
         id: uuid::Uuid::new_v4().to_string(),
@@ -1197,6 +1202,25 @@ pub async fn store_generated_plan(
     clock: &dyn MetadataClock,
     plan: GeneratedSchedulePlan,
 ) -> AppResult<Schedule> {
+    store_plan(tx, clock, plan, AssignmentSource::Generated).await
+}
+
+/// The import checks its shifts as manual edits, so filled shifts are stored
+/// as manual. Open slots stay generated.
+pub(crate) async fn store_imported_plan(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    plan: GeneratedSchedulePlan,
+) -> AppResult<Schedule> {
+    store_plan(tx, clock, plan, AssignmentSource::Manual).await
+}
+
+async fn store_plan(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    plan: GeneratedSchedulePlan,
+    source: AssignmentSource,
+) -> AppResult<Schedule> {
     let name = normalize_required_text(&plan.name)?;
     let notes = normalize_optional_notes(plan.notes)?;
     let start = LocalDate::parse(&plan.start_date)?;
@@ -1280,7 +1304,7 @@ pub async fn store_generated_plan(
     let expected = plan.assignments.len() + plan.extras.len();
     let mut batch = Vec::with_capacity(INSERT_BATCH);
     for assignment in plan.assignments.into_iter().chain(plan.extras) {
-        batch.push(generated_row(&schedule, assignment)?);
+        batch.push(generated_row(&schedule, assignment, source)?);
         if batch.len() == INSERT_BATCH {
             insert_assignments(tx, &batch).await?;
             batch.clear();
