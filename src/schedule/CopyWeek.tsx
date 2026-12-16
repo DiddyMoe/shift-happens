@@ -7,6 +7,7 @@ import { Navigate } from "react-router";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 import { exclusionLabels } from "../lib/generation";
+import { editorFindingLabel } from "../lib/editorText";
 import { planChoiceDetails, planLabel, type Schedule } from "../lib/schedules";
 import { moveDate } from "../lib/localDate";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
@@ -249,7 +250,9 @@ export function CopyWeek({
                               : "Leave open"}
                         </strong>
                         {r.reasons.map((reason) => (
-                          <div key={reason}>{labels[reason] ?? reason}</div>
+                          <div key={reason}>
+                            {labels[reason] ?? editorFindingLabel(reason)}
+                          </div>
                         ))}
                       </td>
                     </>
