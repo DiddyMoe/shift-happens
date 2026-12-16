@@ -25,6 +25,7 @@ import { LoadError } from "./RecordControls";
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -422,6 +423,36 @@ export function ScheduleBoard({
     }
     return list;
   }, [readOnly, multiSelectedIds, roster]);
+
+  // Stable card handlers let memo(Magnet) skip unchanged cards when the
+  // hover column, menu, brush, or selection changes.
+  const selectCard = useCallback(
+    (shift: Assignment) => {
+      setMultiSelectedIds((prev) => (prev.size > 0 ? new Set() : prev));
+      handleCardClick(shift);
+    },
+    [handleCardClick],
+  );
+  const toggleMultiSelected = useCallback((shift: Assignment) => {
+    setMultiSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(shift.id)) next.delete(shift.id);
+      else next.add(shift.id);
+      return next;
+    });
+  }, []);
+  const openShiftMenu = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>, target: Assignment) => {
+      e.preventDefault();
+      setContextMenu({
+        kind: "shift",
+        x: e.clientX,
+        y: e.clientY,
+        assignment: target,
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!brushNotice) return;
@@ -1078,36 +1109,14 @@ export function ScheduleBoard({
                                         a.id,
                                       )}
                                       onSelect={
-                                        onSelect
-                                          ? (shift) => {
-                                              if (multiSelectedIds.size > 0)
-                                                setMultiSelectedIds(new Set());
-                                              handleCardClick(shift);
-                                            }
-                                          : undefined
+                                        onSelect ? selectCard : undefined
                                       }
                                       onMultiToggle={
                                         !readOnly && !disabled && onBatchEdit
-                                          ? (shift) => {
-                                              setMultiSelectedIds((prev) => {
-                                                const next = new Set(prev);
-                                                if (next.has(shift.id))
-                                                  next.delete(shift.id);
-                                                else next.add(shift.id);
-                                                return next;
-                                              });
-                                            }
+                                          ? toggleMultiSelected
                                           : undefined
                                       }
-                                      onContextMenu={(e, target) => {
-                                        e.preventDefault();
-                                        setContextMenu({
-                                          kind: "shift",
-                                          x: e.clientX,
-                                          y: e.clientY,
-                                          assignment: target,
-                                        });
-                                      }}
+                                      onContextMenu={openShiftMenu}
                                       onDragStart={startCardDrag}
                                       onDragEnd={endCardDrag}
                                       onDropOnCard={
