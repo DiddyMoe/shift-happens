@@ -163,9 +163,6 @@
     border-color: var(--highlight);
     background: var(--highlight-soft);
   }
-  .cand-item.is-blocked {
-    opacity: 1;
-  }
   .cand-item-head {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -354,14 +351,6 @@
   }
   .cand-card:hover:not(:disabled) {
     border-color: var(--rule-strong);
-  }
-  .cand-card.is-selected {
-    border-color: var(--highlight);
-    background: var(--highlight-soft);
-  }
-  .cand-card:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
   }
   .cand-card-top {
     display: flex;

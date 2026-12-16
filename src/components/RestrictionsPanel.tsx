@@ -206,17 +206,14 @@ export function EmployeeRestrictionSection<
   employee,
   edits,
   currentRows,
-  sourceRefresh = 0,
 }: {
   target: RestrictionTarget<T, R>;
   employee: Employee;
   edits: DraftSwitch;
   currentRows: RestrictionList<R>;
-  sourceRefresh?: number | undefined;
 }) {
-  const targets = useCommandQuery(
-    `emp-targets:${target.sectionId}:${sourceRefresh}`,
-    () => target.listTargets(),
+  const targets = useCommandQuery(`emp-targets:${target.sectionId}`, () =>
+    target.listTargets(),
   );
   useOtherScreenChanges(targets.reload);
   const mutation = useRecordMutation();

@@ -109,7 +109,6 @@ export function useIssues(
     checkedAt,
     status,
     error,
-    auto,
     run,
     reset() {
       checkedOnce.current = false;

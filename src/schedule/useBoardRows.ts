@@ -241,7 +241,6 @@ export function useBoardRows({
     rows,
     matchingStaff,
     filterText,
-    exactStaffId,
     setFilter,
     quickFilter: selectedFilter,
     setQuickFilter,
