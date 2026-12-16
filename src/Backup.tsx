@@ -61,14 +61,15 @@ function History({ run }: { run: BackupRun }) {
     run.status === "success" ? backupAgeDays(run.completed_at) : null;
   return (
     <>
-      <div className="cluster" style={{ marginBottom: 10 }}>
+      <div className="cluster bk-history-bar">
         {run.destination_path && <CopyPath path={run.destination_path} />}
-        {ageDays !== null && ageDays > BACKUP_STALE_DAYS && (
+        {ageDays === null ? null : ageDays > BACKUP_STALE_DAYS ? (
           <span className="tag tag-warn">
             {ageDays} days ago · Backup recommended
           </span>
-        )}
-        {ageDays !== null && ageDays <= 7 && (
+        ) : ageDays > 7 ? (
+          <span className="tag">{ageDays} days ago</span>
+        ) : (
           <span className="tag tag-ok">
             {ageDays === 0 ? "Backed up today" : `Fresh · ${ageDays}d ago`}
           </span>
