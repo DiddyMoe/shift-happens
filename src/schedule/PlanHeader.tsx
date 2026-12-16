@@ -192,7 +192,7 @@ export function ReviewIssuesButton({
   isDocked: boolean;
   issuesOpen: boolean;
   onClick: () => void;
-  onJumpTier?: ((kind: "error" | "open" | "warning") => void) | undefined;
+  onJumpTier: (kind: "error" | "open" | "warning") => void;
 }) {
   const errors = result?.error_count ?? 0;
   const warnings = Math.max(0, (result?.warning_count ?? 0) - openCount);
@@ -251,7 +251,7 @@ export function ReviewIssuesButton({
           className="ws-health-seg is-error"
           disabled={disabled}
           title={`Jump to next blocking error (${errors} total)`}
-          onClick={() => (onJumpTier ? onJumpTier("error") : onClick())}
+          onClick={() => onJumpTier("error")}
         >
           <span aria-hidden="true">●</span>
           <span>
@@ -265,7 +265,7 @@ export function ReviewIssuesButton({
           className="ws-health-seg is-open"
           disabled={disabled}
           title={`Jump to next open shift (${openCount} total)`}
-          onClick={() => (onJumpTier ? onJumpTier("open") : onClick())}
+          onClick={() => onJumpTier("open")}
         >
           <span aria-hidden="true">○</span>
           <span>{openCount} open</span>
