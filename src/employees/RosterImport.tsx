@@ -185,6 +185,8 @@ const ImportRow = memo(function ImportRow({
   );
 });
 
+const isNameMatch = (r: Row) => r.duplicate && !r.error;
+
 function displayName(row: Row, label?: string) {
   return label?.trim() || row.cells[0]?.trim() + " " + row.cells[1]?.trim();
 }
@@ -243,6 +245,13 @@ export function RosterImport({
   }
   const canImport =
     selected.length > 0 && !undecided && conflicts.size === 0 && !busy;
+  function resolveAllMatches(choice: Decision) {
+    setChoices((current) => {
+      const next = { ...current };
+      for (const r of rows ?? []) if (isNameMatch(r)) next[r.row] = choice;
+      return next;
+    });
+  }
   async function preview() {
     setBusy(true);
     setError("");
@@ -328,6 +337,27 @@ export function RosterImport({
             separate person. When adding a match, you can give them a distinct
             display name for schedules and staff copies.
           </p>
+          {rows.some(isNameMatch) && (
+            <div className="cluster" style={{ gap: 8, marginBottom: 10 }}>
+              <span className="fine-print">Resolve all name matches:</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => resolveAllMatches("skip")}
+              >
+                Skip all matches
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => resolveAllMatches("add")}
+              >
+                Add all separately
+              </button>
+            </div>
+          )}
           <div className="import-scroll">
             <table>
               <thead>
