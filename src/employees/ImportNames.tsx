@@ -37,23 +37,28 @@ export function ImportNames({ employeeId }: { employeeId: string }) {
   if (!list.length && !error) return null;
   return (
     <div className="import-names-known">
-      <span>Also matched in schedule imports as</span>
-      {list.map((link) => (
-        <span className="tag tag-muted" key={link.label_key}>
-          {link.label}
-          <button
-            type="button"
-            className="btn-link"
-            disabled={busy}
-            aria-label={`Forget ${link.label}`}
-            onClick={() => void forget(link)}
-          >
-            Forget
-          </button>
-        </span>
-      ))}
+      <span className="import-names-label">
+        Also matched in schedule imports as
+      </span>
+      <div className="import-names-chips">
+        {list.map((link) => (
+          <span className="import-alias-chip" key={link.label_key}>
+            <span>{link.label}</span>
+            <button
+              type="button"
+              className="import-alias-remove"
+              disabled={busy}
+              aria-label={`Forget ${link.label}`}
+              title={`Forget "${link.label}"`}
+              onClick={() => void forget(link)}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
       {error && (
-        <span className="field-help" role="alert">
+        <span className="import-alias-error" role="alert">
           {error}
         </span>
       )}

@@ -331,12 +331,59 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 8px;
+    gap: 8px 10px;
     margin-top: 14px;
-    font-size: 13px;
+    padding: 8px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+    font-size: 12.5px;
   }
-  .import-names-known .btn-link {
+  .import-names-label {
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+  .import-names-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .import-alias-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 4px 2px 8px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 999px;
+    background: var(--board);
+    color: var(--ink);
     font-size: 12px;
+    font-weight: 600;
+  }
+  .import-alias-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .import-alias-remove:hover:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .import-alias-error {
+    color: var(--danger);
+    font-size: 12px;
+    font-weight: 600;
   }
 
   /* Staff Command Center: Roster overview dashboard + capability strip */
