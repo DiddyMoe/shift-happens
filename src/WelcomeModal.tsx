@@ -189,9 +189,14 @@ export function WelcomeModal({
                       <p>{area.summary}</p>
                       <div className="welcome-tour-routes">
                         {area.routeKeys.map((key) => (
-                          <span key={key} className="tag">
-                            {routeByKey[key].label}
-                          </span>
+                          <button
+                            key={key}
+                            type="button"
+                            className="tag welcome-route-chip"
+                            onClick={() => jumpTo(routeByKey[key].path)}
+                          >
+                            {routeByKey[key].label} →
+                          </button>
                         ))}
                       </div>
                     </article>

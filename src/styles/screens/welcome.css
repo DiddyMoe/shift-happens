@@ -139,6 +139,17 @@
     gap: 6px;
     margin-top: 2px;
   }
+  .welcome-route-chip {
+    background: var(--board);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+  .welcome-route-chip:hover {
+    border-color: var(--marker);
+    color: var(--marker);
+  }
   .welcome-progress {
     display: flex;
     align-items: center;
