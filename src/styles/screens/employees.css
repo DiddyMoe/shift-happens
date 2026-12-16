@@ -791,14 +791,14 @@
   .rm-cell-btn[aria-disabled="true"] {
     cursor: default;
   }
-  .rm-cell-btn.is-yes:hover:not(:disabled) {
+  .rm-cell-btn.is-yes:hover:not([aria-disabled="true"]) {
     border-color: var(--ok);
   }
   .rm-cell-btn.is-off {
     background: var(--board-2);
     color: var(--ink-3);
   }
-  .rm-cell-btn.is-off:hover:not(:disabled) {
+  .rm-cell-btn.is-off:hover:not([aria-disabled="true"]) {
     border-color: var(--rule-strong);
     color: var(--ink);
   }
@@ -806,8 +806,12 @@
     background: var(--danger-soft);
     color: var(--danger);
   }
-  .rm-cell-btn.is-no:hover:not(:disabled) {
+  .rm-cell-btn.is-no:hover:not([aria-disabled="true"]) {
     border-color: var(--danger);
+  }
+  .rm-dot.is-off {
+    background: var(--board-2);
+    color: var(--ink-3);
   }
   .role-matrix-table tfoot th,
   .role-matrix-table tfoot td {
