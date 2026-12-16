@@ -134,9 +134,6 @@ fn exact_optional(value: &Option<String>) -> AppResult<()> {
     Ok(())
 }
 impl AssignmentStructure {
-    pub fn verify(&self, schedule: &Schedule) -> AppResult<()> {
-        self.verified_times(schedule).map(|_| ())
-    }
     fn verified_times(&self, schedule: &Schedule) -> AppResult<(LocalDate, LocalInterval)> {
         let date = LocalDate::parse(&self.schedule_date)?;
         // The schedule read (or generation) already validated both bounds.

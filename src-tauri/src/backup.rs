@@ -422,7 +422,7 @@ impl ClassifiedStartupBackupSource {
         classified: &database::FileSet,
         clock: Arc<dyn MetadataClock>,
     ) -> AppResult<Self> {
-        if classified.classification()? != database::FileClassification::ExistingDatabase {
+        if classified.classification()? != database::FileClassification::Existing {
             return Err(AppError::new(
                 ErrorCode::BackupSourceInvalid,
                 "Startup preservation requires a classified existing database.",

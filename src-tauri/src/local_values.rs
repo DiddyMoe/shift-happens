@@ -197,9 +197,6 @@ impl LocalTime {
             .map(Self)
             .map_err(|_| invalid(ErrorCode::InvalidTime))
     }
-    pub fn format(self) -> String {
-        format!("{:02}{:02}", self.0.hour(), self.0.minute())
-    }
 }
 
 impl LocalDateTime {

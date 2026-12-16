@@ -1,6 +1,6 @@
 use crate::{
     employees::{TimeOfDay, read_employee},
-    entry_intervals::{EvaluationWindows, touched_days},
+    entry_intervals::touched_days,
     error::{AppError, AppResult, CommandResult, ErrorCode},
     local_values::{
         ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDate, LocalDateTime, LocalInterval,
@@ -314,18 +314,6 @@ impl RestrictionIndex {
             }
         }
         Ok(())
-    }
-    /// Caller passes only restrictions belonging to active, non-archived employees.
-    /// The same budget must also be passed to later availability/PTO expansion.
-    pub fn build(
-        rows: &[EmployeeRestriction],
-        windows: &[LocalInterval],
-        budget: &mut ExpandedIntervalBudget,
-    ) -> AppResult<Self> {
-        if windows.is_empty() {
-            return Self::build_for_days(rows, &[], budget);
-        }
-        Self::build_for_days(rows, EvaluationWindows::new(windows)?.source_days(), budget)
     }
     pub(crate) fn build_for_days(
         rows: &[EmployeeRestriction],

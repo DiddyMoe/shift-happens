@@ -55,10 +55,6 @@ pub fn format_metadata_instant(instant: OffsetDateTime) -> AppResult<String> {
     ))
 }
 
-pub fn compare_metadata_instants(left: &str, right: &str) -> AppResult<std::cmp::Ordering> {
-    Ok(parse_metadata_instant(left)?.cmp(&parse_metadata_instant(right)?))
-}
-
 pub fn clock_timestamp(clock: &dyn MetadataClock) -> AppResult<String> {
     // Keep all clock implementations subject to the canonical write format.
     let value = clock.now()?;

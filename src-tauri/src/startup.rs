@@ -413,18 +413,16 @@ async fn initialize(
     let mut files = observe(paths).await?;
     let physical = files.classification()?;
     report.classification = match physical {
-        FileClassification::NewDatabase => Classification::NewDatabase,
-        FileClassification::UninitializedEmptyDatabase => {
-            Classification::UninitializedEmptyDatabase
-        }
-        FileClassification::ExistingDatabase => Classification::DatabaseAccessError,
+        FileClassification::New => Classification::NewDatabase,
+        FileClassification::UninitializedEmpty => Classification::UninitializedEmptyDatabase,
+        FileClassification::Existing => Classification::DatabaseAccessError,
     };
     progress.files = Some(files.clone());
     database::validate_embedded_migrations()?;
     database::loaded_sqlite_engine().await?;
     let mut pending_backup: Option<BackupFile> = None;
     match physical {
-        FileClassification::NewDatabase => {
+        FileClassification::New => {
             // First launch waits for the manager. The first-launch screen runs
             // this same startup again with `create` to claim and initialize.
             if !create {
@@ -441,8 +439,8 @@ async fn initialize(
             .map_err(|_| access_error())??;
             progress.files = Some(files.clone());
         }
-        FileClassification::UninitializedEmptyDatabase => {}
-        FileClassification::ExistingDatabase => {
+        FileClassification::UninitializedEmpty => {}
+        FileClassification::Existing => {
             progress.stage = "read_only_inspection";
             recheck(paths, &files).await?;
             let inspection = inspect_existing(paths, None).await?;

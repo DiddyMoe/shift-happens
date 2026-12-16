@@ -204,27 +204,14 @@ pub struct FileSet {
     sidecars: [Option<FileEntry>; 3],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileClassification {
-    NewDatabase,
-    UninitializedEmptyDatabase,
-    ExistingDatabase,
+    New,
+    UninitializedEmpty,
+    Existing,
 }
 
 impl FileSet {
-    fn require_identity(&self, paths: &DatabasePaths) -> AppResult<()> {
-        let next = inspect_database_file_set(paths)?;
-        if next.parent != self.parent
-            || next.main.as_ref().map(|entry| &entry.identity)
-                != self.main.as_ref().map(|entry| &entry.identity)
-            || next.classification()? != FileClassification::ExistingDatabase
-            || next.sidecars[2].is_some()
-        {
-            return Err(classification_error());
-        }
-        Ok(())
-    }
     pub(crate) fn require_unchanged(&self, paths: &DatabasePaths) -> AppResult<()> {
         if inspect_database_file_set(paths)? != *self {
             return Err(classification_error());
@@ -263,7 +250,7 @@ impl FileSet {
         if next.parent != self.parent
             || self.main.as_ref().map(|entry| &entry.identity)
                 != next.main.as_ref().map(|entry| &entry.identity)
-            || next.classification()? != FileClassification::ExistingDatabase
+            || next.classification()? != FileClassification::Existing
             || next.sidecars[2].is_some()
         {
             return Err(classification_error());
@@ -274,11 +261,11 @@ impl FileSet {
     pub fn classification(&self) -> AppResult<FileClassification> {
         let sidecars_absent = self.sidecars.iter().all(Option::is_none);
         match &self.main {
-            None if sidecars_absent => Ok(FileClassification::NewDatabase),
+            None if sidecars_absent => Ok(FileClassification::New),
             Some(entry) if entry.length == 0 && sidecars_absent => {
-                Ok(FileClassification::UninitializedEmptyDatabase)
+                Ok(FileClassification::UninitializedEmpty)
             }
-            Some(entry) if entry.length > 0 => Ok(FileClassification::ExistingDatabase),
+            Some(entry) if entry.length > 0 => Ok(FileClassification::Existing),
             _ => Err(classification_error()),
         }
     }
@@ -315,7 +302,7 @@ pub fn inspect_database_file_set(paths: &DatabasePaths) -> AppResult<FileSet> {
 
 /// This is the only main-file creation operation. SQLite itself is always create-disabled.
 pub fn claim_new_database(paths: &DatabasePaths, classified: &FileSet) -> AppResult<FileSet> {
-    if classified.classification()? != FileClassification::NewDatabase
+    if classified.classification()? != FileClassification::New
         || inspect_database_file_set(paths)? != *classified
     {
         return Err(classification_error());
@@ -334,7 +321,7 @@ pub fn claim_new_database(paths: &DatabasePaths, classified: &FileSet) -> AppRes
     };
     drop(handle);
     let observed = inspect_database_file_set(paths)?;
-    if observed.classification()? != FileClassification::UninitializedEmptyDatabase
+    if observed.classification()? != FileClassification::UninitializedEmpty
         || observed.parent != classified.parent
         || observed.main.as_ref() != Some(&identity)
     {
@@ -726,7 +713,7 @@ pub async fn open_normal_pool(paths: &DatabasePaths) -> AppResult<SqlitePool> {
 async fn verify_pool_file(paths: &DatabasePaths, boundary: &FileSet) -> Result<(), sqlx::Error> {
     let paths = paths.clone();
     let boundary = boundary.clone();
-    tauri::async_runtime::spawn_blocking(move || boundary.require_identity(&paths))
+    tauri::async_runtime::spawn_blocking(move || boundary.after_writer(&paths).map(drop))
         .await
         .map_err(|_| sqlx::Error::Protocol("The database file identity is unavailable".into()))?
         .map_err(|_| sqlx::Error::Protocol("The database file set changed".into()))

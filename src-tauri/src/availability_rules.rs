@@ -7,8 +7,7 @@ use crate::{
     employees::ActiveStatus,
     entry_intervals::{EntryShape, EvaluationWindows, push_sorted_interval, touched_days},
     error::{
-        AppError, AppResult, DIAGNOSTIC_LIMIT, DIAGNOSTIC_SOURCE_ID_BYTES,
-        DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode,
+        AppError, AppResult, DIAGNOSTIC_SOURCE_ID_BYTES, DIAGNOSTIC_SOURCE_ID_LIMIT, ErrorCode,
     },
     local_values::{
         ANALYSIS_EMPLOYEE_LIMIT, ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDateTime,
@@ -16,28 +15,12 @@ use crate::{
     },
     rule_facts::MaterialFacts,
 };
-use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub use crate::error::AvailabilityRuleCode as RuleCode;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FindingSeverity {
-    Hard,
-    Soft,
-}
-#[derive(Debug, Serialize)]
-pub struct EligibilityFinding {
-    pub code: RuleCode,
-    pub severity: FindingSeverity,
-    pub warning_id: String,
-    pub source_ids: Vec<String>,
-    pub omitted_source_id_count: usize,
-}
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone)]
 pub struct AvailabilityFacts {
-    pub has_available_overlap: bool,
     pub has_full_available_coverage: bool,
     pub has_relevant_preferred_entries: bool,
     pub has_preferred_overlap: bool,
@@ -53,13 +36,6 @@ pub struct AvailabilityAssessment {
     pub approved_pto: bool,
     pub hard_block: bool,
     pub requested_pto: bool,
-}
-#[derive(Debug, Serialize)]
-pub struct EligibilityEvaluation {
-    pub employee_id: String,
-    pub facts: AvailabilityFacts,
-    pub findings: Vec<EligibilityFinding>,
-    pub omitted_diagnostic_count: usize,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum SourceKind {
@@ -227,7 +203,6 @@ impl AvailabilityPtoIndex {
         self.windows.require_contains(candidate)?;
         let mut result = AvailabilityAssessment {
             facts: AvailabilityFacts {
-                has_available_overlap: false,
                 has_full_available_coverage: false,
                 has_relevant_preferred_entries: false,
                 has_preferred_overlap: false,
@@ -247,7 +222,6 @@ impl AvailabilityPtoIndex {
         // Only the first interval ending after the start can cover the
         // whole shift, since touching availability has already been merged.
         if let Some(available) = first_ending_after(&t.available_union, candidate.start()) {
-            result.facts.has_available_overlap = available.start() < candidate.end();
             result.facts.has_full_available_coverage =
                 available.start() <= candidate.start() && available.end() >= candidate.end();
         }
@@ -307,15 +281,6 @@ impl AvailabilityPtoIndex {
             }
         }
         Ok((ids, omitted))
-    }
-    /// Share `budget` with RestrictionIndex::build in the same analysis snapshot.
-    pub fn build(
-        availability: &[AvailabilityEntry],
-        pto: &[PtoEntry],
-        windows: &[LocalInterval],
-        budget: &mut ExpandedIntervalBudget,
-    ) -> AppResult<Self> {
-        Self::build_for_windows(availability, pto, EvaluationWindows::new(windows)?, budget)
     }
     pub(crate) fn build_for_windows(
         availability: &[AvailabilityEntry],
@@ -420,114 +385,6 @@ impl AvailabilityPtoIndex {
         }
         Ok(Self { windows, employees })
     }
-    pub fn evaluate(
-        &self,
-        employee_id: &str,
-        candidate: LocalInterval,
-        requires_explicit_availability: bool,
-    ) -> AppResult<EligibilityEvaluation> {
-        self.windows.require_contains(candidate)?;
-        let (first, last) = touched_days(candidate)?;
-        let first_midnight = first.midnight();
-        let lookback = first.subtract_days(1)?.midnight();
-        let target = self.employees.get(employee_id);
-        let mut relevant = Vec::new();
-        if let Some(target) = target {
-            let begin = target
-                .sources
-                .partition_point(|s| s.interval.start() < lookback);
-            let end = target
-                .sources
-                .partition_point(|s| s.interval.start().date() <= last);
-            for source in &target.sources[begin..end] {
-                let selected = match source.kind {
-                    SourceKind::Availability(AvailabilityType::Preferred) => {
-                        source.interval.end() > first_midnight
-                    }
-                    _ => source.interval.overlaps(candidate),
-                };
-                if selected {
-                    relevant.push(source);
-                }
-            }
-        }
-        // Canonical source identity order also permits bounded streaming provenance.
-        relevant.sort_unstable_by_key(|s| (&s.id, s.interval.start(), s.interval.end(), s.kind));
-        let available: Vec<_> = relevant
-            .iter()
-            .copied()
-            .filter(|s| s.kind == SourceKind::Availability(AvailabilityType::Available))
-            .collect();
-        let preferred: Vec<_> = relevant
-            .iter()
-            .copied()
-            .filter(|s| s.kind == SourceKind::Availability(AvailabilityType::Preferred))
-            .collect();
-        let facts = self.assess(employee_id, candidate)?.facts;
-        let mut findings = Vec::new();
-        for (code, severity, kinds) in [
-            (
-                RuleCode::ApprovedPtoConflict,
-                FindingSeverity::Hard,
-                vec![SourceKind::Pto(PtoStatus::Approved)],
-            ),
-            (
-                RuleCode::AvailabilityHardConflict,
-                FindingSeverity::Hard,
-                vec![
-                    SourceKind::Availability(AvailabilityType::Unavailable),
-                    SourceKind::Availability(AvailabilityType::HardBlock),
-                ],
-            ),
-            (
-                RuleCode::RequestedPtoOverlap,
-                FindingSeverity::Soft,
-                vec![SourceKind::Pto(PtoStatus::Requested)],
-            ),
-        ] {
-            let sources: Vec<_> = relevant
-                .iter()
-                .copied()
-                .filter(|s| kinds.contains(&s.kind))
-                .collect();
-            if !sources.is_empty() {
-                findings.push(finding(code, severity, employee_id, candidate, &sources)?);
-            }
-        }
-        if requires_explicit_availability && !facts.has_full_available_coverage {
-            findings.push(finding(
-                RuleCode::ExplicitAvailabilityMissing,
-                FindingSeverity::Hard,
-                employee_id,
-                candidate,
-                &available,
-            )?);
-        }
-        if facts.has_relevant_preferred_entries && !facts.has_preferred_overlap {
-            findings.push(finding(
-                RuleCode::PreferredAvailabilityNotMet,
-                FindingSeverity::Soft,
-                employee_id,
-                candidate,
-                &preferred,
-            )?);
-        }
-        // This service has at most five aggregated findings; never truncate authoritative warnings.
-        if findings.len() > DIAGNOSTIC_LIMIT {
-            return Err(input_limit_error(
-                "diagnostics",
-                DIAGNOSTIC_LIMIT,
-                findings.len(),
-            ));
-        }
-        findings.sort_unstable_by_key(|f| f.code);
-        Ok(EligibilityEvaluation {
-            employee_id: employee_id.to_owned(),
-            facts,
-            findings,
-            omitted_diagnostic_count: 0,
-        })
-    }
 }
 /// First coalesced interval ending after `instant`. Coalesced unions are sorted,
 /// disjoint and non-touching, so their ends strictly increase.
@@ -541,44 +398,4 @@ fn duplicate_source() -> AppError {
         ErrorCode::ConfigurationInvalid,
         "Source IDs must be unique within each table in an analysis snapshot.",
     )
-}
-fn finding(
-    code: RuleCode,
-    severity: FindingSeverity,
-    employee: &str,
-    candidate: LocalInterval,
-    sources: &[&SourceInterval],
-) -> AppResult<EligibilityFinding> {
-    let mut facts = MaterialFacts::new("availability_interval", code.as_str());
-    facts.text(employee);
-    facts.interval(candidate);
-    // The index order is canonical. Hash every material interval before limiting display provenance.
-    let mut source_ids = Vec::new();
-    let mut previous_id: Option<&str> = None;
-    let mut omitted_source_id_count = 0;
-    for source in sources {
-        if source.id.len() > DIAGNOSTIC_SOURCE_ID_BYTES {
-            return Err(AppError::new(
-                ErrorCode::ConfigurationInvalid,
-                "A source ID exceeds the supported byte limit.",
-            ));
-        }
-        facts.text(&source.id);
-        facts.interval(source.interval);
-        if previous_id != Some(source.id.as_ref()) {
-            if source_ids.len() < DIAGNOSTIC_SOURCE_ID_LIMIT {
-                source_ids.push(source.id.to_string());
-            } else {
-                omitted_source_id_count += 1;
-            }
-            previous_id = Some(source.id.as_ref());
-        }
-    }
-    Ok(EligibilityFinding {
-        code,
-        severity,
-        warning_id: facts.finish(),
-        source_ids,
-        omitted_source_id_count,
-    })
 }

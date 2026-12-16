@@ -30,7 +30,6 @@ export type ErrorCode =
   | "startup_classification_changed"
   | "unsafe_sqlite_engine"
   | "migration_invalid"
-  | "upgrade_requires_qualified_startup"
   | "wal_required"
   | "post_schema_initialization_failed"
   | "release_startup_not_qualified"

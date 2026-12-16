@@ -56,7 +56,6 @@ pub enum ErrorCode {
     StartupClassificationChanged,
     UnsafeSqliteEngine,
     MigrationInvalid,
-    UpgradeRequiresQualifiedStartup,
     WalRequired,
     PostSchemaInitializationFailed,
     ReleaseStartupNotQualified,

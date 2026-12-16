@@ -69,17 +69,6 @@ impl EntryShape {
             LocalDateTime::from_date_time(date, self.end, self.end_offset)?,
         )
     }
-    /// Count before materializing, retaining the complete intervals (never clipped).
-    pub fn expand(
-        &self,
-        windows: &EvaluationWindows,
-        budget: &mut ExpandedIntervalBudget,
-    ) -> AppResult<Vec<LocalInterval>> {
-        let mut intervals = Vec::new();
-        self.expand_into(windows, budget, |interval| intervals.push(interval))?;
-        Ok(intervals)
-    }
-
     /// Stream directly into the employee index after reserving the full budget.
     pub(crate) fn expand_into(
         &self,
