@@ -36,6 +36,16 @@ interface ImportPreview {
   scheduling_limit: number;
 }
 type Decision = "skip" | "add" | "";
+type ReviewFilter = "all" | "add" | "matches" | "invalid" | "skipped";
+
+function formatTypeAndGroup(cells: readonly string[]) {
+  const empType = cells[3]?.trim() ?? "";
+  const group = cells[4]?.trim() ?? "";
+  if (!empType && !group) return "—";
+  if (empType && !group) return `${empType} · None`;
+  if (!empType && group) return `Group ${group}`;
+  return `${empType} · ${group}`;
+}
 
 // Roster fields are single-line text. Respect quoted commas and doubled quotes
 // while keeping the spreadsheet's original row numbers in any error.
@@ -148,16 +158,17 @@ const ImportRow = memo(function ImportRow({
           r.cells[2]?.trim() && <small>{r.cells[2]}</small>
         )}
       </td>
-      <td>
-        {r.cells[3]} · {r.cells[4] || "None"}
-      </td>
+      <td>{formatTypeAndGroup(r.cells)}</td>
       <td>
         {r.error ? (
-          <span role="note">{r.error}</span>
+          <div className="roster-review-error">
+            <span className="tag tag-danger">Invalid</span>
+            <span role="note">{r.error}</span>
+          </div>
         ) : r.duplicate ? (
           <span className="tag tag-warn">Name match</span>
         ) : (
-          "New"
+          <span className="tag tag-ok">New</span>
         )}
       </td>
       <td>
@@ -203,6 +214,8 @@ export function RosterImport({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<ImportPreview | null>(null);
+  const [filter, setFilter] = useState<ReviewFilter>("all");
+  const [dragOver, setDragOver] = useState(false);
   const rows = review?.rows;
   const { requestClose, confirmation } = useDialogDraft(
     !!text.trim() || !!file || !!rows,
@@ -215,6 +228,18 @@ export function RosterImport({
   const decision = (r: Row): Decision =>
     choices[r.row] ?? (r.error ? "skip" : r.duplicate ? "" : "add");
   const selected = rows?.filter((r) => decision(r) === "add") ?? [];
+  const nameMatches = rows?.filter(isNameMatch) ?? [];
+  const invalidRows = rows?.filter((r) => !!r.error) ?? [];
+  const skippedRows =
+    rows?.filter((r) => !r.error && decision(r) === "skip") ?? [];
+  const filteredRows =
+    rows?.filter((r) => {
+      if (filter === "add") return decision(r) === "add";
+      if (filter === "matches") return isNameMatch(r);
+      if (filter === "invalid") return !!r.error;
+      if (filter === "skipped") return !r.error && decision(r) === "skip";
+      return true;
+    }) ?? [];
   const projected = (review?.active_employees ?? 0) + selected.length;
   const undecided = rows?.some((r) => !decision(r));
   // An edited match can turn a later "New" row into an unreviewed
@@ -281,6 +306,7 @@ export function RosterImport({
       if (previousPreview.current !== previewKey) {
         setChoices({});
         setLabels({});
+        setFilter("all");
         previousPreview.current = previewKey;
       }
       setReview(data);
@@ -322,73 +348,124 @@ export function RosterImport({
       onClose={requestClose}
     >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
-      <h2 id="import-title">
-        {rows ? "Review employees" : "Import employees"}
-      </h2>
+      <div className="roster-import-head">
+        <h2 id="import-title">
+          {rows ? "Review employees" : "Import employees"}
+        </h2>
+        <ol className="import-step-strip" aria-label="Import steps">
+          <li className={!rows ? "is-current" : "is-done"}>1. Source</li>
+          <li className={rows ? "is-current" : undefined}>2. Review</li>
+        </ol>
+      </div>
       {rows ? (
         <>
-          <p>
+          <p className="field-help" style={{ margin: 0 }}>
             New profiles use active status and the standard employment defaults.
-            No existing profiles will be changed.
+            No existing profiles will be changed. Matches include archived
+            profiles and earlier rows with the same full or display name.
           </p>
-          <p className="field-help">
-            Matches include archived profiles and earlier rows with the same
-            full or display name. Choose whether to skip or add each match as a
-            separate person. When adding a match, you can give them a distinct
-            display name for schedules and staff copies.
-          </p>
-          {rows.some(isNameMatch) && (
-            <div className="cluster" style={{ gap: 8, marginBottom: 10 }}>
-              <span className="fine-print">Resolve all name matches:</span>
+          <div className="roster-review-bar">
+            <div
+              className="segmented"
+              role="group"
+              aria-label="Filter reviewed rows"
+            >
               <button
                 type="button"
-                className="btn btn-sm"
-                disabled={busy}
-                onClick={() => resolveAllMatches("skip")}
+                aria-pressed={filter === "all"}
+                onClick={() => setFilter("all")}
               >
-                Skip all matches
+                All ({rows.length})
               </button>
               <button
                 type="button"
-                className="btn btn-sm"
-                disabled={busy}
-                onClick={() => resolveAllMatches("add")}
+                aria-pressed={filter === "add"}
+                onClick={() => setFilter("add")}
               >
-                Add all separately
+                To add ({selected.length})
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter === "matches"}
+                onClick={() => setFilter("matches")}
+              >
+                Matches ({nameMatches.length})
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter === "invalid"}
+                onClick={() => setFilter("invalid")}
+              >
+                Invalid ({invalidRows.length})
+              </button>
+              <button
+                type="button"
+                aria-pressed={filter === "skipped"}
+                onClick={() => setFilter("skipped")}
+              >
+                Skipped ({skippedRows.length})
               </button>
             </div>
-          )}
-          <div className="import-scroll">
-            <table>
+            {nameMatches.length > 0 && (
+              <div className="cluster" style={{ gap: 6 }}>
+                <span className="fine-print">Matches:</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => resolveAllMatches("skip")}
+                >
+                  Skip all
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => resolveAllMatches("add")}
+                >
+                  Add all separately
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="table-wrap import-scroll">
+            <table className="data-table">
               <thead>
                 <tr>
-                  <th>Row</th>
-                  <th>Employee</th>
-                  <th>Type / group</th>
-                  <th>Review</th>
-                  <th>Action</th>
+                  <th scope="col">Row</th>
+                  <th scope="col">Employee</th>
+                  <th scope="col">Type / group</th>
+                  <th scope="col">Review</th>
+                  <th scope="col">Action</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
-                  <ImportRow
-                    key={r.row}
-                    row={r}
-                    busy={busy}
-                    decision={decision(r)}
-                    label={labels[r.row]}
-                    conflict={conflicts.get(r.row)}
-                    setLabels={setLabels}
-                    setChoices={setChoices}
-                  />
-                ))}
+                {filteredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="muted">
+                      No rows match this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRows.map((r) => (
+                    <ImportRow
+                      key={r.row}
+                      row={r}
+                      busy={busy}
+                      decision={decision(r)}
+                      label={labels[r.row]}
+                      conflict={conflicts.get(r.row)}
+                      setLabels={setLabels}
+                      setChoices={setChoices}
+                    />
+                  ))
+                )}
               </tbody>
             </table>
           </div>
-          <p role="status">
-            {selected.length} to add ·{" "}
-            {rows.filter((r) => decision(r) === "skip").length} skipped ·{" "}
-            {rows.filter((r) => r.error).length} invalid
+          <p className="summary-line" role="status">
+            {selected.length} to add · {skippedRows.length} skipped ·{" "}
+            {invalidRows.length} invalid
             {conflicts.size > 0 && " · Resolve display name errors to continue"}
             {undecided ? " · Decide each name match to continue" : ""}
           </p>

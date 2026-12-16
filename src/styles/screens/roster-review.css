@@ -83,20 +83,130 @@
     outline-offset: -3px;
   }
   .dialog.roster-import {
-    width: min(900px, 94vw);
+    width: min(940px, 94vw);
   }
   .roster-import[open] {
     display: grid;
     gap: 13px;
   }
-  .roster-import input[type="file"]::file-selector-button {
-    color: var(--ink);
+  .roster-import-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+  }
+  .roster-import-head h2 {
+    margin: 0;
+  }
+  .import-step-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .import-step-strip li {
+    padding: 3px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 999px;
     background: var(--board-2);
-    border: 1px solid var(--rule);
-    padding: 5px 10px;
-    border-radius: 6px;
-    margin-right: 12px;
+    color: var(--ink-3);
+  }
+  .import-step-strip li.is-current {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+    color: var(--highlight);
+  }
+  .import-step-strip li.is-done {
+    border-color: color-mix(in oklab, var(--ok) 45%, var(--rule));
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .roster-template-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .roster-accepted-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .roster-dropzone {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 92px;
+    padding: 16px;
+    border: 1.5px dashed var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board-2);
+    text-align: center;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .roster-dropzone:hover,
+  .roster-dropzone:has(:focus-visible),
+  .roster-dropzone.is-dragover {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+  }
+  .roster-dropzone-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
     cursor: pointer;
+  }
+  .roster-dropzone-copy {
+    display: grid;
+    gap: 3px;
+    pointer-events: none;
+  }
+  .roster-dropzone-copy span {
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .roster-file-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .roster-file-meta {
+    margin-left: 8px;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .roster-review-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+  .roster-review-error {
+    display: grid;
+    gap: 4px;
+    justify-items: start;
   }
   .import-scroll {
     max-height: 45vh;
@@ -106,16 +216,10 @@
     width: 100%;
     font-size: 13px;
   }
-  .import-scroll th,
-  .import-scroll td {
-    text-align: left;
-    padding: 8px;
-    border-bottom: 1px solid var(--rule);
-    overflow-wrap: anywhere;
-  }
   .import-scroll thead th {
     position: sticky;
     top: 0;
+    z-index: 2;
     background: var(--board-2);
   }
   .import-scroll small {
@@ -124,6 +228,7 @@
   }
   .import-scroll [role="note"] {
     color: var(--danger);
+    font-size: 12px;
   }
   .import-scroll select {
     min-width: 136px;
