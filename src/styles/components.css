@@ -19,7 +19,7 @@
     gap: 14px 24px;
     padding-bottom: 18px;
     margin-bottom: 24px;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-alpha);
   }
   .page-heading {
     min-width: 0;
@@ -60,13 +60,14 @@
   .panel {
     min-width: 0;
     padding: 20px;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board);
   }
   .panel-quiet {
     min-width: 0;
     padding: 16px 18px;
+    border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board-2);
   }
@@ -77,7 +78,7 @@
   .rule-top {
     margin-top: 24px;
     padding-top: 24px;
-    border-top: 1px solid var(--rule);
+    border-top: 1px solid var(--rule-alpha);
   }
   kbd {
     padding: 1px 6px;
@@ -116,8 +117,9 @@
     grid-template-columns: clamp(230px, 24%, 410px) minmax(0, 1fr);
     align-items: start;
     min-height: 360px;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 10px;
+    overflow: clip;
   }
   .split-list {
     position: sticky;
@@ -126,7 +128,7 @@
     max-height: calc(100dvh - 40px);
     min-width: 0;
     overflow-y: auto;
-    border-right: 1px solid var(--rule);
+    border-right: 1px solid var(--rule-alpha);
     border-radius: 10px 0 0 10px;
     background: var(--board-2);
   }
@@ -269,7 +271,7 @@
   .form-section + .form-section {
     margin-top: 22px;
     padding-top: 20px;
-    border-top: 1px solid var(--rule);
+    border-top: 1px solid var(--rule-alpha);
   }
   .form-section > legend + .field-help,
   .form-section > legend + .fine-print {
@@ -299,7 +301,7 @@
     gap: 8px;
     margin-top: 24px;
     padding-top: 16px;
-    border-top: 1px solid var(--rule);
+    border-top: 1px solid var(--rule-alpha);
   }
   .form-actions .spacer {
     flex: 1;
@@ -531,6 +533,11 @@
     font-size: 13.5px;
     animation: status-in 120ms ease 250ms both;
   }
+  .summary-line {
+    margin: 10px 0;
+    color: var(--ink-2);
+    font-size: 13px;
+  }
   @keyframes status-in {
     from {
       opacity: 0;
@@ -590,7 +597,7 @@
   .table-wrap {
     width: 100%;
     overflow-x: auto;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 10px;
   }
   .data-table {
@@ -606,9 +613,9 @@
     text-align: left;
     caption-side: top;
   }
-  .data-table th {
+  .data-table thead th {
     padding: 8px 12px;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-alpha);
     background: var(--board-2);
     color: var(--ink-2);
     font-size: 12.5px;
@@ -617,16 +624,27 @@
     vertical-align: bottom;
     white-space: nowrap;
   }
+  .data-table tbody th {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--rule-alpha);
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+    vertical-align: top;
+  }
   .data-table td {
     padding: 9px 12px;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-alpha);
     vertical-align: top;
     overflow-wrap: break-word;
   }
-  .data-table tbody tr:last-child td {
+  .data-table tbody tr:last-child td,
+  .data-table tbody tr:last-child th {
     border-bottom: 0;
   }
-  .data-table tbody tr:hover td {
+  .data-table tbody tr:hover td,
+  .data-table tbody tr:hover th {
     background: color-mix(in oklab, var(--board-2) 60%, transparent);
   }
   .data-table .num {
@@ -648,7 +666,7 @@
   }
   .ruled-list > li {
     padding: 12px 0;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-alpha);
     overflow-wrap: anywhere;
   }
   .ruled-list > li:first-child {
@@ -672,7 +690,7 @@
     margin: auto;
     padding: 24px;
     overflow-y: auto;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 12px;
     background: var(--board);
     box-shadow: var(--overlay-shadow);
@@ -699,7 +717,7 @@
     gap: 8px;
     margin: 24px -24px -24px;
     padding: 14px 24px 20px;
-    border-top: 1px solid var(--rule);
+    border-top: 1px solid var(--rule-alpha);
     background: var(--board);
   }
 
@@ -821,7 +839,135 @@
     flex-wrap: wrap;
     gap: 4px;
     margin-bottom: 18px;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-alpha);
+  }
+  /* ---------- Shared Fluent cards, switches & KPI strips ---------- */
+  .fluent-card {
+    border: 1px solid var(--rule-alpha);
+    border-radius: 10px;
+    background: var(--board);
+    overflow: hidden;
+  }
+  .fluent-card + .fluent-card {
+    margin-top: 14px;
+  }
+  .fluent-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--rule-alpha);
+    background: var(--board-2);
+  }
+  .fluent-card-head h2,
+  .fluent-card-head h3 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 650;
+  }
+  .fluent-card-body {
+    padding: 14px 16px;
+    display: grid;
+    gap: 12px;
+  }
+  .fluent-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+  }
+  .fluent-row + .fluent-row {
+    padding-top: 12px;
+    border-top: 1px solid var(--rule-alpha);
+  }
+  .fluent-switch {
+    position: relative;
+    flex: none;
+    width: 38px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: var(--well);
+    cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease;
+  }
+  .fluent-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--ink-2);
+    transition:
+      transform 140ms ease,
+      background-color 140ms ease;
+  }
+  .fluent-switch[aria-checked="true"] {
+    background: var(--accent-fill, var(--accent));
+    border-color: var(--accent-fill, var(--accent));
+  }
+  .fluent-switch[aria-checked="true"]::after {
+    transform: translateX(16px);
+    background: var(--accent-ink);
+  }
+  .fluent-switch:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    gap: 8px;
+  }
+  .kpi-tile {
+    display: grid;
+    gap: 2px;
+    padding: 9px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+  }
+  .kpi-tile.is-ok {
+    border-color: color-mix(in oklab, var(--ok) 40%, var(--rule-alpha));
+    background: color-mix(in oklab, var(--ok-soft) 55%, var(--board-2));
+  }
+  .kpi-tile.is-warn {
+    border-color: color-mix(in oklab, var(--warn) 45%, var(--rule-alpha));
+    background: color-mix(in oklab, var(--warn-soft) 55%, var(--board-2));
+  }
+  .kpi-tile.is-danger {
+    border-color: color-mix(in oklab, var(--danger) 45%, var(--rule-alpha));
+    background: color-mix(in oklab, var(--danger-soft) 55%, var(--board-2));
+  }
+  .kpi-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+  }
+  .kpi-value {
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    color: var(--ink);
+  }
+  .kpi-tile.is-ok .kpi-value {
+    color: var(--ok);
+  }
+  .kpi-tile.is-warn .kpi-value {
+    color: var(--warn);
+  }
+  .kpi-tile.is-danger .kpi-value {
+    color: var(--danger);
   }
   .tab {
     display: inline-flex;
@@ -1020,14 +1166,17 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  .set-switch input:checked + .set-switch-track {
+  .set-switch input:checked + .set-switch-track,
+  .fluent-switch[aria-checked="true"] {
     border-color: Highlight;
     background: Highlight;
   }
-  .set-switch-thumb {
+  .set-switch-thumb,
+  .fluent-switch::after {
     background: ButtonText;
   }
-  .set-switch input:checked + .set-switch-track .set-switch-thumb {
+  .set-switch input:checked + .set-switch-track .set-switch-thumb,
+  .fluent-switch[aria-checked="true"]::after {
     background: HighlightText;
   }
 }
