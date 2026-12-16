@@ -66,30 +66,22 @@ export function RoleMatrix({
   const positions = useCommandQuery("active-positions", () =>
     listPositions("active"),
   );
-  const restrictions = useAsyncQuery(
-    editableEmployees.length ? employeeIdsKey : "empty",
-    async () => {
-      if (!editableEmployees.length)
-        return new Map<string, PositionRestriction>();
-      const entries = await Promise.all(
-        editableEmployees.map(async (emp) => {
-          const rows = readCommandResult(
-            await listPositionRestrictions(emp.id, "active"),
-          );
-          return rows;
-        }),
-      );
-      const map = new Map<string, PositionRestriction>();
-      for (const list of entries) {
-        for (const r of list) {
-          if (r.restriction_type === "cannot_work" && !r.archived_at) {
-            map.set(`${r.employee_id}|${r.shift_position_id}`, r);
-          }
+  const restrictions = useAsyncQuery(employeeIdsKey, async () => {
+    const entries = await Promise.all(
+      editableEmployees.map(async (emp) =>
+        readCommandResult(await listPositionRestrictions(emp.id, "active")),
+      ),
+    );
+    const map = new Map<string, PositionRestriction>();
+    for (const list of entries) {
+      for (const r of list) {
+        if (r.restriction_type === "cannot_work" && !r.archived_at) {
+          map.set(`${r.employee_id}|${r.shift_position_id}`, r);
         }
       }
-      return map;
-    },
-  );
+    }
+    return map;
+  });
 
   useOtherScreenChanges(() => {
     positions.reload();
