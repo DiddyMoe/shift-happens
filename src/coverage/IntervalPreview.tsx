@@ -3,7 +3,7 @@ import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
 import { formatLocalDate } from "../lib/localDate";
 import { parseLocalDateTime } from "../lib/localDateTime";
-import { formatLocalTime } from "../lib/localTime";
+import { formatLocalTime, localTimeMinutes } from "../lib/localTime";
 import {
   dayLabels,
   previewCoverageInterval,
@@ -89,7 +89,60 @@ export function IntervalPreview({
           Calculating…
         </p>
       ) : (
-        <p role="status">{describe(preview.data)}</p>
+        <div className="pc-interval-visual">
+          <p role="status">{describe(preview.data)}</p>
+          <IntervalBar preview={preview.data} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const dayPercent = (minutes: number) => `${(minutes / 1440) * 100}%`;
+
+function IntervalBar({ preview }: { preview: CoverageIntervalPreview }) {
+  const start = parseLocalDateTime(preview.actual_start);
+  const end = parseLocalDateTime(preview.actual_end);
+  if (!start.ok || !end.ok) return null;
+  const sMin = localTimeMinutes(start.value.time);
+  const eMin = localTimeMinutes(end.value.time);
+  const startDate = formatLocalDate(start.value.date);
+  const endDate = formatLocalDate(end.value.date);
+  const sameDay = startDate === endDate;
+  const startLabel = `${dayLabels[preview.actual_start_weekday].slice(0, 3)} ${startDate}`;
+  const endLabel = `${dayLabels[preview.actual_end_weekday].slice(0, 3)} ${endDate}`;
+  return (
+    <div
+      className={`pc-interval-days${sameDay ? " is-single" : ""}`}
+      aria-hidden="true"
+    >
+      <div className="pc-interval-day">
+        <span className="pc-interval-day-label">{startLabel}</span>
+        <span className="pc-interval-track">
+          <span
+            className="pc-interval-seg"
+            style={{
+              left: dayPercent(sMin),
+              width: dayPercent(
+                sameDay ? Math.max(15, eMin - sMin) : 1440 - sMin,
+              ),
+            }}
+          />
+        </span>
+      </div>
+      {!sameDay && (
+        <div className="pc-interval-day">
+          <span className="pc-interval-day-label">{endLabel} (+1d)</span>
+          <span className="pc-interval-track">
+            <span
+              className="pc-interval-seg"
+              style={{
+                left: "0%",
+                width: dayPercent(Math.max(15, eMin)),
+              }}
+            />
+          </span>
+        </div>
       )}
     </div>
   );
