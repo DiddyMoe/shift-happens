@@ -238,6 +238,10 @@ export const Magnet = memo(function Magnet({
     : "";
   const clippedNote =
     noteText.length > 110 ? `${noteText.slice(0, 107)}…` : noteText;
+  // Only roomy 1W cards have space for a line saying why a card is flagged.
+  const showCause = horizon === "1w" && !dense;
+  const errorCause =
+    showCause && issueSeverity === "error" ? issueLabel : undefined;
 
   const content = (
     <>
@@ -277,24 +281,31 @@ export const Magnet = memo(function Magnet({
           {assignment.locked && <LockIcon />}
         </span>
       </span>
-      {issueSeverity === "error" && issueLabel && horizon === "1w" && !dense ? (
-        <span className="magnet-error-cause">{issueLabel}</span>
-      ) : fatigueHighlight && horizon === "1w" && !dense ? (
-        <span
-          className={`magnet-fatigue-cause is-${fatigueHighlight.kind}`}
-          title={fatigueHighlight.detail}
-        >
-          {fatigueHighlight.label} · {boardShiftClock(assignment, true)}
-        </span>
+      {errorCause ? (
+        <span className="magnet-error-cause">{errorCause}</span>
       ) : (
-        <span className="magnet-time">
-          <span>{boardShiftClock(assignment, dense)}</span>
-          {isNight && (
-            <span className="magnet-overnight" title="Overnight / night shift">
-              ☾
+        <>
+          <span className="magnet-time">
+            <span>{boardShiftClock(assignment, dense)}</span>
+            {isNight && (
+              <span
+                className="magnet-overnight"
+                title="Overnight / night shift"
+              >
+                ☾
+              </span>
+            )}
+          </span>
+          {/* Its own line under the time, so neither is cut short. */}
+          {showCause && fatigueHighlight && (
+            <span
+              className={`magnet-fatigue-cause is-${fatigueHighlight.kind}`}
+              title={fatigueHighlight.detail}
+            >
+              {fatigueHighlight.label}
             </span>
           )}
-        </span>
+        </>
       )}
     </>
   );
