@@ -31,20 +31,25 @@ impl ExpandedIntervalBudget {
         self.reserve_occurrences(1)
     }
     pub fn reserve_occurrences(&mut self, count: usize) -> AppResult<()> {
-        let observed = self
-            .count
-            .checked_add(count)
-            .ok_or_else(|| input_limit_error("expanded_intervals", self.limit, usize::MAX))?;
-        if observed > self.limit {
-            return Err(input_limit_error(
-                "expanded_intervals",
-                self.limit,
-                observed,
-            ));
-        }
-        self.count = observed;
-        Ok(())
+        reserve_within(&mut self.count, self.limit, count, "expanded_intervals")
     }
+}
+
+/// Adds `count` to `used`, leaving it unchanged when the total would pass `limit`.
+fn reserve_within(
+    used: &mut usize,
+    limit: usize,
+    count: usize,
+    kind: &'static str,
+) -> AppResult<()> {
+    let observed = used
+        .checked_add(count)
+        .ok_or_else(|| input_limit_error(kind, limit, usize::MAX))?;
+    if observed > limit {
+        return Err(input_limit_error(kind, limit, observed));
+    }
+    *used = observed;
+    Ok(())
 }
 
 pub fn input_limit_error(kind: &'static str, limit: usize, observed: usize) -> AppError {
@@ -380,14 +385,6 @@ impl SourceRowBudget {
     pub fn reserve(&mut self, count: i64) -> AppResult<()> {
         let count = usize::try_from(count)
             .map_err(|_| input_limit_error("source_rows", self.limit, usize::MAX))?;
-        let observed = self
-            .count
-            .checked_add(count)
-            .ok_or_else(|| input_limit_error("source_rows", self.limit, usize::MAX))?;
-        if observed > self.limit {
-            return Err(input_limit_error("source_rows", self.limit, observed));
-        }
-        self.count = observed;
-        Ok(())
+        reserve_within(&mut self.count, self.limit, count, "source_rows")
     }
 }

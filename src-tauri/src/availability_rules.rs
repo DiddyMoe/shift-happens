@@ -48,6 +48,37 @@ struct SourceInterval {
     kind: SourceKind,
     interval: LocalInterval,
 }
+impl SourceInterval {
+    /// One definition keeps displayed intervals and warning identity in agreement.
+    fn applies_to(&self, code: RuleCode, candidate: LocalInterval) -> bool {
+        match code {
+            RuleCode::ApprovedPtoConflict => {
+                self.kind == SourceKind::Pto(PtoStatus::Approved)
+                    && self.interval.overlaps(candidate)
+            }
+            RuleCode::AvailabilityHardConflict => {
+                matches!(
+                    self.kind,
+                    SourceKind::Availability(
+                        AvailabilityType::HardBlock | AvailabilityType::Unavailable
+                    )
+                ) && self.interval.overlaps(candidate)
+            }
+            RuleCode::RequestedPtoOverlap => {
+                self.kind == SourceKind::Pto(PtoStatus::Requested)
+                    && self.interval.overlaps(candidate)
+            }
+            RuleCode::PreferredAvailabilityNotMet => {
+                self.kind == SourceKind::Availability(AvailabilityType::Preferred)
+                    && self.interval.end() > candidate.start().date().midnight()
+            }
+            RuleCode::ExplicitAvailabilityMissing => {
+                self.kind == SourceKind::Availability(AvailabilityType::Available)
+                    && self.interval.overlaps(candidate)
+            }
+        }
+    }
+}
 /// `sources` keep complete provenance for material and diagnostics. The coalesced
 /// per-kind unions answer every rank fact with one binary search per candidate.
 #[derive(Default, Debug)]
@@ -108,33 +139,7 @@ impl AvailabilityPtoIndex {
         let mut intervals = Vec::new();
         let mut omitted = 0usize;
         for source in self.relevant_sources(employee, candidate)? {
-            let applies = match code {
-                RuleCode::ApprovedPtoConflict => {
-                    source.kind == SourceKind::Pto(PtoStatus::Approved)
-                        && source.interval.overlaps(candidate)
-                }
-                RuleCode::AvailabilityHardConflict => {
-                    matches!(
-                        source.kind,
-                        SourceKind::Availability(
-                            AvailabilityType::HardBlock | AvailabilityType::Unavailable
-                        )
-                    ) && source.interval.overlaps(candidate)
-                }
-                RuleCode::RequestedPtoOverlap => {
-                    source.kind == SourceKind::Pto(PtoStatus::Requested)
-                        && source.interval.overlaps(candidate)
-                }
-                RuleCode::PreferredAvailabilityNotMet => {
-                    source.kind == SourceKind::Availability(AvailabilityType::Preferred)
-                        && source.interval.end() > candidate.start().date().midnight()
-                }
-                RuleCode::ExplicitAvailabilityMissing => {
-                    source.kind == SourceKind::Availability(AvailabilityType::Available)
-                        && source.interval.overlaps(candidate)
-                }
-            };
-            if applies {
+            if source.applies_to(code, candidate) {
                 if intervals.len() < DIAGNOSTIC_SOURCE_ID_LIMIT {
                     intervals.push(serde_json::json!({"source_id":source.id.as_ref(),"start":source.interval.start().format(),"end":source.interval.end().format()}));
                 } else {
@@ -249,16 +254,12 @@ impl AvailabilityPtoIndex {
         let mut sources: Vec<_> = self
             .relevant_sources(employee, candidate)?
             .iter()
-            .filter(|s| match code {
-                RuleCode::RequestedPtoOverlap => {
-                    s.kind == SourceKind::Pto(PtoStatus::Requested)
-                        && s.interval.overlaps(candidate)
-                }
-                RuleCode::PreferredAvailabilityNotMet => {
-                    s.kind == SourceKind::Availability(AvailabilityType::Preferred)
-                        && s.interval.end() > candidate.start().date().midnight()
-                }
-                _ => false,
+            // Only the warning rules contribute source identity.
+            .filter(|s| {
+                matches!(
+                    code,
+                    RuleCode::RequestedPtoOverlap | RuleCode::PreferredAvailabilityNotMet
+                ) && s.applies_to(code, candidate)
             })
             .collect();
         sources.sort_unstable_by_key(|s| (&s.id, s.interval.start(), s.interval.end(), s.kind));

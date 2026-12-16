@@ -6,7 +6,7 @@ use crate::{
     error::AppResult,
     generation_inputs::{PlannedSlot, RuleInputs, add, arithmetic_error},
     local_values::LocalDate,
-    scheduling_rules::{self, SlotRules},
+    scheduling_rules::{self, ORTHO_OR_POSITION_SEED, SlotRules},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,7 +62,7 @@ pub(super) fn slot_rules(slot: &PlannedSlot) -> SlotRules<'_> {
         shift_id: &s.shift_template_id,
         position_id: &s.shift_position_id,
         night: s.shift_night_snapshot,
-        ortho: s.position_seed_key_snapshot.as_deref() == Some("position_ortho_or"),
+        ortho: s.position_seed_key_snapshot.as_deref() == Some(ORTHO_OR_POSITION_SEED),
         is_holiday: s.holiday_id.is_some(),
         holiday_group: slot.holiday_group,
     }

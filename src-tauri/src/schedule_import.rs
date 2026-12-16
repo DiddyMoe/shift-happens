@@ -27,6 +27,7 @@ use crate::{
     },
     schedule_write::SCHEDULE_WRITES,
     schedules::Schedule,
+    scheduling_rules::ORTHO_OR_POSITION_SEED,
     shift_templates::{self, ShiftTemplate},
     text::{name_key, normalize_required_text, stable_text_order_key},
     workbook::{self, Refused},
@@ -49,13 +50,12 @@ const TEXT_LIMIT: usize = 60;
 const SUGGESTION_LIMIT: usize = 5;
 const PROJECT_SEED: &str = "position_project";
 const NIGHT_SEED: &str = "position_midnight_night_shift";
-const ORTHO_SEED: &str = "position_ortho_or";
 /// Short codes a schedule uses for positions whose names are longer.
 const ALIASES: [(&str, &str); 4] = [
     ("B", "position_buyer"),
     ("P", PROJECT_SEED),
     ("M", NIGHT_SEED),
-    ("OR", ORTHO_SEED),
+    ("OR", ORTHO_OR_POSITION_SEED),
 ];
 const MONTHS: [&str; 12] = [
     "JANUARY",
@@ -1731,7 +1731,7 @@ async fn prepare(
             options: CreateEmployeeOptions {
                 can_work_weekdays: Some(true),
                 can_work_night_shift: needs(NIGHT_SEED, &["night", "midnight"]).then_some(true),
-                can_work_ortho_or: needs(ORTHO_SEED, &["ortho"]).then_some(true),
+                can_work_ortho_or: needs(ORTHO_OR_POSITION_SEED, &["ortho"]).then_some(true),
                 requires_explicit_availability: Some(false),
                 ..Default::default()
             },
@@ -1896,6 +1896,13 @@ async fn prepare(
             .or_default()
             .insert(target_id(target));
     }
+    let display_of = |id: &str| {
+        draft
+            .employees
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.data.display_name.clone())
+    };
     let employee = |person: usize, date: LocalDate| {
         if targets.get(&person).is_none_or(|t| t.len() < 2) {
             return None;
@@ -1903,45 +1910,49 @@ async fn prepare(
         let (_, _, target) = chosen
             .iter()
             .find(|(p, d, _)| *p == person && parsed.people[person].days[*d].date == date)?;
-        let id = target_id(target);
-        draft
-            .employees
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.data.display_name.clone())
+        display_of(&target_id(target))
+    };
+    let issue = |person: usize,
+                 date: LocalDate,
+                 kind: IssueKind,
+                 position: Option<String>,
+                 codes: Vec<String>| Issue {
+        person,
+        label: label(person),
+        employee: employee(person, date),
+        date: date.format(),
+        text: text(person, date),
+        kind,
+        position,
+        codes,
     };
     let mut issues = Vec::new();
     for (person, day, _) in &chosen {
         let c = &classified[*person][*day];
         if !c.unknown.is_empty() {
             let date = parsed.people[*person].days[*day].date;
-            issues.push(Issue {
-                person: *person,
-                label: label(*person),
-                employee: employee(*person, date),
-                date: date.format(),
-                text: text(*person, date),
-                kind: IssueKind::UnknownCode,
-                position: None,
-                codes: c.unknown.clone(),
-            });
+            issues.push(issue(
+                *person,
+                date,
+                IssueKind::UnknownCode,
+                None,
+                c.unknown.clone(),
+            ));
         }
     }
     for (person, date, position, no_coverage) in &draft.no_time {
-        issues.push(Issue {
-            person: *person,
-            label: label(*person),
-            employee: employee(*person, *date),
-            date: date.format(),
-            text: text(*person, *date),
-            kind: if *no_coverage {
-                IssueKind::NoCoverage
-            } else {
-                IssueKind::NoShiftTime
-            },
-            position: Some(position.clone()),
-            codes: Vec::new(),
-        });
+        let kind = if *no_coverage {
+            IssueKind::NoCoverage
+        } else {
+            IssueKind::NoShiftTime
+        };
+        issues.push(issue(
+            *person,
+            *date,
+            kind,
+            Some(position.clone()),
+            Vec::new(),
+        ));
     }
     let mut warnings: BTreeMap<(usize, LocalDate), BTreeSet<&'static str>> = BTreeMap::new();
     let placed = draft
@@ -1958,16 +1969,13 @@ async fn prepare(
         );
     for (slot, p, outcome) in placed {
         if !outcome.blocked.is_empty() {
-            issues.push(Issue {
-                person: p.person,
-                label: label(p.person),
-                employee: employee(p.person, p.date),
-                date: p.date.format(),
-                text: text(p.person, p.date),
-                kind: IssueKind::NotImported,
-                position: Some(slot_position(slot)),
-                codes: outcome.blocked.clone(),
-            });
+            issues.push(issue(
+                p.person,
+                p.date,
+                IssueKind::NotImported,
+                Some(slot_position(slot)),
+                outcome.blocked.clone(),
+            ));
             continue;
         }
         let codes = outcome.warnings.iter().copied().filter(|code| {
@@ -1984,16 +1992,13 @@ async fn prepare(
         if codes.is_empty() {
             continue;
         }
-        issues.push(Issue {
+        issues.push(issue(
             person,
-            label: label(person),
-            employee: employee(person, date),
-            date: date.format(),
-            text: text(person, date),
-            kind: IssueKind::Warning,
-            position: None,
-            codes: codes.into_iter().map(str::to_owned).collect(),
-        });
+            date,
+            IssueKind::Warning,
+            None,
+            codes.into_iter().map(str::to_owned).collect(),
+        ));
     }
     issues.sort_by(|a, b| (a.person, &a.date, a.kind).cmp(&(b.person, &b.date, b.kind)));
 
@@ -2002,13 +2007,7 @@ async fn prepare(
     for choice in &request.people {
         let mut employees: Vec<String> = Vec::new();
         for part in choice.parts.iter().filter(|p| !p.dates.is_empty()) {
-            let id = target_id(&part.target);
-            let display = draft
-                .employees
-                .iter()
-                .find(|e| e.id == id)
-                .map(|e| e.data.display_name.clone())
-                .ok_or_else(stale)?;
+            let display = display_of(&target_id(&part.target)).ok_or_else(stale)?;
             if !employees.contains(&display) {
                 employees.push(display);
             }
@@ -2100,12 +2099,7 @@ async fn prepare(
         .bind(&stamp)
         .execute(&mut **tx)
         .await?;
-        let employee = draft
-            .employees
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.data.display_name.clone())
-            .ok_or_else(stale)?;
+        let employee = display_of(&id).ok_or_else(stale)?;
         remembered.push(Remembered {
             label: label.clone(),
             employee,

@@ -198,7 +198,7 @@ macro_rules! select_schedules {
 }
 
 pub async fn read_schedule(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<Schedule> {
-    normalize_required_text(id)?;
+    trimmed_required_text(id)?;
     let row = sqlx::query_as::<_, Schedule>(select_schedules!("WHERE id=?"))
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -214,7 +214,7 @@ pub(crate) async fn read_history_schedules(
     selections: &[RevisionRequest],
 ) -> AppResult<std::collections::BTreeMap<String, Schedule>> {
     for selection in selections {
-        normalize_required_text(&selection.id)?;
+        trimmed_required_text(&selection.id)?;
     }
     let ids = crate::schedule_sources::json_ids(selections.iter().map(|s| s.id.as_str()))?;
     let rows = sqlx::query_as::<_, Schedule>(select_schedules!(

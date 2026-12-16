@@ -1,6 +1,8 @@
 use crate::{
     error::{AppError, AppResult, CommandResult, ErrorCode, mutation_result},
-    local_values::{LocalDate, LocalDateTime, LocalInterval, LocalTime, wall_clock_minutes},
+    local_values::{
+        LocalDate, LocalDateTime, LocalInterval, LocalTime, Weekday, wall_clock_minutes,
+    },
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp,
         validate_sort_order,
@@ -1068,10 +1070,11 @@ pub async fn validate_shift_change(
     proposed: &ShiftTemplateData,
 ) -> AppResult<()> {
     let rows=sqlx::query_as::<_,CoverageItem>("SELECT * FROM coverage_template_items WHERE shift_template_id=? AND active_status='active' AND archived_at IS NULL ORDER BY id").bind(id).fetch_all(&mut **tx).await?;
+    let reference = DayType::Monday.reference_date()?;
     for row in &rows {
         verify_item(row)?;
         if coverage_interval(
-            LocalDate::parse("2026-10-05")?,
+            reference,
             proposed,
             row.data.actual_start_day_offset,
             row.data.actual_end_day_offset,
@@ -1121,16 +1124,7 @@ pub async fn seed_coverage(
             (id.clone(), true)
         } else {
             let has_default:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coverage_templates WHERE day_type=? AND is_default=1 AND active_status='active' AND archived_at IS NULL)").bind(day).fetch_one(&mut **tx).await?;
-            let title = match day {
-                DayType::Monday => "Monday",
-                DayType::Tuesday => "Tuesday",
-                DayType::Wednesday => "Wednesday",
-                DayType::Thursday => "Thursday",
-                DayType::Friday => "Friday",
-                DayType::Saturday => "Saturday",
-                DayType::Sunday => "Sunday",
-                DayType::HolidayCustom => unreachable!(),
-            };
+            let title = Weekday::parse(day.as_str())?.english_label();
             let row = CoverageTemplate {
                 id: uuid::Uuid::new_v4().to_string(),
                 seed_key: Some(key.clone()),

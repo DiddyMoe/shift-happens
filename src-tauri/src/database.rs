@@ -145,12 +145,8 @@ pub fn lock_directory(paths: &DatabasePaths) -> AppResult<Option<DirectoryLock>>
 }
 
 pub fn create_owned_directories(paths: &DatabasePaths) -> AppResult<()> {
-    fs::create_dir_all(&paths.directory).map_err(|_| database_error())?;
-    let metadata = fs::symlink_metadata(&paths.directory).map_err(|_| classification_error())?;
-    if !metadata.is_dir() || is_reparse(&metadata) {
-        return Err(classification_error());
-    }
     for owned in [
+        paths.directory.clone(),
         paths.migration_backups(),
         paths.restore_staging(),
         paths.restore_backups(),
@@ -272,11 +268,7 @@ impl FileSet {
 }
 
 pub fn inspect_database_file_set(paths: &DatabasePaths) -> AppResult<FileSet> {
-    let suffix = |suffix: &str| {
-        let mut name = paths.main.as_os_str().to_os_string();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
+    let [wal, shm, journal] = safe_destination::sidecar_paths(&paths.main);
     Ok(FileSet {
         parent: {
             let metadata = fs::symlink_metadata(&paths.directory).map_err(|_| database_error())?;
@@ -293,9 +285,9 @@ pub fn inspect_database_file_set(paths: &DatabasePaths) -> AppResult<FileSet> {
         },
         main: inspect_file(&paths.main)?,
         sidecars: [
-            inspect_file(&suffix("-wal"))?,
-            inspect_file(&suffix("-shm"))?,
-            inspect_file(&suffix("-journal"))?,
+            inspect_file(&wal)?,
+            inspect_file(&shm)?,
+            inspect_file(&journal)?,
         ],
     })
 }

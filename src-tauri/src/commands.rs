@@ -250,6 +250,13 @@ fn restore_paths(app: &tauri::AppHandle) -> Option<crate::database::DatabasePath
     app.try_state::<crate::startup::StartupContext>()
         .and_then(|context| context.paths.clone())
 }
+/// The running app's clock, or the system clock while startup is blocked.
+fn restore_clock(state: Option<&AppState>) -> std::sync::Arc<dyn crate::metadata::MetadataClock> {
+    match state {
+        Some(state) => state.clock.clone(),
+        None => std::sync::Arc::new(crate::metadata::SystemMetadataClock),
+    }
+}
 fn restore_unavailable<T>() -> CommandResult<T> {
     CommandResult::Blocked {
         error: crate::error::AppError::new(
@@ -272,10 +279,7 @@ async fn stage_database_restore(
         return file_operation("stage_database_restore", restore_unavailable());
     };
     let state = app.try_state::<AppState>();
-    let clock: std::sync::Arc<dyn crate::metadata::MetadataClock> = match &state {
-        Some(state) => state.clock.clone(),
-        None => std::sync::Arc::new(crate::metadata::SystemMetadataClock),
-    };
+    let clock = restore_clock(state.as_deref());
     file_operation(
         "stage_database_restore",
         crate::restore::stage(&paths, state.is_some(), clock, &runtime, request).await,
@@ -292,10 +296,7 @@ async fn apply_database_restore(
         return file_operation("apply_database_restore", restore_unavailable());
     };
     let state = app.try_state::<AppState>();
-    let clock: std::sync::Arc<dyn crate::metadata::MetadataClock> = match &state {
-        Some(state) => state.clock.clone(),
-        None => std::sync::Arc::new(crate::metadata::SystemMetadataClock),
-    };
+    let clock = restore_clock(state.as_deref());
     let outcome = crate::restore::apply(
         &paths,
         state.as_ref().map(|state| &state.pool),

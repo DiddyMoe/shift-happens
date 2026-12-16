@@ -702,15 +702,12 @@ pub fn resolve_active_holidays(
         if row.data.active_status != ActiveStatus::Active || row.archived_at.is_some() {
             continue;
         }
-        let first_year = if row.data.date_kind == DateKind::ExactDate {
-            LocalDate::parse(row.data.exact_date.as_deref().ok_or_else(rule_error)?)?.year()
+        let (first_year, last_year) = if row.data.date_kind == DateKind::ExactDate {
+            let year =
+                LocalDate::parse(row.data.exact_date.as_deref().ok_or_else(rule_error)?)?.year();
+            (year, year)
         } else {
-            start.year()
-        };
-        let last_year = if row.data.date_kind == DateKind::ExactDate {
-            first_year
-        } else {
-            end.year()
+            (start.year(), end.year())
         };
         for year in first_year..=last_year {
             if let Some(date) = resolve_date(&row.data, year)? {
@@ -846,27 +843,19 @@ pub fn require_no_collisions(preview: &CollisionPreview) -> AppResult<()> {
     }
     Err(error)
 }
-pub async fn read_resolved_holidays(
-    pool: &SqlitePool,
-    window: HolidayWindow,
-) -> AppResult<Vec<ResolvedHoliday>> {
-    let (start, end) = window.bounds()?;
-    let mut tx = pool.begin().await?;
-    let rows = load_active_holidays(&mut tx, start, end).await?;
-    tx.rollback().await?;
-    tauri::async_runtime::spawn_blocking(move || resolve_active_holidays(&rows, start, end))
-        .await
-        .map_err(|_| configuration_error())?
-}
 pub async fn read_collisions(
     pool: &SqlitePool,
     window: HolidayWindow,
 ) -> AppResult<CollisionPreview> {
     let (start, end) = window.bounds()?;
-    let rows = read_resolved_holidays(pool, window).await?;
-    tauri::async_runtime::spawn_blocking(move || collision_preview(&rows, start, end))
-        .await
-        .map_err(|_| configuration_error())?
+    let mut tx = pool.begin().await?;
+    let rows = load_active_holidays(&mut tx, start, end).await?;
+    tx.rollback().await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        collision_preview(&resolve_active_holidays(&rows, start, end)?, start, end)
+    })
+    .await
+    .map_err(|_| configuration_error())?
 }
 
 #[derive(Clone, Copy)]

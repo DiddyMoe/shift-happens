@@ -1021,20 +1021,17 @@ pub(crate) async fn write_swap_assignments(
         ));
     }
 
-    let first_target = match &second.editable.assigned_employee_id {
-        Some(id) => EmployeeTarget::Assign(id.clone()),
-        None => EmployeeTarget::Open,
+    let target_of = |id: &Option<String>| {
+        id.clone()
+            .map_or(EmployeeTarget::Open, EmployeeTarget::Assign)
     };
-    let second_target = match &first.editable.assigned_employee_id {
-        Some(id) => EmployeeTarget::Assign(id.clone()),
-        None => EmployeeTarget::Open,
-    };
-    employee_state(tx, first_target, &mut first.editable).await?;
-    employee_state(tx, second_target, &mut second.editable).await?;
-    first.editable.assignment_source = AssignmentSource::Manual;
-    first.editable.manually_edited = true;
-    second.editable.assignment_source = AssignmentSource::Manual;
-    second.editable.manually_edited = true;
+    let first_target = target_of(&second.editable.assigned_employee_id);
+    let second_target = target_of(&first.editable.assigned_employee_id);
+    for (row, target) in [(&mut first, first_target), (&mut second, second_target)] {
+        employee_state(tx, target, &mut row.editable).await?;
+        row.editable.assignment_source = AssignmentSource::Manual;
+        row.editable.manually_edited = true;
+    }
 
     persist_edits(tx, clock, &mut schedule, [&mut first, &mut second]).await?;
     Ok((first, second, true))

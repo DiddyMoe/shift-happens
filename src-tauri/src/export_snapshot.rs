@@ -85,10 +85,11 @@ pub enum ExportCell {
     Integer(i64),
 }
 impl ExportCell {
-    pub fn text(&self) -> String {
+    // Borrowed so PDF layout can compare and format cells without copying notes.
+    pub fn text(&self) -> std::borrow::Cow<'_, str> {
         match self {
-            Self::Text(v) => v.clone(),
-            Self::Integer(v) => v.to_string(),
+            Self::Text(v) => v.into(),
+            Self::Integer(v) => v.to_string().into(),
         }
     }
 }

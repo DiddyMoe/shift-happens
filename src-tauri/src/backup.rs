@@ -58,6 +58,15 @@ pub struct BackupAttempt {
     pub started_at: String,
     pub completed_at: String,
 }
+impl From<&BackupFile> for BackupAttempt {
+    fn from(file: &BackupFile) -> Self {
+        Self {
+            destination_path: file.destination_path.clone(),
+            started_at: file.started_at.clone(),
+            completed_at: file.completed_at.clone(),
+        }
+    }
+}
 pub enum BackupFileResult {
     Success {
         file: BackupFile,
@@ -460,13 +469,19 @@ pub struct BackupScreen {
     pub last_manual_backup: Option<BackupRun>,
     pub history_available: bool,
 }
+/// YYYYMMDDHHMMSS, as backup, restore and startup preservation file names are built.
+pub(crate) fn stamp(clock: &dyn MetadataClock) -> AppResult<String> {
+    Ok(clock_timestamp(clock)?
+        .chars()
+        .filter(char::is_ascii_digit)
+        .take(14)
+        .collect())
+}
 pub async fn screen(
     pool: Option<&SqlitePool>,
     clock: &dyn MetadataClock,
 ) -> AppResult<(BackupScreen, Vec<AppError>)> {
-    let now = clock_timestamp(clock)?;
-    // YYYYMMDDHHMMSS, as restore and startup preservation names are built.
-    let stamp: String = now.chars().filter(char::is_ascii_digit).take(14).collect();
+    let stamp = stamp(clock)?;
     let mut warnings = Vec::new();
     let (last_manual_backup, history_available) = if let Some(pool) = pool {
         match last_manual_backup(pool).await {
@@ -539,11 +554,7 @@ async fn record(
 pub(crate) async fn record_pre_migration(pool: &SqlitePool, file: &BackupFile) -> AppResult<()> {
     record(
         pool,
-        &BackupAttempt {
-            destination_path: file.destination_path.clone(),
-            started_at: file.started_at.clone(),
-            completed_at: file.completed_at.clone(),
-        },
+        &file.into(),
         Some(file.file_size_bytes),
         None,
         "pre_migration",
@@ -671,11 +682,7 @@ async fn manual_backup_from(
     match result {
         Ok(BackupFileResult::Success { file, mut warnings }) => {
             if let Some(pool) = pool {
-                let attempt = BackupAttempt {
-                    destination_path: file.destination_path.clone(),
-                    started_at: file.started_at.clone(),
-                    completed_at: file.completed_at.clone(),
-                };
+                let attempt = BackupAttempt::from(&file);
                 if let Err(warning) =
                     record(pool, &attempt, Some(file.file_size_bytes), None, "manual").await
                 {

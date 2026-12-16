@@ -218,8 +218,10 @@ fn state(path: &Path) -> AppResult<Option<FileState>> {
 pub fn require_regular_file(path: &Path) -> AppResult<FileIdentity> {
     state(path)?.map(|s| s.identity).ok_or_else(invalid_path)
 }
+/// SQLite's sidecar suffixes, in the order `sidecar_paths` returns them.
+pub const SIDECAR_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 pub fn sidecar_paths(path: &Path) -> [PathBuf; 3] {
-    ["-wal", "-shm", "-journal"].map(|suffix| {
+    SIDECAR_SUFFIXES.map(|suffix| {
         let mut value = path.as_os_str().to_os_string();
         value.push(suffix);
         PathBuf::from(value)
@@ -533,15 +535,39 @@ impl SafeDestinationService {
         ))
     }
 
-    fn revalidate(&self, destination: &PreparedDestination, sqlite: bool) -> AppResult<()> {
-        let current =
+    /// `owned_change` is the destination's change stamp observed right after our
+    /// own recovery link was created; only that exact change is accepted.
+    fn revalidate(
+        &self,
+        destination: &PreparedDestination,
+        sqlite: bool,
+        owned_change: Option<(i64, i64)>,
+    ) -> AppResult<()> {
+        let mut current =
             observe(&destination.requested).map_err(|_| changed(destination.final_path()))?;
+        if let (Some(change), Some(current_state), Some(original)) = (
+            owned_change,
+            current.state.as_mut(),
+            destination.observed.state.as_ref(),
+        ) && current_state.change == change
+        {
+            current_state.change = original.change;
+        }
         if current != destination.observed || protect(&destination.source, &current).is_err() {
             return Err(changed(destination.final_path()));
         }
         if sqlite {
             require_no_sidecars(destination.final_path())?;
         }
+        Ok(())
+    }
+
+    /// Blocks this destination until the retained original link is resolved.
+    fn retain_recovery(&self, destination: &PreparedDestination, recovery: &Path) -> AppResult<()> {
+        self.recovery
+            .lock()
+            .map_err(|_| recovery_error(destination.final_path(), recovery))?
+            .insert(destination.observed.final_path.clone(), recovery.to_owned());
         Ok(())
     }
 
@@ -565,7 +591,7 @@ impl SafeDestinationService {
             if !matches!(destination.policy, DestinationPolicy::Manual) {
                 return Err(changed(destination.final_path()));
             }
-            self.revalidate(destination, sqlite)?;
+            self.revalidate(destination, sqlite, None)?;
             // The hard link protects prior bytes even if a native rename reports
             // failure with changed pathnames. No delete-then-rename fallback.
             for _ in 0..TEMPORARY_NAME_ATTEMPTS {
@@ -578,25 +604,18 @@ impl SafeDestinationService {
                 match fs::hard_link(destination.final_path(), &path) {
                     Ok(()) => {
                         let identity = match require_regular_file(&path) {
-                            Ok(identity) => identity,
-                            Err(_) => {
-                                self.recovery
-                                    .lock()
-                                    .map_err(|_| recovery_error(destination.final_path(), &path))?
-                                    .insert(destination.observed.final_path.clone(), path.clone());
+                            Ok(identity)
+                                if Some(&identity)
+                                    == destination.observed.state.as_ref().map(|s| &s.identity) =>
+                            {
+                                identity
+                            }
+                            // An unverified or another actor's entry is not ours to delete.
+                            _ => {
+                                self.retain_recovery(destination, &path)?;
                                 return Err(recovery_error(destination.final_path(), &path));
                             }
                         };
-                        if Some(&identity)
-                            != destination.observed.state.as_ref().map(|s| &s.identity)
-                        {
-                            // Another actor's entry is not ours to delete.
-                            self.recovery
-                                .lock()
-                                .map_err(|_| recovery_error(destination.final_path(), &path))?
-                                .insert(destination.observed.final_path.clone(), path.clone());
-                            return Err(recovery_error(destination.final_path(), &path));
-                        }
                         recovery = Some(OwnedTemporary {
                             path,
                             identity,
@@ -633,33 +652,9 @@ impl SafeDestinationService {
                 .flatten()
                 .map(|s| s.change)
         });
-        #[cfg(unix)]
-        let rechecked = {
-            let current =
-                observe(&destination.requested).map_err(|_| changed(destination.final_path()));
-            current.and_then(|mut current| {
-                if let (Some(change), Some(current_state), Some(original)) = (
-                    original_change,
-                    current.state.as_mut(),
-                    destination.observed.state.as_ref(),
-                ) && current_state.change == change
-                {
-                    current_state.change = original.change;
-                }
-                if current != destination.observed
-                    || protect(&destination.source, &current).is_err()
-                {
-                    return Err(changed(destination.final_path()));
-                }
-                if sqlite {
-                    require_no_sidecars(destination.final_path())?;
-                }
-                Ok(())
-            })
-        };
         #[cfg(windows)]
-        let rechecked = self.revalidate(destination, sqlite);
-        if let Err(mut error) = rechecked {
+        let original_change = None;
+        if let Err(mut error) = self.revalidate(destination, sqlite, original_change) {
             if let Some(mut original) = recovery {
                 error.context.cleanup_warnings.extend(original.cleanup());
             }
@@ -680,12 +675,8 @@ impl SafeDestinationService {
             }
             Err(_) => {
                 let final_state = state(destination.final_path());
-                if final_state
-                    .as_ref()
-                    .ok()
-                    .and_then(|s| s.as_ref())
-                    .is_some_and(|s| s.identity == temporary.identity)
-                {
+                let final_entry = final_state.as_ref().ok().and_then(Option::as_ref);
+                if final_entry.is_some_and(|s| s.identity == temporary.identity) {
                     let mut warnings = vec![file_error(
                         ErrorCode::FilePublicationFailed,
                         "The system reported an error, but the new file was saved. There is no need to save it again.",
@@ -698,29 +689,18 @@ impl SafeDestinationService {
                     return Ok(warnings);
                 }
                 if let Some(mut original) = recovery {
-                    let unchanged = final_state
-                        .as_ref()
-                        .ok()
-                        .and_then(|s| s.as_ref())
-                        .is_some_and(|s| {
-                            destination.observed.state.as_ref().is_some_and(|old| {
-                                s.identity == old.identity
-                                    && s.length == old.length
-                                    && s.modified == old.modified
-                            })
-                        });
+                    let unchanged = final_entry.is_some_and(|s| {
+                        destination.observed.state.as_ref().is_some_and(|old| {
+                            s.identity == old.identity
+                                && s.length == old.length
+                                && s.modified == old.modified
+                        })
+                    });
                     if !unchanged {
                         let location_warning = original.refresh_cleanup_path().err();
                         let mut error = recovery_error(destination.final_path(), &original.path);
                         error.context.cleanup_warnings.extend(location_warning);
-                        self.recovery
-                            .lock()
-                            .map_err(|_| recovery_error(destination.final_path(), &original.path))?
-                            .insert(
-                                destination.observed.final_path.clone(),
-                                original.path.clone(),
-                            );
-                        error.context.publication_state = Some("unconfirmed_recovery_retained");
+                        self.retain_recovery(destination, &original.path)?;
                         // Do not clean original: it contains the prior destination.
                         return Err(error);
                     }

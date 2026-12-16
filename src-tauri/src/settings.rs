@@ -238,11 +238,7 @@ fn invalid(def: &SettingDefinition) -> AppError {
 impl SettingDefinition {
     pub fn parse(&self, value: Option<&str>) -> AppResult<Option<SettingValue>> {
         let Some(value) = value else {
-            return if self.nullable {
-                Ok(None)
-            } else {
-                Err(invalid(self))
-            };
+            return self.validate(None).map(|()| None);
         };
         let parsed = match self.value_type {
             ValueType::String => SettingValue::String(value.to_owned()),

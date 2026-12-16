@@ -10,7 +10,7 @@ use crate::{
     shift_templates::read_template,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `days[week * 7 + weekday]`, with Sunday as weekday 0. Revision 0 means the
@@ -163,17 +163,21 @@ pub async fn update(pool: &SqlitePool, request: Update) -> AppResult<SetSchedule
         .bind(revision)
         .execute(&mut *tx)
         .await?;
-    for (day, id) in days.iter().enumerate() {
-        if let Some(id) = id {
-            sqlx::query(
-                "INSERT INTO set_schedule_shifts (employee_id, day, shift_template_id) VALUES (?,?,?)",
-            )
-            .bind(&employee.id)
-            .bind(day as i64)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        }
+    // One statement for every set shift; at most 14 rows × 3 binds.
+    if days.iter().any(Option::is_some) {
+        let shifts = days
+            .iter()
+            .enumerate()
+            .filter_map(|(day, id)| Some((day as i64, id.as_ref()?)));
+        QueryBuilder::<Sqlite>::new(
+            "INSERT INTO set_schedule_shifts (employee_id, day, shift_template_id) ",
+        )
+        .push_values(shifts, |mut row, (day, id)| {
+            row.push_bind(&employee.id).push_bind(day).push_bind(id);
+        })
+        .build()
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(SetSchedule {

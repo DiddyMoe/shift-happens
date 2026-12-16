@@ -1,5 +1,5 @@
 use crate::{
-    employees::{ActiveStatus, RevisionRequest, read_employee},
+    employees::{ActiveStatus, RevisionRequest},
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::MetadataClock,
     positions::read_position,
@@ -34,6 +34,8 @@ impl Target for PositionRestrictionData {
     const EXISTS: &str = "An active restriction already exists for this employee and position. Edit it or make it inactive first.";
     const STALE: &str = "Reload the position restriction before saving.";
     const MISSING_SOURCE: &str = "The position could not be found.";
+    const INACTIVE_EMPLOYEE: &str = "Choose an active, non-archived employee before adding or reactivating a position restriction.";
+    const INACTIVE_TARGET: &str = "Choose an active, non-archived position before adding or reactivating a position restriction.";
     fn normalized(mut self) -> AppResult<Self> {
         // IDs identify a stored row; do not silently trim into a different reference.
         if normalize_required_text(&self.shift_position_id)? != self.shift_position_id {
@@ -64,30 +66,12 @@ impl Target for PositionRestrictionData {
     fn notes(&self) -> Option<&str> {
         self.notes.as_deref()
     }
-    async fn require_active_sources(
-        &self,
+    async fn read_target(
         tx: &mut Transaction<'_, Sqlite>,
-        employee_id: &str,
-    ) -> AppResult<()> {
-        let employee = read_employee(tx, employee_id).await?;
-        let position = read_position(tx, self.target_id()).await?;
-        if employee.archived_at.is_some() || employee.data.active_status != ActiveStatus::Active {
-            let mut error = AppError::new(
-                ErrorCode::InvalidRestriction,
-                "Choose an active, non-archived employee before adding or reactivating a position restriction.",
-            );
-            error.context.id = Some(employee.id);
-            return Err(error);
-        }
-        if position.archived_at.is_some() || position.data.active_status != ActiveStatus::Active {
-            let mut error = AppError::new(
-                ErrorCode::InvalidRestriction,
-                "Choose an active, non-archived position before adding or reactivating a position restriction.",
-            );
-            error.context.id = Some(position.id);
-            return Err(error);
-        }
-        Ok(())
+        id: &str,
+    ) -> AppResult<(String, Option<String>, ActiveStatus)> {
+        let row = read_position(tx, id).await?;
+        Ok((row.id, row.archived_at, row.data.active_status))
     }
 }
 

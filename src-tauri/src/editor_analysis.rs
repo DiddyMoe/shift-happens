@@ -36,6 +36,14 @@ pub(crate) fn output_limit(observed: usize) -> AppError {
     e.code = ErrorCode::EditorOutputLimitExceeded;
     e
 }
+/// The reason's serialized snake_case name, used as its finding code.
+fn reason_code(reason: ExclusionReason) -> AppResult<String> {
+    Ok(serde_json::to_value(reason)
+        .map_err(|_| arithmetic_error())?
+        .as_str()
+        .ok_or_else(arithmetic_error)?
+        .to_string())
+}
 #[derive(Clone, Serialize)]
 pub struct Finding {
     pub code: String,
@@ -44,9 +52,10 @@ pub struct Finding {
     pub source_ids: Vec<String>,
     pub omitted_source_id_count: usize,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CandidateStatus {
+    #[default]
     Eligible,
     Blocked,
     RequiresConfirmation,
@@ -79,7 +88,7 @@ enum MinimumChange {
     RemoveIncluded,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct Analysis {
     pub status: CandidateStatus,
     pub blockers: Vec<Finding>,
@@ -118,28 +127,6 @@ impl Analysis {
             CandidateStatus::Eligible
         };
         Ok(self)
-    }
-}
-
-impl Default for Analysis {
-    fn default() -> Self {
-        Self {
-            status: CandidateStatus::Eligible,
-            blockers: Vec::new(),
-            warnings: Vec::new(),
-            projected_paid_minutes: 0,
-            projected_assignment_count: 0,
-            weekly_paid_minutes: 0,
-            weekly_overtime_minutes: 0,
-            added_paid_minutes: 0,
-            workweek_start: None,
-            workweek_end_exclusive: None,
-            workweek_complete: false,
-            source_paid_minutes: None,
-            source_assignment_count: None,
-            minimum: None,
-            source_minimum: None,
-        }
     }
 }
 const SOURCE_MINIMUM: &str = "source_employee_minimum_shortfall_worsened";
@@ -635,13 +622,7 @@ impl Sources {
                 Ok(Err(_)) => return Err(arithmetic_error()),
                 Ok(Ok(candidate)) if !candidate.exclusions.is_empty() => {
                     for &reason in &candidate.exclusions {
-                        check.blocked.push(
-                            serde_json::to_value(reason)
-                                .map_err(|_| arithmetic_error())?
-                                .as_str()
-                                .ok_or_else(arithmetic_error)?
-                                .to_string(),
-                        );
+                        check.blocked.push(reason_code(reason)?);
                     }
                 }
                 Ok(Ok(candidate)) => {

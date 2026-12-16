@@ -8,7 +8,7 @@ use crate::{
     employees::{HolidayGroup, RulePeriod, TimeOfDay, WeekendPattern},
     error::{AppError, AppResult, ErrorCode},
     generation_inputs::{self, PlannedSlot, RuleInputs, add, arithmetic_error},
-    local_values::{LocalDate, Weekday},
+    local_values::LocalDate,
     metadata::MetadataClock,
     rule_facts::MaterialFacts,
     schedule_assignments::{
@@ -166,8 +166,7 @@ impl Warnings {
         if self.truncated {
             let code = GenerationCode::GenerationWarningOutputLimitExceeded;
             let context = json!({"details_truncated": true, "limit": GENERATION_WARNING_LIMIT, "total_warning_count": self.total, "warning_counts": self.counts, "start_date": start.format(), "end_date": end.format()});
-            let mut facts = MaterialFacts::new("generate_schedule", code.as_str());
-            facts.text(&serde_json::to_string(&context).map_err(|_| arithmetic_error())?);
+            let facts = warning_material(code, &context)?;
             self.details.push((
                 usize::MAX,
                 GenerationWarning {
@@ -281,8 +280,9 @@ fn open_group_facts(
         .map_err(|_| arithmetic_error())?,
     );
     let mut buffer = Vec::with_capacity(640);
-    let weekend = matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday);
-    let ordinary = crate::scheduling_rules::is_ordinary_weekday(&slot_rules(slot));
+    let rules = slot_rules(slot);
+    let weekend = crate::scheduling_rules::is_weekend(slot.date);
+    let ordinary = crate::scheduling_rules::is_ordinary_weekday(&rules);
     for (employee, workload) in inputs.employees.iter().zip(workloads) {
         let e = &employee.data;
         let run = workload.projected_run(slot.date);
@@ -302,9 +302,7 @@ fn open_group_facts(
             maximum_paid_minutes: e.maximum_paid_minutes,
             maximum_period: e.maximum_period,
             night_capability: s.shift_night_snapshot.then_some(e.can_work_night_shift),
-            ortho_or_capability: (s.position_seed_key_snapshot.as_deref()
-                == Some("position_ortho_or"))
-            .then_some(e.can_work_ortho_or),
+            ortho_or_capability: rules.ortho.then_some(e.can_work_ortho_or),
             projected_run: [run.0.format(), run.1.format()],
             required_group: slot.holiday_group,
             weekday_availability,

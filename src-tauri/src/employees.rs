@@ -2,7 +2,7 @@ use crate::{
     error::{AppError, AppResult, CommandResult, ErrorCode},
     local_values::{LocalDate, Weekday},
     metadata::{MetadataClock, clock_timestamp},
-    text::{normalize_required_text, stable_text_order_key},
+    text::{normalize_required_text, stable_text_order_key, trimmed_required_text},
 };
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
@@ -316,7 +316,7 @@ impl EmployeeData {
 }
 
 pub async fn read_employee(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResult<Employee> {
-    normalize_required_text(id)?;
+    trimmed_required_text(id)?;
     let employee = sqlx::query_as::<_, Employee>("SELECT * FROM employees WHERE id = ?")
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -336,7 +336,7 @@ pub(crate) async fn validate_referenced_employees(
         return Ok(());
     }
     for id in &ids {
-        normalize_required_text(id)?;
+        trimmed_required_text(id)?;
     }
     let encoded = serde_json::to_string(&ids).map_err(|_| stored_employee_error())?;
     let mut rows = sqlx::query_as::<_, Employee>(
@@ -414,6 +414,45 @@ pub async fn list_employees(
     Ok(employees)
 }
 
+/// Binds every employee column in the order both the insert and the update
+/// list them, so the two statements can't drift apart.
+macro_rules! bind_employee {
+    ($query:expr, $bind:ident, $employee:expr) => {{
+        let employee = $employee;
+        let d = &employee.data;
+        $query
+            .$bind(&employee.id)
+            .$bind(&d.first_name)
+            .$bind(&d.last_name)
+            .$bind(&d.display_name)
+            .$bind(stable_text_order_key(&d.display_name))
+            .$bind(d.employment_type)
+            .$bind(d.active_status)
+            .$bind(d.holiday_group)
+            .$bind(d.can_work_weekends)
+            .$bind(d.can_work_holidays)
+            .$bind(d.can_work_night_shift)
+            .$bind(d.can_work_ortho_or)
+            .$bind(d.preferred_time_of_day)
+            .$bind(d.requires_explicit_availability)
+            .$bind(d.minimum_paid_minutes)
+            .$bind(d.minimum_assignment_count)
+            .$bind(d.minimum_period)
+            .$bind(d.maximum_paid_minutes)
+            .$bind(d.maximum_period)
+            .$bind(d.weekend_rotation_pattern)
+            .$bind(&d.weekend_rotation_anchor_date)
+            .$bind(&d.notes)
+            .$bind(&employee.created_at)
+            .$bind(&employee.updated_at)
+            .$bind(&employee.archived_at)
+            .$bind(employee.revision)
+            .$bind(d.can_work_day_shift)
+            .$bind(d.can_work_evening_shift)
+            .$bind(d.can_work_weekdays)
+    }};
+}
+
 // Single adds and imports share the same insert. 32 × 29 stays below 999 binds.
 pub(crate) async fn insert_employees(
     tx: &mut Transaction<'_, Sqlite>,
@@ -424,37 +463,7 @@ pub(crate) async fn insert_employees(
             "INSERT INTO employees (id, first_name, last_name, display_name, display_name_order_key, employment_type, active_status, holiday_group, can_work_weekends, can_work_holidays, can_work_night_shift, can_work_ortho_or, preferred_time_of_day, requires_explicit_availability, minimum_paid_minutes, minimum_assignment_count, minimum_period, maximum_paid_minutes, maximum_period, weekend_rotation_pattern, weekend_rotation_anchor_date, notes, created_at, updated_at, archived_at, revision, can_work_day_shift, can_work_evening_shift, can_work_weekdays) ",
         );
         query.push_values(batch, |mut values, employee| {
-            let d = &employee.data;
-            values
-                .push_bind(&employee.id)
-                .push_bind(&d.first_name)
-                .push_bind(&d.last_name)
-                .push_bind(&d.display_name)
-                .push_bind(stable_text_order_key(&d.display_name))
-                .push_bind(d.employment_type)
-                .push_bind(d.active_status)
-                .push_bind(d.holiday_group)
-                .push_bind(d.can_work_weekends)
-                .push_bind(d.can_work_holidays)
-                .push_bind(d.can_work_night_shift)
-                .push_bind(d.can_work_ortho_or)
-                .push_bind(d.preferred_time_of_day)
-                .push_bind(d.requires_explicit_availability)
-                .push_bind(d.minimum_paid_minutes)
-                .push_bind(d.minimum_assignment_count)
-                .push_bind(d.minimum_period)
-                .push_bind(d.maximum_paid_minutes)
-                .push_bind(d.maximum_period)
-                .push_bind(d.weekend_rotation_pattern)
-                .push_bind(&d.weekend_rotation_anchor_date)
-                .push_bind(&d.notes)
-                .push_bind(&employee.created_at)
-                .push_bind(&employee.updated_at)
-                .push_bind(&employee.archived_at)
-                .push_bind(employee.revision)
-                .push_bind(d.can_work_day_shift)
-                .push_bind(d.can_work_evening_shift)
-                .push_bind(d.can_work_weekdays);
+            bind_employee!(values, push_bind, employee);
         });
         let result = query.build().execute(&mut **tx).await?;
         if result.rows_affected() != batch.len() as u64 {
@@ -466,37 +475,7 @@ pub(crate) async fn insert_employees(
 
 async fn write_employee(tx: &mut Transaction<'_, Sqlite>, employee: &Employee) -> AppResult<()> {
     let sql = "UPDATE employees SET first_name=?2, last_name=?3, display_name=?4, display_name_order_key=?5, employment_type=?6, active_status=?7, holiday_group=?8, can_work_weekends=?9, can_work_holidays=?10, can_work_night_shift=?11, can_work_ortho_or=?12, preferred_time_of_day=?13, requires_explicit_availability=?14, minimum_paid_minutes=?15, minimum_assignment_count=?16, minimum_period=?17, maximum_paid_minutes=?18, maximum_period=?19, weekend_rotation_pattern=?20, weekend_rotation_anchor_date=?21, notes=?22, created_at=?23, updated_at=?24, archived_at=?25, revision=?26, can_work_day_shift=?27, can_work_evening_shift=?28, can_work_weekdays=?29 WHERE id=?1 AND revision=?26-1";
-    let d = &employee.data;
-    let result = sqlx::query(sql)
-        .bind(&employee.id)
-        .bind(&d.first_name)
-        .bind(&d.last_name)
-        .bind(&d.display_name)
-        .bind(stable_text_order_key(&d.display_name))
-        .bind(d.employment_type)
-        .bind(d.active_status)
-        .bind(d.holiday_group)
-        .bind(d.can_work_weekends)
-        .bind(d.can_work_holidays)
-        .bind(d.can_work_night_shift)
-        .bind(d.can_work_ortho_or)
-        .bind(d.preferred_time_of_day)
-        .bind(d.requires_explicit_availability)
-        .bind(d.minimum_paid_minutes)
-        .bind(d.minimum_assignment_count)
-        .bind(d.minimum_period)
-        .bind(d.maximum_paid_minutes)
-        .bind(d.maximum_period)
-        .bind(d.weekend_rotation_pattern)
-        .bind(&d.weekend_rotation_anchor_date)
-        .bind(&d.notes)
-        .bind(&employee.created_at)
-        .bind(&employee.updated_at)
-        .bind(&employee.archived_at)
-        .bind(employee.revision)
-        .bind(d.can_work_day_shift)
-        .bind(d.can_work_evening_shift)
-        .bind(d.can_work_weekdays)
+    let result = bind_employee!(sqlx::query(sql), bind, employee)
         .execute(&mut **tx)
         .await?;
     if result.rows_affected() != 1 {

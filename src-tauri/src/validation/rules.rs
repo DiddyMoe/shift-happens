@@ -12,7 +12,7 @@ use crate::{
     holidays,
     local_values::{LocalDate, LocalDateTime},
     rule_facts::MaterialFacts,
-    scheduling_rules::{self, RuleIndexes, SlotRules},
+    scheduling_rules::{self, ORTHO_OR_POSITION_SEED, RuleIndexes, SlotRules},
     validation_snapshot::SourceProblem,
 };
 use serde_json::json;
@@ -374,7 +374,7 @@ fn slot_rules<'a>(row: &'a Checked, policy: &Policy) -> Option<SlotRules<'a>> {
         interval: row.interval?,
         category: row.category?,
         night: row.night?,
-        ortho: row.raw.s("position_seed_key_snapshot") == Some("position_ortho_or"),
+        ortho: row.raw.s("position_seed_key_snapshot") == Some(ORTHO_OR_POSITION_SEED),
         is_holiday: row.holiday,
         holiday_group: holiday_group(row, policy),
         shift_id: row.raw.s("shift_template_id")?,

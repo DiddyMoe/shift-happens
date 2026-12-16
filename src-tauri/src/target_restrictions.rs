@@ -83,6 +83,8 @@ pub(crate) trait Target:
     const MISSING_SOURCE: &'static str;
     const EXISTS: &'static str;
     const STALE: &'static str;
+    const INACTIVE_EMPLOYEE: &'static str;
+    const INACTIVE_TARGET: &'static str;
 
     fn normalized(self) -> AppResult<Self>;
     fn target_id(&self) -> &str;
@@ -91,11 +93,11 @@ pub(crate) trait Target:
     fn deactivate(&mut self);
     fn notes(&self) -> Option<&str>;
     fn restriction_type(&self) -> RestrictionType;
-    async fn require_active_sources(
-        &self,
+    /// Reads the target row as (id, archived_at, active_status).
+    async fn read_target(
         tx: &mut Transaction<'_, Sqlite>,
-        employee_id: &str,
-    ) -> AppResult<()>;
+        id: &str,
+    ) -> AppResult<(String, Option<String>, ActiveStatus)>;
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -221,6 +223,36 @@ async fn write_restriction<D: Target>(
     }
     Ok(())
 }
+fn require_active(
+    id: String,
+    archived_at: Option<String>,
+    status: ActiveStatus,
+    message: &'static str,
+) -> AppResult<()> {
+    if archived_at.is_none() && status == ActiveStatus::Active {
+        return Ok(());
+    }
+    let mut error = AppError::new(ErrorCode::InvalidRestriction, message);
+    error.context.id = Some(id);
+    Err(error)
+}
+/// Adding, moving, or reactivating a link needs an active, non-archived
+/// employee and target.
+async fn require_active_sources<D: Target>(
+    tx: &mut Transaction<'_, Sqlite>,
+    data: &D,
+    employee_id: &str,
+) -> AppResult<()> {
+    let employee = read_employee(tx, employee_id).await?;
+    let (id, archived_at, status) = D::read_target(tx, data.target_id()).await?;
+    require_active(
+        employee.id,
+        employee.archived_at,
+        employee.data.active_status,
+        D::INACTIVE_EMPLOYEE,
+    )?;
+    require_active(id, archived_at, status, D::INACTIVE_TARGET)
+}
 pub(crate) async fn create_restriction<D: Target>(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,
@@ -228,8 +260,7 @@ pub(crate) async fn create_restriction<D: Target>(
 ) -> AppResult<Restriction<D>> {
     let data = request.restriction.normalized()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    data.require_active_sources(&mut tx, &request.employee_id)
-        .await?;
+    require_active_sources(&mut tx, &data, &request.employee_id).await?;
     let timestamp = clock_timestamp(clock)?;
     let row = Restriction {
         id: uuid::Uuid::new_v4().to_string(),
@@ -262,7 +293,7 @@ pub(crate) async fn update_restriction<D: Target>(
             || (row.data.status() == ActiveStatus::Inactive
                 && data.status() == ActiveStatus::Active)
         {
-            data.require_active_sources(tx, &row.employee_id).await?;
+            require_active_sources(tx, &data, &row.employee_id).await?;
         }
         row.data = data;
         advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;

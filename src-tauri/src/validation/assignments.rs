@@ -244,6 +244,11 @@ pub(super) fn check(
     if !day_type_ok {
         bad.push("coverage_day_type".to_owned());
     }
+    let invalid_id = |key| {
+        raw.s(key).is_none_or(|v| {
+            v.trim().is_empty() || v.len() > crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
+        })
+    };
     for key in [
         "id",
         "coverage_template_id",
@@ -254,18 +259,12 @@ pub(super) fn check(
         if key == "coverage_item_id" && extra {
             continue;
         }
-        if raw.s(key).is_none_or(|v| {
-            v.trim().is_empty() || v.len() > crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
-        }) {
+        if invalid_id(key) {
             bad.push(key.to_owned());
         }
     }
     for key in ["assigned_employee_id", "holiday_id"] {
-        if !raw.absent(key)
-            && raw.s(key).is_none_or(|v| {
-                v.trim().is_empty() || v.len() > crate::error::DIAGNOSTIC_SOURCE_ID_BYTES
-            })
-        {
+        if !raw.absent(key) && invalid_id(key) {
             bad.push(key.to_owned());
         }
     }

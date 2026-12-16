@@ -10,9 +10,10 @@ use crate::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
     },
     records::{
-        ActiveStatus, Change, RecordFilter, RevisionRequest, mutate_record, push_record_filter,
+        ActiveStatus, Change, RevisionRequest, mutate_record, push_record_filter,
         require_not_archived,
     },
+    target_restrictions as store,
     text::normalize_optional_notes,
 };
 use serde::{Deserialize, Serialize};
@@ -39,38 +40,11 @@ pub struct RestrictionData {
     pub active_status: ActiveStatus,
     pub notes: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, FromRow)]
-pub struct EmployeeRestriction {
-    pub id: String,
-    pub employee_id: String,
-    #[serde(flatten)]
-    #[sqlx(flatten)]
-    pub data: RestrictionData,
-    pub created_at: String,
-    pub updated_at: String,
-    pub archived_at: Option<String>,
-    pub revision: i64,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateRestrictionRequest {
-    pub employee_id: String,
-    pub restriction: RestrictionData,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateRestrictionRequest {
-    pub id: String,
-    pub expected_revision: i64,
-    pub restriction: RestrictionData,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ListRestrictionsRequest {
-    pub employee_id: String,
-    #[serde(default)]
-    pub filter: RecordFilter,
-}
+// Same row and request shapes as the position and template restrictions.
+pub type EmployeeRestriction = store::Restriction<RestrictionData>;
+pub type CreateRestrictionRequest = store::CreateRequest<RestrictionData>;
+pub type UpdateRestrictionRequest = store::UpdateRequest<RestrictionData>;
+pub type ListRestrictionsRequest = store::ListRequest;
 fn invalid() -> AppError {
     AppError::new(
         ErrorCode::InvalidRestriction,

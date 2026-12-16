@@ -16,6 +16,9 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// Shifts in this seeded position need the Ortho & OR capability.
+pub(crate) const ORTHO_OR_POSITION_SEED: &str = "position_ortho_or";
+
 pub(crate) struct SlotRules<'a> {
     pub date: LocalDate,
     pub interval: LocalInterval,
@@ -149,7 +152,7 @@ pub(crate) fn evaluate_slot(
     if slot.ortho && !e.can_work_ortho_or {
         exclusions.push(ExclusionReason::OrthoOrCapabilityMissing);
     }
-    if matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday) {
+    if is_weekend(slot.date) {
         if !e.can_work_weekends {
             exclusions.push(ExclusionReason::WeekendCapabilityMissing);
         }
@@ -178,7 +181,11 @@ pub(crate) fn evaluate_slot(
 
 /// Monday to Friday and not a holiday.
 pub(crate) fn is_ordinary_weekday(slot: &SlotRules<'_>) -> bool {
-    !slot.is_holiday && !matches!(slot.date.weekday(), Weekday::Saturday | Weekday::Sunday)
+    !slot.is_holiday && !is_weekend(slot.date)
+}
+
+pub(crate) fn is_weekend(date: LocalDate) -> bool {
+    matches!(date.weekday(), Weekday::Saturday | Weekday::Sunday)
 }
 
 pub(crate) struct RestViolation {

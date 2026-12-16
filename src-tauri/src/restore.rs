@@ -11,7 +11,7 @@
 //!
 //! While a marker exists, startup never falls through to creating a new database.
 use crate::{
-    backup::{self, BackupFileResult, BackupRuntime, InFlight, ValidationPolicy},
+    backup::{self, BackupFileResult, BackupRuntime, InFlight, ValidationPolicy, stamp},
     database::{self, DatabasePaths, MIGRATOR},
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{MetadataClock, clock_timestamp},
@@ -36,7 +36,6 @@ const MARKER_LIMIT: u64 = 64 * 1024;
 /// scanner can briefly hold them. Moves retry for a bounded time.
 const MOVE_RETRY_LIMIT: Duration = Duration::from_secs(10);
 const MOVE_RETRY_INTERVAL: Duration = Duration::from_millis(200);
-const SIDECAR_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 /// A chosen file comes from outside the app, so staging is bounded: by its size,
 /// and by one deadline for the copy (itself capped at 60 seconds), the integrity
 /// and foreign-key checks, classification and the preview counts.
@@ -45,6 +44,12 @@ const RESTORE_TIME_LIMIT: Duration = Duration::from_secs(120);
 
 fn source_error(message: &'static str) -> AppError {
     AppError::new(ErrorCode::RestoreSourceInvalid, message)
+}
+fn in_progress() -> AppError {
+    AppError::new(
+        ErrorCode::BackupInProgress,
+        "A backup or restore is already in progress. Wait for its result.",
+    )
 }
 fn too_large() -> AppError {
     source_error("This backup is larger than 1 GB, so it cannot be restored.")
@@ -197,13 +202,6 @@ fn hex(bytes: impl IntoIterator<Item = u8>) -> String {
     }
     encoded
 }
-fn stamp(clock: &dyn MetadataClock) -> AppResult<String> {
-    Ok(clock_timestamp(clock)?
-        .chars()
-        .filter(char::is_ascii_digit)
-        .take(14)
-        .collect())
-}
 fn regular_file(path: &Path) -> io::Result<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() && !is_reparse(&metadata) => Ok(Some(metadata)),
@@ -263,7 +261,7 @@ fn live_files(paths: &DatabasePaths) -> AppResult<Vec<(PathBuf, String)>> {
         .and_then(|name| name.to_str())
         .ok_or_else(startup_blocked)?;
     let mut files = vec![(paths.main.clone(), name.to_owned())];
-    for suffix in SIDECAR_SUFFIXES {
+    for suffix in safe_destination::SIDECAR_SUFFIXES {
         let mut path = paths.main.as_os_str().to_os_string();
         path.push(suffix);
         files.push((PathBuf::from(path), format!("{name}{suffix}")));
@@ -473,10 +471,7 @@ pub async fn stage(
     };
     let Some(guard) = runtime.try_begin() else {
         return CommandResult::Blocked {
-            error: AppError::new(
-                ErrorCode::BackupInProgress,
-                "A backup or restore is already in progress. Wait for its result.",
-            ),
+            error: in_progress(),
         };
     };
     // A new choice always supersedes an unconfirmed earlier one.
@@ -639,10 +634,7 @@ pub async fn apply(
     let Some(guard) = runtime.try_begin() else {
         return ApplyOutcome {
             result: CommandResult::Blocked {
-                error: AppError::new(
-                    ErrorCode::BackupInProgress,
-                    "A backup or restore is already in progress. Wait for its result.",
-                ),
+                error: in_progress(),
             },
             restart: None,
         };

@@ -159,32 +159,26 @@ fn reason_for(error: &AppError) -> Classification {
     }
 }
 
-async fn observe(paths: &DatabasePaths) -> AppResult<FileSet> {
-    let paths = paths.clone();
-    tauri::async_runtime::spawn_blocking(move || database::inspect_database_file_set(&paths))
+/// Runs file-system work off the async runtime. A lost worker is an access error.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|_| access_error())?
+        .map_err(|_| access_error())
 }
 async fn recheck(paths: &DatabasePaths, files: &FileSet) -> AppResult<()> {
     let paths = paths.clone();
     let files = files.clone();
-    tauri::async_runtime::spawn_blocking(move || files.require_unchanged(&paths))
-        .await
-        .map_err(|_| access_error())?
+    blocking(move || files.require_unchanged(&paths)).await?
 }
 async fn after_reader(paths: &DatabasePaths, files: &FileSet, wal: bool) -> AppResult<FileSet> {
     let paths = paths.clone();
     let files = files.clone();
-    tauri::async_runtime::spawn_blocking(move || files.after_reader(&paths, wal))
-        .await
-        .map_err(|_| access_error())?
+    blocking(move || files.after_reader(&paths, wal)).await?
 }
 async fn after_writer(paths: &DatabasePaths, files: &FileSet) -> AppResult<FileSet> {
     let paths = paths.clone();
     let files = files.clone();
-    tauri::async_runtime::spawn_blocking(move || files.after_writer(&paths))
-        .await
-        .map_err(|_| access_error())?
+    blocking(move || files.after_writer(&paths)).await?
 }
 
 async fn health(connection: &mut SqliteConnection, full: bool) -> AppResult<bool> {
@@ -394,23 +388,20 @@ async fn initialize(
 ) -> AppResult<Option<AppState>> {
     progress.stage = "owned_directories";
     let owned = paths.clone();
-    tauri::async_runtime::spawn_blocking(move || database::create_owned_directories(&owned))
-        .await
-        .map_err(|_| access_error())??;
+    blocking(move || database::create_owned_directories(&owned)).await??;
     // A confirmed restore is installed before the live file set is observed.
     // While its marker remains, an error here blocks startup.
     progress.stage = "restore";
     let owned = paths.clone();
     let restore_clock = clock.clone();
-    let (restore, restore_warnings) = tauri::async_runtime::spawn_blocking(move || {
-        crate::restore::apply_pending_restore(&owned, restore_clock.as_ref())
-    })
-    .await
-    .map_err(|_| access_error())??;
+    let (restore, restore_warnings) =
+        blocking(move || crate::restore::apply_pending_restore(&owned, restore_clock.as_ref()))
+            .await??;
     report.restore = restore;
     report.warnings.extend(restore_warnings);
     progress.stage = "file_classification";
-    let mut files = observe(paths).await?;
+    let owned = paths.clone();
+    let mut files = blocking(move || database::inspect_database_file_set(&owned)).await??;
     let physical = files.classification()?;
     report.classification = match physical {
         FileClassification::New => Classification::NewDatabase,
@@ -432,11 +423,7 @@ async fn initialize(
             progress.stage = "claim_new_database";
             let owned = paths.clone();
             let classified = files.clone();
-            files = tauri::async_runtime::spawn_blocking(move || {
-                database::claim_new_database(&owned, &classified)
-            })
-            .await
-            .map_err(|_| access_error())??;
+            files = blocking(move || database::claim_new_database(&owned, &classified)).await??;
             progress.files = Some(files.clone());
         }
         FileClassification::UninitializedEmpty => {}
@@ -483,7 +470,7 @@ async fn initialize(
                 let source = paths.main.clone();
                 let directory = paths.migration_backups();
                 let backup_clock = clock.clone();
-                let result = tauri::async_runtime::spawn_blocking(move || {
+                let result = blocking(move || {
                     backup::create_consistent_sqlite_backup(
                         &source,
                         &destination,
@@ -495,8 +482,7 @@ async fn initialize(
                         &SafeDestinationService::default(),
                     )
                 })
-                .await
-                .map_err(|_| access_error())?;
+                .await?;
                 // A published backup remains authoritative if the source drifts.
                 let backup_error = match result {
                     BackupFileResult::Success { file, warnings } => {
@@ -663,12 +649,7 @@ pub async fn start_database(
             if source.is_some() {
                 report.preservation_available = true;
                 report.preservation_unavailable_reason = None;
-                if let Ok(stamp) = clock_timestamp(clock.as_ref()) {
-                    let digits: String = stamp
-                        .chars()
-                        .filter(char::is_ascii_digit)
-                        .take(14)
-                        .collect();
+                if let Ok(digits) = backup::stamp(clock.as_ref()) {
                     report.preservation_filename =
                         Some(format!("shift-happens-preservation-{digits}.sqlite"));
                 }

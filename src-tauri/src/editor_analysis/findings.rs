@@ -1,6 +1,6 @@
 //! Build detailed evidence only for findings the editor needs to display.
 //! PTO and shortfall previews use the same warning decisions without the JSON.
-use super::{Analysis, Finding, Replacement};
+use super::{Analysis, Finding, Replacement, reason_code};
 use crate::{
     availability_rules::RuleCode,
     employees::{Employee, RulePeriod},
@@ -134,11 +134,7 @@ impl Replacement {
     ) -> AppResult<Finding> {
         let row = &self.rows[self.index];
         let slot = &self.rules.slots[self.index];
-        let code = serde_json::to_value(reason)
-            .map_err(|_| arithmetic_error())?
-            .as_str()
-            .ok_or_else(arithmetic_error)?
-            .to_string();
+        let code = reason_code(reason)?;
         let mut context = json!({"employee_id":target,"assignment_id":row.id,"actual_start":slot.interval.start().format(),"actual_end":slot.interval.end().format()});
         let mut sources = Vec::new();
         let mut omitted = 0;

@@ -750,18 +750,8 @@ pub fn validate(layout: &PdfLayout, temporary: &OwnedTemporary) -> AppResult<()>
         let text = page_text(&document, *id, &content).ok_or_else(validation_error)?;
         // Require the exact rendered text runs, in order, with every page footer.
         // Text objects are separated with LF; collapse only layout whitespace.
-        let actual = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let expected_text = expected
-            .runs
-            .iter()
-            .map(|r| r.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        let expected_text = expected_text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if actual != expected_text {
+        let expected_words = expected.runs.iter().flat_map(|r| r.text.split_whitespace());
+        if !text.split_whitespace().eq(expected_words) {
             return Err(validation_error());
         }
         let page = document
