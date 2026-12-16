@@ -173,6 +173,11 @@ export function Finalization({
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
+  const reviewValidation =
+    review?.outcome?.validation ?? review?.validation ?? null;
+  const incomplete = !reviewValidation?.complete || reviewValidation.truncated;
+  const warningCount = reviewValidation?.warning_count ?? 0;
+  const errorCount = reviewValidation?.error_count ?? 0;
 
   useEffect(
     () => () => {
@@ -230,18 +235,15 @@ export function Finalization({
   async function submit() {
     if (!review || inFlight.current || disabled) return;
     const captured = review.schedule;
-    const activeValidation =
-      review.outcome?.validation ?? review.validation ?? null;
     if (
-      !activeValidation ||
-      !activeValidation.complete ||
-      activeValidation.truncated ||
-      activeValidation.error_count ||
+      !reviewValidation ||
+      incomplete ||
+      errorCount ||
       (unsavedNotes.size && !discardNotes) ||
-      (activeValidation.warning_count && !acknowledged)
+      (warningCount && !acknowledged)
     )
       return;
-    const ids = activeValidation.findings
+    const ids = reviewValidation.findings
       .filter((f) => f.severity === "warning")
       .map((f) => f.id);
     const serial = ++sequence.current;
@@ -370,8 +372,6 @@ export function Finalization({
       </button>
     );
 
-  const reviewValidation =
-    review?.outcome?.validation ?? review?.validation ?? null;
   const { errors, reviewWarnings, ruleWarnings } = useMemo(() => {
     const errors: Finding[] = [];
     const reviewWarnings: Finding[] = [];
@@ -387,12 +387,14 @@ export function Finalization({
   }, [reviewValidation]);
   const { rows: assignments, employeeNames } = roster;
   const openCount = review?.outcome?.open_shift_count ?? roster.openRows.length;
+  const filledCount = assignments.length - openCount;
+  const filledPercent =
+    assignments.length > 0
+      ? Math.round((filledCount / assignments.length) * 100)
+      : null;
   const firstBlocker = errors
     .map((f) => assignmentFor(f, roster))
     .find(Boolean);
-  const incomplete = !reviewValidation?.complete || reviewValidation.truncated;
-  const warningCount = reviewValidation?.warning_count ?? 0;
-  const errorCount = reviewValidation?.error_count ?? 0;
   const jump = (id: string) => {
     setReview(null);
     onOpenAssignment(id);
@@ -406,7 +408,14 @@ export function Finalization({
           className={`notice ${failed ? "notice-error" : "notice-success"}`}
           role={failed ? "alert" : "status"}
         >
-          <p>{message}</p>
+          <p>
+            {celebrate && schedule.status === "final" && (
+              <span className="celebration-badge" aria-hidden="true">
+                ✦
+              </span>
+            )}
+            {message}
+          </p>
           <button
             type="button"
             className="btn btn-sm btn-quiet"
@@ -414,15 +423,6 @@ export function Finalization({
           >
             Dismiss
           </button>
-        </div>
-      )}
-      {celebrate && schedule.status === "final" && (
-        <div className="celebration" aria-hidden="true">
-          <span>✦</span>
-          <span>✧</span>
-          <span>✦</span>
-          <span>✧</span>
-          <span>✦</span>
         </div>
       )}
 
@@ -443,6 +443,39 @@ export function Finalization({
               tabIndex={0}
               aria-label="Issue queue"
             >
+              <div className="review-section-head">
+                <h3>Blocking ({errorCount})</h3>
+                {errorCount === 0 ? (
+                  <span className="tag tag-ok">✓ Clear</span>
+                ) : (
+                  <span className="tag tag-danger">Blocks lock</span>
+                )}
+              </div>
+              {errors.length > 0 && (
+                <>
+                  <Findings findings={errors} {...listProps} />
+                  <p className="notice notice-error">
+                    Resolve blocking errors before finalizing.
+                  </p>
+                </>
+              )}
+
+              <div className="review-section-head">
+                <h3>Warnings ({warningCount})</h3>
+                {warningCount === 0 ? (
+                  <span className="tag tag-ok">✓ None</span>
+                ) : (
+                  <span className="tag tag-warn">Review</span>
+                )}
+              </div>
+              {reviewWarnings.length > 0 && (
+                <Findings findings={reviewWarnings} {...listProps} />
+              )}
+
+              <div className="review-section-head">
+                <h3>Adjacent schedules</h3>
+                <span className="tag">Advisory</span>
+              </div>
               <Suspense
                 fallback={<p role="status">Loading adjacent schedules…</p>}
               >
@@ -453,33 +486,25 @@ export function Finalization({
                   policy={policy}
                 />
               </Suspense>
-              <h3>Blocking ({errorCount})</h3>
-              {errors.length ? (
-                <Findings findings={errors} {...listProps} />
-              ) : (
-                <p className="muted">No blocking errors reported.</p>
-              )}
-              <h3>Warnings ({warningCount})</h3>
-              {reviewWarnings.length ? (
-                <Findings findings={reviewWarnings} {...listProps} />
-              ) : (
-                <p className="muted">No warnings reported.</p>
-              )}
-              {errorCount > 0 && (
-                <p className="notice notice-error">
-                  Resolve blocking errors before finalizing.
-                </p>
-              )}
             </section>
             <section className="review-summary">
               <h3>Ready to share?</h3>
-              <dl>
-                <div>
-                  <dt>Assigned shifts</dt>
-                  <dd>
-                    {assignments.length - openCount} / {assignments.length}
-                  </dd>
+              <div className="review-fill-meter">
+                <div className="review-fill-row">
+                  <span>Coverage filled</span>
+                  <strong className="display">
+                    {filledCount} / {assignments.length}
+                    {filledPercent !== null ? ` (${filledPercent}%)` : ""}
+                  </strong>
                 </div>
+                <div className="review-fill-track" aria-hidden="true">
+                  <div
+                    className={`review-fill-bar${openCount === 0 ? " is-ok" : " is-warn"}`}
+                    style={{ width: `${filledPercent ?? 100}%` }}
+                  />
+                </div>
+              </div>
+              <dl>
                 <div>
                   <dt>Open shifts</dt>
                   <dd className={openCount ? "tag tag-warn" : "tag tag-ok"}>
@@ -494,7 +519,9 @@ export function Finalization({
                 </div>
                 <div>
                   <dt>Rule warnings</dt>
-                  <dd className="tag">{ruleWarnings}</dd>
+                  <dd className={ruleWarnings ? "tag tag-warn" : "tag tag-ok"}>
+                    {ruleWarnings}
+                  </dd>
                 </div>
               </dl>
               {incomplete && (
@@ -504,21 +531,19 @@ export function Finalization({
                 </p>
               )}
               {errorCount > 0 ? (
-                <>
-                  {firstBlocker ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => jump(firstBlocker.id)}
-                    >
-                      Resolve first blocker →
-                    </button>
-                  ) : (
-                    <p className="notice notice-error">
-                      Resolve the schedule-level errors before finalizing.
-                    </p>
-                  )}
-                </>
+                firstBlocker ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => jump(firstBlocker.id)}
+                  >
+                    Resolve first blocker →
+                  </button>
+                ) : (
+                  <p className="notice notice-error">
+                    Resolve the schedule-level errors before finalizing.
+                  </p>
+                )
               ) : (
                 !incomplete && (
                   <>

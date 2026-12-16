@@ -165,56 +165,34 @@
   overflow-wrap: anywhere;
 }
 
-/* ---------- Finalization celebration: magnets dropping onto the board ---------- */
-.celebration {
-  display: flex;
-  gap: 10px;
-  margin-top: 12px;
-  pointer-events: none;
-}
-.celebration span {
-  display: block;
-  width: 34px;
+/* ---------- Finalization celebration: zero-shift inline token badge ---------- */
+.celebration-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
   height: 20px;
-  border: 1px solid var(--magnet-edge);
-  border-radius: 4px;
-  box-shadow: var(--magnet-shadow);
-  font-size: 0;
-  animation: magnet-drop 900ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+  margin-right: 7px;
+  border-radius: 999px;
+  background: var(--ok);
+  color: var(--ink-inverse);
+  font-size: 12px;
+  font-weight: 800;
+  vertical-align: -2px;
+  animation: celebration-pop 420ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
 }
-.celebration span:nth-child(1) {
-  background: #dbeafe;
-}
-.celebration span:nth-child(2) {
-  background: #ccfbf1;
-  animation-delay: 90ms;
-}
-.celebration span:nth-child(3) {
-  background: #fde68a;
-  animation-delay: 180ms;
-}
-.celebration span:nth-child(4) {
-  background: #ede9fe;
-  animation-delay: 270ms;
-}
-.celebration span:nth-child(5) {
-  background: #fecdd3;
-  animation-delay: 360ms;
-}
-@keyframes magnet-drop {
+@keyframes celebration-pop {
   0% {
-    transform: translateY(-36px) rotate(-8deg);
+    transform: scale(0.4) rotate(-20deg);
     opacity: 0;
-  }
-  60% {
-    opacity: 1;
   }
   100% {
     transform: none;
+    opacity: 1;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .celebration span {
+  .celebration-badge {
     animation: none;
   }
 }
@@ -420,9 +398,6 @@
   .print-assignment-detail dl > div.is-notes dd::after,
   .print-assignment-detail dl > div:last-child dd::after {
     content: "";
-  }
-  .celebration {
-    display: none;
   }
 }
 .schedule-print-table.change-sheet {
