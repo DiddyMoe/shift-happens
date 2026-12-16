@@ -1,5 +1,5 @@
 use crate::{
-    employees::{ActiveStatus, IdRequest, RevisionRequest, read_employee},
+    employees::{ActiveStatus, RevisionRequest, read_employee},
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::MetadataClock,
     shift_templates::read_template,
@@ -89,13 +89,6 @@ impl Target for TemplateRestrictionData {
         }
         Ok(())
     }
-}
-
-pub async fn get_restriction(
-    pool: &SqlitePool,
-    request: IdRequest,
-) -> AppResult<TemplateRestriction> {
-    store::get_restriction::<TemplateRestrictionData>(pool, request).await
 }
 
 pub async fn list_restrictions(

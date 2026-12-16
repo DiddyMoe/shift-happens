@@ -4,7 +4,7 @@ use crate::{
         AvailabilityEntry, AvailabilityType, PtoEntry, PtoStatus, verified_availability_shape,
         verified_pto_shape,
     },
-    employees::{ActiveStatus, read_employee},
+    employees::ActiveStatus,
     entry_intervals::{EntryShape, EvaluationWindows, push_sorted_interval, touched_days},
     error::{
         AppError, AppResult, DIAGNOSTIC_LIMIT, DIAGNOSTIC_SOURCE_ID_BYTES,
@@ -12,14 +12,11 @@ use crate::{
     },
     local_values::{
         ANALYSIS_EMPLOYEE_LIMIT, ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDateTime,
-        LocalInterval, SourceRowBudget, input_limit_error,
+        LocalInterval, input_limit_error,
     },
     rule_facts::MaterialFacts,
-    text::canonical_notes,
 };
-use futures_util::TryStreamExt;
-use serde::{Deserialize, Serialize};
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -584,130 +581,4 @@ fn finding(
         source_ids,
         omitted_source_id_count,
     })
-}
-
-/// Owned rows loaded in the caller's consistent transaction; release it before expansion.
-struct AvailabilityPtoSources {
-    availability: Vec<AvailabilityEntry>,
-    pto: Vec<PtoEntry>,
-}
-/// Keeps a note only if `verify_availability`/`verify_pto` would reject it.
-fn drop_valid_note(notes: &mut Option<String>) {
-    if canonical_notes(notes.as_deref()).unwrap_or(false) {
-        *notes = None;
-    }
-}
-/// One employee's rows for the windows' source days, discarding valid notes as
-/// rows are retained. Notes are not analysis inputs; an invalid note stays, so
-/// `build` still rejects that stored row exactly as it would the full row.
-async fn load_employee_sources(
-    tx: &mut Transaction<'_, Sqlite>,
-    employee_id: &str,
-    windows: &[LocalInterval],
-    budget: &mut SourceRowBudget,
-) -> AppResult<AvailabilityPtoSources> {
-    let windows = EvaluationWindows::new(windows)?;
-    let mut availability = BTreeMap::new();
-    let mut pto = BTreeMap::new();
-    for &(first, last) in windows.source_days() {
-        // The maps already order by ID. Stream each date range once and
-        // charge a spanning entry only the first time we retain it.
-        let first = first.format();
-        let last = last.format();
-        {
-            let mut rows = sqlx::query_as::<_, AvailabilityEntry>(
-                "SELECT * FROM availability_entries WHERE employee_id=?1
-                 AND active_status='active' AND archived_at IS NULL
-                 AND start_date<=?2 AND end_date>=?3",
-            )
-            .bind(employee_id)
-            .bind(&last)
-            .bind(&first)
-            .fetch(&mut **tx);
-            while let Some(mut row) = rows.try_next().await? {
-                if !availability.contains_key(&row.id) {
-                    budget.reserve(1)?;
-                    drop_valid_note(&mut row.data.notes);
-                    availability.insert(row.id.clone(), row);
-                }
-            }
-        }
-        {
-            let mut rows = sqlx::query_as::<_, PtoEntry>(
-                "SELECT * FROM pto_entries WHERE employee_id=?1
-                 AND active_status='active' AND archived_at IS NULL
-                 AND status IN ('requested','approved')
-                 AND start_date<=?2 AND end_date>=?3",
-            )
-            .bind(employee_id)
-            .bind(&last)
-            .bind(&first)
-            .fetch(&mut **tx);
-            while let Some(mut row) = rows.try_next().await? {
-                if !pto.contains_key(&row.id) {
-                    budget.reserve(1)?;
-                    drop_valid_note(&mut row.data.notes);
-                    pto.insert(row.id.clone(), row);
-                }
-            }
-        }
-    }
-    Ok(AvailabilityPtoSources {
-        availability: availability.into_values().collect(),
-        pto: pto.into_values().collect(),
-    })
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EvaluateAvailabilityRequest {
-    pub employee_id: String,
-    pub actual_start: String,
-    pub actual_end: String,
-}
-pub async fn evaluate_availability(
-    pool: &SqlitePool,
-    request: EvaluateAvailabilityRequest,
-) -> AppResult<EligibilityEvaluation> {
-    let candidate = LocalInterval::new(
-        LocalDateTime::parse(&request.actual_start)?,
-        LocalDateTime::parse(&request.actual_end)?,
-    )?;
-    let mut tx = pool.begin().await?;
-    let employee = read_employee(&mut tx, &request.employee_id).await?;
-    if employee.archived_at.is_some() || employee.data.active_status != ActiveStatus::Active {
-        return Err(AppError::new(
-            ErrorCode::InvalidEmployee,
-            "Choose an active, non-archived employee to evaluate availability.",
-        ));
-    }
-    // Evaluator-private retention: rows are validated in `build`, notes are unused.
-    let sources = load_employee_sources(
-        &mut tx,
-        &employee.id,
-        &[candidate],
-        &mut SourceRowBudget::default(),
-    )
-    .await?;
-    tx.rollback().await?;
-    // Per-request CPU work owns its bounded snapshot and does not keep a connection open.
-    tauri::async_runtime::spawn_blocking(move || {
-        let index = AvailabilityPtoIndex::build(
-            &sources.availability,
-            &sources.pto,
-            &[candidate],
-            &mut ExpandedIntervalBudget::default(),
-        )?;
-        index.evaluate(
-            &employee.id,
-            candidate,
-            employee.data.requires_explicit_availability,
-        )
-    })
-    .await
-    .map_err(|_| {
-        AppError::new(
-            ErrorCode::ConfigurationInvalid,
-            "The availability analysis could not complete.",
-        )
-    })?
 }

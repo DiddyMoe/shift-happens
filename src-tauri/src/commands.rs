@@ -1,5 +1,5 @@
 use crate::{
-    availability_pto, availability_rules, coverage,
+    availability_pto, coverage,
     database::{self, AppState, DatabaseHealth},
     employee_restrictions::{
         self, CreateRestrictionRequest, EmployeeRestriction, ListRestrictionsRequest,

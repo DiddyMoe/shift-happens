@@ -618,24 +618,6 @@ pub fn match_holiday_group(
         rotation,
     })
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GroupMatchRequest {
-    pub id: String,
-    pub employee_group: HolidayGroup,
-    pub year: i64,
-}
-pub async fn preview_group_match(
-    pool: &SqlitePool,
-    request: GroupMatchRequest,
-) -> AppResult<HolidayGroupMatch> {
-    let mut tx = pool.begin().await?;
-    let holiday = read_holiday(&mut tx, &request.id).await?;
-    validate_reference(&mut tx, &holiday).await?;
-    let start = rotation_start_year(&mut tx).await?;
-    tx.rollback().await?;
-    match_holiday_group(&holiday, request.employee_group, request.year, start)
-}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

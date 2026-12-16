@@ -7,8 +7,8 @@ use crate::{
     },
     positions::{Position, configuration_error, read_position, verify_source_shape},
     records::{
-        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
-        push_record_filter, require_not_archived,
+        ActiveStatus, Change, RecordFilter, RevisionRequest, mutate_record, push_record_filter,
+        require_not_archived,
     },
     shift_templates::{
         DependencySource, ShiftTemplate, ShiftTemplateData, read_template,
@@ -166,12 +166,6 @@ pub async fn read_coverage_template(
             )
         })?;
     verify_template(&row)?;
-    Ok(row)
-}
-pub async fn get_template(pool: &SqlitePool, request: IdRequest) -> AppResult<CoverageTemplate> {
-    let mut tx = pool.begin().await?;
-    let row = read_coverage_template(&mut tx, &request.id).await?;
-    tx.rollback().await?;
     Ok(row)
 }
 pub async fn list_templates(
@@ -653,12 +647,6 @@ pub(crate) async fn read_item(
             AppError::new(ErrorCode::NotFound, "The coverage item could not be found.")
         })?;
     verify_item(&row)?;
-    Ok(row)
-}
-pub async fn get_item(pool: &SqlitePool, request: IdRequest) -> AppResult<CoverageItem> {
-    let mut tx = pool.begin().await?;
-    let row = read_item(&mut tx, &request.id).await?;
-    tx.rollback().await?;
     Ok(row)
 }
 pub async fn list_items(

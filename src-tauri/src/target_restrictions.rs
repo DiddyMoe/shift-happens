@@ -6,8 +6,8 @@ use crate::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
     },
     records::{
-        ActiveStatus, Change, IdRequest, RecordFilter, RevisionRequest, mutate_record,
-        push_record_filter, require_not_archived,
+        ActiveStatus, Change, RecordFilter, RevisionRequest, mutate_record, push_record_filter,
+        require_not_archived,
     },
     text::normalize_required_text,
 };
@@ -163,15 +163,6 @@ async fn read_restriction<D: Target>(
         .await?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound, D::MISSING))?;
     verify_restriction(&row)?;
-    Ok(row)
-}
-pub(crate) async fn get_restriction<D: Target>(
-    pool: &SqlitePool,
-    request: IdRequest,
-) -> AppResult<Restriction<D>> {
-    let mut tx = pool.begin().await?;
-    let row = read_restriction::<D>(&mut tx, &request.id).await?;
-    tx.rollback().await?;
     Ok(row)
 }
 pub(crate) async fn list_restrictions<D: Target>(

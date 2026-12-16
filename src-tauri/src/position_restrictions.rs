@@ -1,5 +1,5 @@
 use crate::{
-    employees::{ActiveStatus, IdRequest, RevisionRequest, read_employee},
+    employees::{ActiveStatus, RevisionRequest, read_employee},
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::MetadataClock,
     positions::read_position,
@@ -89,13 +89,6 @@ impl Target for PositionRestrictionData {
         }
         Ok(())
     }
-}
-
-pub async fn get_restriction(
-    pool: &SqlitePool,
-    request: IdRequest,
-) -> AppResult<PositionRestriction> {
-    store::get_restriction::<PositionRestrictionData>(pool, request).await
 }
 
 pub async fn list_restrictions(

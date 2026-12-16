@@ -86,10 +86,6 @@ desktop_commands! {
     preview_holiday_date,
     preview_holiday_rotation(holidays::RotationPreviewRequest) -> holidays::RotationPreview
         => holidays::preview_rotation,
-    preview_holiday_group_match(holidays::GroupMatchRequest) -> holidays::HolidayGroupMatch
-        => holidays::preview_group_match,
-    resolve_holidays(holidays::HolidayWindow) -> Vec<holidays::ResolvedHoliday>
-        => holidays::read_resolved_holidays,
     read_holiday_collisions(holidays::HolidayWindow) -> holidays::CollisionPreview
         => holidays::read_collisions,
 
@@ -114,8 +110,6 @@ desktop_commands! {
         => availability_pto::update_pto [clock],
     archive_pto_entry(RevisionRequest) -> availability_pto::PtoEntry
         => availability_pto::archive_pto [clock],
-    evaluate_availability(availability_rules::EvaluateAvailabilityRequest) -> availability_rules::EligibilityEvaluation
-        => availability_rules::evaluate_availability,
 
     get_settings,
     update_manager_setting(UpdateManagerSettingRequest) -> SettingView
@@ -183,8 +177,6 @@ desktop_commands! {
         => shift_templates::archive_template [clock],
     create_employee_shift_template_restriction(CreateTemplateRestrictionRequest) -> TemplateRestriction
         => template_restrictions::create_restriction [clock],
-    get_employee_shift_template_restriction(IdRequest) -> TemplateRestriction
-        => template_restrictions::get_restriction,
     list_employee_shift_template_restrictions(ListTemplateRestrictionsRequest) -> Vec<TemplateRestriction>
         => template_restrictions::list_restrictions,
     update_employee_shift_template_restriction(UpdateTemplateRestrictionRequest) -> TemplateRestriction
@@ -205,8 +197,6 @@ desktop_commands! {
 
     create_coverage_template(coverage::CreateCoverageTemplateRequest) -> coverage::CoverageTemplate
         => coverage::create_template [clock],
-    get_coverage_template(IdRequest) -> coverage::CoverageTemplate
-        => coverage::get_template,
     list_coverage_templates(coverage::ListCoverageTemplatesRequest) -> Vec<coverage::CoverageTemplate>
         => coverage::list_templates,
     update_coverage_template(coverage::UpdateCoverageTemplateRequest) -> coverage::CoverageTemplate
@@ -226,8 +216,6 @@ desktop_commands! {
         => positions::swap_order [clock],
     create_coverage_item(coverage::CreateCoverageItemRequest) -> coverage::CoverageItem
         => coverage::create_item [clock],
-    get_coverage_item(IdRequest) -> coverage::CoverageItem
-        => coverage::get_item,
     list_coverage_items(coverage::ListCoverageItemsRequest) -> Vec<coverage::CoverageItem>
         => coverage::list_items,
     update_coverage_item(coverage::UpdateCoverageItemRequest) -> coverage::CoverageItem
@@ -237,8 +225,6 @@ desktop_commands! {
 
     create_employee_position_restriction(position_restrictions::CreatePositionRestrictionRequest) -> position_restrictions::PositionRestriction
         => position_restrictions::create_restriction [clock],
-    get_employee_position_restriction(IdRequest) -> position_restrictions::PositionRestriction
-        => position_restrictions::get_restriction,
     list_employee_position_restrictions(position_restrictions::ListPositionRestrictionsRequest) -> Vec<position_restrictions::PositionRestriction>
         => position_restrictions::list_restrictions,
     update_employee_position_restriction(position_restrictions::UpdatePositionRestrictionRequest) -> position_restrictions::PositionRestriction
