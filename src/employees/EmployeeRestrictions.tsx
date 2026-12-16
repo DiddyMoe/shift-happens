@@ -42,15 +42,6 @@ const newRestriction: RestrictionData = {
   notes: null,
 };
 
-const templateTarget = {
-  ...templateRestrictions,
-  sectionId: "emp-shift-template-restrictions",
-};
-const positionTarget = {
-  ...positionRestrictions,
-  sectionId: "emp-position-restrictions",
-};
-
 /** The restriction in words, with the clock range in the display face. */
 function RestrictionSummary({
   restriction: r,
@@ -101,11 +92,11 @@ export function EmployeeRestrictions({
   const rows = filter === "current" ? timeCounts : filteredTimes;
   const tplCounts = useCommandQuery(
     `tpl-cnt:${employee.id}:${employee.revision}`,
-    () => templateTarget.list(employee.id, "current"),
+    () => templateRestrictions.list(employee.id, "current"),
   );
   const posCounts = useCommandQuery(
     `pos-cnt:${employee.id}:${employee.revision}`,
-    () => positionTarget.list(employee.id, "current"),
+    () => positionRestrictions.list(employee.id, "current"),
   );
 
   const [draft, setDraft] = useState<{
@@ -362,7 +353,7 @@ export function EmployeeRestrictions({
           <EmployeeRestrictionSection
             edits={edits}
             currentRows={tplCounts}
-            target={templateTarget}
+            target={templateRestrictions}
             employee={employee}
           />
         )}
@@ -371,7 +362,7 @@ export function EmployeeRestrictions({
           <EmployeeRestrictionSection
             edits={edits}
             currentRows={posCounts}
-            target={positionTarget}
+            target={positionRestrictions}
             employee={employee}
           />
         )}

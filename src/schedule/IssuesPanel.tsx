@@ -268,6 +268,19 @@ export function IssuesPanel({
     0,
     (result?.warning_count ?? 0) - openShiftCount,
   );
+  // Shared by the compact and full summaries.
+  const summaryNotices = result && (
+    <>
+      {!result.complete && (
+        <p className="notice notice-error">
+          The check could not finish, so finalizing is paused until you recheck.
+        </p>
+      )}
+      {result.truncated && (
+        <p className="fine-print">This list reached the display limit.</p>
+      )}
+    </>
+  );
 
   function openingLabel(finding: Finding) {
     if (finding.code !== "open_shift" || !finding.assignment_id) return null;
@@ -462,17 +475,7 @@ export function IssuesPanel({
                         </span>
                       )}
                     </div>
-                    {!result.complete && (
-                      <p className="notice notice-error">
-                        The check could not finish, so finalizing is paused
-                        until you recheck.
-                      </p>
-                    )}
-                    {result.truncated && (
-                      <p className="fine-print">
-                        This list reached the display limit.
-                      </p>
-                    )}
+                    {summaryNotices}
                   </div>
                 ) : (
                   <div className="iss-summary" role="status">
@@ -513,17 +516,7 @@ export function IssuesPanel({
                       The board flags individual shifts in the visible dates. A
                       finding can affect two shifts or a whole workweek.
                     </p>
-                    {!result.complete && (
-                      <p className="notice notice-error">
-                        The check could not finish, so finalizing is paused
-                        until you recheck.
-                      </p>
-                    )}
-                    {result.truncated && (
-                      <p className="fine-print">
-                        This list reached the display limit.
-                      </p>
-                    )}
+                    {summaryNotices}
                   </div>
                 )}
 

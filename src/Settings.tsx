@@ -6,6 +6,7 @@ import {
   weekdayOffset,
 } from "./lib/calendar";
 import { localWeekday, parseLocalDate } from "./lib/localDate";
+import { minutesClock } from "./lib/localTime";
 import { Activity, useId, useRef, useState, type SubmitEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
@@ -252,6 +253,16 @@ function SettingForm({
     save(parsed.value);
   }
 
+  // Shared by every typed control; the boolean switch saves on change instead.
+  const textControl = {
+    id,
+    value: draft,
+    disabled: busy,
+    "aria-describedby": `${id}-description`,
+    onChange: (event: { target: { value: string } }) =>
+      edit(event.target.value),
+  };
+
   return (
     <form ref={form} className="set-row" onSubmit={submit} aria-busy={busy}>
       <div className="set-row-main">
@@ -307,13 +318,7 @@ function SettingForm({
                   </span>
                 </div>
               ) : current.value_type === "weekday" ? (
-                <select
-                  id={id}
-                  value={draft}
-                  disabled={busy}
-                  aria-describedby={`${id}-description`}
-                  onChange={(e) => edit(e.target.value)}
-                >
+                <select {...textControl}>
                   {weekdays.map((v) => (
                     <option key={v} value={v}>
                       {capitalize(v)}
@@ -322,37 +327,21 @@ function SettingForm({
                 </select>
               ) : current.value_type === "date" ? (
                 <input
-                  id={id}
+                  {...textControl}
                   type="date"
-                  value={draft}
-                  disabled={busy}
-                  aria-describedby={`${id}-description`}
                   min="0001-01-01"
                   max="9999-12-31"
-                  onChange={(e) => edit(e.target.value)}
                 />
               ) : inHours(current) ? (
-                <input
-                  id={id}
-                  type="text"
-                  inputMode="decimal"
-                  value={draft}
-                  disabled={busy}
-                  aria-describedby={`${id}-description`}
-                  onChange={(e) => edit(e.target.value)}
-                />
+                <input {...textControl} type="text" inputMode="decimal" />
               ) : (
                 <input
-                  id={id}
+                  {...textControl}
                   type="number"
-                  value={draft}
-                  disabled={busy}
-                  aria-describedby={`${id}-description`}
                   placeholder={current.nullable ? "Off" : undefined}
                   min={current.nullable ? 0 : 1}
                   max={current.nullable ? 365 : 31}
                   step={1}
-                  onChange={(e) => edit(e.target.value)}
                 />
               )}
               {current.value_type !== "boolean" && (
@@ -437,6 +426,15 @@ const SETTINGS_TABS: readonly SettingsTab[] = [
   "appearance",
   "welcome",
 ];
+const cardStyles: readonly (readonly [ShiftCardStyle, string])[] = [
+  ["tinted", "Tinted cards (Recommended)"],
+  ["solid", "Classic solid magnets"],
+];
+const multiWeekLayouts: readonly (readonly [MultiWeekLayout, string])[] = [
+  ["grid", "Compact code grid"],
+  ["overview", "Pattern overview"],
+  ["focus", "Focus+Context"],
+];
 
 export function Settings({
   theme,
@@ -468,10 +466,7 @@ export function Settings({
     rememberedMultiWeekLayout,
   );
   const tabParam = params.get("tab");
-  const activeTab: SettingsTab =
-    tabParam === "rules" || tabParam === "welcome" || tabParam === "appearance"
-      ? tabParam
-      : "rules";
+  const activeTab = SETTINGS_TABS.find((tab) => tab === tabParam) ?? "rules";
 
   function setTab(next: SettingsTab) {
     const updated = new URLSearchParams(params);
@@ -516,13 +511,11 @@ export function Settings({
 
     let turnaroundExample = "";
     if (restMinutesNum !== null && restMinutesNum >= 0) {
-      const nextTotal = (19 * 60 + restMinutesNum) % 1440;
-      const hh = String(Math.floor(nextTotal / 60)).padStart(2, "0");
-      const mm = String(nextTotal % 60).padStart(2, "0");
+      const nextStart = minutesClock(19 * 60 + restMinutesNum);
       const nextDays = Math.floor((19 * 60 + restMinutesNum) / 1440);
       const daySuffix = nextDays > 0 ? ` (+${nextDays}d)` : "";
       turnaroundExample = restEnabled
-        ? `A shift ending at 19:00 allows next start at ${hh}:${mm}${daySuffix} (${formatHours(restMinutesNum)} rest)`
+        ? `A shift ending at 19:00 allows next start at ${nextStart}${daySuffix} (${formatHours(restMinutesNum)} rest)`
         : `Minimum rest check is off for auto-drafting (recovery shifts still require ${formatHours(restMinutesNum)})`;
     }
     // A two-week pay period is two whole workweeks, so it starts with one.
@@ -603,26 +596,19 @@ export function Settings({
                   role="group"
                   aria-label="Board shift card style"
                 >
-                  <button
-                    type="button"
-                    aria-pressed={cardStyle === "tinted"}
-                    onClick={() => {
-                      setCardStyle("tinted");
-                      applyShiftCardStyle("tinted");
-                    }}
-                  >
-                    Tinted cards (Recommended)
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={cardStyle === "solid"}
-                    onClick={() => {
-                      setCardStyle("solid");
-                      applyShiftCardStyle("solid");
-                    }}
-                  >
-                    Classic solid magnets
-                  </button>
+                  {cardStyles.map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={cardStyle === value}
+                      onClick={() => {
+                        setCardStyle(value);
+                        applyShiftCardStyle(value);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
               <div
@@ -645,36 +631,19 @@ export function Settings({
                   role="group"
                   aria-label="Multi-week board layout"
                 >
-                  <button
-                    type="button"
-                    aria-pressed={multiWeekLayout === "grid"}
-                    onClick={() => {
-                      setMultiWeekLayout("grid");
-                      applyMultiWeekLayout("grid");
-                    }}
-                  >
-                    Compact code grid
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={multiWeekLayout === "overview"}
-                    onClick={() => {
-                      setMultiWeekLayout("overview");
-                      applyMultiWeekLayout("overview");
-                    }}
-                  >
-                    Pattern overview
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={multiWeekLayout === "focus"}
-                    onClick={() => {
-                      setMultiWeekLayout("focus");
-                      applyMultiWeekLayout("focus");
-                    }}
-                  >
-                    Focus+Context
-                  </button>
+                  {multiWeekLayouts.map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={multiWeekLayout === value}
+                      onClick={() => {
+                        setMultiWeekLayout(value);
+                        applyMultiWeekLayout(value);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </section>

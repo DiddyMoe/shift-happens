@@ -7,7 +7,7 @@ import {
   scheduleLabels,
   setupSteps,
   shortcuts,
-} from "./lib/help";
+} from "./lib/appManifest";
 import { SetupChecklist } from "./schedule/SetupChecklist";
 
 const sections = [
@@ -104,36 +104,25 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
   const sectionRef = useRef<HTMLElement>(null);
   const query = search.trim().toLowerCase();
 
-  const matchingSetup = query
-    ? setupSteps.filter((s) =>
-        `${s.title} ${s.detail}`.toLowerCase().includes(query),
-      )
-    : setupSteps;
-  const matchingMonthly = query
-    ? monthlySteps.filter((s) =>
-        `${s.title} ${s.detail}`.toLowerCase().includes(query),
-      )
-    : monthlySteps;
-  const matchingHowTo = query
-    ? howTo.filter((t) =>
-        `${t.title} ${t.text.join(" ")}`.toLowerCase().includes(query),
-      )
-    : howTo;
-  const matchingLabels = query
-    ? scheduleLabels.filter((l) =>
-        `${l.term} ${l.meaning}`.toLowerCase().includes(query),
-      )
-    : scheduleLabels;
-  const matchingShortcuts = query
-    ? shortcuts.filter((s) =>
-        `${s.keys} ${s.action}`.toLowerCase().includes(query),
-      )
-    : shortcuts;
-  const matchingPrivacy = query
-    ? privacy.filter((p) =>
-        `${p.title} ${p.text}`.toLowerCase().includes(query),
-      )
-    : privacy;
+  const matching = <T,>(items: readonly T[], text: (item: T) => string) =>
+    query
+      ? items.filter((item) => text(item).toLowerCase().includes(query))
+      : items;
+  const matchingSetup = matching(setupSteps, (s) => `${s.title} ${s.detail}`);
+  const matchingMonthly = matching(
+    monthlySteps,
+    (s) => `${s.title} ${s.detail}`,
+  );
+  const matchingHowTo = matching(
+    howTo,
+    (t) => `${t.title} ${t.text.join(" ")}`,
+  );
+  const matchingLabels = matching(
+    scheduleLabels,
+    (l) => `${l.term} ${l.meaning}`,
+  );
+  const matchingShortcuts = matching(shortcuts, (s) => `${s.keys} ${s.action}`);
+  const matchingPrivacy = matching(privacy, (p) => `${p.title} ${p.text}`);
 
   const label = sections.find((s) => s.key === section)?.label;
 
@@ -186,14 +175,16 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
             <h3 id="help-section-title">
               Search results for &ldquo;{search}&rdquo;
             </h3>
-            {matchingSetup.length === 0 &&
-              matchingMonthly.length === 0 &&
-              matchingHowTo.length === 0 &&
-              matchingLabels.length === 0 &&
-              matchingShortcuts.length === 0 &&
-              matchingPrivacy.length === 0 && (
-                <p className="muted">No help topics matched that search.</p>
-              )}
+            {[
+              matchingSetup,
+              matchingMonthly,
+              matchingHowTo,
+              matchingLabels,
+              matchingShortcuts,
+              matchingPrivacy,
+            ].every((list) => list.length === 0) && (
+              <p className="muted">No help topics matched that search.</p>
+            )}
             {matchingSetup.length > 0 && (
               <section className="help-topic">
                 <h4>Initial setup steps</h4>

@@ -597,41 +597,25 @@
     gap: 3px;
     flex: none;
   }
-  .staff-strain-badge {
-    padding: 0 4px;
-    border-radius: 4px;
-    font-size: 10.5px;
-    font-weight: 700;
-    line-height: 16px;
-    white-space: nowrap;
-  }
-  .staff-strain-badge.is-danger {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-  .staff-strain-badge.is-warn {
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-  .staff-ot-badge {
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--danger-soft);
-    color: var(--danger);
-    font-size: 10.5px;
-    font-weight: 700;
-    line-height: 16px;
-    white-space: nowrap;
-  }
+  .staff-strain-badge,
+  .staff-ot-badge,
   .staff-under-badge {
     padding: 0 4px;
     border-radius: 4px;
-    background: var(--warn-soft);
-    color: var(--warn);
     font-size: 10.5px;
     font-weight: 700;
     line-height: 16px;
     white-space: nowrap;
+  }
+  .staff-strain-badge.is-danger,
+  .staff-ot-badge {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .staff-strain-badge.is-warn,
+  .staff-under-badge {
+    background: var(--warn-soft);
+    color: var(--warn);
   }
   /* Availability & PTO ghost overlays on empty staff cells */
   .board-table td.cell-pto-approved {

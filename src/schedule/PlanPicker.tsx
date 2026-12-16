@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { MenuChevron, Popover } from "../Popover";
 import { displayLocalDate } from "../lib/localDate";
-import type { Schedule } from "../lib/schedules";
+import { scheduleHref, type Schedule } from "../lib/schedules";
 import { PlanTags } from "./PlanTags";
 
 /** Switches the workspace to another draft or final plan. Archived plans are
@@ -51,7 +51,7 @@ export function PlanPicker({
               <li key={schedule.id}>
                 <Link
                   className="plan-picker-item"
-                  to={`/?id=${encodeURIComponent(schedule.id)}`}
+                  to={scheduleHref(schedule.id)}
                   aria-current={schedule.id === openId ? "true" : undefined}
                   onClick={() => {
                     if (schedule.id !== openId) onSwitch();

@@ -201,18 +201,18 @@ export const Magnet = memo(function Magnet({
   const isNight = assignment.shift_night_snapshot || crossesMidnight;
   const canDragCard = draggable && !disabled && !assignment.locked;
   const position = positionLabel(assignment);
+  const staffName = employeeLabel(assignment);
+  const clock = shiftClock(assignment);
   const showPosition = view === "employees" || open;
-  const title = showPosition ? position : employeeLabel(assignment);
+  const title = showPosition ? position : staffName;
   const description = [
     positionWithSlot(assignment),
     assignment.shift_name_snapshot,
-    assignment.shift_name_snapshot.includes(shiftClock(assignment))
-      ? null
-      : shiftClock(assignment),
+    assignment.shift_name_snapshot.includes(clock) ? null : clock,
     assignment.coverage_start_offset_snapshot === 1 ? "starts next day" : null,
     crossesMidnight ? "overnight" : isNight ? "night shift" : null,
     `${shortWeekdays[weekdayOf(assignment.schedule_date)] ?? ""} ${assignment.schedule_date}`,
-    open ? "open shift" : employeeLabel(assignment),
+    open ? "open shift" : staffName,
     assignment.locked ? "locked" : null,
     hasNote ? "has note" : null,
     multiSelected ? "in the selection" : null,
@@ -236,7 +236,7 @@ export const Magnet = memo(function Magnet({
       label = shortPositionCode(assignment);
   } else if (horizon !== "1w") label = initials(title);
   const shiftName = showDetails
-    ? assignment.shift_name_snapshot.replace(shiftClock(assignment), "").trim()
+    ? assignment.shift_name_snapshot.replace(clock, "").trim()
     : "";
   const clippedNote =
     noteText.length > 110 ? `${noteText.slice(0, 107)}…` : noteText;
@@ -412,8 +412,7 @@ export const Magnet = memo(function Magnet({
         <ShiftDetails id={tooltipId} dismiss={() => setShowDetails(false)}>
           <div className="magnet-hover-head">
             <strong>
-              {positionWithSlot(assignment)} ·{" "}
-              {open ? "Open shift" : employeeLabel(assignment)}
+              {positionWithSlot(assignment)} · {open ? "Open shift" : staffName}
             </strong>
             <span className="display">
               {formatHours(assignment.shift_paid_minutes_snapshot)}

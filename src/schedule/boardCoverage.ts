@@ -3,7 +3,7 @@ import type { TimeOfDay } from "../lib/employees";
 import type { Assignment } from "../lib/schedules";
 import type { AssignmentIssue } from "../lib/validation";
 
-export interface PeriodCoverage {
+interface PeriodCoverage {
   total: number;
   filled: number;
   open: number;
@@ -20,7 +20,6 @@ export interface DayCoverage {
   warnings: number;
   firstError: Assignment | null;
   firstWarning: Assignment | null;
-  slotTones: ("ok" | "warn" | "error")[];
   periods: Record<TimeOfDay, PeriodCoverage>;
   /** Short EID shortfall callout for the day header (e.g., "-1 RN Night"). */
   shortfallHint: string | null;
@@ -39,7 +38,6 @@ export function boardCoverage(
   assignments: readonly Assignment[],
   visibleDateStrings: readonly string[],
   issueDetails: ReadonlyMap<string, AssignmentIssue> | undefined,
-  showTicks: boolean,
 ) {
   const map = new Map<string, DayCoverage>();
   const openRolesByDay = new Map<string, Map<string, number>>();
@@ -54,7 +52,6 @@ export function boardCoverage(
       warnings: 0,
       firstError: null,
       firstWarning: null,
-      slotTones: [],
       periods: {
         day: { total: 0, filled: 0, open: 0, errors: 0 },
         evening: { total: 0, filled: 0, open: 0, errors: 0 },
@@ -90,12 +87,7 @@ export function boardCoverage(
       bucket.warnings++;
       bucket.firstWarning ??= a;
     }
-    const open = isOpen(a);
-    if (showTicks)
-      bucket.slotTones.push(
-        severity === "error" ? "error" : open || severity ? "warn" : "ok",
-      );
-    if (open) {
+    if (isOpen(a)) {
       bucket.open += 1;
       period.open += 1;
       bucket.firstOpen ??= a;
@@ -110,25 +102,6 @@ export function boardCoverage(
     }
   }
   for (const [date, bucket] of map) {
-    const { slotTones } = bucket;
-    const count = slotTones.length;
-    if (count > 12) {
-      let start = 0;
-      for (let i = 0; i < 12; i++) {
-        const end = Math.floor(((i + 1) * count) / 12);
-        let tone: (typeof slotTones)[number] = "ok";
-        for (let j = start; j < end; j++) {
-          if (slotTones[j] === "error") {
-            tone = "error";
-            break;
-          }
-          if (slotTones[j] === "warn") tone = "warn";
-        }
-        slotTones[i] = tone;
-        start = end;
-      }
-      slotTones.length = 12;
-    }
     const parts: string[] = [];
     for (const key of ["day", "evening", "night"] as const) {
       const p = bucket.periods[key];

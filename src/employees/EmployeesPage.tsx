@@ -1,4 +1,4 @@
-import { type RecordFilter } from "../lib/records";
+import { isActive, type RecordFilter } from "../lib/records";
 import { pendingDrafts, useWindowDraft } from "../hooks/useWindowDraft";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
 import { RosterImport } from "./RosterImport";
@@ -58,6 +58,7 @@ import { RoleMatrix } from "./RoleMatrix";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { assignmentWord, availabilityLabel, minimumDetail } from "./format";
 import { LabelSelect } from "./LabelSelect";
+import { plural } from "../lib/text";
 
 type EmployeeTab = "profile" | "eligibility" | "restrictions" | "schedule";
 type SwitchTarget =
@@ -192,7 +193,7 @@ function EmployeeDirectory({
       explicit: 0,
     };
     for (const e of list.data ?? []) {
-      if (e.archived_at !== null || e.active_status !== "active") continue;
+      if (!isActive(e)) continue;
       counts.active++;
       counts[e.employment_type]++;
       if (e.can_work_night_shift) counts.night++;
@@ -683,6 +684,7 @@ function EmployeeDirectory({
                 >
                   {visible.map((employee) => {
                     const selected = selection?.employee?.id === employee.id;
+                    const caps = capMicroSummary(employee);
                     return (
                       <li key={employee.id}>
                         <button
@@ -716,11 +718,8 @@ function EmployeeDirectory({
                               </span>
                             )}{" "}
                             · <MinimumPhrase rule={employee} />
-                            {capMicroSummary(employee) && (
-                              <span className="emp-list-caps">
-                                {" "}
-                                · {capMicroSummary(employee)}
-                              </span>
+                            {caps && (
+                              <span className="emp-list-caps"> · {caps}</span>
                             )}
                             {employee.requires_explicit_availability && (
                               <span className="emp-list-avail">
@@ -1232,9 +1231,6 @@ function EmployeeDirectory({
     </section>
   );
 }
-
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
 
 function deletionSummary(preview: EmployeeDeletion): string {
   const parts = [

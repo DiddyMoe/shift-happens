@@ -2,7 +2,7 @@ import { CopyButton, CopyPath } from "./components/CopyPath";
 import { useState } from "react";
 import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
 import { getDatabaseHealth, type DatabaseHealth } from "./lib/ipc";
-import { limitations } from "./lib/help";
+import { limitations } from "./lib/appManifest";
 import { classificationLabels, type StartupReport } from "./lib/startup";
 import { LoadError } from "./RecordControls";
 

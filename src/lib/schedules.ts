@@ -25,6 +25,9 @@ export interface Schedule extends RecordMetadata {
   readonly published_on: string | null;
 }
 
+/** Opens one schedule in the Schedule workspace. */
+export const scheduleHref = (id: string) => `/?id=${encodeURIComponent(id)}`;
+
 export function planLabel(plan: Schedule) {
   return (
     plan.name +

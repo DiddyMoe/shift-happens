@@ -47,6 +47,9 @@ import {
 import type { StartupReport } from "./lib/startup";
 
 const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
+// The rail folds on narrow windows, and on mid-width windows while the dock is open.
+const NARROW_QUERY = "(max-width: 960px)";
+const FOLD_WIDTH_QUERY = "(min-width:1080px) and (max-width:1380px)";
 
 // Keep the schedule and startup recovery path immediately available.
 const AllSchedules = lazy(() =>
@@ -188,19 +191,18 @@ export function App({ startup }: { startup: StartupReport }) {
   const [dockOpen, setDockOpen] = useState(false);
   const [manualDockToggle, setManualDockToggle] = useState(false);
   const [narrow, setNarrow] = useState(
-    () => window.matchMedia("(max-width: 960px)").matches,
+    () => window.matchMedia(NARROW_QUERY).matches,
   );
   const [foldWidth, setFoldWidth] = useState(
-    () =>
-      window.matchMedia("(min-width:1080px) and (max-width:1380px)").matches,
+    () => window.matchMedia(FOLD_WIDTH_QUERY).matches,
   );
   const autoFolded =
     ((dockOpen && foldWidth) || (narrow && pathname === "/")) &&
     !manualDockToggle;
   const sidebarCollapsed = userCollapsed || autoFolded;
   useEffect(() => {
-    const mq = window.matchMedia("(min-width:1080px) and (max-width:1380px)");
-    const compact = window.matchMedia("(max-width: 960px)");
+    const mq = window.matchMedia(FOLD_WIDTH_QUERY);
+    const compact = window.matchMedia(NARROW_QUERY);
     function resizeRail() {
       setNarrow(compact.matches);
       setManualDockToggle(false);

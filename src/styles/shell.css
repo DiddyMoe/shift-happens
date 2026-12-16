@@ -48,8 +48,6 @@
   }
   .is-sidebar-collapsed .sidebar-top {
     flex-direction: column;
-    align-items: center;
-    gap: 8px;
     padding: 2px 0 12px;
   }
   .brand {
@@ -92,7 +90,6 @@
   }
   .is-sidebar-collapsed .sidebar-collapse-btn {
     width: 34px;
-    height: 30px;
     border-color: var(--rule);
     background: var(--board);
     color: var(--ink-2);
@@ -126,7 +123,9 @@
     border-color: var(--rule-strong);
     color: var(--ink);
   }
-  .sidebar-quick-jump-label {
+  .sidebar-quick-jump-label,
+  .sidebar-attention-label,
+  .nav-label {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -169,13 +168,6 @@
   }
   .sidebar-attention-pill:hover {
     border-color: currentColor;
-  }
-  .sidebar-attention-label {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .sidebar-attention-pill kbd {
     font-size: 10.5px;
@@ -254,13 +246,6 @@
     color: var(--ink);
     font-weight: 600;
   }
-  .nav-label {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .is-sidebar-collapsed .nav-link {
     justify-content: center;
     padding: 6px 0;
@@ -333,12 +318,6 @@
     border-radius: 999px;
     flex: none;
   }
-  .nav-inline-dot.is-warn {
-    background: var(--warn);
-  }
-  .nav-inline-dot.is-info {
-    background: var(--marker);
-  }
   .nav-badge-dot {
     position: absolute;
     top: 5px;
@@ -348,9 +327,11 @@
     border-radius: 999px;
     border: 1.5px solid var(--wall);
   }
+  .nav-inline-dot.is-warn,
   .nav-badge-dot.is-warn {
     background: var(--warn);
   }
+  .nav-inline-dot.is-info,
   .nav-badge-dot.is-info {
     background: var(--marker);
   }
@@ -768,7 +749,6 @@
     font-size: 16.5px;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .page:not(.page-workspace) {
     padding: 22px 20px 32px;

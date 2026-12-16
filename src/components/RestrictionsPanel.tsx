@@ -2,6 +2,7 @@ import {
   type ActiveStatus,
   type RecordFilter,
   isActive,
+  matchesFilter,
   statusSuffix,
 } from "../lib/records";
 import { capitalize } from "../lib/text";
@@ -281,15 +282,7 @@ function RestrictionManager<
   const rows = shared ?? local;
   const ready = sourcesReady && !!rows.currentData;
   const visible = useMemo(
-    () =>
-      rows.data?.filter((r) => {
-        if (filter === "all") return true;
-        if (filter === "archived") return r.archived_at !== null;
-        return (
-          r.archived_at === null &&
-          (filter === "current" || r.active_status === filter)
-        );
-      }) ?? [],
+    () => rows.data?.filter((r) => matchesFilter(r, filter)) ?? [],
     [rows.data, filter],
   );
   const [draft, setDraft] = useState<{

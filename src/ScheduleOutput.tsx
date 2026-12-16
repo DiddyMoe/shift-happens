@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense } from "react";
 import { MenuChevron, Popover } from "./Popover";
 import type { Weekday } from "./lib/ipc";
 import type { Schedule } from "./lib/schedules";
@@ -14,15 +14,14 @@ export type OutputDialogKind = "export" | "print" | "manager-pdf";
 
 /** Export and Print for one explicit schedule. Export saves an Excel or PDF
  * file; Print opens a read-only preview that prints through the OS dialog.
- * Pass `open` and `onOpenChange` to open a dialog from elsewhere, for
- * example a keyboard shortcut. */
+ * The caller owns `open`, so a keyboard shortcut can open a dialog too. */
 export function ScheduleOutputActions({
   schedule,
   onReload,
   weekStart,
   disabled = false,
-  open: controlledOpen,
-  onOpenChange,
+  open,
+  onOpenChange: setOpen,
   primary,
   compact = false,
   unsavedNotes,
@@ -31,17 +30,14 @@ export function ScheduleOutputActions({
   onReload: () => void;
   weekStart: Weekday;
   disabled?: boolean;
-  open?: OutputDialogKind | null | undefined;
-  onOpenChange?: ((open: OutputDialogKind | null) => void) | undefined;
+  open: OutputDialogKind | null;
+  onOpenChange: (open: OutputDialogKind | null) => void;
   /** Makes Print… the main action of its row. */
   primary?: "print" | undefined;
   /** Combines Print and Export into one dropdown menu when not primary. */
   compact?: boolean | undefined;
   unsavedNotes: number;
 }) {
-  const [ownOpen, setOwnOpen] = useState<OutputDialogKind | null>(null);
-  const open = onOpenChange ? (controlledOpen ?? null) : ownOpen;
-  const setOpen = onOpenChange ?? setOwnOpen;
   return (
     <>
       {compact && primary !== "print" ? (
@@ -62,11 +58,11 @@ export function ScheduleOutputActions({
             type="button"
             className="menu-item"
             disabled={disabled}
-            aria-keyshortcuts={onOpenChange ? "Control+P" : undefined}
+            aria-keyshortcuts="Control+P"
             onClick={() => setOpen("print")}
           >
             <span style={{ flex: 1 }}>Print preview…</span>
-            {onOpenChange && <kbd>Ctrl+P</kbd>}
+            <kbd>Ctrl+P</kbd>
           </button>
           <button
             type="button"
@@ -93,8 +89,8 @@ export function ScheduleOutputActions({
               primary === "print" ? "btn btn-sm btn-primary" : "btn btn-sm"
             }
             disabled={disabled}
-            aria-keyshortcuts={onOpenChange ? "Control+P" : undefined}
-            title={onOpenChange ? "Print preview (Ctrl+P)" : undefined}
+            aria-keyshortcuts="Control+P"
+            title="Print preview (Ctrl+P)"
             onClick={() => setOpen("print")}
           >
             Print…

@@ -1,4 +1,4 @@
-import { isActive, statusSuffix } from "../lib/records";
+import { isActive, statusSuffix, type RecordStatus } from "../lib/records";
 import { SortOrderField } from "./SortOrderField";
 import {
   StatusAndNotesFields,
@@ -19,6 +19,19 @@ import {
 } from "../lib/positionsCoverage";
 import { IntervalPreview } from "./IntervalPreview";
 import { timingFor, timings } from "./timings";
+
+// The template, position and shift lists keep the saved and the chosen
+// record, marked once no longer active, so each always shows what Save
+// sends.
+function listed<T extends RecordStatus & { id: string }>(
+  rows: readonly T[],
+  saved: string,
+  chosen: string,
+) {
+  return rows.filter(
+    (row) => row.id === saved || row.id === chosen || isActive(row),
+  );
+}
 
 export function CoverageItemForm({
   template,
@@ -56,9 +69,6 @@ export function CoverageItemForm({
     !shift || isOvernightShift(shift) === (t.start !== t.end);
   const root = useRef<HTMLFormElement>(null);
   useRevealOnMount(root);
-  // The template, position and shift lists keep the saved and the chosen
-  // record, marked once no longer active, so each always shows what Save
-  // sends.
   return (
     <form
       ref={root}
@@ -97,19 +107,16 @@ export function CoverageItemForm({
                   }))
                 }
               >
-                {templates
-                  .filter(
-                    (t) =>
-                      t.id === initial.coverage_template_id ||
-                      t.id === data.coverage_template_id ||
-                      isActive(t),
-                  )
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}, {dayLabels[t.day_type]}
-                      {statusSuffix(t)}
-                    </option>
-                  ))}
+                {listed(
+                  templates,
+                  initial.coverage_template_id,
+                  data.coverage_template_id,
+                ).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}, {dayLabels[t.day_type]}
+                    {statusSuffix(t)}
+                  </option>
+                ))}
               </select>
             </label>
             <p className="field-help" id={templateHelp}>
@@ -125,19 +132,16 @@ export function CoverageItemForm({
                 setData((d) => ({ ...d, shift_position_id: e.target.value }))
               }
             >
-              {positions
-                .filter(
-                  (p) =>
-                    p.id === initial.shift_position_id ||
-                    p.id === data.shift_position_id ||
-                    isActive(p),
-                )
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                    {statusSuffix(p)}
-                  </option>
-                ))}
+              {listed(
+                positions,
+                initial.shift_position_id,
+                data.shift_position_id,
+              ).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {statusSuffix(p)}
+                </option>
+              ))}
             </select>
           </label>
           <label>
@@ -159,19 +163,16 @@ export function CoverageItemForm({
                 });
               }}
             >
-              {shifts
-                .filter(
-                  (s) =>
-                    s.id === initial.shift_template_id ||
-                    s.id === data.shift_template_id ||
-                    isActive(s),
-                )
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}, {s.start_time}–{s.end_time}
-                    {statusSuffix(s)}
-                  </option>
-                ))}
+              {listed(
+                shifts,
+                initial.shift_template_id,
+                data.shift_template_id,
+              ).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}, {s.start_time}–{s.end_time}
+                  {statusSuffix(s)}
+                </option>
+              ))}
             </select>
           </label>
           <label>

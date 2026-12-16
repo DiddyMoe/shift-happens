@@ -12,6 +12,7 @@ import {
   parseLocalDate,
 } from "./localDate";
 import { wallClockMinutes } from "./localDateTime";
+import { isActive } from "./records";
 import type { Assignment } from "./schedules";
 
 export interface SchedulingPolicy {
@@ -250,6 +251,38 @@ export function shortRests<T extends RestShift>(
   return found;
 }
 
+function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+/** One person's staffed shifts by operational-day ordinal: all, and nights. */
+function shiftsByDay(shifts: readonly Assignment[]) {
+  const all = new Map<number, Assignment[]>();
+  const nights = new Map<number, Assignment[]>();
+  for (const a of shifts) {
+    if (a.open_shift) continue;
+    const parsed = parseLocalDate(a.schedule_date);
+    if (!parsed.ok) continue;
+    const ord = localDateOrdinal(parsed.value);
+    append(all, ord, a);
+    if (a.shift_night_snapshot) append(nights, ord, a);
+  }
+  return { all, nights };
+}
+
+/** Runs of consecutive day ordinals, earliest first. */
+function consecutiveRuns(ordinals: Iterable<number>): number[][] {
+  const runs: number[][] = [];
+  for (const ord of [...ordinals].sort((a, b) => a - b)) {
+    const run = runs.at(-1);
+    if (run?.at(-1) === ord - 1) run.push(ord);
+    else runs.push([ord]);
+  }
+  return runs;
+}
+
 /**
  * Computes circadian & fatigue strain metrics (consecutive workdays, consecutive
  * night shifts, and quick turnarounds shorter than `policy.minimumRestMinutes`)
@@ -259,44 +292,13 @@ export function computeCircadianStrain(
   shifts: readonly Assignment[],
   policy: SchedulingPolicy,
 ): CircadianStrain {
-  if (!shifts.length) {
-    return {
-      maxConsecutiveDays: 0,
-      maxNightStreak: 0,
-      quickTurnaroundCount: 0,
-      shortestQuickTurnaroundMinutes: null,
-    };
-  }
-  const dayOrdinals = new Set<number>();
-  const nightOrdinals = new Set<number>();
-  for (const a of shifts) {
-    if (a.open_shift) continue;
-    const parsed = parseLocalDate(a.schedule_date);
-    if (parsed.ok) {
-      const ord = localDateOrdinal(parsed.value);
-      dayOrdinals.add(ord);
-      if (a.shift_night_snapshot) nightOrdinals.add(ord);
-    }
-  }
-  const longestStreak = (set: ReadonlySet<number>) => {
-    if (!set.size) return 0;
-    const sorted = [...set].sort((a, b) => a - b);
-    let best = 1;
-    let run = 1;
-    for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i]! === sorted[i - 1]! + 1) {
-        run++;
-        if (run > best) best = run;
-      } else {
-        run = 1;
-      }
-    }
-    return best;
-  };
+  const { all, nights } = shiftsByDay(shifts);
+  const longestStreak = (days: ReadonlyMap<number, unknown>) =>
+    Math.max(0, ...consecutiveRuns(days.keys()).map((run) => run.length));
   const rests = shortRests(shifts, policy);
   return {
-    maxConsecutiveDays: longestStreak(dayOrdinals),
-    maxNightStreak: longestStreak(nightOrdinals),
+    maxConsecutiveDays: longestStreak(all),
+    maxNightStreak: longestStreak(nights),
     quickTurnaroundCount: rests.length,
     shortestQuickTurnaroundMinutes: rests.length
       ? Math.min(...rests.map((r) => r.minutes))
@@ -322,68 +324,38 @@ export function computeFatigueHighlights(
 ): Map<string, FatigueHighlight> {
   const result = new Map<string, FatigueHighlight>();
   const consecLimit = Math.max(4, policy.maxConsecutiveWorkdays);
-
-  for (const shifts of byPerson.values()) {
-    const active = shifts.filter((a) => !a.open_shift);
-    if (!active.length) continue;
-
-    // 1. Consecutive working days & consecutive nights
-    const byOrd = new Map<number, Assignment[]>();
-    const nightsByOrd = new Map<number, Assignment[]>();
-
-    for (const a of active) {
-      const parsed = parseLocalDate(a.schedule_date);
-      if (parsed.ok) {
-        const ord = localDateOrdinal(parsed.value);
-        const list = byOrd.get(ord) ?? [];
-        list.push(a);
-        byOrd.set(ord, list);
-        if (a.shift_night_snapshot) {
-          const nlist = nightsByOrd.get(ord) ?? [];
-          nlist.push(a);
-          nightsByOrd.set(ord, nlist);
+  const markRuns = (
+    days: ReadonlyMap<number, readonly Assignment[]>,
+    minLen: number,
+    kind: "night_streak" | "consecutive_streak",
+  ) => {
+    for (const run of consecutiveRuns(days.keys())) {
+      const len = run.length;
+      if (len < minLen) continue;
+      for (const ord of run) {
+        for (const a of days.get(ord) ?? []) {
+          if (result.has(a.id)) continue;
+          result.set(a.id, {
+            kind,
+            label: kind === "night_streak" ? `☾ ${len}N` : `${len}d`,
+            detail:
+              kind === "night_streak"
+                ? `${len} consecutive night shifts`
+                : `${len} consecutive working days`,
+          });
         }
       }
     }
+  };
 
-    const markRuns = (
-      map: Map<number, Assignment[]>,
-      minLen: number,
-      kind: "night_streak" | "consecutive_streak",
-    ) => {
-      const ords = [...map.keys()].sort((a, b) => a - b);
-      let start = 0;
-      while (start < ords.length) {
-        let end = start;
-        while (end + 1 < ords.length && ords[end + 1]! === ords[end]! + 1) {
-          end++;
-        }
-        const len = end - start + 1;
-        if (len >= minLen) {
-          for (let i = start; i <= end; i++) {
-            for (const a of map.get(ords[i]!) ?? []) {
-              if (!result.has(a.id)) {
-                result.set(a.id, {
-                  kind,
-                  label: kind === "night_streak" ? `☾ ${len}N` : `${len}d`,
-                  detail:
-                    kind === "night_streak"
-                      ? `${len} consecutive night shifts`
-                      : `${len} consecutive working days`,
-                });
-              }
-            }
-          }
-        }
-        start = end + 1;
-      }
-    };
-
-    markRuns(nightsByOrd, 3, "night_streak");
-    markRuns(byOrd, consecLimit, "consecutive_streak");
+  for (const shifts of byPerson.values()) {
+    // 1. Consecutive working days & consecutive nights
+    const { all, nights } = shiftsByDay(shifts);
+    markRuns(nights, 3, "night_streak");
+    markRuns(all, consecLimit, "consecutive_streak");
 
     // 2. Quick turnarounds (highest priority — overrides streak highlights)
-    for (const { prior, next, minutes } of shortRests(active, policy)) {
+    for (const { prior, next, minutes } of shortRests(shifts, policy)) {
       const hrs = Math.round((minutes / 60) * 10) / 10;
       const flag: FatigueHighlight = {
         kind: "clopening",
@@ -466,9 +438,7 @@ export function paidOnce<T extends PaidShift>(
     const start = wallClockMinutes(a.actual_start_datetime);
     const end = wallClockMinutes(a.actual_end_datetime);
     if (a.open_shift || !id || start === null || end === null) continue;
-    const list = byPerson.get(id);
-    if (list) list.push({ a, start, end });
-    else byPerson.set(id, [{ a, start, end }]);
+    append(byPerson, id, { a, start, end });
   }
   const paid = new Map<T, number>();
   for (const list of byPerson.values()) {
@@ -542,12 +512,7 @@ function minimumProgress(
   weekTotals?: Totals,
   twoWeekTotals?: Totals,
 ) {
-  if (
-    !employee ||
-    employee.active_status !== "active" ||
-    employee.archived_at !== null ||
-    employee.minimum_period === "none"
-  )
+  if (!employee || !isActive(employee) || employee.minimum_period === "none")
     return null;
   const weekly = employee.minimum_period === "week";
   const periods = weekly ? calendar.completeWeeks : calendar.completeTwoWeeks;

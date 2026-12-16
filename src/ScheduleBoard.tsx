@@ -36,10 +36,12 @@ import {
   type AssignmentIndex,
   assignmentsInRange,
   employeeLabel,
+  batchEditApplies,
   isOpen,
   positionLabel,
   positionWithSlot,
 } from "./lib/board";
+  weekSpanLabel,
 import type { Employee } from "./lib/employees";
 import type { Assignment, Schedule } from "./lib/schedules";
 import type { Candidates } from "./lib/scheduleEditor";
@@ -49,7 +51,6 @@ import {
   computeStaffWindowMetrics,
   type SchedulingPolicy,
 } from "./lib/schedulingPolicy";
-import { shortMonths } from "./lib/calendar";
 import { isTypingTarget } from "./lib/dialogFocus";
 const DayHandoffView = lazy(() =>
   import("./schedule/DayHandoffView").then((m) => ({
@@ -60,6 +61,21 @@ const FairnessView = lazy(() =>
   import("./schedule/FairnessView").then((m) => ({ default: m.FairnessView })),
 );
 
+const batchActions = [
+  ["lock", "Lock"],
+  ["unlock", "Unlock"],
+  ["open", "Mark open"],
+] as const;
+// The brush matches open slots by position and shift template.
+const brushKey = (slot: Assignment) =>
+  `${slot.shift_position_id}|${slot.shift_template_id}`;
+// One-letter availability tags for the narrow multi-week cells.
+const ghostCodes = {
+  "pto-approved": "P",
+  "pto-requested": "?",
+  unavailable: "U",
+  available: "✓",
+} as const;
 export type { BoardView, BoardHorizon } from "./schedule/useBoardPreferences";
 export interface ReassignmentPreview {
   readonly assignment: Assignment;
@@ -363,7 +379,6 @@ export function ScheduleBoard({
         assignments,
         gridView ? visibleDateStrings : [],
         issueDetails,
-        false,
       ),
     [gridView, assignments, visibleDateStrings, issueDetails],
   );
@@ -382,7 +397,7 @@ export function ScheduleBoard({
     const counts = new Map<string, { label: string; count: number }>();
     for (const date of visibleDateStrings) {
       for (const slot of openByDate.get(date) ?? []) {
-        const key = `${slot.shift_position_id}|${slot.shift_template_id}`;
+        const key = brushKey(slot);
         const existing = counts.get(key);
         if (existing) existing.count += 1;
         else
@@ -759,19 +774,10 @@ export function ScheduleBoard({
             >
               {focusWeeks.map((week, idx) => {
                 const startD = week[0];
-                const endD = week.at(-1);
-                const sMonth = startD
-                  ? shortMonths[Number(startD.date.slice(5, 7)) - 1]
-                  : "";
-                const sDay = startD ? Number(startD.date.slice(8, 10)) : 0;
-                const eMonth = endD
-                  ? shortMonths[Number(endD.date.slice(5, 7)) - 1]
-                  : "";
-                const eDay = endD ? Number(endD.date.slice(8, 10)) : 0;
-                const dateLabel =
-                  sMonth === eMonth
-                    ? `${sMonth} ${sDay}–${eDay}`
-                    : `${sMonth} ${sDay}–${eMonth} ${eDay}`;
+                const dateLabel = weekSpanLabel(
+                  startD?.date ?? "",
+                  week.at(-1)?.date ?? "",
+                );
                 let weekOpen = 0;
                 let weekErrors = 0;
                 for (const d of week) {
@@ -1134,12 +1140,7 @@ export function ScheduleBoard({
                                 }
                               >
                                 {tableIsMultiWeek
-                                  ? {
-                                      "pto-approved": "P",
-                                      "pto-requested": "?",
-                                      unavailable: "U",
-                                      available: "✓",
-                                    }[ghost.kind]
+                                  ? ghostCodes[ghost.kind]
                                   : ghost.label}
                                 {activeBrush &&
                                   ghost.kind === "pto-approved" &&
@@ -1169,8 +1170,7 @@ export function ScheduleBoard({
                                         ? openToday[0]
                                         : openToday.find(
                                             (slot) =>
-                                              `${slot.shift_position_id}|${slot.shift_template_id}` ===
-                                              activeBrush,
+                                              brushKey(slot) === activeBrush,
                                           );
                                     if (match && onQuickAssign) {
                                       setBrushNotice("");
@@ -1310,46 +1310,24 @@ export function ScheduleBoard({
                       className="board-floating-dock-sep"
                       aria-hidden="true"
                     />
-                    {effectiveMultiSelected.some((s) => !s.locked) && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={disabled}
-                        onClick={() => {
-                          onBatchEdit(effectiveMultiSelected, "lock");
-                          setMultiSelectedIds(new Set());
-                        }}
-                      >
-                        Lock
-                      </button>
-                    )}
-                    {effectiveMultiSelected.some((s) => s.locked) && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={disabled}
-                        onClick={() => {
-                          onBatchEdit(effectiveMultiSelected, "unlock");
-                          setMultiSelectedIds(new Set());
-                        }}
-                      >
-                        Unlock
-                      </button>
-                    )}
-                    {effectiveMultiSelected.some(
-                      (s) => !s.locked && !s.open_shift,
-                    ) && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={disabled}
-                        onClick={() => {
-                          onBatchEdit(effectiveMultiSelected, "open");
-                          setMultiSelectedIds(new Set());
-                        }}
-                      >
-                        Mark open
-                      </button>
+                    {batchActions.map(
+                      ([kind, text]) =>
+                        effectiveMultiSelected.some((s) =>
+                          batchEditApplies(kind, s),
+                        ) && (
+                          <button
+                            key={kind}
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={disabled}
+                            onClick={() => {
+                              onBatchEdit(effectiveMultiSelected, kind);
+                              setMultiSelectedIds(new Set());
+                            }}
+                          >
+                            {text}
+                          </button>
+                        ),
                     )}
                     <button
                       type="button"

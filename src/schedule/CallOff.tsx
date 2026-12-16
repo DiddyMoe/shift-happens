@@ -9,7 +9,8 @@ import {
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { editorFindingLabel } from "../lib/editorText";
-import { displayLocalDate } from "../lib/localDate";
+import { employmentShortLabels } from "../lib/employees";
+import { displayLocalDate, moveDate } from "../lib/localDate";
 import {
   formatLocalDateTime,
   fromNativeDateTimeInput,
@@ -40,6 +41,26 @@ function restText(value: number | null, side: "before" | "after") {
   if (value === null) return `Free ${side}`;
   if (value < 0) return "Overlap";
   return `${formatHours(value)} ${side}`;
+}
+
+function RestChip({
+  minutes,
+  side,
+  minimum,
+}: {
+  minutes: number | null;
+  side: "before" | "after";
+  minimum: number;
+}) {
+  const short = minutes !== null && minutes >= 0 && minutes < minimum;
+  const tone =
+    minutes !== null && minutes < 0 ? " is-danger" : short ? " is-warn" : "";
+  return (
+    <span className={`cand-rest-chip${tone}`}>
+      {short ? "⚠ " : ""}
+      {restText(minutes, side)}
+    </span>
+  );
 }
 
 export interface CallOffFocus {
@@ -261,11 +282,7 @@ export function CallOff({
     }
     const dayStr = base.schedule_date;
     setFrom(`${dayStr}T00:00`);
-    const daysToAdd = preset === "three_days" ? 2 : 0;
-    const d = new Date(`${dayStr}T12:00:00`);
-    d.setDate(d.getDate() + daysToAdd);
-    const endDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    setTo(`${endDate}T23:59`);
+    setTo(`${moveDate(dayStr, preset === "three_days" ? 2 : 0)}T23:59`);
   }
 
   const content = (
@@ -522,14 +539,6 @@ export function CallOff({
                             shiftCount,
                             beforeHours,
                           }) => {
-                            const shortBefore =
-                              before !== null &&
-                              before >= 0 &&
-                              before < policy.minimumRestMinutes;
-                            const shortAfter =
-                              after !== null &&
-                              after >= 0 &&
-                              after < policy.minimumRestMinutes;
                             const clean = !blocked && messages.length === 0;
                             return (
                               <div
@@ -542,11 +551,9 @@ export function CallOff({
                                       <strong>{name}</strong>{" "}
                                       <small>
                                         {emp &&
-                                          {
-                                            full_time: "FT",
-                                            part_time: "PT",
-                                            prn: "PRN",
-                                          }[emp.employment_type]}
+                                          employmentShortLabels[
+                                            emp.employment_type
+                                          ]}
                                         {` · ${shiftCount} sh`}
                                       </small>
                                     </span>
@@ -583,22 +590,20 @@ export function CallOff({
                                     )}
                                     {!blocked && (
                                       <span className="cand-rest-strip">
-                                        <span
-                                          className={`cand-rest-chip${before !== null && before < 0 ? " is-danger" : shortBefore ? " is-warn" : ""}`}
-                                        >
-                                          {shortBefore ? "⚠ " : ""}
-                                          {restText(before, "before")}
-                                        </span>
+                                        <RestChip
+                                          minutes={before}
+                                          side="before"
+                                          minimum={policy.minimumRestMinutes}
+                                        />
                                         <span
                                           className="cand-rest-line"
                                           aria-hidden="true"
                                         />
-                                        <span
-                                          className={`cand-rest-chip${after !== null && after < 0 ? " is-danger" : shortAfter ? " is-warn" : ""}`}
-                                        >
-                                          {shortAfter ? "⚠ " : ""}
-                                          {restText(after, "after")}
-                                        </span>
+                                        <RestChip
+                                          minutes={after}
+                                          side="after"
+                                          minimum={policy.minimumRestMinutes}
+                                        />
                                       </span>
                                     )}
                                   </div>

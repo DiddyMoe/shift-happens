@@ -26,6 +26,7 @@ import {
   listSchedules,
   planChoiceDetails,
   planLabel,
+  scheduleHref,
   type Schedule,
   type ScheduleFilter,
 } from "./lib/schedules";
@@ -95,8 +96,7 @@ function friendlyDate(iso: string): string {
 export function AllSchedules() {
   const [params] = useSearchParams();
   const legacyId = params.get("id");
-  if (legacyId)
-    return <Navigate replace to={`/?id=${encodeURIComponent(legacyId)}`} />;
+  if (legacyId) return <Navigate replace to={scheduleHref(legacyId)} />;
   return <ScheduleIndex />;
 }
 
@@ -273,14 +273,14 @@ function ScheduleIndex() {
   const currentId = current?.kind === "current" ? current.schedule.id : null;
   const openCounts = loaded?.openCounts;
 
-  const runwayPlans = useMemo(() => {
-    const active = loaded?.activeSummary;
-    if (!active || active.length === 0) return [];
-    return [...active]
-      .filter((s) => !s.archived_at)
-      .sort((a, b) => a.start_date.localeCompare(b.start_date))
-      .slice(-5);
-  }, [loaded?.activeSummary]);
+  const runwayPlans = useMemo(
+    () =>
+      (loaded?.activeSummary ?? [])
+        .filter((s) => !s.archived_at)
+        .sort((a, b) => a.start_date.localeCompare(b.start_date))
+        .slice(-5),
+    [loaded?.activeSummary],
+  );
 
   const tabCounts = useMemo(() => {
     const active = loaded?.activeSummary;
@@ -552,7 +552,7 @@ function ScheduleIndex() {
                 return (
                   <Link
                     key={plan.id}
-                    to={`/?id=${encodeURIComponent(plan.id)}`}
+                    to={scheduleHref(plan.id)}
                     className={`all-runway-card ${tone}${isCurr ? " is-current" : ""}`}
                   >
                     <div className="all-runway-top">
@@ -575,9 +575,7 @@ function ScheduleIndex() {
                           ? "✓ Published"
                           : "Final · Awaiting pub."
                         : open !== undefined
-                          ? open > 0
-                            ? `Draft · ${open} open`
-                            : "Draft · 0 open"
+                          ? `Draft · ${open} open`
                           : "Draft"}
                     </span>
                   </Link>
@@ -696,13 +694,11 @@ function ScheduleIndex() {
                           ) !== null
                         )
                           return;
-                        void navigate(
-                          `/?id=${encodeURIComponent(schedule.id)}`,
-                        );
+                        void navigate(scheduleHref(schedule.id));
                       }}
                     >
                       <td>
-                        <Link to={`/?id=${encodeURIComponent(schedule.id)}`}>
+                        <Link to={scheduleHref(schedule.id)}>
                           {schedule.name}
                           {details.has(schedule.id) && (
                             <span className="fine-print">
@@ -813,7 +809,7 @@ function ScheduleIndex() {
                           <Link
                             className="btn btn-sm btn-quiet"
                             aria-label={`Open ${schedule.status} · ${label}`}
-                            to={`/?id=${encodeURIComponent(schedule.id)}`}
+                            to={scheduleHref(schedule.id)}
                           >
                             Open
                           </Link>
@@ -835,7 +831,7 @@ function ScheduleIndex() {
                           >
                             <Link
                               className="menu-item"
-                              to={`/?id=${encodeURIComponent(schedule.id)}`}
+                              to={scheduleHref(schedule.id)}
                             >
                               Open board
                             </Link>

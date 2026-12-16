@@ -101,6 +101,14 @@ function useBoardAction<Args extends unknown[], Result>(
   return useCallback((...args: Args) => current.current(...args), []);
 }
 
+/** Keeps the docked inspector between 280px and 560px, and under half the window. */
+function clampDockWidth(width: number) {
+  return Math.max(
+    280,
+    Math.min(560, Math.round(window.innerWidth * 0.48), Math.round(width)),
+  );
+}
+
 const CallOff = lazy(() =>
   import("./CallOff").then((m) => ({ default: m.CallOff })),
 );
@@ -153,6 +161,7 @@ export function PlanWorkspace({
       ? { shift: params.get("assignment") ?? "", absent: params.get("absent") }
       : null,
   );
+  // CallOff reports this while it is mounted and clears it when it closes.
   const [callOffFocus, setCallOffFocus] = useState<CallOffFocus | null>(null);
   const [linkedAssignmentId] = useState(() => params.get("assignment"));
   const linked = useRef(linkedAssignmentId);
@@ -203,7 +212,6 @@ export function PlanWorkspace({
     date?: string;
     employeeId?: string;
   } | null>(null);
-  const [titleFocus, setTitleFocus] = useState(0);
   const [dockWidth, setDockWidth] = useState<number | null>(
     rememberedInspectorWidth,
   );
@@ -596,13 +604,8 @@ export function PlanWorkspace({
         setSheetFor(null);
         setInspectorMode(null);
         setCallOff(null);
-        setCallOffFocus(null);
       },
     });
-
-  useEffect(() => {
-    if (titleFocus > 0) title.current?.focus();
-  }, [titleFocus]);
 
   const plan = detail?.schedule ?? initial;
   const planDetails = useMemo(() => planChoiceDetails(schedules), [schedules]);
@@ -623,7 +626,6 @@ export function PlanWorkspace({
 
   function selectInspectorTab(mode: "shift" | "issues") {
     setCallOff(null);
-    setCallOffFocus(null);
     if (mode === "shift") {
       if (!row) return;
       setSheetFor(row.id);
@@ -652,7 +654,6 @@ export function PlanWorkspace({
   function showIssues() {
     clearCandidate();
     setCallOff(null);
-    setCallOffFocus(null);
     setReturnTo(null);
     setIssuesFocus(null);
     setIssueView(initialIssueView);
@@ -663,13 +664,18 @@ export function PlanWorkspace({
       void issues.run();
   }
 
+  function openCallOff(shift = "", absent: string | null = null) {
+    setFeedback(null);
+    setInspectorMode(null);
+    setCallOff({ shift, absent });
+  }
+
   function openShift(
     item: Assignment,
     fromIssuesKey: string | null = null,
     employeeId?: string,
   ) {
     setCallOff(null);
-    setCallOffFocus(null);
     setHoverId("");
     setChoice(employeeId ? { id: employeeId, suggested: true } : null);
     setReturnTo(fromIssuesKey);
@@ -740,7 +746,6 @@ export function PlanWorkspace({
     clearCandidate();
     if (callOffOpen) {
       setCallOff(null);
-      setCallOffFocus(null);
       return;
     }
     if (returnTo) {
@@ -807,13 +812,11 @@ export function PlanWorkspace({
               aria-pressed={isDocked ? callOffOpen : undefined}
               title="Find compliant replacements for a last-minute call-off"
               onClick={() => {
-                setFeedback(null);
                 if (isDocked && callOffOpen) {
+                  setFeedback(null);
                   setCallOff(null);
-                  setCallOffFocus(null);
                 } else {
-                  setInspectorMode(null);
-                  setCallOff({ shift: "", absent: null });
+                  openCallOff();
                 }
               }}
             >
@@ -829,7 +832,7 @@ export function PlanWorkspace({
             isDocked={isDocked}
             issuesOpen={issuesOpen}
             onClick={showIssues}
-            onJumpTier={(tier) => jumpToIssue(tier)}
+            onJumpTier={jumpToIssue}
           />
           {detail && (
             <ScheduleOutputActions
@@ -869,11 +872,7 @@ export function PlanWorkspace({
             onSetCurrent={() => selection.set(scheduleId)}
             onClearCurrent={selection.clear}
             onChanges={setShowChanges}
-            onCallOff={() => {
-              setFeedback(null);
-              setInspectorMode(null);
-              setCallOff({ shift: "", absent: null });
-            }}
+            onCallOff={() => openCallOff()}
             onAddShift={() => {
               setFeedback(null);
               setAdding({});
@@ -987,17 +986,10 @@ export function PlanWorkspace({
   const toggleLock = useBoardAction((item: Assignment) =>
     editFor(item, { kind: item.locked ? "unlock" : "lock" }),
   );
-  const batchFromBoard = useBoardAction(
-    (targets: readonly Assignment[], kind: "lock" | "unlock" | "open") =>
-      batchEdit(targets, kind),
-  );
+  const batchFromBoard = useBoardAction(batchEdit);
   const swapFromBoard = useBoardAction(performSwap);
   const callOffFromBoard = useBoardAction(
-    (employeeId: string, shiftId?: string) => {
-      setFeedback(null);
-      setInspectorMode(null);
-      setCallOff({ shift: shiftId ?? "", absent: employeeId });
-    },
+    (employeeId: string, shiftId?: string) => openCallOff(shiftId, employeeId),
   );
   const addShiftFromBoard = useBoardAction(
     (date: string, employeeId: string) => {
@@ -1005,7 +997,7 @@ export function PlanWorkspace({
       setAdding({ date, employeeId });
     },
   );
-  const removeFromBoard = useBoardAction((item: Assignment) => remove(item));
+  const removeFromBoard = useBoardAction(remove);
   const callOffElement = callOffOpen && detail && (
     <Suspense
       fallback={
@@ -1026,15 +1018,8 @@ export function PlanWorkspace({
         feedback={feedback}
         onEdit={editFor}
         onReload={reload}
-        onClose={() => {
-          setCallOff(null);
-          setCallOffFocus(null);
-        }}
-        onReview={(a) => {
-          setCallOff(null);
-          setCallOffFocus(null);
-          openShift(a);
-        }}
+        onClose={() => setCallOff(null)}
+        onReview={(a) => openShift(a)}
         onReopen={() =>
           setLifecycle({ kind: "reopen", schedule: detail.schedule })
         }
@@ -1214,14 +1199,7 @@ export function PlanWorkspace({
                     inspector.current?.getBoundingClientRect().width ??
                     dockWidth ??
                     360;
-                  const next = Math.max(
-                    280,
-                    Math.min(
-                      560,
-                      Math.round(window.innerWidth * 0.48),
-                      Math.round(width + step),
-                    ),
-                  );
+                  const next = clampDockWidth(width + step);
                   setDockWidth(next);
                   rememberInspectorWidth(next);
                 }}
@@ -1238,16 +1216,8 @@ export function PlanWorkspace({
                   setResizingDock(true);
                   let latest = startW;
                   const onMove = (moveEvent: PointerEvent) => {
-                    const maxW = Math.min(
-                      560,
-                      Math.round(window.innerWidth * 0.48),
-                    );
-                    latest = Math.max(
-                      280,
-                      Math.min(
-                        maxW,
-                        Math.round(startW - (moveEvent.clientX - startX)),
-                      ),
+                    latest = clampDockWidth(
+                      startW - (moveEvent.clientX - startX),
                     );
                     setDockWidth(latest);
                   };
@@ -1423,7 +1393,7 @@ export function PlanWorkspace({
           onChanged={() => {
             if (lifecycle.kind === "archive") {
               discardNotes();
-              setTitleFocus((value) => value + 1);
+              focusAfterRender(() => title.current);
             }
             setLifecycle(null);
             planData.reload();

@@ -3,11 +3,7 @@ import { useMemo, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
 import { desktopInvoke } from "../lib/ipc";
-import {
-  addLocalDays,
-  formatLocalDate,
-  parseLocalDate,
-} from "../lib/localDate";
+import { moveDate } from "../lib/localDate";
 import {
   planChoiceDetails,
   planLabel,
@@ -45,13 +41,6 @@ type Shift = Pick<
   | "shift_recovery_snapshot"
   | "assignment_source"
 >;
-function offset(date: string, days: number) {
-  const parsed = parseLocalDate(date);
-  if (!parsed.ok) return "";
-  const result = addLocalDays(parsed.value, days);
-  return result.ok ? formatLocalDate(result.value) : "";
-}
-
 function useNeighbor(options: readonly Schedule[], previous: boolean) {
   const [choice, setChoice] = useState<string>();
   const selected =
@@ -147,8 +136,8 @@ function crossingRuns(
       if (previous && days.get(first)?.[kind]) {
         let end = first,
           count = previous + 1;
-        while (end < last && days.get(offset(end, 1))?.[kind]) {
-          end = offset(end, 1);
+        while (end < last && days.get(moveDate(end, 1))?.[kind]) {
+          end = moveDate(end, 1);
           count++;
         }
         // A short draft can be part of a single run spanning both finals.
@@ -157,19 +146,19 @@ function crossingRuns(
           name,
           kind,
           count: count + tail,
-          start: offset(first, -previous),
-          end: offset(end, tail),
+          start: moveDate(first, -previous),
+          end: moveDate(end, tail),
         });
         if (tail) continue;
       }
       if (next && days.get(last)?.[kind]) {
         let start = last,
           count = next + 1;
-        while (start > first && days.get(offset(start, -1))?.[kind]) {
-          start = offset(start, -1);
+        while (start > first && days.get(moveDate(start, -1))?.[kind]) {
+          start = moveDate(start, -1);
           count++;
         }
-        result.push({ name, kind, count, start, end: offset(last, next) });
+        result.push({ name, kind, count, start, end: moveDate(last, next) });
       }
     }
   }
@@ -206,8 +195,8 @@ function analyze(
   const grouped = new Map<string, Shift[]>();
   // Time a person's shifts share, as in a double shift, is paid once.
   const paid = paidOnce<Shift>([...rows, ...(before ?? []), ...(after ?? [])]);
-  const startLimit = offset(schedule.start_date, 6) || schedule.end_date;
-  const endLimit = offset(schedule.end_date, -6) || schedule.start_date;
+  const startLimit = moveDate(schedule.start_date, 6) || schedule.end_date;
+  const endLimit = moveDate(schedule.end_date, -6) || schedule.start_date;
   function add(a: Shift) {
     const id = a.assigned_employee_id;
     if (!id) return;
@@ -311,8 +300,8 @@ export function BoundaryReview({
   const finals = schedules.filter(
     (s) => s.status === "final" && !s.archived_at && s.id !== schedule.id,
   );
-  const priorDate = offset(schedule.start_date, -1),
-    nextDate = offset(schedule.end_date, 1);
+  const priorDate = moveDate(schedule.start_date, -1),
+    nextDate = moveDate(schedule.end_date, 1);
   const previous = useNeighbor(
     finals.filter((s) => s.end_date === priorDate),
     true,
@@ -409,7 +398,7 @@ export function BoundaryReview({
             )}
             {Array.from(weeks, ([date, totals]) => {
               const staff = [...totals.values()];
-              const weekEnd = offset(date, 6);
+              const weekEnd = moveDate(date, 6);
               const partial = knownStart > date || knownEnd < weekEnd;
               const threshold = policy.weeklyOvertimeThresholdMinutes;
               const over = staff.filter(

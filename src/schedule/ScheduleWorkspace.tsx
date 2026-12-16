@@ -11,7 +11,11 @@ import { pendingDrafts } from "../hooks/useWindowDraft";
 import type { GenerationResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
 import type { Feedback } from "../lib/recordFeedback";
-import { getScheduleDashboard, type Schedule } from "../lib/schedules";
+import {
+  getScheduleDashboard,
+  scheduleHref,
+  type Schedule,
+} from "../lib/schedules";
 import { PlanWorkspace } from "./PlanWorkspace";
 import { SetupChecklist } from "./SetupChecklist";
 import { StaleCurrentNotice } from "./StaleCurrentNotice";
@@ -141,9 +145,7 @@ export function ScheduleWorkspace() {
     setGenerated(result.schedule);
     setLastGenerationResult(result);
     reload();
-    void leaveAfterConfirmation(
-      `/?id=${encodeURIComponent(result.schedule.id)}`,
-    );
+    void leaveAfterConfirmation(scheduleHref(result.schedule.id));
   }
   function deleted(schedule: Schedule) {
     setNotice({

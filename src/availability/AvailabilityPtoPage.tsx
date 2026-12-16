@@ -7,6 +7,7 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import type { AvailabilityType, EntryFilters } from "../lib/availabilityPto";
 import { employmentLabels, listEmployees } from "../lib/employees";
+import { isActive } from "../lib/records";
 import { LoadError, RecordFilterSelect } from "../RecordControls";
 import { AvailabilityTimeline } from "./AvailabilityTimeline";
 import { EntryPanel } from "./EntryPanel";
@@ -65,11 +66,7 @@ export function AvailabilityPto() {
     if (pinned) return chosen ? [chosen] : [];
     const matches = findStaff(query);
     return activeOnly
-      ? matches.filter(
-          (e) =>
-            e === chosen ||
-            (e.archived_at === null && e.active_status === "active"),
-        )
+      ? matches.filter((e) => e === chosen || isActive(e))
       : matches;
   }, [findStaff, query, activeOnly, pinned, chosen]);
 

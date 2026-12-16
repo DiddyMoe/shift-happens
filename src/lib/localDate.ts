@@ -124,22 +124,7 @@ export function addLocalDays(
 /** Sunday = 0, Monday = 1, ... Saturday = 6. */
 export function localWeekday(date: LocalDate): Weekday {
   // 0001-01-01 was a Monday in the proleptic Gregorian calendar.
-  switch ((localDateOrdinal(date) + 1) % 7) {
-    case 0:
-      return 0;
-    case 1:
-      return 1;
-    case 2:
-      return 2;
-    case 3:
-      return 3;
-    case 4:
-      return 4;
-    case 5:
-      return 5;
-    default:
-      return 6;
-  }
+  return ((localDateOrdinal(date) + 1) % 7) as Weekday;
 }
 
 const SHORT_WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -167,19 +152,14 @@ export function calendarMonthRange(month: string): LocalValueResult<{
   }
   const year = Number(month.slice(0, 4));
   const monthNumber = Number(month.slice(5, 7));
+  // Validates the year and month; every later day of a valid month is valid.
   const first = LocalDate.fromParts(year, monthNumber, 1);
   if (!first.ok) return first;
-  const last = LocalDate.fromParts(
-    year,
-    monthNumber,
-    daysInMonth(year, monthNumber),
-  );
-  if (!last.ok) return last;
   return {
     ok: true,
     value: {
-      start_date: formatLocalDate(first.value),
-      end_date: formatLocalDate(last.value),
+      start_date: `${month}-01`,
+      end_date: `${month}-${daysInMonth(year, monthNumber)}`,
     },
   };
 }

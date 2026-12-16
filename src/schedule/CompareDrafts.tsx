@@ -25,6 +25,7 @@ import {
 import {
   planChoiceDetails,
   planLabel,
+  scheduleHref,
   type Assignment,
   type Schedule,
 } from "../lib/schedules";
@@ -56,8 +57,14 @@ interface DraftSummaryMetric {
   readonly label: string;
   readonly display: string;
   readonly value: number | null;
+  /** Formats a nonzero B − A difference; a zero difference reads "No change". */
   readonly formatDelta: (delta: number) => string;
 }
+
+const signed = (format: (n: number) => string) => (d: number) =>
+  (d > 0 ? "+" : "−") + format(Math.abs(d));
+const signedHours = signed(formatHours);
+const signedCount = signed(String);
 
 function summarize(
   {
@@ -72,10 +79,6 @@ function summarize(
   const minutes = uncoveredMinutes(rows, blockingAssignments(validation));
   const complete = validation.complete && !validation.truncated;
   const summary = draftWorkload(rows, policy);
-  const signedHours = (d: number) =>
-    d === 0 ? "Same" : `${d > 0 ? "+" : "−"}${formatHours(Math.abs(d))}`;
-  const signedCount = (d: number) =>
-    d === 0 ? "Same" : `${d > 0 ? "+" : "−"}${Math.abs(d)}`;
   return [
     {
       label: "Uncovered hours",
@@ -374,16 +377,10 @@ export function CompareDrafts({
           {changes && summaryA && summaryB && (
             <>
               <div className="diff-draft-links">
-                <Link
-                  className="btn btn-sm"
-                  to={"/?id=" + encodeURIComponent(a.id)}
-                >
+                <Link className="btn btn-sm" to={scheduleHref(a.id)}>
                   Open Draft A · {a.name}
                 </Link>
-                <Link
-                  className="btn btn-sm"
-                  to={"/?id=" + encodeURIComponent(b.id)}
-                >
+                <Link className="btn btn-sm" to={scheduleHref(b.id)}>
                   Open Draft B · {b.name}
                 </Link>
               </div>

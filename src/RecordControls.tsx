@@ -4,6 +4,7 @@ import { useBlocker } from "react-router";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { ModalDialog } from "./components/ModalDialog";
 import type { Feedback } from "./lib/recordFeedback";
+import { scrollIntoViewGently } from "./lib/reveal";
 
 export function RecordFeedback({
   feedback,
@@ -190,13 +191,7 @@ function FeedbackNotice({
 }) {
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const reduce = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    notice.current?.scrollIntoView({
-      block: "nearest",
-      behavior: reduce ? "auto" : "smooth",
-    });
+    scrollIntoViewGently(notice.current);
   }, [feedback]);
   return (
     <div

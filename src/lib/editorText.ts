@@ -1,3 +1,5 @@
+import { capitalize } from "./text";
+
 // Plain-language text for assignment-editor findings (candidate blockers and
 // warnings). Validation and finalization findings carry their own messages.
 export const editorFindingLabels: Readonly<Record<string, string>> = {
@@ -38,8 +40,5 @@ export const editorFindingLabels: Readonly<Record<string, string>> = {
 
 /** A finding's label; an unmapped code still reads as words, not an identifier. */
 export function editorFindingLabel(code: string): string {
-  const label = editorFindingLabels[code];
-  if (label) return label;
-  const text = code.replaceAll("_", " ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return editorFindingLabels[code] || capitalize(code.replaceAll("_", " "));
 }

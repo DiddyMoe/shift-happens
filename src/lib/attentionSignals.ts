@@ -3,6 +3,7 @@ import { BACKUP_STALE_DAYS, backupAgeDays, getBackupScreen } from "./backup";
 import { listEmployees } from "./employees";
 import { getSettings, readCommandResult } from "./ipc";
 import { moveDate } from "./localDate";
+import { isActive } from "./records";
 import { listSchedules, type Schedule } from "./schedules";
 
 export interface PendingPtoItem {
@@ -69,9 +70,7 @@ export async function loadAttentionSummary(
 
   const activeEmployees = empRes.status === "fulfilled" ? empRes.value : [];
   const empNameById = new Map(
-    activeEmployees
-      .filter((e) => e.active_status === "active" && !e.archived_at)
-      .map((e) => [e.id, e.display_name]),
+    activeEmployees.filter(isActive).map((e) => [e.id, e.display_name]),
   );
 
   const pendingPto: PendingPtoItem[] =

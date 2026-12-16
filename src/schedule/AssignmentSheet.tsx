@@ -33,7 +33,7 @@ import {
   prepareRestCalculation,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
-import type { Employee } from "../lib/employees";
+import { employmentShortLabels, type Employee } from "../lib/employees";
 import type { Assignment } from "../lib/schedules";
 
 const shortFindingLabels: Readonly<Record<string, string>> = {
@@ -111,6 +111,30 @@ function candidateFitSummary(c: Candidate, employee?: Employee) {
     label: employee?.employment_type === "prn" ? "Available (PRN)" : "Ready",
     tone: "ok",
   };
+}
+
+/** Rest before or after the shift: free, overlapping, or short of the minimum. */
+function RestChip({
+  minutes,
+  side,
+  minimum,
+}: {
+  minutes: number | null;
+  side: "before" | "after";
+  minimum: number;
+}) {
+  const short = minutes !== null && minutes >= 0 && minutes < minimum;
+  return (
+    <span
+      className={`cand-rest-chip${minutes !== null && minutes < 0 ? " is-danger" : short ? " is-warn" : ""}`}
+    >
+      {minutes === null
+        ? `Free ${side}`
+        : minutes < 0
+          ? "Overlap"
+          : `${short ? "⚠ " : ""}${formatHours(minutes)} ${side}`}
+    </span>
+  );
 }
 
 type CandFilter = "all" | "eligible" | "requires_confirmation" | "blocked";
@@ -621,16 +645,6 @@ export function AssignmentSheet({
                             e.status !== "blocked" &&
                             !disabled &&
                             !candidateLoading;
-                          const shortBefore =
-                            rest !== null &&
-                            rest.restBeforeMinutes !== null &&
-                            rest.restBeforeMinutes >= 0 &&
-                            rest.restBeforeMinutes < policy.minimumRestMinutes;
-                          const shortAfter =
-                            rest !== null &&
-                            rest.restAfterMinutes !== null &&
-                            rest.restAfterMinutes >= 0 &&
-                            rest.restAfterMinutes < policy.minimumRestMinutes;
                           return (
                             <div
                               key={e.employee_id}
@@ -664,11 +678,9 @@ export function AssignmentSheet({
                                     <strong>{e.display_name}</strong>{" "}
                                     <small>
                                       {emp &&
-                                        {
-                                          full_time: "FT",
-                                          part_time: "PT",
-                                          prn: "PRN",
-                                        }[emp.employment_type]}
+                                        employmentShortLabels[
+                                          emp.employment_type
+                                        ]}
                                       {` · ${totalShifts} sh`}
                                     </small>
                                   </span>
@@ -703,28 +715,20 @@ export function AssignmentSheet({
                                       className="cand-rest-strip"
                                       title="Rest window before and after this shift"
                                     >
-                                      <span
-                                        className={`cand-rest-chip${rest.restBeforeMinutes !== null && rest.restBeforeMinutes < 0 ? " is-danger" : shortBefore ? " is-warn" : ""}`}
-                                      >
-                                        {rest.restBeforeMinutes === null
-                                          ? "Free before"
-                                          : rest.restBeforeMinutes < 0
-                                            ? "Overlap"
-                                            : `${shortBefore ? "⚠ " : ""}${formatHours(rest.restBeforeMinutes)} before`}
-                                      </span>
+                                      <RestChip
+                                        minutes={rest.restBeforeMinutes}
+                                        side="before"
+                                        minimum={policy.minimumRestMinutes}
+                                      />
                                       <span
                                         className="cand-rest-line"
                                         aria-hidden="true"
                                       />
-                                      <span
-                                        className={`cand-rest-chip${rest.restAfterMinutes !== null && rest.restAfterMinutes < 0 ? " is-danger" : shortAfter ? " is-warn" : ""}`}
-                                      >
-                                        {rest.restAfterMinutes === null
-                                          ? "Free after"
-                                          : rest.restAfterMinutes < 0
-                                            ? "Overlap"
-                                            : `${shortAfter ? "⚠ " : ""}${formatHours(rest.restAfterMinutes)} after`}
-                                      </span>
+                                      <RestChip
+                                        minutes={rest.restAfterMinutes}
+                                        side="after"
+                                        minimum={policy.minimumRestMinutes}
+                                      />
                                     </span>
                                   )}
                                 </button>

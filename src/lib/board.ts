@@ -1,3 +1,4 @@
+import { shortMonths } from "./calendar";
 import type { Employee } from "./employees";
 import type { Assignment } from "./schedules";
 import { staffIdSearchIndex, staffLabels, staffNameKey } from "./staffLabels";
@@ -55,6 +56,25 @@ export function assignmentsInRange(
       const day = items[mid]!.schedule_date;
       if (day < date || (after && day === date)) low = mid + 1;
       else high = mid;
+/** Whether a batch lock, unlock, or mark-open would change this shift. */
+export function batchEditApplies(
+  kind: "lock" | "unlock" | "open",
+  a: Pick<Assignment, "locked" | "open_shift">,
+) {
+  if (kind === "lock") return !a.locked;
+  if (kind === "unlock") return a.locked;
+  return !a.locked && !a.open_shift;
+}
+/** "Jul 6–12", or "Jun 29–Jul 5" when the week spans two months. */
+export function weekSpanLabel(first: string, last: string) {
+  const firstMonth = shortMonths[Number(first.slice(5, 7)) - 1] ?? "";
+  const lastMonth = shortMonths[Number(last.slice(5, 7)) - 1] ?? "";
+  const firstDay = Number(first.slice(8, 10));
+  const lastDay = Number(last.slice(8, 10));
+  return firstMonth === lastMonth
+    ? `${firstMonth} ${firstDay}–${lastDay}`
+    : `${firstMonth} ${firstDay}–${lastMonth} ${lastDay}`;
+}
     }
     return low;
   }

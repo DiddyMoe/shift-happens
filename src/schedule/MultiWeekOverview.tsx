@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { shortMonths, shortWeekdays } from "../lib/calendar";
+import { shortWeekdays } from "../lib/calendar";
 import {
   boardShiftClock,
   employeeLabel,
@@ -7,6 +7,7 @@ import {
   positionLabel,
   positionWithSlot,
   shortPositionCode,
+  weekSpanLabel,
 } from "../lib/board";
 import { displayLocalDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
@@ -17,13 +18,8 @@ import type { DayCoverage } from "./boardCoverage";
 import { BoardRowHeader } from "./BoardGrid";
 import type { BoardDay } from "./useBoardNavigation";
 import type { BoardView } from "./useBoardPreferences";
+import type { useAvailabilityOverlay } from "./useAvailabilityOverlay";
 import type { useBoardRows } from "./useBoardRows";
-
-interface GhostEntry {
-  readonly kind: "pto-approved" | "pto-requested" | "unavailable" | "available";
-  readonly label: string;
-  readonly title: string;
-}
 
 /**
  * Semantic Zoom Pattern Overview for 4W and 6W horizons:
@@ -58,7 +54,7 @@ export function MultiWeekOverview({
   issueDetails: ReadonlyMap<string, AssignmentIssue> | undefined;
   openInWindow: number;
   staffMetrics: ReadonlyMap<string, StaffWindowMetrics> | null;
-  ghostMap: ReadonlyMap<string, GhostEntry>;
+  ghostMap: ReturnType<typeof useAvailabilityOverlay>["ghostMap"];
   showOverlay: boolean;
   disabled: boolean;
   inspectorOpen?: boolean | undefined;
@@ -78,13 +74,7 @@ export function MultiWeekOverview({
     for (let i = 0; i < days.length; i += 7) {
       const slice = days.slice(i, i + 7);
       if (!slice.length) continue;
-      const a = slice[0]!;
-      const b = slice.at(-1)!;
-      const mA = shortMonths[Number(a.date.slice(5, 7)) - 1] ?? "";
-      const mB = shortMonths[Number(b.date.slice(5, 7)) - 1] ?? "";
-      const dA = Number(a.date.slice(8));
-      const dB = Number(b.date.slice(8));
-      const span = mA === mB ? `${mA} ${dA}–${dB}` : `${mA} ${dA}–${mB} ${dB}`;
+      const span = weekSpanLabel(slice[0]!.date, slice.at(-1)!.date);
       groups.push({
         index: Math.floor(i / 7) + 1,
         label: `Wk ${Math.floor(i / 7) + 1} · ${span}`,

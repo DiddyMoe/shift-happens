@@ -8,20 +8,15 @@ import {
 } from "../lib/board";
 import { handoffTimeline } from "../lib/handoffTimeline";
 import { moveDate } from "../lib/localDate";
+import { minutesClock } from "../lib/localTime";
 import { magnetStyle } from "../lib/magnetColor";
 import { OnDuty } from "./OnDuty";
 import type { Assignment, Schedule } from "../lib/schedules";
 import type { AssignmentIssue } from "../lib/validation";
 
-function clock(minutes: number) {
-  const time = ((minutes % 1440) + 1440) % 1440;
-  return (
-    String(Math.floor(time / 60)).padStart(2, "0") +
-    ":" +
-    String(time % 60).padStart(2, "0") +
-    (minutes >= 2880 ? "⁺²" : minutes >= 1440 ? "⁺¹" : "")
-  );
-}
+const clock = (minutes: number) =>
+  minutesClock(minutes) +
+  (minutes >= 2880 ? "⁺²" : minutes >= 1440 ? "⁺¹" : "");
 
 function periods(start: number, end: number) {
   const result = [];

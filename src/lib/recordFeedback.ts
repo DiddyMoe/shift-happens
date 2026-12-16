@@ -17,56 +17,40 @@ export function mutationFeedback<T>(
   setFeedback: (value: Feedback) => void,
   message: string | null | ((data: T) => string),
 ) {
+  const show = (text: string, failed = false, stale = false) =>
+    setFeedback({ message: text, stale, failed });
   switch (result.status) {
     case "success":
       success?.(result.data);
       if (message === null) return;
-      setFeedback({
-        message: [
+      show(
+        [
           typeof message === "function" ? message(result.data) : message,
           describeWarnings(result.warnings),
         ]
           .filter(Boolean)
           .join(" "),
-        stale: false,
-        failed: false,
-      });
+      );
       break;
     case "no_change":
       success?.(result.data);
       if (message === null) return;
-      setFeedback({
-        message: "No changes to save.",
-        stale: false,
-        failed: false,
-      });
+      show("No changes to save.");
       break;
     case "canceled":
-      setFeedback({ message: "Canceled.", stale: false, failed: false });
+      show("Canceled.");
       break;
     case "requires_overwrite":
     case "requires_confirmation":
-      setFeedback({
-        message: "Review the warnings and confirm this change.",
-        stale: false,
-        failed: false,
-      });
+      show("Review the warnings and confirm this change.");
       break;
     case "stale_revision":
-      setFeedback({
-        message: describeError(result.error),
-        stale: true,
-        failed: true,
-      });
+      show(describeError(result.error), true, true);
       break;
     case "validation_error":
     case "blocked":
     case "failure":
-      setFeedback({
-        message: describeError(result.error),
-        stale: false,
-        failed: true,
-      });
+      show(describeError(result.error), true);
       break;
     default:
       unreachableResult(result);

@@ -164,15 +164,17 @@ export type SettingValue =
   | { readonly kind: "weekday"; readonly value: Weekday }
   | { readonly kind: "schedule_id"; readonly value: string };
 
-export type ManagerSettingKey =
-  | "workweek_start_weekday"
-  | "two_week_period_anchor_date"
-  | "publication_lead_days"
-  | "max_consecutive_workdays"
-  | "quick_turnaround_rule_enabled"
-  | "minimum_rest_minutes_between_shifts"
-  | "theme_preference"
-  | "welcome_completed";
+const managerSettingKeys = [
+  "workweek_start_weekday",
+  "two_week_period_anchor_date",
+  "publication_lead_days",
+  "max_consecutive_workdays",
+  "quick_turnaround_rule_enabled",
+  "minimum_rest_minutes_between_shifts",
+  "theme_preference",
+  "welcome_completed",
+] as const;
+export type ManagerSettingKey = (typeof managerSettingKeys)[number];
 export type SettingKey =
   | ManagerSettingKey
   | "holiday_rotation_start_year"
@@ -332,14 +334,5 @@ export const updateManagerSetting = (
   });
 
 export function isManagerSettingKey(key: SettingKey): key is ManagerSettingKey {
-  return (
-    key === "workweek_start_weekday" ||
-    key === "two_week_period_anchor_date" ||
-    key === "publication_lead_days" ||
-    key === "max_consecutive_workdays" ||
-    key === "quick_turnaround_rule_enabled" ||
-    key === "minimum_rest_minutes_between_shifts" ||
-    key === "theme_preference" ||
-    key === "welcome_completed"
-  );
+  return (managerSettingKeys as readonly SettingKey[]).includes(key);
 }

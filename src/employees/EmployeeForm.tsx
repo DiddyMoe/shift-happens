@@ -208,23 +208,26 @@ export function EmployeeForm({
   }
   function validateAndSave(): boolean {
     if (locked) return false;
+    // Show the message on the tab that holds the invalid field.
+    function fail(
+      message: string,
+      tab: "profile" | "eligibility" = "profile",
+    ): false {
+      setValidationError(message);
+      onSwitchSection?.(tab);
+      return false;
+    }
     const error =
       nameError(data.first_name, "First name") ||
       nameError(data.last_name, "Last name") ||
       nameError(data.display_name, "Display name") ||
       notesError(data.notes);
-    if (error) {
-      setValidationError(error);
-      onSwitchSection?.("profile");
-      return false;
-    }
+    if (error) return fail(error);
     if (
       minimumRule === "hours" &&
       (data.minimum_paid_minutes === null || data.minimum_paid_minutes <= 0)
     ) {
-      setValidationError("Enter valid minimum paid hours on Profile & hours.");
-      onSwitchSection?.("profile");
-      return false;
+      return fail("Enter valid minimum paid hours on Profile & hours.");
     }
     if (
       minimumRule === "assignments" &&
@@ -233,19 +236,15 @@ export function EmployeeForm({
         data.minimum_assignment_count < 1 ||
         data.minimum_assignment_count > 1_000_000)
     ) {
-      setValidationError(
+      return fail(
         "Enter a whole number from 1 to 1,000,000 for minimum assignments on Profile & hours.",
       );
-      onSwitchSection?.("profile");
-      return false;
     }
     if (
       data.maximum_period !== "none" &&
       (data.maximum_paid_minutes === null || data.maximum_paid_minutes <= 0)
     ) {
-      setValidationError("Enter valid maximum paid hours on Profile & hours.");
-      onSwitchSection?.("profile");
-      return false;
+      return fail("Enter valid maximum paid hours on Profile & hours.");
     }
     if (
       data.minimum_period === data.maximum_period &&
@@ -253,11 +252,9 @@ export function EmployeeForm({
       data.maximum_paid_minutes !== null &&
       data.minimum_paid_minutes > data.maximum_paid_minutes
     ) {
-      setValidationError(
+      return fail(
         "Minimum paid hours cannot exceed the maximum for the same period.",
       );
-      onSwitchSection?.("profile");
-      return false;
     }
     if (
       data.minimum_paid_minutes !== null &&
@@ -269,22 +266,18 @@ export function EmployeeForm({
           data.maximum_period === "week" &&
           data.minimum_paid_minutes > data.maximum_paid_minutes * 2))
     ) {
-      setValidationError(
+      return fail(
         "Minimum paid hours can’t be met within the maximum paid hours.",
       );
-      onSwitchSection?.("profile");
-      return false;
     }
     if (data.weekend_rotation_pattern === "every_other_weekend") {
       const anchor = parseLocalDate(data.weekend_rotation_anchor_date ?? "");
       const day = anchor.ok ? localWeekday(anchor.value) : null;
-      if (day !== 0 && day !== 6) {
-        setValidationError(
+      if (day !== 0 && day !== 6)
+        return fail(
           "Choose a Saturday or Sunday on Eligibility & rotation.",
+          "eligibility",
         );
-        onSwitchSection?.("eligibility");
-        return false;
-      }
     }
     setValidationError("");
     onSave(data);

@@ -10,7 +10,7 @@ import { desktopInvoke, type Weekday } from "./ipc";
 import type { ShiftTemplate } from "./shiftTemplates";
 import {
   addLocalDays,
-  formatLocalDate,
+  moveDate,
   parseLocalDate,
   localWeekday,
 } from "./localDate";
@@ -190,15 +190,12 @@ export const previewCoverageInterval = (
       actual_end_day_offset,
     },
   });
+/** A sample operational date on `day`, counted from Monday 2026-10-05. */
 export function referenceDate(day: DayType): string {
-  const date = parseLocalDate("2026-10-05");
-  if (!date.ok) throw new Error(date.error.message);
-  const shifted = addLocalDays(
-    date.value,
+  return moveDate(
+    "2026-10-05",
     day === "holiday_custom" ? 0 : dayTypes.indexOf(day),
   );
-  if (!shifted.ok) throw new Error(shifted.error.message);
-  return formatLocalDate(shifted.value);
 }
 // Table display uses the stored offsets verbatim. The backend owns interval validation.
 export function actualPreview(

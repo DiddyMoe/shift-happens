@@ -230,15 +230,15 @@ export function indexAssignmentIssues(
   for (const finding of report?.findings ?? []) {
     const label = validationCodeLabel(finding.code);
     for (const id of affectedAssignments(finding)) {
-      const issue = issues.get(id);
+      let issue = issues.get(id);
       if (!issue) {
-        issues.set(id, {
+        issue = {
           severity: finding.severity,
-          openOnly: finding.code === "open_shift",
-          labels: [label],
-          messages: [finding.message],
-        });
-        continue;
+          openOnly: true,
+          labels: [],
+          messages: [],
+        };
+        issues.set(id, issue);
       }
       if (finding.code !== "open_shift") issue.openOnly = false;
       if (finding.severity === "error") issue.severity = "error";

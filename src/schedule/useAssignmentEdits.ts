@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { batchEditApplies } from "../lib/board";
 import { editorFindingLabels } from "../lib/editorText";
 import { describeError } from "../lib/errors";
 import {
@@ -295,11 +296,7 @@ export function useAssignmentEdits({
     kind: "lock" | "unlock" | "open",
   ) {
     if (!schedule || targets.length === 0) return;
-    const eligible = targets.filter((row) => {
-      if (kind === "lock") return !row.locked;
-      if (kind === "unlock") return row.locked;
-      return !row.locked && !row.open_shift;
-    });
+    const eligible = targets.filter((row) => batchEditApplies(kind, row));
     if (eligible.length === 0) {
       setFeedback({
         message: "No selected shifts needed that change.",

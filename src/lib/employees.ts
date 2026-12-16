@@ -69,6 +69,11 @@ export const employmentLabels: Record<EmploymentType, string> = {
   part_time: "Part-time",
   prn: "PRN",
 };
+export const employmentShortLabels: Record<EmploymentType, string> = {
+  full_time: "FT",
+  part_time: "PT",
+  prn: "PRN",
+};
 export const timeOfDayLabels: Record<TimeOfDay, string> = {
   day: "Day",
   evening: "Evening",

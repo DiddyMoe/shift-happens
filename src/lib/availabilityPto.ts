@@ -69,6 +69,19 @@ export const ptoLabels: Record<PtoStatus, string> = {
   denied: "Denied",
   canceled: "Canceled",
 };
+// Tags follow the Availability Timeline: ok supplies coverage, plain is a soft
+// preference, warn is requested PTO, block marks unavailable or hard block,
+// danger is reserved for approved PTO, and muted has no scheduling effect.
+export const entryTagClass: Record<AvailabilityType | PtoStatus, string> = {
+  available: "tag tag-ok",
+  preferred: "tag",
+  unavailable: "tag tag-block",
+  hard_block: "tag tag-block",
+  requested: "tag tag-warn",
+  approved: "tag tag-danger",
+  denied: "tag tag-muted",
+  canceled: "tag tag-muted",
+};
 export function entryData(row: Entry): EntryDraft {
   const data: EntryData = {
     employee_id: row.employee_id,

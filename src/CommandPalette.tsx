@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { useAsyncQuery } from "./hooks/useCommandQuery";
 import { managerRoutes } from "./lib/appManifest";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import {
@@ -15,7 +16,7 @@ import {
 } from "./lib/employees";
 import { readCommandResult } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
-import { listSchedules, type Schedule } from "./lib/schedules";
+import { listSchedules, scheduleHref, type Schedule } from "./lib/schedules";
 import { THEMES, type ThemePreference } from "./lib/themes";
 
 interface CommandItem {
@@ -40,6 +41,33 @@ interface CommandPaletteProps {
   currentTheme: ThemePreference;
 }
 
+const NO_ENTITIES = {
+  employees: [] as readonly Employee[],
+  schedules: [] as readonly Schedule[],
+  failed: false,
+};
+
+// Load active staff and schedules each time the palette opens. One list
+// failing still leaves the other searchable.
+async function loadEntities() {
+  let failed = false;
+  const [employees, schedules] = await Promise.all([
+    listEmployees("active", null, "", { omit_notes: true })
+      .then(readCommandResult)
+      .catch(() => {
+        failed = true;
+        return [] as Employee[];
+      }),
+    listSchedules("non_archived")
+      .then(readCommandResult)
+      .catch(() => {
+        failed = true;
+        return [] as Schedule[];
+      }),
+  ]);
+  return { employees, schedules, failed };
+}
+
 export function CommandPalette({
   open,
   onClose,
@@ -59,21 +87,16 @@ export function CommandPalette({
     pathname === "/" ? new URLSearchParams(search).get("id") : null;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [loadingEntities, setLoadingEntities] = useState(false);
-  const [entitiesError, setEntitiesError] = useState(false);
   const keyboardNavRef = useRef(false);
-  const [entities, setEntities] = useState<{
-    employees: readonly Employee[];
-    schedules: readonly Schedule[];
-  }>({ employees: [], schedules: [] });
+  // Earlier results stay searchable while the palette refreshes them.
+  const entityQuery = useAsyncQuery(open ? "entities" : null, loadEntities);
+  const entities = entityQuery.data ?? NO_ENTITIES;
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
       setQuery("");
       setActiveIndex(0);
-      setEntitiesError(false);
-      setLoadingEntities(true);
     }
   }
 
@@ -86,36 +109,6 @@ export function CommandPalette({
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [open]);
-
-  // Load active staff and schedules lazily when the palette opens for instant entity search.
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    let failed = false;
-    void Promise.all([
-      listEmployees("active", null, "", { omit_notes: true })
-        .then(readCommandResult)
-        .catch(() => {
-          failed = true;
-          return [] as Employee[];
-        }),
-      listSchedules("non_archived")
-        .then(readCommandResult)
-        .catch(() => {
-          failed = true;
-          return [] as Schedule[];
-        }),
-    ]).then(([employees, schedules]) => {
-      if (!cancelled) {
-        setEntities({ employees, schedules });
-        setEntitiesError(failed);
-        setLoadingEntities(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
   }, [open]);
 
   const items = useMemo<readonly CommandItem[]>(() => {
@@ -220,7 +213,7 @@ export function CommandPalette({
       label: s.name,
       detail: `${s.status === "final" ? "Final" : "Draft"} · ${displayLocalDate(s.start_date)} to ${displayLocalDate(s.end_date)}`,
       keywords: `schedule roster plan ${s.name} ${s.status} ${s.start_date}`,
-      run: go(`/?id=${encodeURIComponent(s.id)}`),
+      run: go(scheduleHref(s.id)),
     }));
 
     const screenItems: CommandItem[] = managerRoutes.map((route) => ({
@@ -311,19 +304,14 @@ export function CommandPalette({
       trapDialogFocus(event);
       return;
     }
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       keyboardNavRef.current = true;
+      const step = event.key === "ArrowDown" ? 1 : -1;
       setActiveIndex((i) =>
-        filtered.length === 0 ? 0 : (i + 1) % filtered.length,
-      );
-      return;
-    }
-    if (event.key === "ArrowUp") {
-      event.preventDefault();
-      keyboardNavRef.current = true;
-      setActiveIndex((i) =>
-        filtered.length === 0 ? 0 : (i - 1 + filtered.length) % filtered.length,
+        filtered.length === 0
+          ? 0
+          : (i + step + filtered.length) % filtered.length,
       );
       return;
     }
@@ -436,9 +424,9 @@ export function CommandPalette({
           </div>
           <footer className="cmdk-footer">
             <span>
-              {loadingEntities
+              {entityQuery.loading
                 ? "Refreshing staff & schedules…"
-                : entitiesError
+                : entityQuery.currentData?.failed
                   ? "Some staff or schedule records couldn’t load."
                   : "Type a staff name, schedule, “call off”, or theme (Nord, Clinical, Paper)"}
             </span>

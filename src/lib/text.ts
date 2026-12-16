@@ -9,6 +9,11 @@ export function capitalize(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** "1 shift", "3 shifts"; pass `many` for irregular plurals. */
+export function plural(count: number, one: string, many = one + "s") {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
 // HTML maxlength counts UTF-16 code units. Rust counts Unicode scalars after trimming.
 export function nameError(value: string, field: string) {
   const text = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");

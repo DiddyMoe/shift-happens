@@ -1,8 +1,9 @@
 import { useMemo } from "react";
 import { Popover } from "../Popover";
 import { shortWeekdays, shortMonths } from "../lib/calendar";
-import { boardShiftClock, isOpen } from "../lib/board";
+import { boardShiftClock, isOpen, weekSpanLabel } from "../lib/board";
 import { formatHours } from "../lib/duration";
+import { employmentShortLabels } from "../lib/employees";
 import { magnetStyle } from "../lib/magnetColor";
 import type { Assignment } from "../lib/schedules";
 import type { StaffWindowMetrics } from "../lib/schedulingPolicy";
@@ -50,17 +51,10 @@ export function BoardHeader({
       const slice = days.slice(i, i + 7);
       if (!slice.length) continue;
       const a = slice[0]!;
-      const b = slice.at(-1)!;
-      const mA = shortMonths[Number(a.date.slice(5, 7)) - 1] ?? "";
-      const mB = shortMonths[Number(b.date.slice(5, 7)) - 1] ?? "";
-      const dA = Number(a.date.slice(8));
-      const dB = Number(b.date.slice(8));
-      const spanText =
-        mA === mB ? `${mA} ${dA}–${dB}` : `${mA} ${dA}–${mB} ${dB}`;
       const wk = Math.floor(i / 7) + 1;
       bands.push({
         key: a.date,
-        label: `Wk ${wk} · ${spanText}`,
+        label: `Wk ${wk} · ${weekSpanLabel(a.date, slice.at(-1)!.date)}`,
         span: slice.length,
         zoomDate: slice.find((d) => d.inRange)?.date,
         even: wk % 2 === 0,
@@ -327,12 +321,6 @@ const noHours: StaffWindowMetrics = {
   employmentType: null,
 };
 
-const shortEmpType = {
-  full_time: "FT",
-  part_time: "PT",
-  prn: "PRN",
-} as const;
-
 /**
  * Stephen Few Bullet Graph for staff weekly/window hours:
  * Replaces circular SVG rings with an aligned horizontal bar along a shared
@@ -529,7 +517,7 @@ export function BoardRowHeader({
                   title="Employment type and minimum target for complete periods in view"
                 >
                   {metrics.employmentType
-                    ? shortEmpType[metrics.employmentType]
+                    ? employmentShortLabels[metrics.employmentType]
                     : "Staff"}
                   {metrics.targetMinutes !== null
                     ? ` · ${formatHours(metrics.targetMinutes)}`

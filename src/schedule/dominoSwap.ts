@@ -1,6 +1,7 @@
 import type { AssignmentIndex } from "../lib/board";
 import type { Employee } from "../lib/employees";
 import { localWeekday, parseLocalDate } from "../lib/localDate";
+import { isActive } from "../lib/records";
 import type { Candidates } from "../lib/scheduleEditor";
 import type { Assignment } from "../lib/schedules";
 import {
@@ -25,7 +26,7 @@ export interface DominoChain {
 }
 
 function employeeMatchesShiftBasics(emp: Employee, shift: Assignment): boolean {
-  if (emp.archived_at !== null || emp.active_status !== "active") return false;
+  if (!isActive(emp)) return false;
   if (emp.requires_explicit_availability) return false;
   if (shift.shift_night_snapshot && !emp.can_work_night_shift) return false;
   if (shift.shift_category_snapshot === "day" && !emp.can_work_day_shift)
@@ -51,6 +52,16 @@ function employeeMatchesShiftBasics(emp: Employee, shift: Assignment): boolean {
     if (!isWeekend && !emp.can_work_weekdays) return false;
   }
   return true;
+}
+
+function restBelowMinimum(
+  rest: { restBeforeMinutes: number | null; restAfterMinutes: number | null },
+  minimum: number,
+): boolean {
+  return (
+    (rest.restBeforeMinutes !== null && rest.restBeforeMinutes < minimum) ||
+    (rest.restAfterMinutes !== null && rest.restAfterMinutes < minimum)
+  );
 }
 
 function weekPaidMinutes(
@@ -108,9 +119,7 @@ export function findDominoChains(
   );
   if (warnCandidates.length === 0) return [];
 
-  const activeStaff = [...roster.employeesById.values()].filter(
-    (e) => e.archived_at === null && e.active_status === "active",
-  );
+  const activeStaff = [...roster.employeesById.values()].filter(isActive);
 
   const chains: DominoChain[] = [];
   const usedPairs = new Set<string>();
@@ -157,14 +166,7 @@ export function findDominoChains(
         remainingA,
         targetRestCalc,
       );
-      if (
-        (restA.restBeforeMinutes !== null &&
-          restA.restBeforeMinutes < policy.minimumRestMinutes) ||
-        (restA.restAfterMinutes !== null &&
-          restA.restAfterMinutes < policy.minimumRestMinutes)
-      ) {
-        continue;
-      }
+      if (restBelowMinimum(restA, policy.minimumRestMinutes)) continue;
 
       const shiftARestCalc = prepareRestCalculation(shiftA, policy);
       let bestB: {
@@ -201,14 +203,7 @@ export function findDominoChains(
           shiftsB,
           shiftARestCalc,
         );
-        if (
-          (restB.restBeforeMinutes !== null &&
-            restB.restBeforeMinutes < policy.minimumRestMinutes) ||
-          (restB.restAfterMinutes !== null &&
-            restB.restAfterMinutes < policy.minimumRestMinutes)
-        ) {
-          continue;
-        }
+        if (restBelowMinimum(restB, policy.minimumRestMinutes)) continue;
 
         if (!bestB || bBefore < bestB.before) {
           bestB = { emp: empB, before: bBefore, after: bAfter };
