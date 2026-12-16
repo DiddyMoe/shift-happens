@@ -120,7 +120,8 @@ change.
   reset button), **Positions & coverage** (`/positions-coverage`, separated into
   **Daily coverage**, **Positions**, and **Staff position restrictions** tabs),
   and **Holidays** (`/holidays`, with year stepper, paired yearly rotation
-  summary, and immediate live date preview).
+  summary, a 12-month strip of the year's active holidays, and immediate live
+  date preview).
 - **Utilities:** **Backup** (`/backup`), **Settings** (`/settings`, tabbed into
   **Appearance & Themes** with a 19-theme visual gallery, **Scheduling rules**,
   and **Welcome & System**), **Quick Theme Switcher** popover, **Welcome
@@ -718,8 +719,8 @@ and hour rules before generating.
   splits them. Holidays with no set have no group requirement; employees with
   no group match neither set.
 - **Collisions:** Two active holidays landing on the same date are allowed to be
-  saved (and flagged in the collision preview), but **block schedule
-  generation** until resolved.
+  saved (and flagged in the collision preview and the month strip), but **block
+  schedule generation** until resolved.
 - Active holidays using custom coverage block retirement of their linked
   holiday-custom template.
 

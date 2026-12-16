@@ -9,9 +9,13 @@ import { holidaySets } from "./labels";
 
 function HolidaySetTag({ set }: { set: HolidaySet }) {
   const label = holidaySets.find((s) => s.value === set)?.label ?? set;
-  return (
-    <span className={set === "none" ? "tag tag-muted" : "tag"}>{label}</span>
-  );
+  const tone =
+    set === "a"
+      ? "tag tag-set-a"
+      : set === "b"
+        ? "tag tag-set-b"
+        : "tag tag-muted";
+  return <span className={tone}>{label}</span>;
 }
 
 export function HolidayList({

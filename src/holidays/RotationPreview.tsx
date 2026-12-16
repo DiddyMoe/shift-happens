@@ -3,16 +3,30 @@ import type { RotationPreview as Rotation } from "../lib/holidays";
 import { groupLabel } from "./labels";
 
 /** Which employee group works each holiday set in the chosen year. */
-export function RotationPreview({ rotation }: { rotation: Rotation }) {
+export function RotationPreview({
+  rotation,
+  setACount,
+  setBCount,
+}: {
+  rotation: Rotation;
+  setACount?: number | undefined;
+  setBCount?: number | undefined;
+}) {
   return (
-    <section aria-labelledby="rotation-title">
-      <h2 id="rotation-title">{rotation.year} rotation</h2>
-      <p className="hol-rotation-summary">
-        <strong>Group {groupLabel(rotation.set_a_group)}</strong> works{" "}
-        <strong>Set A</strong> holidays ·{" "}
-        <strong>Group {groupLabel(rotation.set_b_group)}</strong> works{" "}
-        <strong>Set B</strong> holidays
-      </p>
+    <section className="hol-rotation-block" aria-labelledby="rotation-title">
+      <div className="hol-rotation-pills">
+        <h2 id="rotation-title" className="hol-rotation-heading">
+          {rotation.year} rotation
+        </h2>
+        <span className="tag tag-set-a">
+          Set A → Group {groupLabel(rotation.set_a_group)}
+          {setACount !== undefined ? ` (${setACount})` : ""}
+        </span>
+        <span className="tag tag-set-b">
+          Set B → Group {groupLabel(rotation.set_b_group)}
+          {setBCount !== undefined ? ` (${setBCount})` : ""}
+        </span>
+      </div>
       <HowItWorks label="How yearly rotation works">
         <p>
           Holiday groups alternate every year starting from{" "}

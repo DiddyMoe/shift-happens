@@ -1,4 +1,4 @@
-import { type RecordFilter, matchesFilter } from "../lib/records";
+import { type RecordFilter, isActive, matchesFilter } from "../lib/records";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import { useMemo, useState } from "react";
 import { textSearchKey } from "../lib/text";
@@ -25,9 +25,11 @@ import {
   type CoverageBehavior,
   type Holiday,
   type HolidayData,
+  type HolidayListEntry,
   type HolidaySet,
 } from "../lib/holidays";
 import { readCommandResult } from "../lib/ipc";
+import { shortMonths } from "../lib/calendar";
 import { CollisionList } from "./CollisionList";
 import { HolidayForm } from "./HolidayForm";
 import { HolidayList } from "./HolidayList";
@@ -318,16 +320,40 @@ export function Holidays() {
           className={refreshing ? "is-refreshing" : undefined}
           aria-busy={refreshing}
         >
-          <div className="hol-year">
-            <RotationPreview rotation={current.rotation} />
-            <CollisionList
+          <div className="hol-overview">
+            <div className="hol-status-bar">
+              <RotationPreview
+                rotation={current.rotation}
+                setACount={
+                  current.holidays.filter(
+                    (h) => isActive(h) && h.holiday_set === "a",
+                  ).length
+                }
+                setBCount={
+                  current.holidays.filter(
+                    (h) => isActive(h) && h.holiday_set === "b",
+                  ).length
+                }
+              />
+              <CollisionList
+                year={year}
+                collisions={current.collisions}
+                disabled={busy || refreshing}
+                onSelectHoliday={(id) => {
+                  const match = current.holidays.find((r) => r.id === id);
+                  if (match) requestSwitch({ kind: "row", row: match });
+                }}
+              />
+            </div>
+            <HolidayYearStrip
               year={year}
-              collisions={current.collisions}
+              holidays={current.holidays}
+              collisionDates={
+                new Set(current.collisions.collisions.map((c) => c.date))
+              }
+              selectedId={draft?.row?.id ?? null}
               disabled={busy || refreshing}
-              onSelectHoliday={(id) => {
-                const match = current.holidays.find((r) => r.id === id);
-                if (match) requestSwitch({ kind: "row", row: match });
-              }}
+              onSelect={(row) => requestSwitch({ kind: "row", row })}
             />
           </div>
           <div className="split">
@@ -402,5 +428,84 @@ export function Holidays() {
         />
       )}
     </section>
+  );
+}
+
+function HolidayYearStrip({
+  year,
+  holidays,
+  collisionDates,
+  selectedId,
+  disabled,
+  onSelect,
+}: {
+  year: number;
+  holidays: readonly HolidayListEntry[];
+  collisionDates: ReadonlySet<string>;
+  selectedId: string | null;
+  disabled: boolean;
+  onSelect: (row: HolidayListEntry) => void;
+}) {
+  const active = holidays.filter(
+    (h) => isActive(h) && h.resolved_date !== null,
+  );
+  const byMonth: HolidayListEntry[][] = Array.from({ length: 12 }, () => []);
+  for (const h of active) {
+    const monthIndex = Number(h.resolved_date!.slice(5, 7)) - 1;
+    if (monthIndex >= 0 && monthIndex < 12) byMonth[monthIndex]!.push(h);
+  }
+  for (const bucket of byMonth) {
+    bucket.sort((a, b) =>
+      (a.resolved_date ?? "").localeCompare(b.resolved_date ?? ""),
+    );
+  }
+  return (
+    <div
+      className="hol-month-strip"
+      role="region"
+      aria-label={`${year} 12-month holiday distribution`}
+    >
+      {shortMonths.map((label, idx) => {
+        const items = byMonth[idx] ?? [];
+        const hasCollision = items.some(
+          (h) =>
+            h.resolved_date !== null && collisionDates.has(h.resolved_date),
+        );
+        const clustered = items.length >= 2;
+        return (
+          <div
+            key={label}
+            className={`hol-month-cell${hasCollision ? " is-collision" : clustered ? " is-clustered" : ""}`}
+          >
+            <span className="hol-month-name">{label}</span>
+            {items.map((h) => {
+              const setCls =
+                h.holiday_set === "a"
+                  ? " is-set-a"
+                  : h.holiday_set === "b"
+                    ? " is-set-b"
+                    : "";
+              const selCls = h.id === selectedId ? " is-selected" : "";
+              const dayNum = h.resolved_date
+                ? Number(h.resolved_date.slice(8, 10))
+                : "";
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  disabled={disabled}
+                  className={`hol-month-pill${setCls}${selCls}`}
+                  title={`${h.name} · ${h.resolved_date}`}
+                  onClick={() => onSelect(h)}
+                >
+                  {dayNum ? `${dayNum} ` : ""}
+                  {h.name}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })}
+    </div>
   );
 }

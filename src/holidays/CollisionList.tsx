@@ -17,12 +17,14 @@ export function CollisionList({
   const count = collisions.collision_count;
   const unlisted = collisions.omitted_diagnostic_count;
   return (
-    <section aria-labelledby="collisions-title">
-      <h2 id="collisions-title">Holiday collisions</h2>
+    <section className="hol-collision-block" aria-labelledby="collisions-title">
+      <h2 id="collisions-title" className="visually-hidden">
+        Holiday collisions
+      </h2>
       {count === 0 ? (
-        <p className="muted" role="status">
-          No two active holidays share a date in {year}.
-        </p>
+        <span className="tag tag-ok" role="status">
+          ✓ No collisions in {year}
+        </span>
       ) : (
         <div className="notice notice-warn" role="alert">
           <p>
