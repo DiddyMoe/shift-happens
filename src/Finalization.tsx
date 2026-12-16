@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { trapDialogFocus } from "./lib/dialogFocus";
+import { ModalDialog } from "./components/ModalDialog";
 import {
   positionLabel,
   type AssignmentIndex,
@@ -172,13 +172,6 @@ export function Finalization({
   } | null>(null);
   const [discardNotes, setDiscardNotes] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const modal = dialog.current;
-    if (!review || !modal) return;
-    modal.showModal();
-    return () => modal.close();
-  }, [review]);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
@@ -196,7 +189,7 @@ export function Finalization({
   }, [celebrate]);
 
   async function beginFinalize() {
-    if (inFlight.current || disabled) return;
+    if (inFlight.current || disabled || busy || review) return;
     const captured = schedule;
     const serial = ++sequence.current;
     inFlight.current = true;
@@ -369,7 +362,10 @@ export function Finalization({
       <button
         type="button"
         className="btn btn-sm btn-primary"
-        disabled={disabled || busy || checking || review !== null}
+        // Stays focusable while it works, so focus returns here when the
+        // review closes.
+        disabled={disabled}
+        aria-disabled={busy || checking || review !== null}
         onClick={() => void beginFinalize()}
       >
         {checking ? "Checking rules…" : "Finalize…"}
@@ -433,16 +429,11 @@ export function Finalization({
       )}
 
       {review && (
-        <dialog
-          closedby="any"
-          className="dialog dialog-wide finalize-review-dialog"
-          ref={dialog}
-          onKeyDown={trapDialogFocus}
+        <ModalDialog
+          className="dialog finalize-review-dialog"
           aria-labelledby="review-title"
-          onCancel={(e) => {
-            e.preventDefault();
-            if (!busy) setReview(null);
-          }}
+          busy={busy}
+          onClose={() => setReview(null)}
         >
           <h2 id="review-title">
             Review &amp; finalize · {review.schedule.name}
@@ -614,7 +605,7 @@ export function Finalization({
               </button>
             </section>
           </div>
-        </dialog>
+        </ModalDialog>
       )}
     </div>
   );
