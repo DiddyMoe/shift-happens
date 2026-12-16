@@ -250,6 +250,27 @@ export function RoleMatrix({
         >
           <table className="role-matrix-table">
             <thead>
+              <tr className="rm-group-row">
+                <th scope="col" className="rm-staff-col rm-group-head">
+                  Active staff
+                </th>
+                <th
+                  scope="colgroup"
+                  colSpan={CAP_COLS.length}
+                  className="rm-group-head rm-group-end"
+                >
+                  Shift &amp; day capabilities
+                </th>
+                {activePositions.length > 0 && (
+                  <th
+                    scope="colgroup"
+                    colSpan={activePositions.length}
+                    className="rm-group-head"
+                  >
+                    Positions
+                  </th>
+                )}
+              </tr>
               <tr>
                 <th scope="col" className="rm-staff-col">
                   Staff ({editableEmployees.length})
