@@ -217,6 +217,16 @@ export function Backup({
               ? "Save a safety copy…"
               : "Back up now…"}
         </button>
+        {loading && (
+          <p className="status-line" role="status">
+            Loading backup details…
+          </p>
+        )}
+        {busy && (
+          <p className="status-line" role="status">
+            Backing up and checking the copy… Keep Shift Happens open.
+          </p>
+        )}
         <p className="fine-print">
           Backup files are not encrypted—store them in a hospital-approved
           location such as an access-controlled department drive or encrypted
@@ -231,16 +241,6 @@ export function Backup({
             }
             onRetry={history.reload}
           />
-        )}
-        {loading && (
-          <p className="status-line" role="status">
-            Loading backup details…
-          </p>
-        )}
-        {busy && (
-          <p className="status-line" role="status">
-            Backing up and checking the copy… Keep Shift Happens open.
-          </p>
         )}
       </div>
       {confirmation && (
