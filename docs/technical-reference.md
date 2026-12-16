@@ -1122,7 +1122,10 @@ never swapped in place:
    `restore-backups/replaced-<time>/` (retrying ~10 s for Windows file locks),
    moves the staged file into place, verifies its SHA-256, and removes the
    marker. Normal startup classification then runs (upgrading older backups if
-   needed). Nothing in `restore-backups/` is ever deleted automatically.
+   needed). Nothing in `restore-backups/` is ever deleted automatically. If
+   the marker cannot be read and no live database is present, startup stays
+   blocked and names `restore-pending.json` as the file to remove once
+   `restore-backups/` has been copied.
 
 ---
 

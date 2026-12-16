@@ -92,6 +92,13 @@ fn startup_conflict(replaced: &Path) -> AppError {
     error.context.recovery_path = Some(display_path(replaced));
     error
 }
+fn unreadable_marker(paths: &DatabasePaths) -> AppError {
+    let mut error = restore_failed(
+        "An interrupted restore left a record that cannot be read, so it cannot be finished. Your previous data is kept in the folder shown. Keep a copy of that folder, then remove restore-pending.json from the folder that holds it and open Shift Happens again.",
+    );
+    error.context.recovery_path = Some(display_path(&paths.restore_backups()));
+    error
+}
 
 /// One staged copy at a time. A newer stage or a successful apply consumes it.
 struct StagedRestore {
@@ -830,7 +837,7 @@ pub(crate) fn apply_pending_restore(
         // Markers are published whole, so this is unexpected. Without a live
         // database the files may already be aside: never start a new database.
         if regular_file(&paths.main).map_or(true, |main| main.is_none()) {
-            return Err(startup_conflict(&paths.restore_backups()));
+            return Err(unreadable_marker(paths));
         }
         return abandon(paths, None, clock);
     };
