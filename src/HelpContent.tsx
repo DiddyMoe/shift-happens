@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
 import {
   howTo,
@@ -101,6 +101,7 @@ function Topics({
 export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
   const [section, setSection] = useState<Section>("start");
   const [search, setSearch] = useState("");
+  const sectionRef = useRef<HTMLElement>(null);
   const query = search.trim().toLowerCase();
 
   const matchingSetup = query
@@ -165,6 +166,7 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
                 onClick={() => {
                   setSearch("");
                   setSection(s.key);
+                  if (sectionRef.current) sectionRef.current.scrollTop = 0;
                 }}
               >
                 {s.label}
@@ -174,7 +176,11 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
         </ul>
       </nav>
 
-      <section className="help-section" aria-labelledby="help-section-title">
+      <section
+        ref={sectionRef}
+        className="help-section"
+        aria-labelledby="help-section-title"
+      >
         {query ? (
           <>
             <h3 id="help-section-title">
