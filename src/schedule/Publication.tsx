@@ -48,13 +48,15 @@ export function Publication({
   const clearing = !invalid && !draft && !!saved;
   const disabled = busy || !dirty || invalid || draft > today;
   useWindowDraft(dirty, "publication date for " + label);
-  function editDate(input: HTMLInputElement) {
-    // A partially filled native date has the same value as an empty one.
-    const partial = input.validity.badInput;
+  function editDate(value: string, partial = false) {
     setIncomplete(partial);
-    setDraft(input.value);
-    onDirty?.(partial || input.value !== (saved ?? ""));
+    setDraft(value);
+    onDirty?.(partial || value !== (saved ?? ""));
     setError("");
+  }
+  // A partially filled native date has the same value as an empty one.
+  function editInput(input: HTMLInputElement) {
+    editDate(input.value, input.validity.badInput);
   }
   async function save() {
     if (disabled) return;
@@ -110,16 +112,24 @@ export function Publication({
             max={today}
             min="0001-01-01"
             value={draft}
-            onChange={(e) => editDate(e.currentTarget)}
+            onChange={(e) => editInput(e.currentTarget)}
             onKeyUp={(e) => {
               // Erasing the final segment can change validity without
               // changing the empty string exposed by the date control.
               if (e.currentTarget.validity.badInput !== incomplete)
-                editDate(e.currentTarget);
+                editInput(e.currentTarget);
             }}
             disabled={busy}
           />
-          <button className="btn btn-sm" disabled={disabled}>
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            disabled={busy || draft === today}
+            onClick={() => editDate(today)}
+          >
+            Today
+          </button>
+          <button className="btn btn-sm btn-primary" disabled={disabled}>
             {busy
               ? "Saving…"
               : clearing
@@ -130,12 +140,18 @@ export function Publication({
           </button>
         </div>
       )}
-      <span role="status">{leadTime(plan.start_date, saved)}</span>
+      <span role="status" className={saved ? "tag tag-ok" : "tag"}>
+        {leadTime(plan.start_date, saved)}
+      </span>
       {invalid && (
-        <p role="alert">Enter a complete date or clear all the date fields.</p>
+        <p className="notice notice-error" role="alert">
+          Enter a complete date or clear all the date fields.
+        </p>
       )}
       {!invalid && draft > today && !plan.archived_at && (
-        <p role="alert">Choose today or an earlier publication date.</p>
+        <p className="notice notice-error" role="alert">
+          Choose today or an earlier publication date.
+        </p>
       )}
       {clearing && (
         <p className="notice notice-warn">
@@ -160,7 +176,11 @@ export function Publication({
           </p>
         </Confirmation>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      )}
     </form>
   );
 }

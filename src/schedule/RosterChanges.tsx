@@ -161,16 +161,21 @@ function summarize({ changes, label_changes }: RosterReport) {
     ),
   };
 }
-function shifts(rows: ShiftChange[]) {
+function shifts(rows: ShiftChange[], kind: "removed" | "added") {
   return rows.length
     ? rows.map((row) => (
-        <div key={row.assignment_id}>
-          {displayShiftInterval(row)} · {row.position}
-          {row.change === "added"
-            ? " · added shift"
-            : row.change === "removed"
-              ? " · shift removed"
-              : ""}
+        <div key={row.assignment_id} className={`change-pill is-${kind}`}>
+          <span className="change-pill-sign" aria-hidden="true">
+            {kind === "removed" ? "−" : "+"}
+          </span>
+          <span>
+            {displayShiftInterval(row)} · <strong>{row.position}</strong>
+            {row.change === "added"
+              ? " · added shift"
+              : row.change === "removed"
+                ? " · shift removed"
+                : ""}
+          </span>
         </div>
       ))
     : "—";
@@ -214,10 +219,14 @@ export function RosterChanges({
   const baseline = published ? "publication" : "last final";
   const canRecord =
     published && schedule.status === "final" && !schedule.archived_at;
+  const compactRecordOnly =
+    Boolean(onRecorded) && !revision && !result.loading && !result.error;
   return (
     <ModalDialog
       portal
-      className="print-dialog"
+      className={
+        compactRecordOnly ? "dialog record-pub-dialog" : "print-dialog"
+      }
       aria-labelledby="change-title"
       busy={busy}
       onClose={close}
@@ -234,19 +243,24 @@ export function RosterChanges({
           {onRecorded ? "Record publication" : "Changes since " + baseline}
         </h2>
         <div className="cluster">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={close}
+          >
+            Close
+          </button>
           {(!onRecorded || !!revision) && (
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-sm btn-primary"
               disabled={!ready || busy}
               onClick={() => window.print()}
             >
               Print changes…
             </button>
           )}
-          <button type="button" className="btn" disabled={busy} onClick={close}>
-            Close
-          </button>
         </div>
       </div>
       <div className="print-dialog-body">
@@ -275,84 +289,107 @@ export function RosterChanges({
           <p role="status">Comparing assignments…</p>
         ) : result.error ? (
           <LoadError message={result.error} onRetry={result.reload} />
-        ) : !revision && onRecorded ? null : !revision ? (
-          <p className="notice notice-info">
-            {published
-              ? "No staff publication was recorded for this schedule. A publication can be recorded on an active final."
-              : "No earlier final roster was captured. Reopening a final schedule saves its assignments for comparison."}
-          </p>
         ) : !report ? (
-          <p className="notice notice-error">
-            The shift list changed. Reopen this schedule before comparing.
-          </p>
+          // A settled read without a recorded revision has nothing to compare.
+          onRecorded ? null : (
+            <p className="notice notice-info">
+              {published
+                ? "No staff publication was recorded for this schedule. A publication can be recorded on an active final."
+                : "No earlier final roster was captured. Reopening a final schedule saves its assignments for comparison."}
+            </p>
+          )
         ) : (
-          <article className="schedule-print-preview">
-            <header className="schedule-print-header">
-              <h2>
-                {schedule.name} · Changes since {baseline}
-              </h2>
-              <p>
-                {schedule.start_date} – {schedule.end_date} ·{" "}
-                {published && <>Published {data?.published_on} · </>}
-                {report.changed} changed{" "}
-                {report.changed === 1 ? "slot" : "slots"}
-              </p>
-              {report.reusedName && (
-                <p>
-                  Different people share a name across these rosters. Confirm
-                  each change with the staff involved before sharing.
-                </p>
-              )}
-              {(report.newlyOpen > 0 || report.filled > 0) && (
-                <p>
-                  {report.newlyOpen} newly open · {report.filled} previously
-                  open {report.filled === 1 ? "shift" : "shifts"} filled
-                </p>
-              )}
-            </header>
-            {!!report.labelChanges.length && (
-              <section>
-                <h3>Printed names on shifts kept by the same person</h3>
-                {report.labelChanges.map(({ before, after, employee_id }) => (
-                  <p key={JSON.stringify([employee_id, before, after])}>
-                    {before} → {after}
-                  </p>
-                ))}
-              </section>
-            )}
-            {report.changed === 0 ? (
-              <p>
-                Assignments match the{" "}
-                {published ? "published roster" : "earlier final roster"}.
-              </p>
-            ) : (
-              <div className="print-table-scroll">
-                <table className="schedule-print-table change-sheet">
-                  <thead>
-                    <tr>
-                      <th scope="col">Staff</th>
-                      <th scope="col">Removed since {baseline}</th>
-                      <th scope="col">Added to current roster</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.groups.map((g) => (
-                      <tr key={g.id ?? "open"}>
-                        <th scope="row">
-                          {g.previousLabel && g.previousLabel !== g.label && (
-                            <>{g.previousLabel} → </>
-                          )}
-                          {g.label}
-                        </th>
-                        <td>{shifts(g.removed)}</td>
-                        <td>{shifts(g.added)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          <>
+            {report.changed > 0 && (
+              <div className="kpi-strip change-kpi-strip export-controls">
+                <div className="kpi-tile">
+                  <span className="kpi-label">Staff affected</span>
+                  <span className="kpi-value">{report.groups.length}</span>
+                </div>
+                <div className="kpi-tile">
+                  <span className="kpi-label">Changed slots</span>
+                  <span className="kpi-value">{report.changed}</span>
+                </div>
+                <div
+                  className={`kpi-tile${report.newlyOpen > 0 ? " is-warn" : ""}`}
+                >
+                  <span className="kpi-label">Newly open</span>
+                  <span className="kpi-value">{report.newlyOpen}</span>
+                </div>
+                <div className={`kpi-tile${report.filled > 0 ? " is-ok" : ""}`}>
+                  <span className="kpi-label">Open slots filled</span>
+                  <span className="kpi-value">{report.filled}</span>
+                </div>
               </div>
             )}
-          </article>
+            <article className="schedule-print-preview">
+              <header className="schedule-print-header">
+                <h2>
+                  {schedule.name} · Changes since {baseline}
+                </h2>
+                <p>
+                  {schedule.start_date} – {schedule.end_date} ·{" "}
+                  {published && <>Published {data?.published_on} · </>}
+                  {report.changed} changed{" "}
+                  {report.changed === 1 ? "slot" : "slots"}
+                </p>
+                {report.reusedName && (
+                  <p>
+                    Different people share a name across these rosters. Confirm
+                    each change with the staff involved before sharing.
+                  </p>
+                )}
+                {(report.newlyOpen > 0 || report.filled > 0) && (
+                  <p>
+                    {report.newlyOpen} newly open · {report.filled} previously
+                    open {report.filled === 1 ? "shift" : "shifts"} filled
+                  </p>
+                )}
+              </header>
+              {!!report.labelChanges.length && (
+                <section>
+                  <h3>Printed names on shifts kept by the same person</h3>
+                  {report.labelChanges.map(({ before, after, employee_id }) => (
+                    <p key={JSON.stringify([employee_id, before, after])}>
+                      {before} → {after}
+                    </p>
+                  ))}
+                </section>
+              )}
+              {report.changed === 0 ? (
+                <p>
+                  Assignments match the{" "}
+                  {published ? "published roster" : "earlier final roster"}.
+                </p>
+              ) : (
+                <div className="print-table-scroll">
+                  <table className="schedule-print-table change-sheet">
+                    <thead>
+                      <tr>
+                        <th scope="col">Staff</th>
+                        <th scope="col">Removed since {baseline}</th>
+                        <th scope="col">Added to current roster</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.groups.map((g) => (
+                        <tr key={g.id ?? "open"}>
+                          <th scope="row">
+                            {g.previousLabel && g.previousLabel !== g.label && (
+                              <>{g.previousLabel} → </>
+                            )}
+                            {g.label}
+                          </th>
+                          <td>{shifts(g.removed, "removed")}</td>
+                          <td>{shifts(g.added, "added")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </article>
+          </>
         )}
       </div>
     </ModalDialog>
