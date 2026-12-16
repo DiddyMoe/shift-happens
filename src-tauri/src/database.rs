@@ -608,10 +608,14 @@ async fn migration_state(connection: &mut SqliteConnection) -> AppResult<Migrati
 
 pub async fn inspect_migration_state(paths: &DatabasePaths) -> AppResult<MigrationState> {
     let mut connection = open_main(paths, true).await?;
-    inspect_engine(&mut connection).await?;
-    let mut tx = connection.begin().await?;
-    let result = migration_state(&mut tx).await;
-    tx.rollback().await?;
+    let result = async {
+        inspect_engine(&mut connection).await?;
+        let mut tx = connection.begin().await?;
+        let state = migration_state(&mut tx).await;
+        tx.rollback().await?;
+        state
+    }
+    .await;
     close_after(connection, result).await
 }
 
