@@ -79,29 +79,32 @@ impl Policy {
                     .setting(key)
                 })
         };
-        let integer = |key: &str| match value(key)? {
-            Some(SettingValue::Integer(v)) => Ok(*v),
-            _ => Err(AppError::new(
+        let wrong_type = |key: &str| {
+            AppError::new(
                 ErrorCode::InvalidSetting,
                 "A generation setting has the wrong type.",
             )
-            .setting(key)),
+            .setting(key)
+        };
+        let integer = |key: &str| match value(key)? {
+            Some(SettingValue::Integer(v)) => Ok(*v),
+            _ => Err(wrong_type(key)),
         };
         Ok(Self {
             workweek: match value("workweek_start_weekday")? {
                 Some(SettingValue::Weekday(w)) => *w,
-                _ => return Err(arithmetic_error()),
+                _ => return Err(wrong_type("workweek_start_weekday")),
             },
             anchor: match value("two_week_period_anchor_date")? {
                 None => None,
                 Some(SettingValue::Date(d)) => Some(LocalDate::parse(d)?),
-                _ => return Err(arithmetic_error()),
+                _ => return Err(wrong_type("two_week_period_anchor_date")),
             },
             holiday_year: integer("holiday_rotation_start_year")?,
             consecutive: integer("max_consecutive_workdays")?,
             quick: match value("quick_turnaround_rule_enabled")? {
                 Some(SettingValue::Boolean(v)) => *v,
-                _ => return Err(arithmetic_error()),
+                _ => return Err(wrong_type("quick_turnaround_rule_enabled")),
             },
             rest: integer("minimum_rest_minutes_between_shifts")?,
             overtime: integer("weekly_overtime_threshold_minutes")?,
