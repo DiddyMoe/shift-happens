@@ -2,6 +2,8 @@
 //! Windows replacement uses a same-volume MoveFileExW and an invocation-owned hard
 //! link to the original. Failure is classified by observed identities; an ambiguous
 //! result retains the original link and blocks retry. No crash-atomicity claim.
+#![allow(unsafe_code, reason = "Windows file calls with no safe wrapper")]
+
 use crate::error::{AppError, AppResult, ErrorCode};
 use std::{
     collections::{HashMap, VecDeque},

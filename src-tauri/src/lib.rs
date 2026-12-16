@@ -63,6 +63,7 @@ use tauri::Manager;
 // first so an already running app doesn't look like a successful backup.
 // This check can only reject work. The plugin and directory lock still run.
 #[cfg(windows)]
+#[allow(unsafe_code, reason = "one Windows call with no safe wrapper")]
 fn instance_window_exists(identifier: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
     let wide = |s: String| s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
@@ -200,6 +201,10 @@ pub fn run() {
 }
 
 /// Release builds have no console, so without this the app would vanish silently.
+#[cfg_attr(
+    windows,
+    allow(unsafe_code, reason = "one Windows call with no safe wrapper")
+)]
 fn show_failure(started: bool, logged: bool) {
     let mut text = String::from(if started {
         "Shift Happens stopped unexpectedly. Open it again to continue."

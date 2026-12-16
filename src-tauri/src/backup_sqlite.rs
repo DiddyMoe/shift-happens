@@ -1,5 +1,7 @@
 //! Narrow RAII wrapper over the *same* libsqlite3-sys linked by SQLx. No domain
 //! queries or second data layer. Explicit finish/close errors are never ignored.
+#![allow(unsafe_code, reason = "calls into the SQLite library that SQLx links")]
+
 use crate::{
     database::{BUSY_TIMEOUT, PROGRESS_STEPS, SqliteEngine, require_safe_engine},
     error::{AppError, AppResult, ErrorCode},
