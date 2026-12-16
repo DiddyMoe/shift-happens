@@ -2,15 +2,19 @@ import { useState, type ReactNode } from "react";
 import { ModalDialog } from "../components/ModalDialog";
 export function ReviewDialog({
   title,
+  subtitle,
   onClose,
   busy = false,
   className = "",
+  footer,
   children,
 }: {
   title: string;
+  subtitle?: ReactNode;
   onClose: () => void;
   busy?: boolean;
   className?: string;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -21,13 +25,22 @@ export function ReviewDialog({
       busy={busy}
       onClose={onClose}
     >
-      <header>
-        <h2 id="plan-review-title">{title}</h2>
-        <button className="btn btn-sm" disabled={busy} onClick={onClose}>
+      <header className="plan-review-head">
+        <div className="plan-review-title-wrap">
+          <h2 id="plan-review-title">{title}</h2>
+          {subtitle && <div className="plan-review-sub">{subtitle}</div>}
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={busy}
+          onClick={onClose}
+        >
           Close
         </button>
       </header>
-      {children}
+      <div className="plan-review-body">{children}</div>
+      {footer && <footer className="plan-review-footer">{footer}</footer>}
     </ModalDialog>
   );
 }
