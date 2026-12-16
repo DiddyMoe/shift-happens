@@ -4,6 +4,7 @@ import {
   UnsavedIndicator,
 } from "../components/RecordStatusTag";
 import type { HolidayListEntry, HolidaySet } from "../lib/holidays";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { holidaySets } from "./labels";
 
 function HolidaySetTag({ set }: { set: HolidaySet }) {
@@ -60,7 +61,9 @@ export function HolidayList({
                   </span>
                   <span className="record-meta hol-item-meta">
                     {row.resolved_date ? (
-                      <span className="display">{row.resolved_date}</span>
+                      <span className="display">
+                        {displayLocalDateWithWeekday(row.resolved_date)}
+                      </span>
                     ) : (
                       "No date this year"
                     )}

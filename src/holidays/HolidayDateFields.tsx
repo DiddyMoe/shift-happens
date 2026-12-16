@@ -9,6 +9,7 @@ import {
   type DateKind,
   type HolidayData,
 } from "../lib/holidays";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { dayLabels } from "../lib/positionsCoverage";
 
 const dateRules: readonly { value: DateKind; label: string }[] = [
@@ -188,7 +189,9 @@ export function HolidayDateFields({
             ) : currentData.resolved_date ? (
               <>
                 In {year}:{" "}
-                <strong className="display">{currentData.resolved_date}</strong>
+                <strong className="display">
+                  {displayLocalDateWithWeekday(currentData.resolved_date)}
+                </strong>
               </>
             ) : (
               <>No date in {year}.</>
