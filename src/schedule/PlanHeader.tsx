@@ -107,8 +107,9 @@ export function PlanTitle({
           {displayLocalDate(plan.end_date)}
         </span>
         {planDetail && <span className="fine-print">{planDetail}</span>}
-        {final && <span className="ws-readonly-hint">Read-only</span>}
-        {archived && <span className="ws-readonly-hint">Archived</span>}
+        {(final || archived) && (
+          <span className="ws-readonly-hint">Read-only</span>
+        )}
       </div>
     </div>
   );
