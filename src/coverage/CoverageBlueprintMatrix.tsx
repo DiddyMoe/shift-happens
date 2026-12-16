@@ -502,7 +502,7 @@ export function CoverageBlueprintMatrix({
                                   }
                                 >
                                   {shift
-                                    ? `${shift.display_label?.trim() || shift.name} · ${shift.start_time}–${shift.end_time}`
+                                    ? shift.display_label?.trim() || shift.name
                                     : "Shift"}
                                 </span>
                                 {offsetTag && (
@@ -518,6 +518,11 @@ export function CoverageBlueprintMatrix({
                                   </span>
                                 )}
                               </div>
+                              {shift && (
+                                <span className="cov-pill-clock">
+                                  {shift.start_time}–{shift.end_time}
+                                </span>
+                              )}
                               <div className="cov-stepper">
                                 <button
                                   type="button"
