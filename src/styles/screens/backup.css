@@ -41,6 +41,11 @@
   .bk-result {
     margin-top: 16px;
   }
+  .bk-result + .bk-block {
+    margin-top: 28px;
+    padding-top: 24px;
+    border-top: 1px solid var(--rule);
+  }
   .bk-result .facts {
     margin-top: 4px;
   }
