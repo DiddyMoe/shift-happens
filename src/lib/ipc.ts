@@ -302,10 +302,11 @@ export function desktopInvoke<T>(
       }
       return result;
     })
-    .catch(() => {
+    .catch((cause: unknown) => {
       if (mutation) sharedReads.clear();
       throw new Error(
         "Shift Happens couldn't finish that. Try again, or restart the app if it keeps happening.",
+        { cause },
       );
     });
   if (key) {

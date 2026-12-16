@@ -1,7 +1,7 @@
 import { formatLocalTimestamp } from "../lib/fileDetails";
 import { DirtySwitchDialog, RecordNameField } from "../RecordControls";
 import { useDialogDraft } from "../hooks/useWindowDraft";
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { ModalDialog } from "../components/ModalDialog";
 import { NotesInput } from "../components/RecordFields";
 import { displayLocalDate } from "../lib/localDate";
@@ -30,7 +30,7 @@ export function PlanDetailsDialog({
   const editable = schedule.status === "draft" && !schedule.archived_at;
   const [name, setName] = useState(schedule.name);
   const [notes, setNotes] = useState(schedule.notes ?? "");
-  function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editable || busy || stale || !name.trim()) return;
     onSave(name, notes.trim() ? notes : null);

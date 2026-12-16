@@ -243,6 +243,13 @@ and no testing dependencies. Changes are verified directly by reading code,
 running formatting/type/lint/build checks, and exercising the app and CLI
 directly.
 
+ESLint also runs typescript-eslint's type-checked rules on `src/` and rejects
+`any`, deprecated APIs, and a `switch` with no `default` that misses a case.
+Rust denies `unsafe` code (`[lints.rust]` in `Cargo.toml`). Only the Windows
+calls in `lib.rs` and `safe_destination.rs` and the SQLite calls in
+`backup_sqlite.rs` allow it, each with a stated reason. Clippy warns on `dbg!`,
+`todo!` and `unimplemented!`, which `-D warnings` turns into errors.
+
 ---
 
 ## Identity and versioning

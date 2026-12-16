@@ -39,7 +39,7 @@ export function CopyButton({
 
   return (
     <>
-      <button type="button" className="btn btn-sm" onClick={copy}>
+      <button type="button" className="btn btn-sm" onClick={() => void copy()}>
         {status === "copied" ? copied : label}
       </button>
       {status === "failed" && (

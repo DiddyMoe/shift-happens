@@ -4,7 +4,7 @@ import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { MONTH_NAMES } from "../lib/calendar";
 import { useDialogDraft } from "../hooks/useWindowDraft";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type SubmitEvent } from "react";
 import { formatHours } from "../lib/duration";
 import { Link } from "react-router";
 import {
@@ -296,7 +296,9 @@ function WarningDetail({ warning }: { warning: GenerationWarning }) {
               {Object.entries(facts.exclusion_counts).map(([code, count]) => (
                 <li key={code}>
                   {exclusionLabels[code] ?? code.replaceAll("_", " ")}:{" "}
-                  <span className="display">{String(count)}</span>
+                  <span className="display">
+                    {typeof count === "number" ? count : JSON.stringify(count)}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -408,7 +410,7 @@ export function GenerateDialog({
       mounted.current = false;
     };
   }, []);
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current || !ready || !name.trim() || !validRange) return;
     submitting.current = true;

@@ -116,7 +116,7 @@ export function useIssues(
       clear();
     },
     /** Shows a result that was checked elsewhere, for example by Finalize. */
-    seed(value: ValidationResult) {
+    seed: (value: ValidationResult) => {
       if (value.schedule_id !== scheduleId) return;
       window.clearTimeout(timer.current);
       request.current += 1;
