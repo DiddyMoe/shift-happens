@@ -2,7 +2,7 @@ import { formatLocalTimestamp } from "../lib/fileDetails";
 import { useMemo, useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useDraftSwitch, type DraftSwitch } from "../hooks/useDraftSwitch";
-import { DirtySwitchDialog } from "../RecordControls";
+import { DirtySwitchDialog, HowItWorks } from "../RecordControls";
 import { desktopInvoke } from "../lib/ipc";
 import { listEmployees, employmentLabels } from "../lib/employees";
 import { formatHours } from "../lib/duration";
@@ -14,9 +14,14 @@ import {
   type Schedule,
 } from "../lib/schedules";
 import { isWeekendOperationalDate, shiftShare } from "../lib/schedulingPolicy";
-import { moveDate } from "../lib/localDate";
+import {
+  displayLocalDate,
+  localDateOrdinal,
+  moveDate,
+  parseLocalDate,
+} from "../lib/localDate";
 import { CoverageHistory } from "./CoverageHistory";
-import { ReviewDialog, ReviewTable } from "./ReviewDialog";
+import { ReviewDialog } from "./ReviewDialog";
 
 interface DailyWork {
   employee_id: string;
@@ -30,26 +35,56 @@ interface DailyWork {
 type Sort =
   | "name"
   | "minutes"
+  | "shifts"
   | "nights"
   | "weekends"
   | "holidays"
   | "nightShare"
   | "weekendShare";
 
+type WindowPreset = "4w" | "8w" | "12w" | "custom";
+
+const WINDOW_PRESETS: readonly {
+  id: WindowPreset;
+  label: string;
+  days: number | null;
+}[] = [
+  { id: "4w", label: "4 weeks", days: 28 },
+  { id: "8w", label: "8 weeks", days: 56 },
+  { id: "12w", label: "12 weeks", days: 84 },
+  { id: "custom", label: "Custom range", days: null },
+];
+
+/** Matches HISTORY_DAY_LIMIT in roster_review.rs. */
+const MAX_HISTORY_DAYS = 366;
+/** The 8-week preset's start, used when switching to a custom range. */
+const DEFAULT_START_OFFSET = -55;
+
 function Share({
   count,
   total,
   dates,
+  barTone,
 }: {
   count: number;
   total: number;
   dates: string[];
+  barTone: "night" | "weekend";
 }) {
   if (!total) return <>—</>;
+  const pct = Math.min(100, Math.round((count / total) * 100));
   const metric = (
-    <>
-      {count} of {total} <strong>{shiftShare(count, total)}</strong>
-    </>
+    <span className="hist-share-cell">
+      <span className="hist-share-track" aria-hidden="true">
+        <span
+          className={`hist-share-bar is-${barTone}${pct >= 50 ? " is-high" : ""}`}
+          style={{ width: `${pct}%` }}
+        />
+      </span>
+      <span className="display">
+        {count}/{total} <strong>{shiftShare(count, total)}</strong>
+      </span>
+    </span>
   );
   return count ? (
     <details className="fairness-dates">
@@ -81,11 +116,28 @@ export function FairnessHistory({
   const [saving, setSaving] = useState(0);
   const coverage = mode === "coverage";
   const finals = plans.data ?? [];
+  const handleClose = () => dates.change(onClose);
   return (
     <ReviewDialog
       title={coverage ? "Coverage history" : "Fairness history"}
+      subtitle="Compare finalized rosters across 4, 8, 12 weeks, or any custom date range"
       busy={saving > 0}
-      onClose={() => dates.change(onClose)}
+      onClose={handleClose}
+      footer={
+        <>
+          <span className="fine-print">
+            Read-only totals from finalized schedules in the selected window.
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={saving > 0}
+            onClick={handleClose}
+          >
+            Close
+          </button>
+        </>
+      }
     >
       {dates.pending && (
         <DirtySwitchDialog
@@ -97,7 +149,9 @@ export function FairnessHistory({
       {plans.loading ? (
         <p role="status">Finding final schedules…</p>
       ) : plans.error ? (
-        <p role="alert">{plans.error}</p>
+        <p className="notice notice-error" role="alert">
+          {plans.error}
+        </p>
       ) : !finals.length ? (
         <p>Finalize a schedule to review staffing across rosters.</p>
       ) : (
@@ -143,32 +197,70 @@ function History({
     else dirtyPlans.current.delete(id);
     edits.setDirty(dirtyPlans.current.size > 0);
   }
+  /** Discards open publication edits and the source choice, then applies `change`. */
   function changeWindow(change: () => void) {
     edits.change(() => {
       dirtyPlans.current.clear();
       edits.setDirty(false);
+      setChosen(null);
       change();
     });
   }
+  const [preset, setPreset] = useState<WindowPreset>("8w");
   const [end, setEnd] = useState(initialEnd);
+  const [customStart, setCustomStart] = useState(
+    () => moveDate(initialEnd, DEFAULT_START_OFFSET) || initialEnd,
+  );
   const [sort, setSort] = useState<Sort>("minutes");
   const [peer, setPeer] = useState("all");
   const [chosen, setChosen] = useState<Set<string> | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const details = useMemo(() => planChoiceDetails(plans), [plans]);
-  const { start, available, dates, dayIndex } = useMemo(() => {
-    const start = moveDate(end, -55);
-    const dates = start
-      ? Array.from({ length: 56 }, (_, i) => moveDate(start, i))
-      : [];
-    return {
+
+  const presetDays = WINDOW_PRESETS.find((w) => w.id === preset)?.days ?? null;
+
+  const { start, available, dates, dayIndex, rangeError } = useMemo(() => {
+    const startDate =
+      preset === "custom"
+        ? customStart
+        : presetDays
+          ? moveDate(end, -(presetDays - 1))
+          : "";
+    const invalid = (rangeError: string, start = startDate) => ({
       start,
-      available: start
-        ? plans.filter((p) => p.start_date <= end && p.end_date >= start)
-        : [],
+      available: [] as Schedule[],
+      dates: [] as string[],
+      dayIndex: new Map<string, number>(),
+      rangeError,
+    });
+    const parsedStart = parseLocalDate(startDate);
+    const parsedEnd = parseLocalDate(end);
+    if (!parsedStart.ok || !parsedEnd.ok)
+      return invalid("Choose valid start and end dates.", "");
+    const span =
+      localDateOrdinal(parsedEnd.value) -
+      localDateOrdinal(parsedStart.value) +
+      1;
+    if (span <= 0)
+      return invalid("End date must be on or after the start date.");
+    if (span > MAX_HISTORY_DAYS)
+      return invalid(
+        `Choose a range of at most ${MAX_HISTORY_DAYS} days (1 year).`,
+      );
+    const dates = Array.from({ length: span }, (_, i) =>
+      moveDate(startDate, i),
+    );
+    return {
+      start: startDate,
+      available: plans.filter(
+        (p) => p.start_date <= end && p.end_date >= startDate,
+      ),
       dates,
       dayIndex: new Map(dates.map((date, i) => [date, i])),
+      rangeError: "",
     };
-  }, [plans, end]);
+  }, [plans, end, preset, presetDays, customStart]);
+
   const { selected, duplicate, gaps, request } = useMemo(() => {
     const selected = available.filter((p) =>
       chosen ? chosen.has(p.id) : !p.archived_at,
@@ -192,10 +284,12 @@ function History({
     }
     return { selected, duplicate, gaps, request: { schedules, start, end } };
   }, [available, chosen, dates, dayIndex, start, end]);
-  const ready = selected.length > 0 && !duplicate;
+
+  const ready = !rangeError && selected.length > 0 && !duplicate;
   const work = useCommandQuery(
     !coverage && ready ? JSON.stringify(request) : null,
     () => desktopInvoke<DailyWork[]>("get_fairness_history", { request }),
+    250,
   );
   const staff = useCommandQuery(coverage ? null : "staff", () =>
     listEmployees("active", null, "", { omit_notes: true }),
@@ -264,6 +358,7 @@ function History({
       weekendDates: r.weekendDates.sort(),
     }));
   }, [staff.data, work.data]);
+
   const rows = useMemo(
     () =>
       staffTotals
@@ -283,31 +378,173 @@ function History({
         ),
     [staffTotals, sort, peer],
   );
+
+  const fairnessKpis = useMemo(() => {
+    if (!rows.length) return null;
+    const totalMins = rows.reduce((n, r) => n + r.minutes, 0);
+    const sortedMins = rows.map((r) => r.minutes).sort((a, b) => a - b);
+    const mid = Math.floor(sortedMins.length / 2);
+    const medianMins =
+      sortedMins.length % 2 === 1
+        ? sortedMins[mid]!
+        : Math.round((sortedMins[mid - 1]! + sortedMins[mid]!) / 2);
+    const nightShares = rows
+      .filter((r) => r.shifts > 0)
+      .map((r) => Math.round((r.nights / r.shifts) * 100));
+    const wkndShares = rows
+      .filter((r) => r.shifts > 0)
+      .map((r) => Math.round((r.weekends / r.shifts) * 100));
+    return {
+      totalMins,
+      medianMins,
+      nightRange: nightShares.length
+        ? `${Math.min(...nightShares)}% – ${Math.max(...nightShares)}%`
+        : "—",
+      wkndRange: wkndShares.length
+        ? `${Math.min(...wkndShares)}% – ${Math.max(...wkndShares)}%`
+        : "—",
+    };
+  }, [rows]);
+
   const error = staff.error || work.error;
+  const showSources =
+    sourcesOpen ||
+    Boolean(duplicate) ||
+    available.length === 0 ||
+    selected.length === 0;
+  const coveredDays = dates.length - gaps.length;
+
+  function selectPreset(next: WindowPreset) {
+    changeWindow(() => {
+      if (next === "custom") {
+        setCustomStart(start || moveDate(end, DEFAULT_START_OFFSET) || end);
+      }
+      setPreset(next);
+    });
+  }
+
+  function shiftWindow(direction: -1 | 1) {
+    const step = presetDays ?? Math.max(1, dates.length);
+    const nextEnd = moveDate(end, direction * step);
+    if (!nextEnd) return;
+    changeWindow(() => {
+      if (preset === "custom") {
+        const nextStart = moveDate(customStart, direction * step);
+        if (nextStart) setCustomStart(nextStart);
+      }
+      setEnd(nextEnd);
+    });
+  }
+
+  function sortHeader(col: Sort, label: string, numeric = false) {
+    const active = sort === col;
+    return (
+      <th
+        scope="col"
+        className={numeric ? "num" : undefined}
+        aria-sort={active ? "descending" : "none"}
+      >
+        <button
+          type="button"
+          className={`hist-sort-btn${active ? " is-active" : ""}`}
+          onClick={() => setSort(col)}
+        >
+          {label}
+          {active && <span aria-hidden="true"> ↓</span>}
+        </button>
+      </th>
+    );
+  }
+
   return (
     <>
-      <div className="review-fields">
-        <label>
-          Eight weeks ending
-          <input
-            type="date"
-            value={end}
-            disabled={saving}
-            onChange={(e) => {
-              const value = e.target.value;
-              changeWindow(() => {
-                setEnd(value);
-                setChosen(null);
-              });
-            }}
-          />
-          From {start || "—"}
-        </label>
-        {!coverage && (
-          <>
-            {" "}
-            <label>
-              Compare staff
+      <div className="hist-toolbar">
+        <div className="hist-toolbar-row">
+          <div className="segmented" role="group" aria-label="History window">
+            {WINDOW_PRESETS.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                disabled={saving}
+                aria-pressed={preset === w.id}
+                onClick={() => selectPreset(w.id)}
+              >
+                {w.label}
+              </button>
+            ))}
+          </div>
+          <div className="cluster">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={saving || !end}
+              aria-label="Previous window"
+              onClick={() => shiftWindow(-1)}
+            >
+              ‹
+            </button>
+            {preset === "custom" && (
+              <label className="hist-inline-date">
+                <span>Start</span>
+                <input
+                  type="date"
+                  value={customStart}
+                  disabled={saving}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    changeWindow(() => setCustomStart(val));
+                  }}
+                />
+              </label>
+            )}
+            <label className="hist-inline-date">
+              <span>{preset === "custom" ? "End" : "Ending"}</span>
+              <input
+                type="date"
+                value={end}
+                disabled={saving}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  changeWindow(() => setEnd(value));
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={saving || !end}
+              aria-label="Next window"
+              onClick={() => shiftWindow(1)}
+            >
+              ›
+            </button>
+          </div>
+        </div>
+
+        <div className="hist-toolbar-meta">
+          <div className="cluster">
+            {start && end && !rangeError && (
+              <span className="display fine-print">
+                {displayLocalDate(start)} – {displayLocalDate(end)} (
+                {dates.length} {dates.length === 1 ? "day" : "days"})
+              </span>
+            )}
+            {!rangeError && (
+              <button
+                type="button"
+                className={`tag hist-sources-toggle${duplicate ? " tag-danger" : gaps.length > 0 ? " tag-warn" : " tag-ok"}`}
+                aria-expanded={showSources}
+                onClick={() => setSourcesOpen((v) => !v)}
+              >
+                {selected.length} final{" "}
+                {selected.length === 1 ? "roster" : "rosters"} · {coveredDays}/
+                {dates.length} days {showSources ? "▴" : "▾"}
+              </button>
+            )}
+          </div>
+          {!coverage && (
+            <label className="hist-inline-date">
+              <span>Compare staff</span>
               <select value={peer} onChange={(e) => setPeer(e.target.value)}>
                 <option value="all">All staff</option>
                 <option value="night">Can work nights</option>
@@ -319,48 +556,45 @@ function History({
                 ))}
               </select>
             </label>
-            <label>
-              Sort by
-              <select
-                value={sort}
-                onChange={(e) => setSort(e.target.value as Sort)}
-              >
-                <option value="minutes">Scheduled hours</option>
-                <option value="nights">Nights</option>
-                <option value="weekends">Weekends</option>
-                <option value="nightShare">Night share (%)</option>
-                <option value="weekendShare">Weekend share (%)</option>
-                <option value="holidays">Holidays</option>
-                <option value="name">Name</option>
-              </select>
-            </label>
-          </>
-        )}
+          )}
+        </div>
       </div>
-      <fieldset className="review-sources" disabled={saving}>
-        <legend>Final rosters · {selected.length} selected</legend>
-        {available.map((p) => (
-          <label key={p.id}>
-            <input
-              type="checkbox"
-              checked={chosen ? chosen.has(p.id) : !p.archived_at}
-              onChange={(e) => {
-                const ids = new Set(selected.map((s) => s.id));
-                if (e.target.checked) ids.add(p.id);
-                else ids.delete(p.id);
-                changeWindow(() => setChosen(ids));
-              }}
-            />
-            {planLabel(p)} · {details.has(p.id) && details.get(p.id) + " · "}
-            Updated {formatLocalTimestamp(p.updated_at)}
-          </label>
-        ))}
-        {!available.length && (
-          <p>No final schedule covers these dates. Choose another end date.</p>
-        )}
-      </fieldset>
-      {available.length > 0 && !selected.length && (
-        <p>Select a final roster to view history.</p>
+
+      {rangeError && (
+        <p className="notice notice-error" role="alert">
+          {rangeError}
+        </p>
+      )}
+
+      {!rangeError && showSources && (
+        <fieldset className="review-sources" disabled={saving}>
+          <legend>Final rosters · {selected.length} selected</legend>
+          {available.map((p) => (
+            <label key={p.id}>
+              <input
+                type="checkbox"
+                checked={chosen ? chosen.has(p.id) : !p.archived_at}
+                onChange={(e) => {
+                  const ids = new Set(selected.map((s) => s.id));
+                  if (e.target.checked) ids.add(p.id);
+                  else ids.delete(p.id);
+                  changeWindow(() => setChosen(ids));
+                }}
+              />
+              {planLabel(p)} · {details.has(p.id) && details.get(p.id) + " · "}
+              Updated {formatLocalTimestamp(p.updated_at)}
+            </label>
+          ))}
+          {!available.length && (
+            <p>
+              No final schedule covers these dates. Choose another date window.
+            </p>
+          )}
+        </fieldset>
+      )}
+
+      {!rangeError && available.length > 0 && !selected.length && (
+        <p className="summary-line">Select a final roster to view history.</p>
       )}
       {duplicate && (
         <p className="notice notice-warn" role="alert">
@@ -370,7 +604,9 @@ function History({
       )}
       {ready && gaps.length > 0 && (
         <details className="notice notice-warn">
-          <summary>Partial history · {gaps.length} of 56 days missing</summary>
+          <summary>
+            Partial history · {gaps.length} of {dates.length} days missing
+          </summary>
           <p>{gaps.join(", ")}</p>
         </details>
       )}
@@ -393,64 +629,105 @@ function History({
         !coverage &&
         !error &&
         (staff.loading || work.loading ? (
-          <p role="status">Loading daily totals…</p>
+          <p className="status-line" role="status">
+            Loading daily totals…
+          </p>
         ) : (
           !work.stale &&
           work.data && (
             <>
-              <p className="fine-print">
-                Scheduled paid hours only. Each assigned shift counts once on
-                its operational date. Weekend means Saturday or Sunday. Filters
-                use current staff settings. Active staff with no assignments are
-                included. Percentages use each person’s scheduled shifts. Expand
-                a count for dates. A weekend night counts in both columns.
-              </p>
-              <strong>
-                {rows.length} staff ·{" "}
-                {formatHours(rows.reduce((n, r) => n + r.minutes, 0))} scheduled
-                · {rows.reduce((n, r) => n + r.nights, 0)} nights ·{" "}
-                {rows.reduce((n, r) => n + r.weekends, 0)} weekend shifts
-              </strong>
-              <ReviewTable
-                key={JSON.stringify([sort, peer, request])}
-                headers={[
-                  "Employee",
-                  "Group",
-                  "Hours",
-                  "Shifts",
-                  "Nights",
-                  "Weekends",
-                  "Holidays",
-                ]}
-                rows={rows}
-                render={(r) => (
-                  <>
-                    <td>{r.name}</td>
-                    <td>
-                      {r.employee
-                        ? employmentLabels[r.employee.employment_type]
-                        : "Inactive"}
-                    </td>
-                    <td>{formatHours(r.minutes)}</td>
-                    <td>{r.shifts}</td>
-                    <td>
-                      <Share
-                        count={r.nights}
-                        total={r.shifts}
-                        dates={r.nightDates}
-                      />
-                    </td>
-                    <td>
-                      <Share
-                        count={r.weekends}
-                        total={r.shifts}
-                        dates={r.weekendDates}
-                      />
-                    </td>
-                    <td>{r.holidays}</td>
-                  </>
-                )}
-              />
+              {fairnessKpis && (
+                <div className="kpi-strip">
+                  <div className="kpi-tile">
+                    <span className="kpi-label">Staff shown</span>
+                    <span className="kpi-value">{rows.length}</span>
+                  </div>
+                  <div className="kpi-tile">
+                    <span className="kpi-label">Total scheduled</span>
+                    <span className="kpi-value">
+                      {formatHours(fairnessKpis.totalMins)}
+                    </span>
+                  </div>
+                  <div className="kpi-tile">
+                    <span className="kpi-label">Median hours</span>
+                    <span className="kpi-value">
+                      {formatHours(fairnessKpis.medianMins)}
+                    </span>
+                  </div>
+                  <div className="kpi-tile">
+                    <span className="kpi-label">Night share</span>
+                    <span className="kpi-value">{fairnessKpis.nightRange}</span>
+                  </div>
+                  <div className="kpi-tile">
+                    <span className="kpi-label">Weekend share</span>
+                    <span className="kpi-value">{fairnessKpis.wkndRange}</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="review-results">
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        {sortHeader("name", "Employee")}
+                        <th scope="col">Group</th>
+                        {sortHeader("minutes", "Hours", true)}
+                        {sortHeader("shifts", "Shifts", true)}
+                        {sortHeader("nightShare", "Night share", true)}
+                        {sortHeader("weekendShare", "Weekend share", true)}
+                        {sortHeader("holidays", "Holidays", true)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r) => (
+                        <tr key={r.id}>
+                          <td>
+                            <strong>{r.name}</strong>
+                          </td>
+                          <td>
+                            {r.employee
+                              ? employmentLabels[r.employee.employment_type]
+                              : "Inactive"}
+                          </td>
+                          <td className="num display">
+                            {formatHours(r.minutes)}
+                          </td>
+                          <td className="num display">{r.shifts}</td>
+                          <td className="num">
+                            <Share
+                              count={r.nights}
+                              total={r.shifts}
+                              dates={r.nightDates}
+                              barTone="night"
+                            />
+                          </td>
+                          <td className="num">
+                            <Share
+                              count={r.weekends}
+                              total={r.shifts}
+                              dates={r.weekendDates}
+                              barTone="weekend"
+                            />
+                          </td>
+                          <td className="num display">{r.holidays}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <HowItWorks label="How history totals are calculated">
+                <p>
+                  Scheduled paid hours only. Each assigned shift counts once on
+                  its operational date. Weekend means Saturday or Sunday.
+                  Filters use current staff settings, and active staff with no
+                  assignments are included. Percentages use each person&rsquo;s
+                  scheduled shifts as the denominator. Expand any count to see
+                  dates; a weekend night counts in both columns.
+                </p>
+              </HowItWorks>
             </>
           )
         ))}

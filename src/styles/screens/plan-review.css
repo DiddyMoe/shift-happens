@@ -80,11 +80,88 @@
   .review-sources {
     display: grid;
     gap: 5px;
-    max-height: 135px;
+    max-height: 145px;
     overflow: auto;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 8px;
     padding: 10px 14px;
+    background: var(--board-2);
+  }
+  .hist-toolbar {
+    display: grid;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 10px;
+    background: var(--board-2);
+  }
+  .hist-toolbar-row,
+  .hist-toolbar-meta,
+  .hist-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+  }
+  .hist-inline-date {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .hist-inline-date input,
+  .hist-inline-date select {
+    width: auto;
+    min-height: 30px;
+    padding: 3px 8px;
+  }
+  .hist-sources-toggle {
+    cursor: pointer;
+  }
+  .hist-sort-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .hist-sort-btn:hover,
+  .hist-sort-btn.is-active {
+    color: var(--ink);
+  }
+  .hist-share-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .hist-share-track {
+    display: inline-block;
+    width: 44px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--well);
+    overflow: hidden;
+  }
+  .hist-share-bar {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+  }
+  .hist-share-bar.is-night {
+    background: var(--accent);
+  }
+  .hist-share-bar.is-weekend {
+    background: var(--marker);
+  }
+  .hist-share-bar.is-high {
+    background: var(--warn);
   }
   .review-sources legend {
     font-weight: 600;

@@ -770,9 +770,12 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   provisional totals. Shift links open a draft without setting it as current.
 - **Fairness history** reads daily totals by employee from selected final
   rosters, including archived finals when selected. Both the UI and backend
-  reject overlapping selections. Missing dates are listed for the 56-day
-  window. Hours represent scheduled paid time; time a person's shifts share
-  is paid once, also where finals meet. Peer filters use current
+  reject overlapping selections. The window is a 4-, 8- or 12-week preset
+  or a custom range; the UI and `history_ranges` both cap it at 366 days,
+  which also bounds the number of finals. Coverage history uses the same
+  window. Missing dates are listed for the selected window. Hours represent
+  scheduled paid time; time a person's shifts share is paid once, also where
+  finals meet. Peer filters use current
   eligibility and employment type. There is no adjustment for contracted hours.
 - **Copy a week** creates a separate seven-day draft starting on the same
   weekday as the source week. The destination uses current coverage, including

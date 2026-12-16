@@ -642,6 +642,10 @@ struct HistorySelection {
     publications: BTreeMap<String, String>,
 }
 
+/// Longest history window, in days. Each selected final must cover a day of
+/// its own, so this also bounds the number of finals.
+const HISTORY_DAY_LIMIT: usize = 366;
+
 // Both reports use the same revision, window and overlap checks within
 // the transaction that reads the aggregates.
 async fn history_ranges(
@@ -652,13 +656,13 @@ async fn history_ranges(
     let start = LocalDate::parse(&request.start)?;
     let end = LocalDate::parse(&request.end)?;
     if end < start
-        || end.days_since(start) >= 56
+        || end.days_since(start) >= HISTORY_DAY_LIMIT as i64
         || request.schedules.is_empty()
-        || request.schedules.len() > 56
+        || request.schedules.len() > HISTORY_DAY_LIMIT
     {
         return Err(AppError::new(
             ErrorCode::InvalidSchedule,
-            "Choose final schedules within an eight-week window.",
+            "Choose final schedules within a one-year window.",
         ));
     }
     let mut dates = std::collections::BTreeSet::new();

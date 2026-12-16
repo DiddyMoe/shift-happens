@@ -68,7 +68,8 @@ to return to your work or **Discard and close** to exit.
   search by name, switch your current
   schedule, or archive older records right from the list. Compare two drafts
   for the same dates, copy a week into a new draft, or open **Fairness history**
-  to compare eight weeks of scheduled hours and shifts across final rosters.
+  to compare scheduled hours and shifts across final rosters over 4, 8 or 12
+  weeks or a custom range of up to a year.
   Sort by night or weekend share and expand counts to see dates. Each
   percentage uses that person’s scheduled shifts as the denominator.
   **Coverage history** shows open and edited slots by position and weekday.
