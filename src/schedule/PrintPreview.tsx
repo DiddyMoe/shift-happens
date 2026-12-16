@@ -71,7 +71,14 @@ function WallGridPreview({
         if (!cur.ok) continue;
         const date = formatLocalDate(cur.value);
         const inRange = offset + d >= 0 && offset + d <= span;
-        days.push({ date, weekday: localWeekday(cur.value), inRange });
+        const weekday = localWeekday(cur.value);
+        days.push({
+          date,
+          weekday,
+          inRange,
+          weekendClass:
+            weekday === 0 || weekday === 6 ? "is-weekend" : undefined,
+        });
         if (inRange) weekByDate.set(date, staff);
       }
       const covered = days.filter((d) => d.inRange);
@@ -255,15 +262,7 @@ function WallGridPreview({
             <tr>
               <th scope="col">Staff</th>
               {week.days.map((d) => (
-                <th
-                  key={d.date}
-                  scope="col"
-                  className={
-                    d.weekday === 0 || d.weekday === 6
-                      ? "is-weekend"
-                      : undefined
-                  }
-                >
+                <th key={d.date} scope="col" className={d.weekendClass}>
                   {shortWeekdays[d.weekday]} {d.date.slice(5)}
                   {!d.inRange && <div>Outside roster</div>}
                 </th>
@@ -283,14 +282,7 @@ function WallGridPreview({
                   if (!d.inRange) return <td key={d.date}>—</td>;
                   const items = r.byDate.get(d.date) ?? [];
                   return (
-                    <td
-                      key={d.date}
-                      className={
-                        d.weekday === 0 || d.weekday === 6
-                          ? "is-weekend"
-                          : undefined
-                      }
-                    >
+                    <td key={d.date} className={d.weekendClass}>
                       {items.length > 0 && (
                         <div className="wall-grid-cell">
                           {items.map((item) => (
@@ -332,42 +324,64 @@ function WallGridPreview({
   return (
     <>
       <div className="wall-controls export-controls">
-        <div className="cluster">
-          <label>
-            Landscape paper{" "}
-            <select
-              value={paper}
-              onChange={(e) =>
-                setPaper(e.target.value === "A4" ? "A4" : "Letter")
-              }
+        <div className="wall-controls-bar">
+          <div className="cluster">
+            <div
+              className="segmented"
+              role="group"
+              aria-label="Landscape paper"
             >
-              <option>Letter</option>
-              <option>A4</option>
-            </select>
-          </label>
-          <label>
-            Wall grid size{" "}
-            <select
-              value={size}
-              onChange={(e) => setSize(e.target.value as typeof size)}
-            >
-              <option value="standard">Standard</option>
-              <option value="large">Larger text</option>
-              <option value="fit">Fit week to one sheet</option>
-            </select>
-          </label>
-          {estimate && (
-            <strong role="status">
-              Estimated print pages · {estimate.pages}
-            </strong>
-          )}
+              {(["Letter", "A4"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={paper === option}
+                  onClick={() => setPaper(option)}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+            <div className="segmented" role="group" aria-label="Wall grid size">
+              {(
+                [
+                  ["standard", "Standard"],
+                  ["large", "Larger text"],
+                  ["fit", "Fit week"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={size === value}
+                  onClick={() => setSize(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="cluster">
+            {estimate && (
+              <span
+                role="status"
+                className={`tag ${
+                  estimate.cramped > 0 || (size === "fit" && estimate.spill > 0)
+                    ? "tag-warn"
+                    : "tag-ok"
+                } display`}
+              >
+                {estimate.pages} {estimate.pages === 1 ? "page" : "pages"} ·{" "}
+                {paper} landscape
+              </span>
+            )}
+            <span className="fine-print">Print at 100% scale</span>
+          </div>
         </div>
-        <p className="fine-print">
-          Use {paper} landscape and 100% scale in the print dialog. Page breaks
-          depend on printer margins and row wrapping.
-        </p>
         {sparse && (
-          <p>Large roster · Each week shows only staff scheduled that week.</p>
+          <p className="fine-print">
+            Large roster · Each week shows only staff scheduled that week.
+          </p>
         )}
         {estimate &&
           (estimate.cramped > 0 || (size === "fit" && estimate.spill > 0)) && (

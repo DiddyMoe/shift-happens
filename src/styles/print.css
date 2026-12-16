@@ -436,13 +436,6 @@
   margin-top: 4px;
 }
 
-/* Match the printable content box on screen so measurements also work
-   when the manager opens preview in a narrow window. */
-.wall-controls {
-  display: grid;
-  gap: 6px;
-  margin-top: 14px;
-}
 .wall-controls label {
   display: flex;
   flex-wrap: wrap;
@@ -456,6 +449,8 @@
 .wall-controls p {
   margin: 0;
 }
+/* Match the printable content box on screen so measurements also work
+   when the manager opens preview in a narrow window. */
 .wall-preview {
   --sheet-width: 10in;
   --grid-font: 9pt;
@@ -499,14 +494,28 @@
   padding: 1px 2px;
 }
 @media screen {
-  .wall-preview {
+  .schedule-print-preview.wall-preview {
     width: max-content;
     min-width: 100%;
+    margin-top: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .wall-preview .wall-grid-week {
+    padding: 24px 28px;
+    border: 1px solid #cfd6db;
+    border-radius: 5px;
+    background: #ffffff;
+    box-shadow:
+      0 6px 20px rgb(0 0 0 / 0.24),
+      0 1px 3px rgb(0 0 0 / 0.16);
+    box-sizing: content-box;
   }
   .wall-preview .wall-grid-week + .wall-grid-week {
-    margin-top: 28px;
-    outline: 1px dashed #9aa5ad;
-    outline-offset: 10px;
+    margin-top: 24px;
   }
 }
 @page schedule-a4 {

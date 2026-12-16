@@ -189,47 +189,57 @@ function ExportSample({
       (i) => !data.staff_copy || (pdf ? i < 9 : i < 16 && i !== 3 && i !== 4),
     );
   return (
-    <details open className="export-sample">
-      <summary>
-        Preview · {data.rows.length} of {data.assignment_count} shifts
-      </summary>
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              {columns.map((i) => (
-                <th key={i}>{headers[i]}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.rows.map((r, n) => (
-              <tr key={n}>
+    <div className="export-sample-card">
+      <div className="export-col-pills" aria-label="Included columns">
+        {columns.map((i) => (
+          <span key={i} className="tag">
+            {headers[i]}
+          </span>
+        ))}
+      </div>
+      <details className="export-sample">
+        <summary>
+          Show sample rows ({data.rows.length} of {data.assignment_count}{" "}
+          shifts)
+        </summary>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
                 {columns.map((i) => (
-                  <td key={i}>{pdf ? r.compact[i] : cellText(r.cells[i])}</td>
+                  <th key={i}>{headers[i]}</th>
                 ))}
               </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r, n) => (
+                <tr key={n}>
+                  {columns.map((i) => (
+                    <td key={i}>{pdf ? r.compact[i] : cellText(r.cells[i])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!data.staff_copy && !data.compact_manager && pdf && data.rows[0] && (
+          <details>
+            <summary>First shift · additional PDF details</summary>
+            <p>Schedule notes · {data.schedule_notes || "None"}</p>
+            {exportHeaders.map((h, i) => (
+              <p key={h}>
+                {h} · {cellText(data.rows[0]?.cells[i]) || "—"}
+              </p>
             ))}
-          </tbody>
-        </table>
-      </div>
-      {!data.staff_copy && !data.compact_manager && pdf && data.rows[0] && (
-        <details>
-          <summary>First shift · additional PDF details</summary>
-          <p>Schedule notes · {data.schedule_notes || "None"}</p>
-          {exportHeaders.map((h, i) => (
-            <p key={h}>
-              {h} · {cellText(data.rows[0]?.cells[i]) || "—"}
-            </p>
-          ))}
-          {data.rows[0].details.map((field) => (
-            <p key={field.label}>
-              {field.label} · {field.value || "—"}
-            </p>
-          ))}
-        </details>
-      )}
-    </details>
+            {data.rows[0].details.map((field) => (
+              <p key={field.label}>
+                {field.label} · {field.value || "—"}
+              </p>
+            ))}
+          </details>
+        )}
+      </details>
+    </div>
   );
 }
 
@@ -349,85 +359,111 @@ export function ExportDialog({
     <>
       <ModalDialog
         portal
-        className="dialog out-dialog export-audience"
+        className="dialog out-dialog"
         aria-labelledby="export-title"
         busy={busy}
         onClose={onClose}
       >
-        <h2 id="export-title">Export schedule</h2>
-        <Subject schedule={schedule} />
-        <div className="segmented" role="group" aria-label="Export audience">
-          {[true, false].map((staff) => (
-            <button
-              key={String(staff)}
-              type="button"
-              disabled={controlsDisabled}
-              aria-pressed={staffCopy === staff}
-              onClick={() => {
-                setStaffCopy(staff);
-                clearResult();
-              }}
-            >
-              {staff ? "Staff copy" : "Manager"}
-            </button>
-          ))}
-        </div>
-        <p className="fine-print">
-          {staffCopy
-            ? "Includes names, shifts and scheduled hours. Omits notes, internal IDs and editing history."
-            : compactManager
-              ? "Includes every shift, plus schedule notes, shift notes and a list of open, locked or manually edited shifts."
-              : format === "pdf"
-                ? "Includes schedule and shift notes, internal IDs and detailed assignment records."
-                : "Includes the schedule ID, shift notes, coverage and edit flags."}
-        </p>
-        {!staffCopy && <UnsavedNotesNotice count={unsavedNotes} />}
-        <fieldset className="out-formats" disabled={controlsDisabled}>
-          <legend>Format</legend>
-          {formats.map((f) => (
-            <label key={f.value} className="out-format">
-              <input
-                type="radio"
-                name="export-format"
-                value={f.value}
-                checked={format === f.value}
-                onChange={() => {
-                  setFormat(f.value);
-                  clearResult();
-                }}
-              />
-              <span>
-                <span className="out-format-title">{f.title}</span>
-                <span className="out-format-detail">
-                  {f.detail} Up to <span className="display">{f.limit}</span>{" "}
-                  rows.
-                </span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        {!staffCopy && format === "pdf" && (
-          <div
-            className="segmented"
-            role="group"
-            aria-label="Manager PDF layout"
-          >
-            {[true, false].map((compact) => (
-              <button
-                key={String(compact)}
-                type="button"
-                disabled={controlsDisabled}
-                aria-pressed={summary === compact}
-                onClick={() => {
-                  setSummary(compact);
-                  clearResult();
-                }}
-              >
-                {compact ? "Compact summary" : "Full assignment details"}
-              </button>
-            ))}
+        <div className="out-dialog-head">
+          <div>
+            <h2 id="export-title">Export schedule</h2>
+            <Subject schedule={schedule} />
           </div>
-        )}
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Close
+          </button>
+        </div>
+        <div className="out-config-grid">
+          <div className="out-config-card">
+            <span className="out-config-label">Audience &amp; privacy</span>
+            <div
+              className="segmented"
+              role="group"
+              aria-label="Export audience"
+            >
+              {[true, false].map((staff) => (
+                <button
+                  key={String(staff)}
+                  type="button"
+                  disabled={controlsDisabled}
+                  aria-pressed={staffCopy === staff}
+                  onClick={() => {
+                    setStaffCopy(staff);
+                    clearResult();
+                  }}
+                >
+                  {staff ? "Staff copy" : "Manager detail"}
+                </button>
+              ))}
+            </div>
+            <p className="fine-print">
+              {staffCopy
+                ? "Includes names, shifts and scheduled hours. Omits notes, internal IDs and editing history."
+                : compactManager
+                  ? "Includes every shift, plus schedule notes, shift notes and open, locked or edited shifts."
+                  : format === "pdf"
+                    ? "Includes schedule and shift notes, internal IDs and full assignment records."
+                    : "Includes the schedule ID, shift notes, coverage and edit flags."}
+            </p>
+          </div>
+          <div className="out-config-card">
+            <fieldset className="out-formats" disabled={controlsDisabled}>
+              <legend className="out-config-label">File format</legend>
+              {formats.map((f) => (
+                <label key={f.value} className="out-format">
+                  <input
+                    type="radio"
+                    name="export-format"
+                    value={f.value}
+                    checked={format === f.value}
+                    onChange={() => {
+                      setFormat(f.value);
+                      clearResult();
+                    }}
+                  />
+                  <span>
+                    <span className="out-format-title">{f.title}</span>
+                    <span className="out-format-detail">
+                      {f.detail} Up to{" "}
+                      <span className="display">{f.limit}</span> rows.
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            {!staffCopy && format === "pdf" && (
+              <div className="out-pdf-depth">
+                <span className="out-config-label">Manager PDF layout</span>
+                <div
+                  className="segmented"
+                  role="group"
+                  aria-label="Manager PDF layout"
+                >
+                  {[true, false].map((compact) => (
+                    <button
+                      key={String(compact)}
+                      type="button"
+                      disabled={controlsDisabled}
+                      aria-pressed={summary === compact}
+                      onClick={() => {
+                        setSummary(compact);
+                        clearResult();
+                      }}
+                    >
+                      {compact ? "Compact summary" : "Full assignment details"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+        {!staffCopy && <UnsavedNotesNotice count={unsavedNotes} />}
         {sample.loading && (
           <p role="status">
             {format === "pdf" ? "Counting PDF pages…" : "Loading preview…"}
@@ -611,43 +647,50 @@ export function PrintDialog({
       onClose={onClose}
     >
       <div className="print-dialog-bar">
-        <div>
-          <h2 id="print-title">Print preview</h2>
+        <div className="print-dialog-heading">
+          <h2 id="print-title">Print Studio</h2>
           <Subject schedule={schedule} />
         </div>
-        <div className="cluster">
-          <div className="segmented" role="group" aria-label="Print layout">
-            <button
-              type="button"
-              aria-pressed={layoutMode === "wall_grid"}
-              onClick={() => setLayoutMode("wall_grid")}
-            >
-              Staff copy · Wall grid
-            </button>
-            <button
-              type="button"
-              aria-pressed={layoutMode === "summary"}
-              onClick={() => setLayoutMode("summary")}
-            >
-              Summary table
-            </button>
-            <button
-              type="button"
-              aria-pressed={layoutMode === "details"}
-              onClick={() => setLayoutMode("details")}
-            >
-              Manager detail · Full shift log
-            </button>
-          </div>
-          <button type="button" className="btn" onClick={onManagerPdf}>
-            Manager PDF & page count…
+        <div className="segmented" role="group" aria-label="Print layout">
+          <button
+            type="button"
+            aria-pressed={layoutMode === "wall_grid"}
+            title="Staff copy · Breakroom wall grid"
+            onClick={() => setLayoutMode("wall_grid")}
+          >
+            Wall grid
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button
+            type="button"
+            aria-pressed={layoutMode === "summary"}
+            title="Compact summary table"
+            onClick={() => setLayoutMode("summary")}
+          >
+            Summary
+          </button>
+          <button
+            type="button"
+            aria-pressed={layoutMode === "details"}
+            title="Manager detail · Full shift log"
+            onClick={() => setLayoutMode("details")}
+          >
+            Full log
+          </button>
+        </div>
+        <div className="cluster">
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            onClick={onManagerPdf}
+          >
+            Export PDF…
+          </button>
+          <button type="button" className="btn btn-sm" onClick={onClose}>
             Close
           </button>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-sm btn-primary"
             disabled={!preview}
             onClick={() => window.print()}
           >

@@ -91,21 +91,8 @@
     font-size: 12px;
     color: var(--ink-2);
   }
-  .review-results .cand-rest {
-    margin: 0;
-  }
-  .export-audience .segmented {
-    margin-block: 14px 6px;
-  }
-  .export-audience .out-formats {
-    grid-template-columns: 1fr 1fr;
-    margin: 12px 0;
-  }
-  .export-audience .out-format {
-    padding: 8px;
-  }
   .export-sample {
-    margin-block: 10px;
+    margin: 0;
     font-size: 13px;
     overflow-wrap: anywhere;
   }
@@ -115,13 +102,13 @@
     font-weight: 600;
   }
   .export-sample .table-wrap {
-    margin-block: 6px;
+    margin-block: 8px 2px;
     max-height: 24dvh;
   }
   .export-sample td {
-    white-space: pre;
-    max-width: 350px;
-    overflow: auto;
+    max-width: 280px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .export-sample details {
     max-height: 18dvh;
