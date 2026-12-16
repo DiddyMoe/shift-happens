@@ -60,9 +60,9 @@ export function WelcomeModal({
       dialogRef.current?.querySelector<HTMLElement>("#welcome-title");
     titleEl?.focus();
   }, [step, open]);
-  function finishAndClose() {
+  function finishAndClose(markCompleted = true) {
     setStep(1);
-    onClose(true);
+    onClose(markCompleted);
   }
 
   function jumpTo(path: string) {
@@ -87,7 +87,7 @@ export function WelcomeModal({
       onKeyDown={trapDialogFocus}
       onCancel={(event) => {
         event.preventDefault();
-        finishAndClose();
+        finishAndClose(false);
       }}
     >
       {open && (
@@ -110,7 +110,7 @@ export function WelcomeModal({
             <button
               type="button"
               className="btn btn-quiet btn-sm"
-              onClick={finishAndClose}
+              onClick={() => finishAndClose(true)}
             >
               Skip intro
             </button>
@@ -339,7 +339,7 @@ export function WelcomeModal({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={finishAndClose}
+                  onClick={() => finishAndClose(true)}
                 >
                   Finish
                 </button>
