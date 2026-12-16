@@ -29,10 +29,21 @@ tauri-plugin-single-instance = "=2.5.4"
 futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
 rust_xlsxwriter = { version = "=0.100.0", default-features = false, features = ["constant_memory"] }
 calamine = { version = "=0.40.0", default-features = false }
+# The zip reader calamine already uses, to bound what a workbook unpacks to.
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 pdf-writer = "=0.15.0"
 lopdf = { version = "=0.45.0", default-features = false }
 skrifa = { version = "=0.48.0", default-features = false, features = ["std"] }
 unicode-script = "=0.5.8"
+
+[lints.rust]
+# Windows and SQLite calls are the only unsafe code. Each module that makes them says so.
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

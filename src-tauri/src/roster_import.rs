@@ -7,7 +7,8 @@ use crate::{
     error::{AppError, AppResult, ErrorCode},
     local_values::ANALYSIS_EMPLOYEE_LIMIT,
     metadata::MetadataClock,
-    text::stable_text_order_key,
+    text::name_key,
+    workbook::{self, Refused},
 };
 use calamine::{DataRef, Reader, Xlsx};
 use serde::{Deserialize, Serialize};
@@ -25,14 +26,15 @@ pub enum Source {
 }
 
 fn workbook(bytes: Vec<u8>) -> AppResult<Sheet> {
-    if bytes.len() > 2_000_000 {
-        return Err(invalid_employee("Choose an Excel file under 2 MB."));
-    }
     let invalid = || {
         invalid_employee(
             "Could not read the first sheet. Choose an unencrypted XLSX workbook or paste cells.",
         )
     };
+    workbook::check(&bytes).map_err(|refused| match refused {
+        Refused::TooLarge => invalid_employee("Choose an Excel file under 2 MB with less in it."),
+        Refused::Unreadable => invalid(),
+    })?;
     let mut book = Xlsx::new(Cursor::new(bytes)).map_err(|_| invalid())?;
     let name = book.sheet_names().into_iter().next().ok_or_else(invalid)?;
     let mut cells = book.worksheet_cells_reader(&name).map_err(|_| invalid())?;
@@ -155,10 +157,8 @@ impl Names {
         Ok(names)
     }
     fn add(&mut self, first: &str, last: &str, display: &str) -> bool {
-        let key =
-            |s: &str| stable_text_order_key(&s.split_whitespace().collect::<Vec<_>>().join(" "));
-        let new_full = self.full.insert((key(first), key(last)));
-        let new_display = self.display.insert(key(display));
+        let new_full = self.full.insert((name_key(first), name_key(last)));
+        let new_display = self.display.insert(name_key(display));
         !new_full || !new_display
     }
     fn duplicate(&mut self, d: &EmployeeData) -> bool {

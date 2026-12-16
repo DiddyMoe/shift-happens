@@ -54,6 +54,7 @@ pub mod text;
 pub mod validation;
 mod validation_snapshot;
 mod week_copy;
+mod workbook;
 
 use tauri::Manager;
 
