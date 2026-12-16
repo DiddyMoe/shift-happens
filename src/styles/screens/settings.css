@@ -1,6 +1,8 @@
 @layer components {
   /* ---------- Settings tabs & 19-theme gallery ---------- */
   .set-narrow {
+    display: grid;
+    gap: 18px;
     max-width: 816px;
   }
   .set-themes {
@@ -77,6 +79,9 @@
     border-radius: 10px;
     background: var(--board-2);
     overflow: hidden;
+  }
+  .set-card > .notice {
+    margin: 0 16px 14px;
   }
   .set-card + .set-card {
     margin-top: 16px;
@@ -201,9 +206,9 @@
 
   /* Groups are separated by rules, not cards (Welcome & System). */
   .set-group + .set-group {
-    margin-top: 28px;
-    padding-top: 24px;
-    border-top: 1px solid var(--rule);
+    margin-top: 10px;
+    padding-top: 20px;
+    border-top: 1px solid var(--rule-alpha);
   }
   .set-group > h2 {
     margin-bottom: 14px;
@@ -259,12 +264,17 @@
   .about-notices {
     margin-top: 10px;
   }
+  .about-notices label {
+    display: grid;
+    gap: 4px;
+    margin-top: 10px;
+  }
   .about-notices-text {
     max-height: 420px;
-    margin: 0;
+    margin: 10px 0 0;
     padding: 12px 14px;
     overflow: auto;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 8px;
     background: var(--well);
     color: var(--ink-2);
