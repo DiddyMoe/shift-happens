@@ -437,6 +437,8 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
               disabled={!!busy}
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                // Choosing the same file again after a failed read must fire change.
+                e.target.value = "";
                 if (file) void load(file, null);
               }}
             />
