@@ -1,10 +1,17 @@
 import { displayShiftInterval } from "../lib/localDateTime";
+import {
+  displayLocalDateWithWeekday,
+  localWeekday,
+  parseLocalDate,
+} from "../lib/localDate";
 import { shortWeekdays } from "../lib/calendar";
 import { positionWithSlot } from "../lib/board";
 import { memo, useMemo } from "react";
 import { Link } from "react-router";
 import type { EntryDraft } from "../lib/availabilityPto";
 import type { Employee } from "../lib/employees";
+import { isActive } from "../lib/records";
+import { scheduleHref } from "../lib/schedules";
 import { LoadError } from "../RecordControls";
 import {
   approvedWindows,
@@ -28,11 +35,7 @@ export function ImpactPreview({
   const { query, approved } = impact;
   const windows = useMemo(() => {
     if (!approved.currentData) return null;
-    const active = new Set(
-      employees
-        .filter((e) => !e.archived_at && e.active_status === "active")
-        .map((e) => e.id),
-    );
+    const active = new Set(employees.filter(isActive).map((e) => e.id));
     return approvedWindows(approved.currentData, (id) => active.has(id));
   }, [employees, approved.currentData]);
   if (!impact.visible) return null;
@@ -45,16 +48,21 @@ export function ImpactPreview({
     (windows && overlappingCoworkers(data, windows, editedId));
   return (
     <section className="roster-review" aria-live="polite">
-      {approved.error ? (
-        <LoadError message={approved.error} onRetry={approved.reload} />
-      ) : count === null ? (
-        <p>Checking approved PTO…</p>
-      ) : (
-        <p className="field-help">
-          {count} {count === 1 ? "coworker has" : "coworkers have"} overlapping
-          approved PTO.
-        </p>
-      )}
+      <div className="impact-overlap-row">
+        {approved.error ? (
+          <LoadError message={approved.error} onRetry={approved.reload} />
+        ) : count === null ? (
+          <span className="summary-line" role="status">
+            Checking approved PTO…
+          </span>
+        ) : (
+          <span className={count > 0 ? "tag tag-warn" : "tag tag-ok"}>
+            {count === 0
+              ? "No coworker PTO overlap"
+              : `${count} ${count === 1 ? "coworker" : "coworkers"} on overlapping approved PTO`}
+          </span>
+        )}
+      </div>
       <AffectedShifts
         shifts={query.currentData.shifts}
         labels={impact.labels}
@@ -84,17 +92,19 @@ const AffectedShifts = memo(function AffectedShifts({
   const withoutCover = shifts.filter((a) => a.replacements?.count === 0).length;
   return (
     <>
-      <strong>Affected shifts · {shifts.length}</strong>
+      <div className="impact-head">
+        <strong>Affected shifts · {shifts.length}</strong>
+        {withoutCover > 0 && (
+          <strong className="tag tag-warn">
+            {withoutCover} with no replacement
+          </strong>
+        )}
+      </div>
       {!shifts.length ? (
-        <p>No overlapping shifts in active schedules.</p>
+        <p className="field-help">No overlapping shifts in active schedules.</p>
       ) : (
         <>
-          {withoutCover > 0 && (
-            <strong className="tag tag-warn">
-              {withoutCover} with no replacement
-            </strong>
-          )}
-          <p>
+          <p className="field-help">
             Approval leaves shifts unchanged. Options are checked separately on
             each roster and checked again when assigning.
           </p>
@@ -104,77 +114,88 @@ const AffectedShifts = memo(function AffectedShifts({
               const shift =
                 displayShiftInterval(a) + " · " + positionWithSlot(a);
               return (
-                <li key={a.id}>
-                  <Link
-                    aria-label={shift + " · " + roster}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onLeave(e.currentTarget.hash.slice(1));
-                    }}
-                    to={`/?id=${encodeURIComponent(a.schedule_id)}&assignment=${encodeURIComponent(a.id)}`}
-                  >
-                    {shift}
-                  </Link>
-                  <small>{roster}</small>
-                  {a.locked ? (
-                    <strong>Locked · Unlock before replacing</strong>
-                  ) : !a.replacements ? (
-                    <strong>
-                      This review exceeds the analysis limit. Check the shift
-                      directly.
-                    </strong>
-                  ) : a.replacements.count === 0 ? (
-                    <strong className="tag tag-warn">
-                      No eligible replacement
-                    </strong>
-                  ) : (
-                    <details>
-                      <summary>
-                        {a.replacements.count} possible{" "}
-                        {a.replacements.count === 1
-                          ? "replacement"
-                          : "replacements"}
-                      </summary>
-                      <ul>
-                        {a.replacements.preview.map((option) => (
-                          <li key={option.employee_id}>
-                            {names.get(option.employee_id) ?? "Employee"}
-                            {option.review && " · Review rules"}
-                            {option.shared && " · Shared"}
-                          </li>
-                        ))}
-                      </ul>
-                      {a.replacements.count > a.replacements.preview.length && (
-                        <small>
-                          Showing {a.replacements.preview.length}. Open the
-                          shift for the full list.
-                        </small>
-                      )}
-                    </details>
-                  )}
-                  {!!a.replacements?.shared && (
-                    <span className="tag tag-warn">
-                      {a.replacements.shared} also listed for overlapping shifts
-                    </span>
-                  )}
-                  <Link
-                    aria-label={"Cover this shift · " + shift + " · " + roster}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onLeave(e.currentTarget.hash.slice(1));
-                    }}
-                    to={
-                      "/?" +
-                      new URLSearchParams({
-                        id: a.schedule_id,
-                        open: "calloff",
-                        assignment: a.id,
-                        absent: employeeId,
-                      }).toString()
-                    }
-                  >
-                    Cover this shift…
-                  </Link>
+                <li key={a.id} className="impact-item">
+                  <div className="impact-item-head">
+                    <div className="impact-item-title">
+                      <Link
+                        aria-label={shift + " · " + roster}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onLeave(e.currentTarget.hash.slice(1));
+                        }}
+                        to={`${scheduleHref(a.schedule_id)}&assignment=${encodeURIComponent(a.id)}`}
+                      >
+                        {shift}
+                      </Link>
+                      <small>{roster}</small>
+                    </div>
+                    <Link
+                      className="btn btn-sm impact-cover-btn"
+                      aria-label={
+                        "Cover this shift · " + shift + " · " + roster
+                      }
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onLeave(e.currentTarget.hash.slice(1));
+                      }}
+                      to={
+                        "/?" +
+                        new URLSearchParams({
+                          id: a.schedule_id,
+                          open: "calloff",
+                          assignment: a.id,
+                          absent: employeeId,
+                        }).toString()
+                      }
+                    >
+                      Cover…
+                    </Link>
+                  </div>
+                  <div className="impact-item-meta">
+                    {a.locked ? (
+                      <span className="tag tag-warn">
+                        Locked · Unlock before replacing
+                      </span>
+                    ) : !a.replacements ? (
+                      <span className="tag tag-muted">
+                        Exceeds review limit · Check shift directly
+                      </span>
+                    ) : a.replacements.count === 0 ? (
+                      <strong className="tag tag-warn">
+                        No eligible replacement
+                      </strong>
+                    ) : (
+                      <details className="impact-replacements">
+                        <summary>
+                          {a.replacements.count} possible{" "}
+                          {a.replacements.count === 1
+                            ? "replacement"
+                            : "replacements"}
+                        </summary>
+                        <ul>
+                          {a.replacements.preview.map((option) => (
+                            <li key={option.employee_id}>
+                              {names.get(option.employee_id) ?? "Employee"}
+                              {option.review && " · Review rules"}
+                              {option.shared && " · Shared"}
+                            </li>
+                          ))}
+                        </ul>
+                        {a.replacements.count >
+                          a.replacements.preview.length && (
+                          <small>
+                            Showing {a.replacements.preview.length}. Open the
+                            shift for the full list.
+                          </small>
+                        )}
+                      </details>
+                    )}
+                    {!!a.replacements?.shared && (
+                      <span className="tag tag-warn">
+                        {a.replacements.shared} shared across overlapping shifts
+                      </span>
+                    )}
+                  </div>
                 </li>
               );
             })}
@@ -202,30 +223,59 @@ export function Recurrence({
         <input
           type="checkbox"
           checked={active}
-          onChange={(e) => setRepeat(e.target.checked)}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setRepeat(checked);
+            if (checked && days.length === 0) {
+              const parsed = parseLocalDate(data.start_date);
+              if (parsed.ok) setDays([localWeekday(parsed.value)]);
+            }
+          }}
         />
         Repeat on selected weekdays
       </label>
       {active && (
         <div className="roster-review">
-          <div className="weekday-choices" role="group" aria-label="Repeat on">
-            {shortWeekdays.map((day, i) => (
+          <div className="weekday-choices-bar">
+            <div
+              className="weekday-choices"
+              role="group"
+              aria-label="Repeat on"
+            >
+              {shortWeekdays.map((day, i) => (
+                <button
+                  key={day}
+                  className="btn btn-sm"
+                  type="button"
+                  aria-pressed={days.includes(i)}
+                  onClick={() =>
+                    setDays((current) =>
+                      current.includes(i)
+                        ? current.filter((d) => d !== i)
+                        : [...current, i],
+                    )
+                  }
+                >
+                  {day}
+                </button>
+              ))}
+            </div>
+            <div className="cluster" style={{ gap: 6 }}>
               <button
-                key={day}
-                className="btn btn-sm"
                 type="button"
-                aria-pressed={days.includes(i)}
-                onClick={() =>
-                  setDays((current) =>
-                    current.includes(i)
-                      ? current.filter((d) => d !== i)
-                      : [...current, i],
-                  )
-                }
+                className="btn btn-quiet btn-sm"
+                onClick={() => setDays([1, 2, 3, 4, 5])}
               >
-                {day}
+                Mon–Fri
               </button>
-            ))}
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                onClick={() => setDays([0, 6])}
+              >
+                Weekends
+              </button>
+            </div>
           </div>
           {!matches ? (
             <p role="alert">Choose a range of up to 370 days.</p>
@@ -274,7 +324,7 @@ const RecurrenceDates = memo(function RecurrenceDates({
               setSkip(next);
             }}
           />
-          {date}
+          {displayLocalDateWithWeekday(date)}
         </label>
       ))}
     </div>
