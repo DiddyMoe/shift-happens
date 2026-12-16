@@ -284,8 +284,13 @@ impl SetShifts {
         anchor: Option<LocalDate>,
     ) -> Option<bool> {
         let pattern = self.patterns.get(employee_id)?;
+        // Weeks run Sunday to Saturday, as the editor shows them. Week 1 is
+        // the week that holds the pay period start.
         let week = if pattern.repeat_weeks == 2 {
-            date.days_since(anchor?).div_euclid(7).rem_euclid(2)
+            let anchor = anchor?;
+            (date.days_since(anchor) + anchor.weekday() as i64)
+                .div_euclid(7)
+                .rem_euclid(2)
         } else {
             0
         };

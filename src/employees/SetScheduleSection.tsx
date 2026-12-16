@@ -171,7 +171,8 @@ function SetScheduleForm({
       </label>
       {draft.repeat_weeks === 2 && (
         <p className="muted">
-          Week 1 starts on the two-week pay period start in Settings.
+          Week 1 is the week that holds the two-week pay period start in
+          Settings.
         </p>
       )}
       {weeks.map((week) => (
