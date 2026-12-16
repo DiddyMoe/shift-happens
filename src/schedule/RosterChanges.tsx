@@ -203,6 +203,8 @@ export function RosterChanges({
       ),
   );
   const data = result.currentData;
+  // Keep the date form, and its focus, mounted while it reloads after a save.
+  const recorded = result.stale ? null : result.data;
   const revision = data?.final_revision;
   const report = useMemo(
     () => (data && revision ? summarize(data) : null),
@@ -248,21 +250,21 @@ export function RosterChanges({
         </div>
       </div>
       <div className="print-dialog-body">
-        {canRecord && data && (
+        {canRecord && recorded && (
           <section className="publication-controls">
             <p>
-              {data.current_date
+              {recorded.current_date
                 ? "Staff received this final on the recorded date."
                 : "Record the date staff received this final."}
-              {data.published_on &&
-                !data.current_date &&
+              {recorded.published_on &&
+                !recorded.current_date &&
                 " Print any changes first. Recording publication replaces the previous comparison."}
             </p>
             <Publication
               plan={schedule}
               detail={detail}
               today={today}
-              initial={data.current_date}
+              initial={recorded.current_date}
               onSaved={onRecorded ?? result.reload}
               onBusy={setBusy}
               onDirty={dateEdit.setDirty}
