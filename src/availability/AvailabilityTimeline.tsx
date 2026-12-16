@@ -49,6 +49,47 @@ type DayEntries = {
   availability: AvailabilityEntry[];
 };
 
+type QuickChoice =
+  | { kind: "pto"; status: PtoStatus }
+  | { kind: "availability"; entryType: AvailabilityType };
+
+const quickChoices: readonly {
+  label: string;
+  className: string;
+  choice: QuickChoice;
+}[] = [
+  {
+    label: "Approved PTO",
+    className: "timeline-chooser-btn is-pto-approved",
+    choice: { kind: "pto", status: "approved" },
+  },
+  {
+    label: "Requested PTO",
+    className: "timeline-chooser-btn is-pto-requested",
+    choice: { kind: "pto", status: "requested" },
+  },
+  {
+    label: "Unavailable",
+    className: "timeline-chooser-btn",
+    choice: { kind: "availability", entryType: "unavailable" },
+  },
+  {
+    label: "Hard block",
+    className: "timeline-chooser-btn",
+    choice: { kind: "availability", entryType: "hard_block" },
+  },
+  {
+    label: "Available",
+    className: "timeline-chooser-btn is-avail",
+    choice: { kind: "availability", entryType: "available" },
+  },
+  {
+    label: "Preferred",
+    className: "timeline-chooser-btn is-avail",
+    choice: { kind: "availability", entryType: "preferred" },
+  },
+];
+
 /**
  * Team-wide visual Availability & PTO Timeline (Staff × Dates):
  * - Daily Out-of-Office Heat Strip highlighting multi-staff PTO clashes
@@ -328,11 +369,7 @@ export function AvailabilityTimeline({
     [rememberCell],
   );
 
-  function chooseQuickEntry(
-    choice:
-      | { kind: "pto"; status: PtoStatus }
-      | { kind: "availability"; entryType: AvailabilityType },
-  ) {
+  function chooseQuickEntry(choice: QuickChoice) {
     if (!quickPick) return;
     const { employeeId, from, to } = quickPick;
     setQuickPick(null);
@@ -833,72 +870,16 @@ export function AvailabilityTimeline({
               </button>
             </div>
             <div className="timeline-chooser-grid">
-              <button
-                type="button"
-                className="timeline-chooser-btn is-pto-approved"
-                onClick={() =>
-                  chooseQuickEntry({ kind: "pto", status: "approved" })
-                }
-              >
-                Approved PTO
-              </button>
-              <button
-                type="button"
-                className="timeline-chooser-btn is-pto-requested"
-                onClick={() =>
-                  chooseQuickEntry({ kind: "pto", status: "requested" })
-                }
-              >
-                Requested PTO
-              </button>
-              <button
-                type="button"
-                className="timeline-chooser-btn"
-                onClick={() =>
-                  chooseQuickEntry({
-                    kind: "availability",
-                    entryType: "unavailable",
-                  })
-                }
-              >
-                Unavailable
-              </button>
-              <button
-                type="button"
-                className="timeline-chooser-btn"
-                onClick={() =>
-                  chooseQuickEntry({
-                    kind: "availability",
-                    entryType: "hard_block",
-                  })
-                }
-              >
-                Hard block
-              </button>
-              <button
-                type="button"
-                className="timeline-chooser-btn is-avail"
-                onClick={() =>
-                  chooseQuickEntry({
-                    kind: "availability",
-                    entryType: "available",
-                  })
-                }
-              >
-                Available
-              </button>
-              <button
-                type="button"
-                className="timeline-chooser-btn is-avail"
-                onClick={() =>
-                  chooseQuickEntry({
-                    kind: "availability",
-                    entryType: "preferred",
-                  })
-                }
-              >
-                Preferred
-              </button>
+              {quickChoices.map(({ label, className, choice }) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={className}
+                  onClick={() => chooseQuickEntry(choice)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
         </>
