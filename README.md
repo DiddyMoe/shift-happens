@@ -97,7 +97,8 @@ to return to your work or **Discard and close** to exit.
   Select weekdays and skip exceptions when entering recurring availability.
   Use Shift with Left or Right and press Enter to create a range on the
   timeline. Choose **Review & approve** to see shifts affected by a request
-  and open **Cover this shift** to review replacements.
+  and select **Cover…** on a shift to review replacements. Requested PTO in
+  the list can also be approved or denied in one click, with **Undo**.
 - **Setup:** Configure **Shift templates** (hours, paid time, night and recovery
   flags, and curated board magnet colors), **Positions & coverage** (separate
   tabs for **Daily coverage**, **Positions**, and **Staff position

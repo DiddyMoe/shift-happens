@@ -645,10 +645,16 @@ and hour rules before generating.
 ## Availability and PTO
 
 - The timeline and list share the choice between PTO and availability, as
-  well as **New entry type**. Switching views keeps the timeline's date and
-  two- or four-week window while the page is open.
+  well as the availability type for new entries. Switching views keeps the
+  timeline's date and two- or four-week window while the page is open.
   Availability starts as **Available**. The selected type applies to the add
   button, dragging and keyboard entry. **Hard block** remains a separate choice.
+  The list has no separate type select: **Add availability entry** uses the
+  type filter when one is set and makes it the shared type, otherwise the last
+  type chosen.
+- Requested, active PTO rows in the list offer **Approve** and **Deny**. Both
+  use `usePtoDecision`, as do the timeline's **Deny** and Morning Triage, and
+  keep the last decision for **Undo**, which restores the request.
 - On the timeline, arrows move between people and days. Shift with Left or Right
   selects dates for one person. Enter opens the selected kind of entry. F2
   focuses existing entries, Up and Down switch entries and Escape returns to
@@ -673,8 +679,8 @@ and hour rules before generating.
   version of that entry so it can consider the original employee for cover.
   Expand a shift to see up to eight names. **Shared** means another affected
   shift overlaps and lists the same person. Locked shifts and incomplete
-  calculations are labeled separately. **Cover this shift** rechecks the
-  options before assignment.
+  calculations are labeled separately. **Cover…** rechecks the options
+  before assignment.
 
 - Separate tables (`availability_entries`, `pto_entries`) and UI sections.
 - Full-day entries have no times. Partial-day entries repeat the same clock
