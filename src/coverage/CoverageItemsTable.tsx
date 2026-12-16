@@ -19,7 +19,6 @@ import {
   coverageItemData,
   createCoverageItem,
   dayLabels,
-  isOvernightShift,
   listCoverageItems,
   updateCoverageItem,
   type CoverageItem,
@@ -28,6 +27,7 @@ import {
   type Position,
 } from "../lib/positionsCoverage";
 import { CoverageItemForm } from "./CoverageItemForm";
+import { timingFor } from "./timings";
 
 export function CoverageItemsTable({
   edits,
@@ -153,6 +153,7 @@ export function CoverageItemsTable({
     const position = positions.find(isActive),
       shift = shifts.find(isActive);
     if (!position || !shift) return;
+    const timing = timingFor(shift);
     openDraft(null, {
       coverage_template_id: template.id,
       shift_position_id: position.id,
@@ -160,8 +161,8 @@ export function CoverageItemsTable({
       display_label: null,
       sort_order: 10,
       required_count: 1,
-      actual_start_day_offset: 0,
-      actual_end_day_offset: isOvernightShift(shift) ? 1 : 0,
+      actual_start_day_offset: timing.start,
+      actual_end_day_offset: timing.end,
       active_status: "active",
       notes: null,
     });

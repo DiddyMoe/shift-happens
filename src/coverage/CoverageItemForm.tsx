@@ -18,7 +18,7 @@ import {
   type Position,
 } from "../lib/positionsCoverage";
 import { IntervalPreview } from "./IntervalPreview";
-import { timings } from "./timings";
+import { timingFor, timings } from "./timings";
 
 export function CoverageItemForm({
   template,
@@ -148,19 +148,15 @@ export function CoverageItemForm({
               onChange={(e) => {
                 const next = shifts.find((s) => s.id === e.target.value);
                 if (!next) return;
-                // Keep an explicit next-day start when switching between
-                // daytime shifts. Overnight shifts can only span 0 → 1.
-                const overnight = isOvernightShift(next);
-                setData((d) => ({
-                  ...d,
-                  shift_template_id: next.id,
-                  actual_start_day_offset: overnight
-                    ? 0
-                    : d.actual_start_day_offset,
-                  actual_end_day_offset: overnight
-                    ? 1
-                    : d.actual_start_day_offset,
-                }));
+                setData((d) => {
+                  const timing = timingFor(next, d.actual_start_day_offset);
+                  return {
+                    ...d,
+                    shift_template_id: next.id,
+                    actual_start_day_offset: timing.start,
+                    actual_end_day_offset: timing.end,
+                  };
+                });
               }}
             >
               {shifts
