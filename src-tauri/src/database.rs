@@ -712,11 +712,14 @@ pub async fn open_normal_pool(paths: &DatabasePaths) -> AppResult<SqlitePool> {
         })
         .connect_with(connection_options(&paths.main, false))
         .await
-        .map_err(|_| {
-            AppError::new(
+        .map_err(|error| match error {
+            // SQLite's own failure (full disk, unwritable folder) keeps its code.
+            sqlx::Error::Database(_) => AppError::from(error),
+            // A failed check above is retried until the pool times out.
+            _ => AppError::new(
                 ErrorCode::WalRequired,
                 "The database pool could not verify WAL and its required pragmas.",
-            )
+            ),
         })
 }
 
