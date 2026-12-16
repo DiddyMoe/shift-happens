@@ -405,15 +405,23 @@ impl SafeDestinationService {
         let requested = normalize_extension(requested, extension)?;
         let observed = observe(&requested)?;
         protect(source, &observed)?;
-        if let Some(recovery) = self
-            .recovery
-            .lock()
-            .map_err(|_| invalid_path())?
-            .iter()
-            .find(|(path, _)| same_path(path, &observed.final_path))
-            .map(|(_, recovery)| recovery)
         {
-            return Err(recovery_error(&observed.final_path, recovery));
+            let mut retained = self.recovery.lock().map_err(|_| invalid_path())?;
+            let blocked = retained
+                .iter()
+                .find(|(path, _)| same_path(path, &observed.final_path))
+                .map(|(path, recovery)| (path.clone(), recovery.clone()));
+            if let Some((path, recovery)) = blocked {
+                // The block ends once the kept file has been restored or removed.
+                let gone = matches!(
+                    fs::symlink_metadata(&recovery),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound
+                );
+                if !gone {
+                    return Err(recovery_error(&observed.final_path, &recovery));
+                }
+                retained.remove(&path);
+            }
         }
         if extension == "sqlite" {
             require_no_sidecars(&observed.final_path)?;
