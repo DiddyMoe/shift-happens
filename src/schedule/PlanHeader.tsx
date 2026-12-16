@@ -277,10 +277,16 @@ export function ReviewIssuesButton({
           className="ws-health-seg is-warn"
           disabled={disabled}
           title={`Jump to next advisory warning (${warnings} total)`}
-          onClick={() => (onJumpTier ? onJumpTier("warning") : onClick())}
+          onClick={() => onJumpTier("warning")}
         >
           <span aria-hidden="true">▲</span>
-          <span>{warnings}</span>
+          <span>
+            {warnings}
+            <span className="visually-hidden">
+              {" "}
+              {warnings === 1 ? "warning" : "warnings"}
+            </span>
+          </span>
         </button>
       )}
       <button
