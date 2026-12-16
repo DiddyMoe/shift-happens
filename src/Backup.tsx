@@ -182,63 +182,73 @@ export function Backup({
       )}
       {file && <FileResult file={file} />}
       {screen && !file && (
-        <div className="bk-block">
-          <h2>Last backup</h2>
-          {screen.last_manual_backup ? (
-            <History run={screen.last_manual_backup} />
-          ) : (
-            <p className="muted">
-              {screen.history_available
-                ? "No backup has been saved yet."
-                : "Backup history isn't available right now, but you can still save a safety copy."}
+        <section className="fluent-card bk-card">
+          <div className="fluent-card-head">
+            <h2>Last backup</h2>
+          </div>
+          <div className="fluent-card-body">
+            {screen.last_manual_backup ? (
+              <History run={screen.last_manual_backup} />
+            ) : (
+              <p className="muted">
+                {screen.history_available
+                  ? "No backup has been saved yet."
+                  : "Backup history isn't available right now, but you can still save a safety copy."}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+      <section className="fluent-card bk-card">
+        {!preservationFilename && (
+          <div className="fluent-card-head">
+            <h2>Back up now</h2>
+          </div>
+        )}
+        <div className="fluent-card-body bk-action">
+          <p className="muted">
+            Writes all staff, rules, and schedules to one verified file on this
+            computer or network drive.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || loading || !screen || !!confirmation}
+            onClick={() => void start()}
+          >
+            {busy
+              ? "Backing up…"
+              : preservationFilename
+                ? "Save a safety copy…"
+                : "Back up now…"}
+          </button>
+          {loading && (
+            <p className="status-line" role="status">
+              Loading backup details…
             </p>
           )}
+          {busy && (
+            <p className="status-line" role="status">
+              Backing up and checking the copy… Keep Shift Happens open.
+            </p>
+          )}
+          <p className="fine-print">
+            Backup files are not encrypted—store them in a hospital-approved
+            location such as an access-controlled department drive or encrypted
+            storage.
+          </p>
+          {history.error && (
+            <LoadError
+              message={
+                screen
+                  ? "Couldn’t refresh backup history. The backup result is unchanged."
+                  : history.error
+              }
+              onRetry={history.reload}
+            />
+          )}
         </div>
-      )}
-      <div className="bk-block bk-action">
-        {!preservationFilename && <h2>Back up now</h2>}
-        <p className="muted">
-          Writes all staff, rules, and schedules to one verified file on this
-          computer or network drive.
-        </p>
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy || loading || !screen || !!confirmation}
-          onClick={() => void start()}
-        >
-          {busy
-            ? "Backing up…"
-            : preservationFilename
-              ? "Save a safety copy…"
-              : "Back up now…"}
-        </button>
-        {loading && (
-          <p className="status-line" role="status">
-            Loading backup details…
-          </p>
-        )}
-        {busy && (
-          <p className="status-line" role="status">
-            Backing up and checking the copy… Keep Shift Happens open.
-          </p>
-        )}
-        <p className="fine-print">
-          Backup files are not encrypted—store them in a hospital-approved
-          location such as an access-controlled department drive or encrypted
-          storage.
-        </p>
-        {history.error && (
-          <LoadError
-            message={
-              screen
-                ? "Couldn’t refresh backup history. The backup result is unchanged."
-                : history.error
-            }
-            onRetry={history.reload}
-          />
-        )}
-      </div>
+      </section>
       {confirmation && (
         <Confirmation
           title="Replace this existing backup file?"
