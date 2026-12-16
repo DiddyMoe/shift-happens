@@ -20,22 +20,36 @@ import {
   useImperativeHandle,
   type RefObject,
 } from "react";
-import { RecordStatusTag } from "../components/RecordStatusTag";
-import { LabelSelect } from "../employees/LabelSelect";
 import {
   previewSeries,
   entryData,
   availabilityLabels,
   ptoLabels,
+  type AvailabilityType,
   type Entry,
   type EntryDraft,
   type Occurrence,
+  type PtoStatus,
 } from "../lib/availabilityPto";
 import { type Employee } from "../lib/employees";
+import { isActive } from "../lib/records";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { useRevealOnMount } from "../lib/reveal";
 import { intervalPreview } from "./intervalPreview";
 
-const lengthLabels = { full: "All day", partial: "Specific hours" };
+const availabilityChipTone: Record<AvailabilityType, string> = {
+  available: "is-ok",
+  preferred: "is-neutral",
+  unavailable: "is-block",
+  hard_block: "is-block",
+};
+
+const ptoChipTone: Record<PtoStatus, string> = {
+  requested: "is-warn",
+  approved: "is-danger",
+  denied: "is-muted",
+  canceled: "is-muted",
+};
 
 export function EntryForm({
   noun,
@@ -62,7 +76,7 @@ export function EntryForm({
   ) => void;
   onCancel: () => void;
   closeRequest: RefObject<(() => void) | null>;
-  onArchive: () => void;
+  onArchive: (dirty: boolean) => void;
 }) {
   const [following, setFollowing] = useState(false);
   const [source, setSource] = useState(initial);
@@ -81,9 +95,7 @@ export function EntryForm({
     () => employees.find((e) => e.id === data.employee_id),
     [employees, data.employee_id],
   );
-  const unavailable =
-    employee &&
-    (employee.archived_at !== null || employee.active_status !== "active");
+  const unavailable = employee && !isActive(employee);
   const missingEmployee = !!data.employee_id && !employee;
   const invalidEmployee =
     missingEmployee || (!!unavailable && data.active_status === "active");
@@ -199,11 +211,6 @@ export function EntryForm({
             onSave(data, series.selected, occurrences ?? undefined);
         }}
       >
-        {row && (
-          <div style={{ marginBottom: 12 }}>
-            <RecordStatusTag record={row} />
-          </div>
-        )}
         {recurring && (
           <fieldset className="form-section" disabled={busy}>
             <legend>Repeating availability</legend>
@@ -256,7 +263,7 @@ export function EntryForm({
                   <div className="recurrence-dates" aria-label="Affected dates">
                     {occurrences.map((o) => (
                       <span className="tag" key={o.id}>
-                        {o.start_date}
+                        {displayLocalDateWithWeekday(o.start_date)}
                       </span>
                     ))}
                   </div>
@@ -282,7 +289,7 @@ export function EntryForm({
         )}
         <fieldset className="form-section" disabled={busy || archived}>
           <legend>Details</legend>
-          <div className="fields">
+          <div className="entry-details-stack">
             <label>
               Employee
               <select
@@ -298,38 +305,77 @@ export function EntryForm({
               </select>
             </label>
             {"entry_type" in data ? (
-              <LabelSelect
-                label="Type"
-                labels={availabilityLabels}
-                value={data.entry_type}
-                onChange={(type) =>
-                  setData((d) =>
-                    "entry_type" in d ? { ...d, entry_type: type } : d,
-                  )
-                }
-              />
+              <div className="entry-choice-group">
+                <span className="entry-choice-label">Type</span>
+                <div
+                  className="entry-pill-strip"
+                  role="group"
+                  aria-label="Availability type"
+                >
+                  {(
+                    Object.entries(availabilityLabels) as [
+                      AvailabilityType,
+                      string,
+                    ][]
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`entry-pill ${availabilityChipTone[value]}`}
+                      aria-pressed={data.entry_type === value}
+                      onClick={() =>
+                        setData((d) =>
+                          "entry_type" in d ? { ...d, entry_type: value } : d,
+                        )
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ) : (
-              <LabelSelect
-                label="PTO status"
-                labels={ptoLabels}
-                value={data.status}
+              <div className="entry-choice-group">
+                <span className="entry-choice-label">PTO status</span>
+                <div
+                  className="entry-pill-strip"
+                  role="group"
+                  aria-label="PTO status"
+                >
+                  {(Object.entries(ptoLabels) as [PtoStatus, string][]).map(
+                    ([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={`entry-pill ${ptoChipTone[value]}`}
+                        aria-pressed={data.status === value}
+                        onClick={() =>
+                          setData((d) =>
+                            "status" in d ? { ...d, status: value } : d,
+                          )
+                        }
+                      >
+                        {label}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
+            {(row !== null || invalidEmployee) && (
+              <ActiveStatusField
+                label="Entry status"
+                value={data.active_status}
                 onChange={(status) =>
-                  setData((d) => ("status" in d ? { ...d, status } : d))
+                  setData((d) => ({ ...d, active_status: status }))
                 }
               />
             )}
-            <ActiveStatusField
-              label="Entry status"
-              value={data.active_status}
-              onChange={(status) =>
-                setData((d) => ({ ...d, active_status: status }))
-              }
-            />
           </div>
         </fieldset>
         <fieldset className="form-section" disabled={busy || archived}>
           <legend>Dates and times</legend>
-          <div className="fields">
+          <div className="fields-2">
             <label>
               First date
               <input
@@ -370,22 +416,46 @@ export function EntryForm({
                 }}
               />
             </label>
-            <LabelSelect
-              label="Hours"
-              labels={lengthLabels}
-              value={data.is_full_day ? "full" : "partial"}
-              describedBy={lengthHelpId}
-              onChange={(length) =>
-                setData((d) => ({
-                  ...d,
-                  is_full_day: length === "full",
-                  start_time: null,
-                  end_time: null,
-                }))
-              }
-            />
-            {!data.is_full_day && (
-              <>
+          </div>
+          <div className="entry-hours-row">
+            <span className="entry-choice-label">Hours</span>
+            <div
+              className="segmented"
+              role="group"
+              aria-label="Hours"
+              aria-describedby={!data.is_full_day ? lengthHelpId : undefined}
+            >
+              <button
+                type="button"
+                aria-pressed={data.is_full_day}
+                onClick={() =>
+                  setData((d) => ({
+                    ...d,
+                    is_full_day: true,
+                    start_time: null,
+                    end_time: null,
+                  }))
+                }
+              >
+                All day
+              </button>
+              <button
+                type="button"
+                aria-pressed={!data.is_full_day}
+                onClick={() =>
+                  setData((d) => ({
+                    ...d,
+                    is_full_day: false,
+                  }))
+                }
+              >
+                Specific hours
+              </button>
+            </div>
+          </div>
+          {!data.is_full_day && (
+            <>
+              <div className="fields-2 entry-time-pair">
                 <label>
                   Start time
                   <TimeInput
@@ -405,13 +475,13 @@ export function EntryForm({
                     }
                   />
                 </label>
-              </>
-            )}
-          </div>
-          <p id={lengthHelpId} className="field-help">
-            A partial day repeats the same hours on each included date. An end
-            time before the start time ends the next day.
-          </p>
+              </div>
+              <p id={lengthHelpId} className="field-help">
+                A partial day repeats the same hours on each included date. An
+                end time before the start time ends the next day.
+              </p>
+            </>
+          )}
           {"entry_type" in data && (
             <>
               <p className="field-help">
@@ -462,15 +532,17 @@ export function EntryForm({
             >
               {busy
                 ? "Saving…"
-                : following
-                  ? `Save ${occurrences?.length ?? 0} ${occurrences?.length === 1 ? "date" : "dates"}`
-                  : series.active
-                    ? `Save ${series.selected?.length} ${series.selected?.length === 1 ? "date" : "dates"}`
-                    : "status" in data &&
-                        data.status === "approved" &&
-                        data.active_status === "active"
-                      ? "Save approved PTO"
-                      : `Save ${noun} entry`}
+                : impact.waiting
+                  ? "Checking impact…"
+                  : following
+                    ? `Save ${occurrences?.length ?? 0} ${occurrences?.length === 1 ? "date" : "dates"}`
+                    : series.active
+                      ? `Save ${series.selected?.length} ${series.selected?.length === 1 ? "date" : "dates"}`
+                      : "status" in data &&
+                          data.status === "approved" &&
+                          data.active_status === "active"
+                        ? "Save approved PTO"
+                        : `Save ${noun} entry`}
             </button>
           )}
           <button
@@ -488,7 +560,7 @@ export function EntryForm({
                 type="button"
                 className="btn btn-danger"
                 disabled={busy}
-                onClick={onArchive}
+                onClick={() => onArchive(dirty)}
               >
                 Archive entry
               </button>

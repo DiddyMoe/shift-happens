@@ -1,6 +1,8 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { ModalDialog } from "../components/ModalDialog";
+import { RecordStatusTag } from "../components/RecordStatusTag";
 import type { Employee } from "../lib/employees";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { Confirmation, RecordFeedback } from "../RecordControls";
 import { EntryForm } from "./EntryForm";
 import { entryHours } from "./intervalPreview";
@@ -12,11 +14,26 @@ type EditorProps = {
   coworkerCount?: number | undefined;
 };
 
+function formatDateSpan(start: string, end: string) {
+  if (!start && !end) return "";
+  if (start === end) return displayLocalDateWithWeekday(start);
+  return `${displayLocalDateWithWeekday(start)} – ${displayLocalDateWithWeekday(end)}`;
+}
+
 export function EntryEditor(props: EditorProps) {
   const { draft, confirmation, setConfirmation, busy, archive } = props.editor;
+  const [archiveDiscardsEdits, setArchiveDiscardsEdits] = useState(false);
   return (
     <>
-      {draft && <EntryDrawer {...props} />}
+      {draft && (
+        <EntryDrawer
+          {...props}
+          onRequestArchive={(dirty) => {
+            setArchiveDiscardsEdits(dirty);
+            setConfirmation(draft.row);
+          }}
+        />
+      )}
       {confirmation && (
         <Confirmation
           title={`Archive ${"entry_type" in confirmation ? "availability" : "PTO"} entry?`}
@@ -25,16 +42,24 @@ export function EntryEditor(props: EditorProps) {
           danger
           busy={busy}
           onConfirm={archive}
-          onCancel={() => setConfirmation(null)}
+          onCancel={() => {
+            setArchiveDiscardsEdits(false);
+            setConfirmation(null);
+          }}
         >
           <p>
             The entry for{" "}
             {props.employees.find((e) => e.id === confirmation.employee_id)
               ?.display_name ?? "this employee"}
-            , {confirmation.start_date} through {confirmation.end_date} (
-            {entryHours(confirmation)}), will stop affecting schedules.
+            ,{" "}
+            {confirmation.start_date === confirmation.end_date
+              ? confirmation.start_date
+              : `${confirmation.start_date} through ${confirmation.end_date}`}{" "}
+            ({entryHours(confirmation)}), will stop affecting schedules.
             Archiving can&rsquo;t be undone. Past schedules keep their copy.
-            {draft && " Any unsaved edits will be discarded."}
+            {draft &&
+              archiveDiscardsEdits &&
+              " Any unsaved edits will be discarded."}
           </p>
         </Confirmation>
       )}
@@ -42,23 +67,36 @@ export function EntryEditor(props: EditorProps) {
   );
 }
 
-function EntryDrawer({ editor, employees, coworkerCount }: EditorProps) {
+function EntryDrawer({
+  editor,
+  employees,
+  coworkerCount,
+  onRequestArchive,
+}: EditorProps & { onRequestArchive: (dirty: boolean) => void }) {
   const closeRequest = useRef<(() => void) | null>(null);
-  const { draft, busy, feedback, reload, save, close, setConfirmation } =
-    editor;
+  const { draft, busy, feedback, reload, save, close } = editor;
   if (!draft) return null;
   const noun = "entry_type" in draft.data ? "availability" : "PTO";
   const title = `${draft.row ? "Edit" : "New"} ${noun} entry`;
+  const employeeName = employees.find(
+    (e) => e.id === draft.data.employee_id,
+  )?.display_name;
+  const dateSpan = formatDateSpan(draft.data.start_date, draft.data.end_date);
+  const subtitle = [employeeName, dateSpan].filter(Boolean).join(" · ");
   return (
     <ModalDialog
-      className="sheet"
+      className="sheet entry-sheet"
       aria-label={title}
       busy={busy}
       onClose={() => closeRequest.current?.()}
     >
       <div className="sheet-header">
-        <div>
-          <h2>{title}</h2>
+        <div className="entry-sheet-heading">
+          <div className="cluster">
+            <h2>{title}</h2>
+            {draft.row && <RecordStatusTag record={draft.row} />}
+          </div>
+          {subtitle && <p className="entry-sheet-sub">{subtitle}</p>}
         </div>
         <button
           type="button"
@@ -85,7 +123,7 @@ function EntryDrawer({ editor, employees, coworkerCount }: EditorProps) {
           closeRequest={closeRequest}
           onSave={save}
           onCancel={close}
-          onArchive={() => setConfirmation(draft.row)}
+          onArchive={onRequestArchive}
         />
       </div>
     </ModalDialog>
