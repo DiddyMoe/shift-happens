@@ -117,11 +117,13 @@ change.
   entry drawer).
 - **Setup:** **Shift templates** (`/shift-templates`, tabbed with **Staff
   template restrictions**, plus a 12-swatch curated magnet color palette and
-  reset button), **Positions & coverage** (`/positions-coverage`, separated into
-  **Daily coverage**, **Positions**, and **Staff position restrictions** tabs),
-  and **Holidays** (`/holidays`, with year stepper, paired yearly rotation
-  summary, a 12-month strip of the year's active holidays, and immediate live
-  date preview that names the group working a Set A or Set B holiday).
+  reset button, a 24-hour bar beside paid time, and a 24-hour clock of active
+  templates when none is open), **Positions & coverage** (`/positions-coverage`,
+  separated into **Daily coverage**, **Positions**, and **Staff position
+  restrictions** tabs), and **Holidays** (`/holidays`, with year stepper, paired
+  yearly rotation summary, a 12-month strip of the year's active holidays, and
+  immediate live date preview that names the group working a Set A or Set B
+  holiday).
 - **Utilities:** **Backup** (`/backup`), **Settings** (`/settings`, tabbed into
   **Appearance & Themes** with a 19-theme visual gallery, **Scheduling rules**,
   and **Welcome & System**), **Quick Theme Switcher** popover, **Welcome

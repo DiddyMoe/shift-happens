@@ -1,4 +1,4 @@
-import { type RecordFilter } from "../lib/records";
+import { type RecordFilter, isActive } from "../lib/records";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import { templateRestrictions } from "../components/restrictionTargets";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
@@ -34,6 +34,7 @@ import {
   type ShiftTemplate,
   type ShiftTemplateData,
 } from "../lib/shiftTemplates";
+import { ClockSegments } from "./ClockSegments";
 import { ShiftTemplateForm } from "./ShiftTemplateForm";
 
 const newTemplate: ShiftTemplateData = {
@@ -391,12 +392,11 @@ export function ShiftTemplates() {
                   }}
                 />
               ) : (
-                <div className="split-empty">
-                  <h2>Select a shift template</h2>
-                  <p>
-                    Choose a template from the list to edit, or add a new one.
-                  </p>
-                </div>
+                <DepartmentShiftClock
+                  templates={rows ?? []}
+                  busy={busy}
+                  onSelect={(row) => requestSwitch({ kind: "row", row })}
+                />
               )}
             </div>
           </div>
@@ -437,5 +437,83 @@ export function ShiftTemplates() {
         />
       )}
     </section>
+  );
+}
+
+function DepartmentShiftClock({
+  templates,
+  busy,
+  onSelect,
+}: {
+  templates: readonly ShiftTemplate[];
+  busy: boolean;
+  onSelect: (row: ShiftTemplate) => void;
+}) {
+  const active = templates.filter(isActive);
+  if (active.length === 0) {
+    return (
+      <div className="split-empty">
+        <h2>Select a shift template</h2>
+        <p>Choose a template from the list to edit, or add a new one.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="tpl-dept-clock">
+      <div className="tpl-dept-clock-head">
+        <div>
+          <h2>24-hour shift clock</h2>
+          <p className="field-help">
+            See how active shift templates cover the day, overlap at handoff,
+            and wrap past midnight. Click any bar to edit.
+          </p>
+        </div>
+        <span className="tag display">{active.length} active</span>
+      </div>
+      <div className="tpl-dept-clock-card">
+        <div className="tpl-dept-axis">
+          <span className="tpl-dept-axis-spacer" />
+          <div className="tpl-clock-axis">
+            <span>00:00</span>
+            <span>04:00</span>
+            <span>08:00</span>
+            <span>12:00</span>
+            <span>16:00</span>
+            <span>20:00</span>
+            <span>24:00</span>
+          </div>
+        </div>
+        <div className="tpl-dept-rows">
+          {active.map((row) => {
+            // Saved times are HHMM, so text order is clock order.
+            const wraps = row.end_time <= row.start_time;
+            return (
+              <button
+                key={row.id}
+                type="button"
+                className="tpl-dept-row"
+                disabled={busy}
+                onClick={() => onSelect(row)}
+              >
+                <span className="tpl-dept-label">
+                  <strong>{row.display_label ?? row.name}</strong>
+                  <span className="display">
+                    {row.start_time}–{row.end_time}
+                    {wraps ? " +1d" : ""} · {formatHours(row.paid_minutes)}
+                  </span>
+                </span>
+                <span
+                  className="tpl-clock-track tpl-dept-track"
+                  style={magnetStyle(row.color_hex)}
+                  aria-hidden="true"
+                >
+                  <ClockSegments start={row.start_time} end={row.end_time} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }

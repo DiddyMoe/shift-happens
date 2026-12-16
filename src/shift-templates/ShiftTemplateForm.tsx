@@ -87,7 +87,7 @@ export function ShiftTemplateForm({
           <SaveStatusPill dirty={dirty} feedback={feedback ?? null} />
           {row && <RecordStatusTag record={row} />}
           <button
-            className="btn btn-quiet"
+            className="btn btn-quiet btn-sm"
             type="button"
             disabled={busy}
             onClick={onClose}
@@ -154,60 +154,85 @@ export function ShiftTemplateForm({
           <PaidTimePreview
             start={data.start_time}
             end={data.end_time}
+            colorHex={data.color_hex}
             savedPaidMinutes={row?.paid_minutes ?? null}
           />
         </div>
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Time of day &amp; scheduling rules</legend>
-        <div className="fields">
-          <label>
-            Time of day
-            <select
-              value={data.time_of_day}
-              onChange={(e) => {
-                const category = categories.find(
-                  (c) => c.value === e.target.value,
-                );
-                if (category) {
-                  setData((d) => ({
-                    ...d,
-                    time_of_day: category.value,
-                    is_night_shift:
-                      row === null && !nightOverride
-                        ? category.value === "night"
-                        : d.is_night_shift,
-                  }));
-                }
-              }}
-            >
+        <div className="tpl-rules-card">
+          <div className="fluent-row">
+            <div>
+              <strong>Time of day</strong>
+              <span className="field-help">
+                Groups this shift under Day, Evening, or Night coverage.
+              </span>
+            </div>
+            <div className="segmented" role="group" aria-label="Time of day">
               {categories.map((c) => (
-                <option key={c.value} value={c.value}>
+                <button
+                  key={c.value}
+                  type="button"
+                  disabled={busy || archived}
+                  aria-pressed={data.time_of_day === c.value}
+                  onClick={() =>
+                    setData((d) => ({
+                      ...d,
+                      time_of_day: c.value,
+                      is_night_shift:
+                        row === null && !nightOverride
+                          ? c.value === "night"
+                          : d.is_night_shift,
+                    }))
+                  }
+                >
                   {c.label}
-                </option>
+                </button>
               ))}
-            </select>
-          </label>
-        </div>
-        <div className="checks tpl-flags">
-          <label>
-            <input
-              type="checkbox"
-              checked={data.requires_recovery_after_shift}
-              onChange={(e) =>
-                change("requires_recovery_after_shift", e.target.checked)
+            </div>
+          </div>
+          <div className="fluent-row">
+            <div>
+              <strong>Require minimum rest after this shift</strong>
+              <span className="field-help">
+                Applies the minimum rest set in Settings during generation, even
+                when the general rest rule is off.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="fluent-switch"
+              disabled={busy || archived}
+              aria-checked={data.requires_recovery_after_shift}
+              aria-label="Require minimum rest after this shift"
+              onClick={() =>
+                change(
+                  "requires_recovery_after_shift",
+                  !data.requires_recovery_after_shift,
+                )
               }
             />
-            Require minimum rest after this shift
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={data.is_night_shift}
-              onChange={(e) => chooseNightFlag(e.target.checked)}
+          </div>
+          <div className="fluent-row">
+            <div>
+              <strong>Count as night shift</strong>
+              <span className="field-help">
+                Checks employee night-shift eligibility and tracks night share
+                in fairness views.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="fluent-switch"
+              disabled={busy || archived}
+              aria-checked={data.is_night_shift}
+              aria-label="Count as night shift"
+              onClick={() => chooseNightFlag(!data.is_night_shift)}
             />
-            Count as night shift
-          </label>
+          </div>
         </div>
         {data.time_of_day === "night" && !data.is_night_shift && (
           <p className="notice notice-warn" role="status">
@@ -224,18 +249,17 @@ export function ShiftTemplateForm({
             </span>
           </p>
         )}
-        <p className="field-help">
-          Night shifts check employee night-shift eligibility. Recovery applies
-          the minimum rest set in Settings during generation, even when the
-          general rest rule is off.
-        </p>
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Board color</legend>
         <BoardColorField
           color={data.color_hex}
           title={data.display_label ?? data.name}
-          time={`${data.start_time}–${data.end_time}`}
+          time={
+            data.start_time && data.end_time
+              ? `${data.start_time}–${data.end_time}`
+              : "0700–1930"
+          }
           onChange={(color) => change("color_hex", color)}
         />
       </fieldset>

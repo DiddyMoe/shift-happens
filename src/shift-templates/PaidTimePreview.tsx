@@ -1,7 +1,9 @@
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
+import { magnetStyle } from "../lib/magnetColor";
 import { previewShiftTimeAuthoritative } from "../lib/shiftTemplates";
 import { previewShiftTime, type ShiftTimeCalculation } from "../lib/shiftTime";
+import { ClockSegments } from "./ClockSegments";
 
 const sameCalculation = (a: ShiftTimeCalculation, b: ShiftTimeCalculation) =>
   a.elapsed_minutes === b.elapsed_minutes &&
@@ -10,16 +12,19 @@ const sameCalculation = (a: ShiftTimeCalculation, b: ShiftTimeCalculation) =>
   a.overnight === b.overnight;
 
 /**
- * Paid time for the entered clock times. A quick local result shows at once;
- * the app's own calculation replaces it after a short pause in typing.
+ * Paid time for the entered clock times, paired with a compact 24-hour bar.
+ * A quick local result shows at once; the app's own calculation replaces it
+ * after a short pause in typing.
  */
 export function PaidTimePreview({
   start,
   end,
+  colorHex,
   savedPaidMinutes,
 }: {
   start: string;
   end: string;
+  colorHex?: string | null | undefined;
   /** The saved template's paid time, shown when the entered times differ. */
   savedPaidMinutes: number | null;
 }) {
@@ -54,6 +59,18 @@ export function PaidTimePreview({
           {formatHours(calculation.unpaid_lunch_minutes)}
           {calculation.overnight && " · ends the next day"}
         </p>
+        <div className="tpl-mini-clock" aria-hidden="true">
+          <div className="tpl-clock-axis">
+            <span>00</span>
+            <span>06</span>
+            <span>12</span>
+            <span>18</span>
+            <span>24</span>
+          </div>
+          <div className="tpl-clock-track" style={magnetStyle(colorHex)}>
+            <ClockSegments start={start} end={end} />
+          </div>
+        </div>
         {progress && <p className="fine-print">{progress}</p>}
         {savedPaidMinutes !== null &&
           savedPaidMinutes !== calculation.paid_minutes && (

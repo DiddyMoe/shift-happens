@@ -100,11 +100,12 @@ to return to your work or **Discard and close** to exit.
   and select **Cover…** on a shift to review replacements. Requested PTO in
   the list can also be approved or denied in one click, with **Undo**.
 - **Setup:** Configure **Shift templates** (hours, paid time, night and recovery
-  flags, and curated board magnet colors), **Positions & coverage** (separate
-  tabs for **Daily coverage**, **Positions**, and **Staff position
-  restrictions**, with a weekly matrix for adjusting counts), and **Holidays**
-  (year stepper, yearly group rotation summary, a 12-month strip of the year's
-  holidays, live date previews, and custom holiday staffing).
+  flags, curated board magnet colors, and a 24-hour clock of active shifts),
+  **Positions & coverage** (separate tabs for **Daily coverage**, **Positions**,
+  and **Staff position restrictions**, with a weekly matrix for adjusting
+  counts), and **Holidays** (year stepper, yearly group rotation summary, a
+  12-month strip of the year's holidays, live date previews, and custom holiday
+  staffing).
 - **Settings & 19 Color Themes:** Pick from 19 themes across five categories
   (**Adaptive**, **Classic**, **Calm Clinical & Light**, **Focused Dark**, and
   **Accessibility**, including WCAG AAA high-contrast and Okabe-Ito
