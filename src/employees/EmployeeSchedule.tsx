@@ -6,13 +6,16 @@ import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import {
   availabilityLabels,
+  entryTagClass,
   upcomingEntries,
   ptoLabels,
 } from "../lib/availabilityPto";
 import { boardShiftClock, positionWithSlot } from "../lib/board";
 import { formatHours } from "../lib/duration";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { useLocalToday } from "../hooks/useLocalToday";
-import type { Assignment, Schedule } from "../lib/schedules";
+
+import { scheduleHref, type Assignment, type Schedule } from "../lib/schedules";
 import {
   affectedAssignments,
   validateSchedule,
@@ -105,26 +108,33 @@ function AssignedShifts({
       ) : (
         <ul className="employee-shifts">
           {shifts.map((a) => {
-            const to = `/?id=${encodeURIComponent(schedule.id)}&assignment=${encodeURIComponent(a.id)}`;
+            const to = `${scheduleHref(schedule.id)}&assignment=${encodeURIComponent(a.id)}`;
             const tags = tagsByShift.get(a.id) ?? [];
             return (
               <li key={a.id}>
-                <Link to={to}>
-                  <span>
-                    {a.operational_day_label}, {a.schedule_date} ·{" "}
-                    {positionWithSlot(a)} · {boardShiftClock(a)}
+                <Link to={to} className="emp-shift-link">
+                  <span className="display emp-shift-date">
+                    {a.operational_day_label}, {a.schedule_date}
                   </span>
-                  {tags.map((f) => (
-                    <span
-                      key={f.id}
-                      className={`tag ${f.severity === "error" ? "tag-danger" : "tag-warn"}`}
-                      title={f.message}
-                    >
-                      {statusLabel(f)}
+                  <span className="emp-shift-role">{positionWithSlot(a)}</span>
+                  <span className="display emp-shift-clock">
+                    {boardShiftClock(a)}
+                  </span>
+                  <span className="emp-shift-tags">
+                    {tags.map((f) => (
+                      <span
+                        key={f.id}
+                        className={`tag ${f.severity === "error" ? "tag-danger" : "tag-warn"}`}
+                        title={f.message}
+                      >
+                        {statusLabel(f)}
+                      </span>
+                    ))}
+                    {a.locked && <span className="tag">Locked</span>}
+                    <span className="emp-shift-arrow" aria-hidden="true">
+                      ›
                     </span>
-                  ))}
-                  {a.locked && <span className="tag">Locked</span>}
-                  <span aria-hidden="true">›</span>
+                  </span>
                 </Link>
               </li>
             );
@@ -177,26 +187,42 @@ export function EmployeeSchedule({
         ) : !timeOff.data?.length ? (
           <p className="muted">No upcoming entries.</p>
         ) : (
-          <ul>
-            {timeOff.data.map((entry) => (
-              <li
-                key={
-                  (entry.status === null ? "availability:" : "pto:") + entry.id
-                }
-              >
-                <strong>
-                  {entry.status !== null
-                    ? ptoLabels[entry.status] + " PTO"
-                    : availabilityLabels[entry.entry_type]}
-                </strong>{" "}
-                · {entry.start_date}
-                {entry.end_date !== entry.start_date
-                  ? " – " + entry.end_date
-                  : ""}{" "}
-                · {entryHours(entry)}
+          <ul className="emp-upcoming-list">
+            {timeOff.data.map((entry) => {
+              const kind =
+                entry.status !== null ? entry.status : entry.entry_type;
+              const label =
+                entry.status !== null
+                  ? ptoLabels[entry.status] + " PTO"
+                  : availabilityLabels[entry.entry_type];
+              return (
+                <li
+                  key={
+                    (entry.status === null ? "availability:" : "pto:") +
+                    entry.id
+                  }
+                  className="emp-upcoming-item"
+                >
+                  <span className={entryTagClass[kind]}>{label}</span>
+                  <span className="display emp-upcoming-dates">
+                    {displayLocalDateWithWeekday(entry.start_date)}
+                    {entry.end_date !== entry.start_date
+                      ? " – " + displayLocalDateWithWeekday(entry.end_date)
+                      : ""}
+                  </span>
+                  <span className="emp-upcoming-hours">
+                    {entryHours(entry)}
+                  </span>
+                </li>
+              );
+            })}
+            {remaining > 0 && (
+              <li className="emp-upcoming-more-row">
+                <Link to={to} className="emp-upcoming-more">
+                  +{remaining} more in Availability &amp; PTO →
+                </Link>
               </li>
-            ))}
-            {remaining > 0 && <li>+{remaining} more</li>}
+            )}
           </ul>
         )}
       </section>
