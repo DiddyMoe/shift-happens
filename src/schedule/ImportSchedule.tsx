@@ -14,7 +14,8 @@ import {
   moveDate,
   parseLocalDate,
 } from "../lib/localDate";
-import type { Schedule } from "../lib/schedules";
+import { scheduleHref, type Schedule } from "../lib/schedules";
+import { plural } from "../lib/text";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 type DayKind = "shift" | "day_off" | "unavailable" | "off" | "unknown";
@@ -122,9 +123,6 @@ const kindText: Partial<Record<DayKind, string>> = {
 };
 
 const importable = (day: Day) => day.kind !== "off";
-const plural = (n: number, one: string, many = one + "s") =>
-  `${n} ${n === 1 ? one : many}`;
-
 function shortDate(date: string) {
   const parsed = parseLocalDate(date);
   if (!parsed.ok) return date;
