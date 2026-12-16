@@ -697,8 +697,11 @@ and hour rules before generating.
   - **Set A:** Memorial Day, Labor Day, Christmas Eve, New Year's Day
   - **Set B:** July 4th, Thanksgiving, New Year's Eve, Christmas Day
 - **Rotation:** Employee groups A and B swap Set A / Set B each year relative to
-  `holiday_rotation_start_year` (2026). Holidays with no set have no group
-  requirement; employees with no group match neither set.
+  `holiday_rotation_start_year` (2026), by the holiday's calendar year. The
+  groups swap on January 1, so with the built-in sets one group works both New
+  Year's Eve and the New Year's Day after it; putting both in the same set
+  splits them. Holidays with no set have no group requirement; employees with
+  no group match neither set.
 - **Collisions:** Two active holidays landing on the same date are allowed to be
   saved (and flagged in the collision preview), but **block schedule
   generation** until resolved.

@@ -20,6 +20,11 @@ export function RotationPreview({ rotation }: { rotation: Rotation }) {
           without a set are open to any staff member, and employees without a
           holiday group do not belong to Set A or Set B.
         </p>
+        <p>
+          The groups swap on January 1. With New Year&apos;s Eve and New
+          Year&apos;s Day in different sets, one group works both. Put them in
+          the same set to split them.
+        </p>
       </HowItWorks>
     </section>
   );
