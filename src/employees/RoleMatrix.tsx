@@ -10,6 +10,7 @@ import {
   type EmployeeData,
 } from "../lib/employees";
 import { readCommandResult } from "../lib/ipc";
+import { isActive } from "../lib/records";
 import {
   archivePositionRestriction,
   createPositionRestriction,
@@ -51,11 +52,15 @@ export function RoleMatrix({
   reloading: boolean;
 }) {
   const [busyCell, setBusyCell] = useState<string | null>(null);
+  const [localPatch, setLocalPatch] = useState<{
+    base: Map<string, PositionRestriction> | null;
+    entries: Map<string, PositionRestriction | null>;
+  }>({ base: null, entries: new Map() });
   const mutation = useRecordMutation();
   const { feedback, setFeedback, run } = mutation;
 
   const editableEmployees = useMemo(
-    () => employees.filter((e) => e.archived_at === null),
+    () => employees.filter(isActive),
     [employees],
   );
   const employeeIdsKey = useMemo(
@@ -89,8 +94,17 @@ export function RoleMatrix({
   });
 
   const activePositions = positions.data ?? [];
-  const restrictionMap =
-    restrictions.data ?? new Map<string, PositionRestriction>();
+  const restrictionMap = useMemo(() => {
+    const base = restrictions.data ?? new Map<string, PositionRestriction>();
+    if (localPatch.base !== restrictions.data || localPatch.entries.size === 0)
+      return base;
+    const next = new Map(base);
+    for (const [k, v] of localPatch.entries) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    return next;
+  }, [restrictions.data, localPatch]);
   const loading = positions.loading || restrictions.loading;
   const error = positions.error || restrictions.error;
 
@@ -110,6 +124,19 @@ export function RoleMatrix({
     });
   }
 
+  /** Clear the busy cell and show the saved toggle until the next full read. */
+  function patchRestriction(key: string, value: PositionRestriction | null) {
+    setBusyCell(null);
+    setLocalPatch((prev) => {
+      const entries =
+        prev.base === restrictions.data
+          ? new Map(prev.entries)
+          : new Map<string, PositionRestriction | null>();
+      entries.set(key, value);
+      return { base: restrictions.data ?? null, entries };
+    });
+  }
+
   function togglePositionEligibility(
     emp: Employee,
     positionId: string,
@@ -122,10 +149,7 @@ export function RoleMatrix({
     if (existing) {
       void run(() => archivePositionRestriction(existing), {
         success: `${emp.display_name} can now work ${positionName}.`,
-        onSuccess: () => {
-          setBusyCell(null);
-          restrictions.reload();
-        },
+        onSuccess: () => patchRestriction(key, null),
         onFailure: () => setBusyCell(null),
       });
     } else {
@@ -139,10 +163,7 @@ export function RoleMatrix({
           }),
         {
           success: `Restricted ${emp.display_name} from ${positionName}.`,
-          onSuccess: () => {
-            setBusyCell(null);
-            restrictions.reload();
-          },
+          onSuccess: (created) => patchRestriction(key, created),
           onFailure: () => setBusyCell(null),
         },
       );
