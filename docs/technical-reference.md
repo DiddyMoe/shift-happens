@@ -164,7 +164,7 @@ change.
 
 ## Stack and development setup
 
-- **Desktop & backend:** Tauri 2.12.3 (CLI 2.12.2), Rust 1.94+ (stable MSVC
+- **Desktop & backend:** Tauri 2.12.7 (CLI 2.12.2), Rust 1.94+ (stable MSVC
   toolchain, edition 2024), SQLx 0.9.1 with bundled `libsqlite3-sys` 0.39.1
   (SQLite 3.54.1).
 - **Frontend:** React 19, strict TypeScript 6, Vite 8, React Router 8, Tailwind
