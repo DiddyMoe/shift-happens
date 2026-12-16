@@ -2,6 +2,7 @@ import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useEffect, useState } from "react";
 import { App } from "./App";
 import { Backup, RestoreSection } from "./Backup";
+import { CopyButton } from "./components/CopyPath";
 import { readCommandResult } from "./lib/ipc";
 import { errorText } from "./lib/recordFeedback";
 import {
@@ -207,6 +208,27 @@ export function StartupGate() {
               You can save a safety copy or restore from a previous backup
               below, or close the app and share these details with IT support.
             </p>
+            <div className="startup-actions">
+              <CopyButton
+                label="Copy support info"
+                copied="Support info copied"
+                text={[
+                  `Shift Happens ${report.version}`,
+                  `Status: ${classificationLabels[report.classification]}`,
+                  `Workspace file: ${report.database_path ?? "Unknown"}`,
+                  report.error ? `Error: ${report.error.message}` : "",
+                  report.error?.context.recovery_path
+                    ? `Recovery path: ${report.error.context.recovery_path}`
+                    : "",
+                  report.pre_migration_backup.path
+                    ? `Backup file: ${report.pre_migration_backup.path}`
+                    : "",
+                  ...distinctReasons.map((r) => `Detail: ${r}`),
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+              />
+            </div>
             {report.warnings.map((warning, index) => (
               <p className="notice notice-warn" key={index}>
                 {warning.message}

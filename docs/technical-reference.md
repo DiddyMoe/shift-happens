@@ -447,8 +447,10 @@ and development launches:
 ### When startup is blocked
 
 The app opens a minimal recovery screen showing the reason, version, and path.
-Domain commands remain disabled. No automatic repair, continue, or downgrade is
-offered. Instead, the manager can:
+**Copy support info** copies those details, with any error, recovery path and
+pre-migration backup path, as plain text for IT support. Domain commands remain
+disabled. No automatic repair, continue, or downgrade is offered. Instead, the
+manager can:
 
 - **Save a preservation backup** (when the file is physically readable), using
   `manual_preserve` (retains foreign-key issues with a warning).
