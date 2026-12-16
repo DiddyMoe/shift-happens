@@ -70,7 +70,8 @@ export function SetScheduleSection({
           saved={schedule}
           templates={templates.data}
           edits={edits}
-          busy={mutation.busy}
+          // Stay busy until the saved revision has been read back.
+          busy={mutation.busy || saved.loading}
           onSave={(draft) =>
             void mutation.run(
               () =>
@@ -204,6 +205,21 @@ function SetScheduleForm({
           })}
         </fieldset>
       ))}
+      {!readOnly && dirty && (
+        <div className="form-actions">
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? "Saving…" : "Save set schedule"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-quiet"
+            disabled={busy}
+            onClick={() => setDraft(initial)}
+          >
+            Discard
+          </button>
+        </div>
+      )}
       {readOnly && (
         <p className="muted">Archived employees can&rsquo;t be changed.</p>
       )}
