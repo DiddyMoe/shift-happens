@@ -94,57 +94,234 @@
   .employee-schedule header :last-child {
     margin-left: auto;
   }
-  .employee-schedule section > p,
-  .employee-schedule ul:not(.employee-shifts) {
+  .employee-schedule section > p {
     padding: 12px 14px;
   }
+  .emp-upcoming-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .emp-upcoming-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 9px 14px;
+  }
+  .emp-upcoming-item + .emp-upcoming-item,
+  .emp-upcoming-more-row {
+    border-top: 1px solid var(--rule-alpha);
+  }
+  .emp-upcoming-dates {
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .emp-upcoming-hours {
+    margin-left: auto;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .emp-upcoming-more-row {
+    padding: 8px 14px;
+    background: var(--board-2);
+  }
+  .emp-upcoming-more {
+    font-size: 12.5px;
+    font-weight: 600;
+  }
   .employee-shifts {
+    margin: 0;
+    padding: 0;
+    list-style: none;
     max-height: 48dvh;
     overflow: auto;
   }
-  .employee-shifts a {
-    display: flex;
+  .emp-shift-link {
+    display: grid;
+    grid-template-columns: minmax(140px, 1.1fr) minmax(130px, 1.4fr) auto auto;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 5px 10px;
+    gap: 6px 12px;
     text-decoration: none;
-    padding: 11px 14px;
+    padding: 10px 14px;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
   }
-  .employee-shifts a > span:first-child {
-    flex: 1 1 220px;
+  .emp-shift-date {
+    font-weight: 600;
+    white-space: nowrap;
   }
-  .employee-shifts a > span:last-child {
+  .emp-shift-role {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .emp-shift-clock {
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .emp-shift-tags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .emp-shift-arrow {
     color: var(--marker);
     font-size: 17px;
+    line-height: 1;
   }
-  .employee-shifts a:is(:hover, :focus-visible) {
+  .emp-shift-link:is(:hover, :focus-visible) {
     background: var(--info-soft);
     outline-offset: -2px;
   }
   .employee-shifts li + li {
-    border-top: 1px solid var(--rule);
+    border-top: 1px solid var(--rule-alpha);
+  }
+  @media (max-width: 720px) {
+    .emp-shift-link {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+  }
+  .set-schedule-summary {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
   }
   .set-schedule {
     display: grid;
     gap: 12px;
-    padding: 12px 14px;
+    padding: 12px 14px 14px;
   }
-  .set-schedule > label {
-    max-width: 240px;
+  .set-schedule-intro {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
   }
-  .set-schedule-week {
+  .set-schedule-intro p {
+    margin: 0;
+  }
+  .set-schedule-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+  .set-schedule-week-block {
+    margin: 0;
+    padding: 0;
+    border: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-    gap: 10px 12px;
+    gap: 8px;
+  }
+  .set-schedule-week-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .set-schedule-week-head legend {
+    padding: 0;
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+  }
+  .set-schedule-week-total {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .set-schedule-strip {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+  }
+  @media (max-width: 1080px) {
+    .set-schedule-strip {
+      grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    }
+  }
+  .set-day-card {
+    position: relative;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board);
+    padding: 8px 8px 7px;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .set-day-card.is-weekend {
+    background: var(--weekend-calm);
+  }
+  .set-day-card.has-shift {
+    --card-accent: var(--magnet-accent-dark, var(--marker));
+    border-color: color-mix(
+      in oklab,
+      var(--card-accent) 42%,
+      var(--rule-alpha)
+    );
+    background: color-mix(in oklab, var(--card-accent) 11%, var(--board-2));
+    box-shadow: inset 0 3px 0 var(--card-accent);
+  }
+  :root[data-color-scheme="light"] .set-day-card.has-shift {
+    --card-accent: var(--magnet-accent-light, var(--marker));
+    background: color-mix(in oklab, var(--card-accent) 9%, var(--board-2));
+  }
+  .set-day-label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    font-weight: 500;
+  }
+  .set-day-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .set-day-name {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-2);
+  }
+  .set-day-hours {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+  .set-day-clock {
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .set-day-card.has-shift .set-day-clock {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .set-day-card select {
+    width: 100%;
+    min-width: 0;
+    margin-top: 2px;
+    padding: 4px 6px;
+    font-size: 12px;
   }
   .employee-schedule section > .notice {
     margin: 0 14px 12px;
-  }
-  .set-schedule-week legend {
-    grid-column: 1 / -1;
-    margin-bottom: 0;
   }
 }
 

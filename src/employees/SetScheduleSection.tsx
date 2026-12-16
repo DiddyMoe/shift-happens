@@ -4,8 +4,10 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import { DirtyBar } from "../components/DirtyBar";
 import { LoadError, RecordFeedback } from "../RecordControls";
-import { weekdayNames } from "../lib/calendar";
+import { shortWeekdays, weekdayNames } from "../lib/calendar";
+import { formatHours } from "../lib/duration";
 import type { Employee } from "../lib/employees";
+import { magnetStyle } from "../lib/magnetColor";
 import { isActive, statusSuffix } from "../lib/records";
 import {
   getSetSchedule,
@@ -19,13 +21,27 @@ interface Draft {
   days: readonly (string | null)[];
 }
 
-const templateLabel = (t: ShiftTemplate) => t.name + statusSuffix(t);
+const templateOptionLabel = (t: ShiftTemplate) =>
+  `${t.name} (${t.start_time}–${t.end_time})${statusSuffix(t)}`;
 
-function setShiftCount({ days }: SetSchedule) {
-  const count = days.filter(Boolean).length;
-  return count === 0
-    ? "Not set"
-    : `${count} set ${count === 1 ? "shift" : "shifts"}`;
+function formatTargetSummary(employee: Employee, weeks: 1 | 2): string | null {
+  const parts: string[] = [];
+  if (
+    employee.minimum_paid_minutes !== null &&
+    employee.minimum_period !== "none"
+  ) {
+    const unit = employee.minimum_period === "two_week" ? "2w" : "wk";
+    parts.push(`min ${formatHours(employee.minimum_paid_minutes)}/${unit}`);
+  }
+  if (
+    employee.maximum_paid_minutes !== null &&
+    employee.maximum_period !== "none"
+  ) {
+    const unit = employee.maximum_period === "two_week" ? "2w" : "wk";
+    parts.push(`max ${formatHours(employee.maximum_paid_minutes)}/${unit}`);
+  }
+  if (!parts.length) return null;
+  return `Target (${weeks === 2 ? "2-week" : "weekly"}): ${parts.join(" · ")}`;
 }
 
 /** The employee's standing pattern: one shift or none for each weekday. */
@@ -48,20 +64,26 @@ export function SetScheduleSection({
   const error = saved.error || templates.error;
   return (
     <section>
-      <header>
-        <h3>Set schedule</h3>
-        <span className="muted">{schedule && setShiftCount(schedule)}</span>
-      </header>
       {error ? (
-        <LoadError
-          message={error}
-          onRetry={() => {
-            saved.reload();
-            templates.reload();
-          }}
-        />
+        <>
+          <header>
+            <h3>Set schedule</h3>
+          </header>
+          <LoadError
+            message={error}
+            onRetry={() => {
+              saved.reload();
+              templates.reload();
+            }}
+          />
+        </>
       ) : !schedule || !templates.data ? (
-        <p role="status">Loading set schedule…</p>
+        <>
+          <header>
+            <h3>Set schedule</h3>
+          </header>
+          <p role="status">Loading set schedule…</p>
+        </>
       ) : (
         <SetScheduleForm
           // A new revision replaces the draft with what was saved.
@@ -127,7 +149,9 @@ function SetScheduleForm({
   // Inactive shifts are listed only where the saved schedule still uses them.
   const choices = (current: string | null) =>
     templates.filter((t) => isActive(t) || t.id === current);
+
   function setRepeat(repeat_weeks: 1 | 2) {
+    if (repeat_weeks === draft.repeat_weeks) return;
     setDraft((d) => ({
       repeat_weeks,
       // Two weeks start as a copy of the one-week pattern.
@@ -140,89 +164,210 @@ function SetScheduleForm({
       days: d.days.map((value, i) => (i === day ? id || null : value)),
     }));
   }
+  function copyWeek1To2() {
+    setDraft((d) => ({
+      ...d,
+      days: [...d.days.slice(0, 7), ...d.days.slice(0, 7)],
+    }));
+  }
+  function swapWeeks() {
+    setDraft((d) => ({
+      ...d,
+      days: [...d.days.slice(7, 14), ...d.days.slice(0, 7)],
+    }));
+  }
+  function clearAll() {
+    setDraft((d) => ({
+      ...d,
+      days: d.days.map(() => null),
+    }));
+  }
+
   const weeks = draft.repeat_weeks === 2 ? [0, 1] : [0];
+  const weekStats = weeks.map((week) => {
+    const slice = draft.days.slice(week * 7, week * 7 + 7);
+    let count = 0;
+    let minutes = 0;
+    for (const id of slice) {
+      if (!id) continue;
+      count += 1;
+      minutes += byId.get(id)?.paid_minutes ?? 0;
+    }
+    return { count, minutes };
+  });
+  const totalShifts = weekStats.reduce((sum, w) => sum + w.count, 0);
+  const totalMinutes = weekStats.reduce((sum, w) => sum + w.minutes, 0);
+  const targetSummary = formatTargetSummary(employee, draft.repeat_weeks);
+
+  const headerSummary =
+    totalShifts === 0
+      ? "Not set"
+      : `${totalShifts} set ${totalShifts === 1 ? "shift" : "shifts"} · ${formatHours(totalMinutes)}${draft.repeat_weeks === 2 ? " / 2 wks" : " / wk"}`;
+
   return (
-    <form
-      className="set-schedule"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (dirty && !busy) onSave(draft);
-      }}
-    >
-      <DirtyBar
-        dirty={dirty && !readOnly}
-        busy={busy}
-        saveLabel="Save set schedule"
-        onDiscard={() => setDraft(initial)}
-      />
-      <p className="muted">
-        Generation offers {employee.display_name} these shifts first. Time off,
-        restrictions, and work rules still apply.
-      </p>
-      <label>
-        Repeats
-        <select
-          value={draft.repeat_weeks}
-          disabled={readOnly || busy}
-          onChange={(e) => setRepeat(e.target.value === "2" ? 2 : 1)}
-        >
-          <option value={1}>Every week</option>
-          <option value={2}>Every two weeks</option>
-        </select>
-      </label>
-      {draft.repeat_weeks === 2 && (
-        <p className="muted">
-          Week 1 is the week that holds the two-week pay period start in
-          Settings.
-        </p>
-      )}
-      {weeks.map((week) => (
-        <fieldset key={week} className="set-schedule-week">
-          {weeks.length > 1 && <legend>Week {week + 1}</legend>}
-          {weekdayNames.map((name, weekday) => {
-            const day = week * 7 + weekday;
-            const current = draft.days[day] ?? null;
-            return (
-              <label key={name}>
-                {name}
-                <select
-                  value={current ?? ""}
-                  disabled={readOnly || busy}
-                  onChange={(e) => setDay(day, e.target.value)}
-                >
-                  <option value="">No set shift</option>
-                  {current && !byId.has(current) && (
-                    <option value={current}>Shift not found</option>
-                  )}
-                  {choices(current).map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {templateLabel(t)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            );
-          })}
-        </fieldset>
-      ))}
-      {!readOnly && dirty && (
-        <div className="form-actions">
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? "Saving…" : "Save set schedule"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-quiet"
-            disabled={busy}
-            onClick={() => setDraft(initial)}
-          >
-            Discard
-          </button>
+    <>
+      <header>
+        <h3>Set schedule</h3>
+        <span className="display set-schedule-summary">{headerSummary}</span>
+      </header>
+      <form
+        className="set-schedule"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (dirty && !busy) onSave(draft);
+        }}
+      >
+        <DirtyBar
+          dirty={dirty && !readOnly}
+          busy={busy}
+          saveLabel="Save set schedule"
+          onDiscard={() => setDraft(initial)}
+        />
+        <div className="set-schedule-intro">
+          <p className="muted">
+            Generation offers {employee.display_name} these shifts first. Time
+            off, restrictions, and work rules still apply.
+          </p>
+          {targetSummary && (
+            <span className="tag tag-muted">{targetSummary}</span>
+          )}
         </div>
-      )}
-      {readOnly && (
-        <p className="muted">Archived employees can&rsquo;t be changed.</p>
-      )}
-    </form>
+        <div className="set-schedule-bar">
+          <div
+            className="segmented"
+            role="group"
+            aria-label="Set schedule repeat cadence"
+          >
+            <button
+              type="button"
+              disabled={readOnly || busy}
+              aria-pressed={draft.repeat_weeks === 1}
+              onClick={() => setRepeat(1)}
+            >
+              Every week
+            </button>
+            <button
+              type="button"
+              disabled={readOnly || busy}
+              aria-pressed={draft.repeat_weeks === 2}
+              onClick={() => setRepeat(2)}
+            >
+              Every two weeks
+            </button>
+          </div>
+          {!readOnly && (
+            <div className="cluster" style={{ gap: 6 }}>
+              {draft.repeat_weeks === 2 && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={copyWeek1To2}
+                  >
+                    Copy Wk 1 → Wk 2
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={swapWeeks}
+                  >
+                    Swap weeks
+                  </button>
+                </>
+              )}
+              {totalShifts > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  disabled={busy}
+                  onClick={clearAll}
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {draft.repeat_weeks === 2 && (
+          <p className="field-help" style={{ margin: 0 }}>
+            Week 1 is the week that holds the two-week pay period start in
+            Settings.
+          </p>
+        )}
+        {weeks.map((week) => {
+          const stats = weekStats[week]!;
+          return (
+            <fieldset key={week} className="set-schedule-week-block">
+              <div className="set-schedule-week-head">
+                <legend>
+                  {weeks.length > 1 ? `Week ${week + 1}` : "Weekly pattern"}
+                </legend>
+                <span className="display set-schedule-week-total">
+                  {stats.count === 0
+                    ? "Off"
+                    : `${stats.count} ${stats.count === 1 ? "shift" : "shifts"} · ${formatHours(stats.minutes)}`}
+                </span>
+              </div>
+              <div className="set-schedule-strip">
+                {weekdayNames.map((name, weekday) => {
+                  const day = week * 7 + weekday;
+                  const current = draft.days[day] ?? null;
+                  const chosen = current ? (byId.get(current) ?? null) : null;
+                  const isWeekend = weekday === 0 || weekday === 6;
+                  return (
+                    <div
+                      key={name}
+                      className={`set-day-card${chosen ? " has-shift" : ""}${isWeekend ? " is-weekend" : ""}`}
+                      style={chosen ? magnetStyle(chosen.color_hex) : undefined}
+                    >
+                      <label className="set-day-label">
+                        <span className="set-day-head">
+                          <span className="set-day-name">
+                            {shortWeekdays[weekday]}
+                          </span>
+                          {chosen && (
+                            <span className="display set-day-hours">
+                              {formatHours(chosen.paid_minutes)}
+                            </span>
+                          )}
+                        </span>
+                        <span className="set-day-clock">
+                          {chosen
+                            ? `${chosen.start_time}–${chosen.end_time}`
+                            : current
+                              ? "Missing shift"
+                              : "Off"}
+                        </span>
+                        <select
+                          aria-label={`${weeks.length > 1 ? `Week ${week + 1} ` : ""}${name}`}
+                          value={current ?? ""}
+                          disabled={readOnly || busy}
+                          onChange={(e) => setDay(day, e.target.value)}
+                        >
+                          <option value="">Off</option>
+                          {current && !byId.has(current) && (
+                            <option value={current}>Shift not found</option>
+                          )}
+                          {choices(current).map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {templateOptionLabel(t)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
+          );
+        })}
+        {readOnly && (
+          <p className="muted">Archived employees can&rsquo;t be changed.</p>
+        )}
+      </form>
+    </>
   );
 }
