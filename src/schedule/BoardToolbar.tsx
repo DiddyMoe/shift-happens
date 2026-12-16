@@ -290,6 +290,7 @@ export function BoardToolbar({
                 className="segmented"
                 role="group"
                 aria-label="Filter visible shifts"
+                data-popover-keep-open="true"
               >
                 {(
                   [
@@ -343,6 +344,7 @@ export function BoardToolbar({
                 className="segmented"
                 role="group"
                 aria-label="Shift card style"
+                data-popover-keep-open="true"
               >
                 <button
                   type="button"
@@ -360,7 +362,9 @@ export function BoardToolbar({
                 </button>
               </div>
             </div>
-            <div className="board-view-style-row">
+            <div
+              className={`board-view-style-row${!isMultiWeek ? " is-inactive-row" : ""}`}
+            >
               <span
                 className="board-view-style-label"
                 title={
@@ -370,11 +374,15 @@ export function BoardToolbar({
                 }
               >
                 4W / 6W view
+                {!isMultiWeek && (
+                  <span className="board-view-hint"> (4W/6W)</span>
+                )}
               </span>
               <div
                 className="segmented"
                 role="group"
                 aria-label="Multi-week board layout"
+                data-popover-keep-open="true"
               >
                 <button
                   type="button"

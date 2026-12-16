@@ -124,7 +124,12 @@ export function Popover({
             event.target instanceof Element
               ? event.target.closest("a[href], button")
               : null;
-          if (item && panel.current?.contains(item)) close();
+          if (
+            item &&
+            panel.current?.contains(item) &&
+            !item.closest("[data-popover-keep-open]")
+          )
+            close();
         }}
         onBeforeToggle={(event) => {
           if (event.newState === "open") place(false);
