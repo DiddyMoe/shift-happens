@@ -29,15 +29,13 @@ import {
   type Finding,
   type ValidationResult,
 } from "./lib/validation";
+import { plural } from "./lib/text";
 
 const BoundaryReview = lazy(() =>
   import("./schedule/BoundaryReview").then((m) => ({
     default: m.BoundaryReview,
   })),
 );
-
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
 
 function assignmentFor(f: Finding, rows: AssignmentIndex) {
   return (

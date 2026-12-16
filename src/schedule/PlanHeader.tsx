@@ -8,6 +8,7 @@ import { PlanPicker } from "./PlanPicker";
 import { PlanTags } from "./PlanTags";
 import type { BoardView } from "./useBoardPreferences";
 import type { IssuesStatus } from "./useIssues";
+import { plural } from "../lib/text";
 
 const VIEW_CHOICES: readonly (readonly [BoardView, string, string])[] = [
   ["employees", "Staff", "View schedule by staff member"],
@@ -164,9 +165,6 @@ export function HistoryActions({
     </>
   );
 }
-
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
 
 /**
  * Unified Schedule Health Pill (Endsley 3-Tier SA).
