@@ -136,9 +136,6 @@
   .gen-result > .notice {
     margin: 0;
   }
-  .gen-result .counts {
-    margin-top: 2px;
-  }
   .gen-warnings {
     display: grid;
     gap: 10px;

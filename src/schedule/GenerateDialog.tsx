@@ -487,24 +487,30 @@ export function GenerateDialog({
                 ? " It is now your current schedule."
                 : " Your current schedule selection is unchanged."}
             </p>
-            <dl className="counts">
-              <div>
-                <dt>shifts</dt>
-                <dd>{result.assignment_count}</dd>
-              </div>
-              <div>
-                <dt>assigned</dt>
-                <dd>{result.assigned_count}</dd>
-              </div>
-              <div>
-                <dt>open</dt>
-                <dd>{result.open_count}</dd>
-              </div>
-              <div>
-                <dt>warnings</dt>
-                <dd>{result.total_warning_count}</dd>
-              </div>
-            </dl>
+          </div>
+          <div className="kpi-strip">
+            <div className="kpi-tile">
+              <span className="kpi-label">Shifts</span>
+              <strong className="kpi-value">{result.assignment_count}</strong>
+            </div>
+            <div className="kpi-tile is-ok">
+              <span className="kpi-label">Assigned</span>
+              <strong className="kpi-value">{result.assigned_count}</strong>
+            </div>
+            <div
+              className={`kpi-tile${result.open_count > 0 ? " is-warn" : ""}`}
+            >
+              <span className="kpi-label">Open</span>
+              <strong className="kpi-value">{result.open_count}</strong>
+            </div>
+            <div
+              className={`kpi-tile${result.total_warning_count > 0 ? " is-warn" : ""}`}
+            >
+              <span className="kpi-label">Warnings</span>
+              <strong className="kpi-value">
+                {result.total_warning_count}
+              </strong>
+            </div>
           </div>
           {result.details_truncated && (
             <p className="notice notice-error" role="alert">
