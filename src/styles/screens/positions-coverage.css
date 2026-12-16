@@ -307,15 +307,26 @@
   }
   .cov-add-btn {
     width: 100%;
-    min-height: 26px;
-    padding: 3px 6px;
-    border: 1px dashed var(--rule-strong);
+    min-height: 24px;
+    padding: 2px 6px;
+    border: 1px dashed var(--rule-alpha);
     border-radius: 5px;
     background: transparent;
     color: var(--ink-3);
     font-size: 11.5px;
     font-weight: 600;
+    opacity: 0.55;
     cursor: pointer;
+    transition:
+      opacity 120ms ease,
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .cov-matrix-table tbody td:hover .cov-add-btn,
+  .cov-matrix-table tbody td:focus-within .cov-add-btn,
+  .cov-add-btn:focus-visible {
+    opacity: 1;
+    border-color: var(--rule-strong);
   }
   .cov-add-btn:hover:not(:disabled) {
     border-color: var(--marker);
