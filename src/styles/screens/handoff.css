@@ -13,7 +13,7 @@
   .handoff-unified {
     --lane-height: clamp(44px, 6dvh, 66px);
     display: grid;
-    gap: 10px;
+    gap: 12px;
     font-size: 13px;
     font-variant-numeric: tabular-nums;
   }
@@ -138,40 +138,6 @@
     color: var(--danger);
   }
 
-  /* Legacy OnDuty split layout (kept for Cross-schedule clock mode) */
-  .handoff {
-    --lane-height: clamp(46px, 6.4dvh, 76px);
-    display: grid;
-    gap: 12px;
-    grid-template-columns: 108px minmax(0, 1fr);
-    align-items: start;
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-  }
-  .handoff-days {
-    display: grid;
-    gap: 5px;
-  }
-  .handoff-days button {
-    display: grid;
-    align-content: center;
-    gap: 4px;
-    min-height: 55px;
-    padding: 6px 9px;
-    border: 1px solid var(--rule);
-    border-radius: 7px;
-    background: var(--board-2);
-    text-align: left;
-  }
-  .handoff-days button[aria-pressed="true"] {
-    background: var(--highlight-soft);
-    border-color: var(--highlight);
-    box-shadow: inset 3px 0 var(--highlight);
-  }
-  .handoff-days span {
-    font-size: 12px;
-    color: var(--ink-2);
-  }
   .handoff-main {
     min-width: 0;
   }
@@ -397,15 +363,55 @@
     .handoff-day-strip {
       grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
     }
-    .handoff {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .handoff-days {
-      grid-template-columns: repeat(7, minmax(0, 1fr));
-    }
   }
   .handoff-mode {
     margin-bottom: 0;
+  }
+  .duty-scrubber-bar {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 10px;
+    background: var(--board-2);
+  }
+  .duty-bar-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+  }
+  .duty-heading {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .duty-time-field {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .duty-time-field input[type="time"] {
+    width: auto;
+    min-height: 30px;
+    padding: 3px 8px;
+  }
+  .duty-carryin {
+    margin: 2px 0;
+  }
+  .duty-status-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 2px;
+    font-size: 13px;
   }
   .duty-cursor {
     width: 100%;
@@ -416,30 +422,53 @@
   .duty-hours {
     display: flex;
     justify-content: space-between;
-    margin-bottom: 14px;
   }
   .duty-list {
     display: grid;
-    gap: 5px;
+    gap: 6px;
   }
   .duty-shift {
+    position: relative;
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 5px 12px;
-    padding: 10px;
-    background: var(--board-2);
-    border: 1px solid var(--rule);
+    padding: 9px 12px 9px 14px;
+    background: color-mix(
+      in oklab,
+      var(--magnet-accent-dark, var(--board-2)) 11%,
+      var(--board-2)
+    );
+    border: 1px solid var(--rule-alpha);
     border-radius: 7px;
     color: var(--ink);
     text-align: left;
     font-variant-numeric: tabular-nums;
+    overflow: hidden;
   }
-  .duty-shift > span:first-child {
+  :root[data-color-scheme="light"] .duty-shift {
+    background: color-mix(
+      in oklab,
+      var(--magnet-accent-light, var(--board-2)) 10%,
+      var(--board)
+    );
+  }
+  .duty-shift-rail {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3.5px;
+    background: var(--magnet-accent-dark, var(--marker));
+  }
+  :root[data-color-scheme="light"] .duty-shift-rail {
+    background: var(--magnet-accent-light, var(--marker));
+  }
+  .duty-shift > span:nth-child(2) {
     flex: 1 1 175px;
     overflow-wrap: anywhere;
   }
-  .duty-shift > span:nth-child(2) {
+  .duty-shift > span:nth-child(3) {
     color: var(--ink-2);
   }
   .duty-shift:is(:enabled:hover, [aria-pressed="true"]) {

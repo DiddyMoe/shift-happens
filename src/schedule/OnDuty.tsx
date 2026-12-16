@@ -5,6 +5,9 @@ import { previousDate } from "../availability/intervalPreview";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { employeeLabel, isOpen, positionWithSlot } from "../lib/board";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { minutesClock } from "../lib/localTime";
+import { magnetStyle } from "../lib/magnetColor";
 import { staffLabels } from "../lib/staffLabels";
 import {
   planChoiceDetails,
@@ -24,11 +27,6 @@ function localClock() {
   const now = new Date();
   return now.getHours() * 60 + now.getMinutes();
 }
-
-const clock = (minutes: number) =>
-  String(Math.floor(minutes / 60)).padStart(2, "0") +
-  ":" +
-  String(minutes % 60).padStart(2, "0");
 
 async function loadPrevious(schedule: Schedule, date: string) {
   const { rows, validation: report } = await loadReviewedAssignments(
@@ -144,7 +142,7 @@ export function OnDuty({
   }
   const minute = chosenMinute ?? localClock();
   if (chosenMinute === null) setMinute(minute);
-  const time = clock(minute);
+  const time = minutesClock(minute);
   const at = date + "T" + time + ":00";
   const active = dayRows.filter(
     (a) => a.actual_start_datetime <= at && at < a.actual_end_datetime,
@@ -176,73 +174,87 @@ export function OnDuty({
   const provisional =
     coverageNotice || extra?.provisional || (first && !extra) || carryOut;
   return (
-    <div className="handoff">
-      <div className="handoff-days" role="group" aria-label="Calendar day">
-        {days.map((d) => (
-          <button
-            key={d.date}
-            type="button"
-            disabled={!d.inRange}
-            aria-pressed={date === d.date}
-            onClick={() => onDate(d.date)}
-          >
-            <strong>
-              {shortWeekdays[d.weekday]} {Number(d.date.slice(-2))}
-            </strong>
-            <span>{d.date.slice(0, 7)}</span>
-          </button>
-        ))}
+    <div className="handoff-unified">
+      <div className="handoff-day-strip" role="group" aria-label="Calendar day">
+        {days.map((d) => {
+          const count = (byDate.get(d.date) ?? []).length;
+          return (
+            <button
+              key={d.date}
+              type="button"
+              className="handoff-day-pill"
+              disabled={!d.inRange}
+              aria-pressed={date === d.date}
+              onClick={() => onDate(d.date)}
+            >
+              <strong>
+                {shortWeekdays[d.weekday]} {Number(d.date.slice(-2))}
+              </strong>
+              <span className="handoff-day-meta display">
+                {count} {count === 1 ? "shift" : "shifts"}
+              </span>
+            </button>
+          );
+        })}
       </div>
+
       <div className="handoff-main">
-        <header>
-          <h3>
-            {date} · {time}
-          </h3>
-          <div className="cluster">
-            <label>
-              On duty at{" "}
-              <input
-                type="time"
-                required
-                value={time}
-                onChange={(e) => {
-                  if (e.target.value) setMinute(e.target.valueAsNumber / 60000);
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setMinute(localClock())}
-            >
-              Current time
-            </button>
+        <div className="handoff-scrubber-bar duty-scrubber-bar">
+          <div className="duty-bar-top">
+            <div className="cluster">
+              <h3 className="duty-heading">
+                {displayLocalDateWithWeekday(date)}
+              </h3>
+              <span className="handoff-live-badge display">{time}</span>
+            </div>
+            <div className="cluster">
+              <label className="duty-time-field">
+                <span>Jump to</span>
+                <input
+                  type="time"
+                  required
+                  value={time}
+                  onChange={(e) => {
+                    if (e.target.value)
+                      setMinute(e.target.valueAsNumber / 60000);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setMinute(localClock())}
+              >
+                Now
+              </button>
+            </div>
           </div>
-        </header>
-        <input
-          className="duty-cursor"
-          type="range"
-          min={0}
-          max={1439}
-          value={minute}
-          aria-label="Time of day"
-          aria-valuetext={time}
-          onChange={(e) => setMinute(e.target.valueAsNumber)}
-        />
-        <div className="duty-hours">
-          {[0, 360, 720, 1080, 1439].map((m) => (
-            <button
-              className="btn-link"
-              type="button"
-              key={m}
-              onClick={() => setMinute(m)}
-            >
-              {clock(m)}
-            </button>
-          ))}
+          <input
+            className="duty-cursor"
+            type="range"
+            min={0}
+            max={1439}
+            value={minute}
+            aria-label="Time of day"
+            aria-valuetext={time}
+            onChange={(e) => setMinute(e.target.valueAsNumber)}
+          />
+          <div className="duty-hours">
+            {[0, 360, 720, 1080, 1439].map((m) => (
+              <button
+                className="btn-link"
+                type="button"
+                key={m}
+                onClick={() => setMinute(m)}
+              >
+                {minutesClock(m)}
+              </button>
+            ))}
+          </div>
         </div>
+
         {first && (
-          <div className="panel-quiet">
+          <div className="panel-quiet duty-carryin">
             {options.length > 0 && (
               <label>
                 Carry in from previous final
@@ -261,7 +273,9 @@ export function OnDuty({
               </label>
             )}
             {adjacent.loading ? (
-              <p role="status">Checking previous shifts…</p>
+              <p className="status-line" role="status">
+                Checking previous shifts…
+              </p>
             ) : adjacent.error ? (
               <LoadError message={adjacent.error} onRetry={adjacent.reload} />
             ) : !extra ? (
@@ -289,18 +303,23 @@ export function OnDuty({
         {coverageNotice && (
           <p className="notice notice-warn">{coverageNotice}</p>
         )}
-        <header role="status">
+
+        <div className="duty-status-bar" role="status">
           <strong>
             {provisional ? "Provisional · " : ""}
             {people.size} {people.size === 1 ? "person" : "people"} on duty ·{" "}
             {active.length} {active.length === 1 ? "position" : "positions"}
           </strong>
           {missing > 0 ? (
-            <em>{missing} uncovered</em>
+            <span className="tag tag-warn">{missing} uncovered</span>
           ) : (
-            !provisional && active.length > 0 && <b>All covered</b>
+            !provisional &&
+            active.length > 0 && (
+              <span className="tag tag-ok">✓ All covered</span>
+            )
           )}
-        </header>
+        </div>
+
         {active.length === 0 && (
           <p className="muted">
             No shifts at this time in the loaded schedule data.
@@ -315,15 +334,17 @@ export function OnDuty({
                 key={a.id}
                 type="button"
                 className="duty-shift"
+                style={magnetStyle(a.shift_color_snapshot)}
                 aria-pressed={a.id === selectedId}
                 disabled={disabled || external || !onSelect}
                 onClick={() => onSelect?.(a)}
               >
+                <span className="duty-shift-rail" aria-hidden="true" />
                 <span>
                   <strong>{positionWithSlot(a)}</strong> ·{" "}
                   {isOpen(a) ? "Open shift" : employeeLabel(a)}
                 </span>
-                <span>{displayShiftInterval(a)}</span>
+                <span className="display">{displayShiftInterval(a)}</span>
                 <span className="cluster">
                   {a.schedule_date < date && (
                     <span className="tag">
