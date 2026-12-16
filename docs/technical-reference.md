@@ -121,7 +121,7 @@ change.
   **Daily coverage**, **Positions**, and **Staff position restrictions** tabs),
   and **Holidays** (`/holidays`, with year stepper, paired yearly rotation
   summary, a 12-month strip of the year's active holidays, and immediate live
-  date preview).
+  date preview that names the group working a Set A or Set B holiday).
 - **Utilities:** **Backup** (`/backup`), **Settings** (`/settings`, tabbed into
   **Appearance & Themes** with a 19-theme visual gallery, **Scheduling rules**,
   and **Welcome & System**), **Quick Theme Switcher** popover, **Welcome

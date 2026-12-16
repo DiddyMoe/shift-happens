@@ -376,6 +376,7 @@ export function Holidays() {
                   initial={initial}
                   dirty={isDirty}
                   year={year}
+                  rotation={current.rotation}
                   templates={coverage.data}
                   templatesError={coverage.error}
                   busy={busy}

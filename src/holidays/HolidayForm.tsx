@@ -4,7 +4,7 @@ import { LoadError, RecordNameField, SaveStatusPill } from "../RecordControls";
 import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { NotesInput, ActiveStatusField } from "../components/RecordFields";
-import type { Holiday, HolidayData } from "../lib/holidays";
+import type { Holiday, HolidayData, RotationPreview } from "../lib/holidays";
 import type { CoverageTemplate } from "../lib/positionsCoverage";
 import type { Feedback } from "../lib/recordFeedback";
 import { HolidayDateFields } from "./HolidayDateFields";
@@ -16,6 +16,7 @@ export function HolidayForm({
   initial,
   dirty,
   year,
+  rotation,
   templates,
   templatesError,
   busy,
@@ -35,6 +36,7 @@ export function HolidayForm({
   initial: HolidayData;
   dirty: boolean;
   year: number;
+  rotation?: RotationPreview | undefined;
   /** Custom coverage a holiday can use, or null while it loads. */
   templates: readonly CoverageTemplate[] | null;
   templatesError: string;
@@ -127,7 +129,12 @@ export function HolidayForm({
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Date</legend>
-        <HolidayDateFields data={data} year={year} onChange={onChange} />
+        <HolidayDateFields
+          data={data}
+          year={year}
+          rotation={rotation}
+          onChange={onChange}
+        />
       </fieldset>
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Coverage</legend>

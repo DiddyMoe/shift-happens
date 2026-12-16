@@ -152,6 +152,17 @@
     gap: 2px 8px;
   }
 
+  .hol-date-preview {
+    margin-top: 10px;
+    padding: 10px 14px;
+  }
+  .hol-date-preview p {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
   .hol-form > .notice {
     margin: 0 0 18px;
   }

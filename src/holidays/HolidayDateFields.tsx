@@ -1,6 +1,7 @@
 import {
   mondayFirst as weekdays,
   MONTH_NAMES as months,
+  weekdayLabels,
 } from "../lib/calendar";
 import { useId } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
@@ -8,9 +9,10 @@ import {
   previewHolidayDate,
   type DateKind,
   type HolidayData,
+  type RotationPreview,
 } from "../lib/holidays";
 import { displayLocalDateWithWeekday } from "../lib/localDate";
-import { dayLabels } from "../lib/positionsCoverage";
+import { groupLabel } from "./labels";
 
 const dateRules: readonly { value: DateKind; label: string }[] = [
   { value: "fixed", label: "Same date every year" },
@@ -24,13 +26,21 @@ const occurrences = ["First", "Second", "Third", "Fourth"];
 export function HolidayDateFields({
   data,
   year,
+  rotation,
   onChange,
 }: {
   data: HolidayData;
   year: number;
+  rotation?: RotationPreview | undefined;
   onChange: (data: HolidayData) => void;
 }) {
   const helpId = useId();
+  const workingGroup =
+    rotation && data.holiday_set === "a"
+      ? groupLabel(rotation.set_a_group)
+      : rotation && data.holiday_set === "b"
+        ? groupLabel(rotation.set_b_group)
+        : null;
   // Keep unrelated fields out of both the request and its refresh key.
   const rule: HolidayData = {
     name: "Holiday preview",
@@ -134,7 +144,7 @@ export function HolidayDateFields({
             >
               {weekdays.map((w) => (
                 <option key={w} value={w}>
-                  {dayLabels[w]}
+                  {weekdayLabels[w]}
                 </option>
               ))}
             </select>
@@ -182,7 +192,7 @@ export function HolidayDateFields({
           <p>{error}</p>
         </div>
       ) : (
-        <div className="notice notice-info" role="status">
+        <div className="panel-quiet hol-date-preview" role="status">
           <p>
             {!currentData ? (
               <>Calculating the date in {year}…</>
@@ -192,6 +202,21 @@ export function HolidayDateFields({
                 <strong className="display">
                   {displayLocalDateWithWeekday(currentData.resolved_date)}
                 </strong>
+                {workingGroup && (
+                  <>
+                    {" "}
+                    ·{" "}
+                    <span
+                      className={
+                        data.holiday_set === "a"
+                          ? "tag tag-set-a"
+                          : "tag tag-set-b"
+                      }
+                    >
+                      Worked by Group {workingGroup}
+                    </span>
+                  </>
+                )}
               </>
             ) : (
               <>No date in {year}.</>
