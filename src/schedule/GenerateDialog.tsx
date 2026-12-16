@@ -26,29 +26,18 @@ import {
 } from "../lib/generation";
 import type { AppError } from "../lib/ipc";
 import {
-  addLocalDays,
   inclusiveEnd,
   localToday,
   calendarMonthRange,
   currentLocalCalendarMonth,
   displayLocalDate,
-  formatLocalDate,
   localDateOrdinal,
+  moveDate,
   parseLocalDate,
 } from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
-
-function nextCalendarMonth(ym: string): string {
-  const match = /^(\d{4})-(\d{2})$/.exec(ym);
-  if (!match) return ym;
-  let year = Number(match[1]);
-  let month = Number(match[2]) + 1;
-  if (month > 12) {
-    month = 1;
-    year += 1;
-  }
-  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
-}
+import { scrollIntoViewGently } from "../lib/reveal";
+import { capitalize } from "../lib/text";
 
 function suggestedMonthName(ym: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(ym);
@@ -198,10 +187,7 @@ const limitLabels: Readonly<Record<string, string>> = {
   schedule_days: "Schedule days",
   source_rows: "Source records",
 };
-const words = (key: string) => {
-  const text = key.replaceAll("_", " ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
-};
+const words = (key: string) => capitalize(key.replaceAll("_", " "));
 /** The context key is a schedule date or, for a bad setting, its key. */
 function keyDetail(key: string): string {
   return parseLocalDate(key).ok
@@ -340,18 +326,12 @@ export function GenerateDialog({
   const [result, setResult] = useState<GenerationResult | null>(null);
   const [warningPage, setWarningPage] = useState(0);
   const monthRange = calendarMonthRange(month);
-  const start =
-    mode === "month" && monthRange.ok
-      ? monthRange.value.start_date
-      : mode === "custom"
-        ? customStart
-        : "";
-  const end =
-    mode === "month" && monthRange.ok
-      ? monthRange.value.end_date
-      : mode === "custom"
-        ? customEnd
-        : "";
+  const [start, end] =
+    mode === "custom"
+      ? [customStart, customEnd]
+      : monthRange.ok
+        ? [monthRange.value.start_date, monthRange.value.end_date]
+        : ["", ""];
   const suggestedName =
     mode === "month"
       ? suggestedMonthName(month)
@@ -396,13 +376,7 @@ export function GenerateDialog({
   // Bring a failure into view; it renders below the form.
   useEffect(() => {
     if (!fatal && !message) return;
-    const reduce = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    outcome.current?.scrollIntoView({
-      block: "nearest",
-      behavior: reduce ? "auto" : "smooth",
-    });
+    scrollIntoViewGently(outcome.current);
   }, [fatal, message]);
   useEffect(() => {
     mounted.current = true;
@@ -464,21 +438,22 @@ export function GenerateDialog({
   const pageCount = Math.ceil(details.length / 50);
   function applyPreset(preset: "next_month" | "2w" | "4w") {
     if (preset === "next_month") {
-      const next = nextCalendarMonth(currentLocalCalendarMonth());
+      const now = new Date();
       setMode("month");
-      setMonth(next);
+      // Day 1 of the following month; the Date constructor rolls December over.
+      setMonth(
+        currentLocalCalendarMonth(
+          new Date(now.getFullYear(), now.getMonth() + 1, 1),
+        ),
+      );
       return;
     }
-    const todayParsed = parseLocalDate(localToday());
-    if (!todayParsed.ok) return;
-    const span = preset === "2w" ? 13 : 27;
-    const endRes = addLocalDays(todayParsed.value, span);
-    if (!endRes.ok) return;
-    const s = formatLocalDate(todayParsed.value);
-    const e = formatLocalDate(endRes.value);
+    const today = localToday();
+    const last = moveDate(today, preset === "2w" ? 13 : 27);
+    if (!last) return;
     setMode("custom");
-    setCustomStart(s);
-    setCustomEnd(e);
+    setCustomStart(today);
+    setCustomEnd(last);
   }
 
   return (
