@@ -22,8 +22,10 @@ import {
   addLocalDays,
   formatLocalDate,
   localWeekday,
+  moveDate,
   parseLocalDate,
 } from "../lib/localDate";
+import { isActive } from "../lib/records";
 import { LoadError, RecordFeedback } from "../RecordControls";
 import {
   entryDatesInWindow,
@@ -204,7 +206,7 @@ export function AvailabilityTimeline({
       const datesFor = entryDatesInWindow(days.map((d) => d.date));
       const active = (id: string) => {
         const e = staffById.get(id);
-        return e?.active_status === "active" && !e.archived_at;
+        return !!e && isActive(e);
       };
       const approved = approvedWindows(data.approved, active);
       const place = (entry: Entry) => {
@@ -279,10 +281,8 @@ export function AvailabilityTimeline({
   }, []);
 
   function shiftWindow(deltaDays: number) {
-    const parsed = parseLocalDate(startDate);
-    if (!parsed.ok) return;
-    const moved = addLocalDays(parsed.value, deltaDays);
-    if (moved.ok) setStartDate(formatLocalDate(moved.value));
+    const moved = moveDate(startDate, deltaDays);
+    if (moved) setStartDate(moved);
   }
 
   const editor = useEntryEditor(timelineQuery.reload);
