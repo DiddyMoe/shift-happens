@@ -1,12 +1,18 @@
+import { Fragment } from "react";
 import type { CollisionPreview } from "../lib/holidays";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
 
 /** Dates in the year that more than one active holiday falls on. */
 export function CollisionList({
   year,
   collisions,
+  disabled = false,
+  onSelectHoliday,
 }: {
   year: number;
   collisions: CollisionPreview;
+  disabled?: boolean | undefined;
+  onSelectHoliday?: ((holidayId: string) => void) | undefined;
 }) {
   const count = collisions.collision_count;
   const unlisted = collisions.omitted_diagnostic_count;
@@ -14,7 +20,7 @@ export function CollisionList({
     <section aria-labelledby="collisions-title">
       <h2 id="collisions-title">Holiday collisions</h2>
       {count === 0 ? (
-        <p className="status-line" role="status">
+        <p className="muted" role="status">
           No two active holidays share a date in {year}.
         </p>
       ) : (
@@ -27,8 +33,27 @@ export function CollisionList({
           <ul className="bullets hol-collisions">
             {collisions.collisions.map((c) => (
               <li key={c.date}>
-                <strong className="display">{c.date}</strong>:{" "}
-                {c.holidays.map((h) => h.name).join(", ")}
+                <strong className="display">
+                  {displayLocalDateWithWeekday(c.date)}
+                </strong>
+                :{" "}
+                {c.holidays.map((h, i) => (
+                  <Fragment key={h.id}>
+                    {i > 0 && ", "}
+                    {onSelectHoliday ? (
+                      <button
+                        type="button"
+                        className="btn-link"
+                        disabled={disabled}
+                        onClick={() => onSelectHoliday(h.id)}
+                      >
+                        {h.name}
+                      </button>
+                    ) : (
+                      h.name
+                    )}
+                  </Fragment>
+                ))}
                 {c.omitted_source_id_count > 0 &&
                   ` and ${c.omitted_source_id_count} more`}
               </li>

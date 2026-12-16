@@ -320,7 +320,15 @@ export function Holidays() {
         >
           <div className="hol-year">
             <RotationPreview rotation={current.rotation} />
-            <CollisionList year={year} collisions={current.collisions} />
+            <CollisionList
+              year={year}
+              collisions={current.collisions}
+              disabled={busy || refreshing}
+              onSelectHoliday={(id) => {
+                const match = current.holidays.find((r) => r.id === id);
+                if (match) requestSwitch({ kind: "row", row: match });
+              }}
+            />
           </div>
           <div className="split">
             <HolidayList
