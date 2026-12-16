@@ -645,15 +645,15 @@ pub async fn reopen_schedule(
             let mut row = read_schedule(&mut tx, &request.id).await?;
             check_revision(&row.id, row.revision, request.expected_revision)?;
             require_not_archived(&row.archived_at)?;
+            if row.status == ScheduleStatus::Draft {
+                tx.rollback().await?;
+                return Ok((row, false, Vec::new()));
+            }
             if !request.confirmed {
                 return Err(AppError::new(
                     ErrorCode::ReopenConfirmationRequired,
                     "Confirm reopening this final schedule to draft.",
                 ));
-            }
-            if row.status == ScheduleStatus::Draft {
-                tx.rollback().await?;
-                return Ok((row, false, Vec::new()));
             }
             // Capture the baseline in the same locked transaction as reopening.
             // A failed status change must leave the previous baseline intact.
