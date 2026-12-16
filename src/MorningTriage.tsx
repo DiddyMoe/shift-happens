@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { ModalDialog } from "./components/ModalDialog";
 import type { AttentionSummary } from "./lib/attentionSignals";
-import { entryData, updatePto, type PtoEntry } from "./lib/availabilityPto";
+import { usePtoDecision } from "./availability/useEntryEditor";
 import { displayLocalDate, displayLocalDateWithWeekday } from "./lib/localDate";
+import { scheduleHref } from "./lib/schedules";
 import { useRecordMutation } from "./hooks/useRecordMutation";
 import { RecordFeedback } from "./RecordControls";
 
@@ -20,13 +21,33 @@ export function MorningTriage({
   onRefresh: () => void;
   onClose: () => void;
 }) {
+  if (!open) return null;
+  return (
+    <MorningTriageSheet
+      summary={summary}
+      loading={loading}
+      onRefresh={onRefresh}
+      onClose={onClose}
+    />
+  );
+}
+
+function MorningTriageSheet({
+  summary,
+  loading,
+  onRefresh,
+  onClose,
+}: {
+  summary: AttentionSummary;
+  loading: boolean;
+  onRefresh: () => void;
+  onClose: () => void;
+}) {
   const navigate = useNavigate();
   const { busy, feedback, setFeedback, run } = useRecordMutation();
-  const [lastDecision, setLastDecision] = useState<{
-    entry: PtoEntry;
-    employeeName: string;
-    action: "approved" | "denied";
-  } | null>(null);
+  // No success message: the Undo row says what was decided.
+  const decision = usePtoDecision(run, onRefresh);
+  const lastDecision = decision.last;
   const undoButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // A decided card and a used Undo row both leave the sheet, which would
@@ -44,39 +65,6 @@ export function MorningTriage({
     void navigate(path);
   }
 
-  function decidePto(
-    entry: PtoEntry,
-    employeeName: string,
-    status: "approved" | "denied",
-  ) {
-    const updated = { ...entryData(entry), status };
-    void run(() => updatePto(entry, updated), {
-      // The Undo row below says what was decided.
-      success: null,
-      onSuccess: (saved) => {
-        setLastDecision({ entry: saved, employeeName, action: status });
-        onRefresh();
-      },
-    });
-  }
-
-  function undoDecision() {
-    if (!lastDecision || busy) return;
-    const restored = {
-      ...entryData(lastDecision.entry),
-      status: "requested" as const,
-    };
-    void run(() => updatePto(lastDecision.entry, restored), {
-      success: `Restored PTO request for ${lastDecision.employeeName}.`,
-      onSuccess: () => {
-        setLastDecision(null);
-        onRefresh();
-      },
-      onFailure: () => setLastDecision(null),
-    });
-  }
-
-  if (!open) return null;
   return (
     <ModalDialog
       className="sheet triage-sheet"
@@ -102,7 +90,12 @@ export function MorningTriage({
           >
             {loading ? "Refreshing…" : "Refresh"}
           </button>
-          <button type="button" className="btn btn-sm" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={onClose}
+          >
             Close
           </button>
         </div>
@@ -131,19 +124,25 @@ export function MorningTriage({
                 type="button"
                 className="btn btn-sm"
                 disabled={busy}
-                onClick={undoDecision}
+                onClick={decision.undo}
               >
                 Undo
               </button>
               <button
                 type="button"
                 className="btn btn-sm btn-quiet"
-                onClick={() => setLastDecision(null)}
+                onClick={decision.dismiss}
               >
                 Dismiss
               </button>
             </div>
           </div>
+        )}
+
+        {summary.totalCount === 0 && loading && (
+          <p className="status-line" role="status">
+            Checking items…
+          </p>
         )}
 
         {summary.totalCount === 0 && !loading && (
@@ -194,7 +193,9 @@ export function MorningTriage({
                       type="button"
                       className="btn btn-sm btn-primary"
                       disabled={busy}
-                      onClick={() => decidePto(entry, employeeName, "approved")}
+                      onClick={() =>
+                        decision.decide(entry, "approved", employeeName, null)
+                      }
                     >
                       Approve
                     </button>
@@ -202,7 +203,9 @@ export function MorningTriage({
                       type="button"
                       className="btn btn-sm"
                       disabled={busy}
-                      onClick={() => decidePto(entry, employeeName, "denied")}
+                      onClick={() =>
+                        decision.decide(entry, "denied", employeeName, null)
+                      }
                     >
                       Deny
                     </button>
@@ -265,9 +268,7 @@ export function MorningTriage({
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
-                      onClick={() =>
-                        jumpTo(`/?id=${encodeURIComponent(schedule.id)}`)
-                      }
+                      onClick={() => jumpTo(scheduleHref(schedule.id))}
                     >
                       Open draft
                     </button>
