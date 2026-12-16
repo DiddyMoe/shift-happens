@@ -9,7 +9,10 @@ import type { AvailabilityType, EntryFilters } from "../lib/availabilityPto";
 import { employmentLabels, listEmployees } from "../lib/employees";
 import { isActive } from "../lib/records";
 import { LoadError, RecordFilterSelect } from "../RecordControls";
-import { AvailabilityTimeline } from "./AvailabilityTimeline";
+import {
+  AvailabilityTimeline,
+  type TimelineDays,
+} from "./AvailabilityTimeline";
 import { EntryPanel } from "./EntryPanel";
 
 export function AvailabilityPto() {
@@ -31,7 +34,7 @@ export function AvailabilityPto() {
   const [newType, setNewType] = useState<AvailabilityType>("available");
   const [newKind, setNewKind] = useState<"pto" | "availability">("pto");
   const [timelineStart, setTimelineStart] = useState<string | null>(null);
-  const [horizon, setHorizon] = useState<14 | 28>(14);
+  const [horizon, setHorizon] = useState<TimelineDays>(14);
   const onTabKeyDown = useTablistKeys(
     ["availability", "pto"] as const,
     newKind,

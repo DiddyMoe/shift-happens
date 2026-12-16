@@ -49,6 +49,16 @@ type DayEntries = {
   availability: AvailabilityEntry[];
 };
 
+/** Days the timeline shows at once; the same 1W–6W choices as the Schedule. */
+export type TimelineDays = 7 | 14 | 28 | 42;
+
+const windowChoices: readonly (readonly [TimelineDays, string])[] = [
+  [7, "1W"],
+  [14, "2W"],
+  [28, "4W"],
+  [42, "6W"],
+];
+
 type QuickChoice =
   | { kind: "pto"; status: PtoStatus }
   | { kind: "availability"; entryType: AvailabilityType };
@@ -117,8 +127,8 @@ export function AvailabilityTimeline({
 }: {
   start: string | null;
   setStartDate: (date: string | null) => void;
-  horizon: 14 | 28;
-  setHorizon: (days: 14 | 28) => void;
+  horizon: TimelineDays;
+  setHorizon: (days: TimelineDays) => void;
   newKind: "availability" | "pto";
   setNewKind: (kind: "availability" | "pto") => void;
   newType: AvailabilityType;
@@ -461,20 +471,16 @@ export function AvailabilityTimeline({
               role="group"
               aria-label="Timeline window"
             >
-              <button
-                type="button"
-                aria-pressed={horizon === 14}
-                onClick={() => setHorizon(14)}
-              >
-                2W
-              </button>
-              <button
-                type="button"
-                aria-pressed={horizon === 28}
-                onClick={() => setHorizon(28)}
-              >
-                4W
-              </button>
+              {windowChoices.map(([days, text]) => (
+                <button
+                  key={days}
+                  type="button"
+                  aria-pressed={horizon === days}
+                  onClick={() => setHorizon(days)}
+                >
+                  {text}
+                </button>
+              ))}
             </div>
           </div>
 
