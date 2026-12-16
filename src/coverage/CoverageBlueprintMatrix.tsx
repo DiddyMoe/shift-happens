@@ -112,6 +112,17 @@ export function CoverageBlueprintMatrix({
     for (const s of shifts) map.set(s.id, s);
     return map;
   }, [shifts]);
+  /** Required slots and paid minutes for a set of coverage items. */
+  function totals(items: readonly CoverageItem[]) {
+    let slots = 0;
+    let minutes = 0;
+    for (const item of items) {
+      slots += item.required_count;
+      const shift = shiftById.get(item.shift_template_id);
+      if (shift) minutes += shift.paid_minutes * item.required_count;
+    }
+    return { slots, minutes };
+  }
 
   const defaultByDay = useMemo(() => {
     const map = new Map<Exclude<DayType, "holiday_custom">, CoverageTemplate>();
@@ -378,6 +389,7 @@ export function CoverageBlueprintMatrix({
             {WEEKDAYS.map((d) => (
               <col key={d} />
             ))}
+            <col className="cov-total-col" />
           </colgroup>
           <thead>
             <tr>
@@ -402,6 +414,10 @@ export function CoverageBlueprintMatrix({
                   </th>
                 );
               })}
+              <th scope="col" className="cov-total-head">
+                <span className="cov-day-short">Week</span>
+                <span className="cov-day-tpl">Total</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -569,6 +585,14 @@ export function CoverageBlueprintMatrix({
                     </td>
                   );
                 })}
+                <TotalCell
+                  className="cov-total-cell"
+                  total={totals(
+                    WEEKDAYS.flatMap(
+                      (day) => queries[day].byPosition.get(pos.id) ?? [],
+                    ),
+                  )}
+                />
               </tr>
             ))}
           </tbody>
@@ -587,21 +611,20 @@ export function CoverageBlueprintMatrix({
                           : "No default"}
                     </td>
                   );
-                let slots = 0;
-                let paidMins = 0;
-                for (const item of list) {
-                  slots += item.required_count;
-                  const shift = shiftById.get(item.shift_template_id);
-                  if (shift)
-                    paidMins += shift.paid_minutes * item.required_count;
-                }
+                const { slots, minutes } = totals(list);
                 return (
                   <td key={day}>
                     <strong>{slots}</strong> slots ·{" "}
-                    <span className="muted">{formatHours(paidMins)}</span>
+                    <span className="muted">{formatHours(minutes)}</span>
                   </td>
                 );
               })}
+              <TotalCell
+                className="cov-total-foot"
+                total={totals(
+                  WEEKDAYS.flatMap((day) => queries[day].items ?? []),
+                )}
+              />
             </tr>
           </tfoot>
         </table>
@@ -803,5 +826,20 @@ export function CoverageBlueprintMatrix({
         </Confirmation>
       )}
     </div>
+  );
+}
+
+function TotalCell({
+  className,
+  total,
+}: {
+  className: string;
+  total: { slots: number; minutes: number };
+}) {
+  return (
+    <td className={className}>
+      <strong>{total.slots}</strong>
+      <span className="muted">{formatHours(total.minutes)}</span>
+    </td>
   );
 }
