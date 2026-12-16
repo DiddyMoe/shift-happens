@@ -8,11 +8,7 @@ import { useRecordMutation } from "../hooks/useRecordMutation";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { desktopInvoke } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
-import {
-  addLocalDays,
-  formatLocalDate,
-  parseLocalDate,
-} from "../lib/localDate";
+import { moveDate, parseLocalDate } from "../lib/localDate";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 
 interface Day {
@@ -74,13 +70,8 @@ export function DateCoverage({
       setDate(next);
     });
   }
-  function adjacent(delta: number) {
-    if (!parsed.ok) return "";
-    const moved = addLocalDays(parsed.value, delta);
-    return moved.ok ? formatLocalDate(moved.value) : "";
-  }
-  const previous = adjacent(-1),
-    next = adjacent(1);
+  const previous = moveDate(date, -1),
+    next = moveDate(date, 1);
   function save(changes: Record<string, number>) {
     if (!day) return;
     void mutation.run(
