@@ -10,16 +10,14 @@ use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::collections::HashSet;
 
 pub const EMPLOYEE_RULE_LIMIT: i64 = 1_000_000;
-pub use crate::error::mutation_result;
-pub use crate::metadata::{
-    MAX_REVISION, advance_source_metadata, check_revision, validate_revision, validate_sort_order,
-    verify_metadata,
+use crate::metadata::{
+    advance_source_metadata, check_revision, validate_revision, verify_metadata,
 };
 pub use crate::records::{
     ActiveStatus, IdRequest, RecordFilter, RevisionRequest, require_not_archived,
 };
 use crate::records::{Change, mutate_record, push_record_filter};
-pub use crate::text::{normalize_optional_label, normalize_optional_notes};
+use crate::text::normalize_optional_notes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
