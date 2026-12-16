@@ -300,20 +300,43 @@ export function WelcomeModal({
                 </div>
 
                 <div className="welcome-start-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => jumpTo(routeByKey.employees.path)}
-                  >
-                    Add your staff
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => jumpTo(routeByKey.schedule.path)}
-                  >
-                    Go to Schedule
-                  </button>
+                  {setupItems?.some(
+                    (i) => i.key === "employees" && i.state !== "ok",
+                  ) ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => jumpTo(routeByKey.employees.path)}
+                      >
+                        Add your staff
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => jumpTo(routeByKey.schedule.path)}
+                      >
+                        Go to Schedule
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => jumpTo(routeByKey.schedule.path)}
+                      >
+                        Go to Schedule
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => jumpTo(routeByKey.employees.path)}
+                      >
+                        Review staff
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
