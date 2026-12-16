@@ -278,15 +278,21 @@ export function CopyWeek({
                       </td>
                       <td>{r.employee ?? "—"}</td>
                       <td>
-                        <strong>
+                        <span
+                          className={
+                            r.copied && !r.copy_as
+                              ? "tag tag-ok"
+                              : "tag tag-warn"
+                          }
+                        >
                           {r.copy_as
                             ? `Copy as ${r.copy_as}`
                             : r.copied
                               ? "Copy"
                               : "Leave open"}
-                        </strong>
+                        </span>
                         {r.reasons.map((reason) => (
-                          <div key={reason}>
+                          <div key={reason} className="field-help">
                             {labels[reason] ?? editorFindingLabel(reason)}
                           </div>
                         ))}
