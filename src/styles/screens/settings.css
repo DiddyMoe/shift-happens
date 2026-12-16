@@ -274,6 +274,7 @@
     margin: 10px 0 0;
     padding: 12px 14px;
     overflow: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule-alpha);
     border-radius: 8px;
     background: var(--well);

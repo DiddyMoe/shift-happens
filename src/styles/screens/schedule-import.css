@@ -113,6 +113,7 @@
     list-style: none;
     max-height: min(58dvh, 620px);
     overflow: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule);
     border-radius: 8px;
   }
@@ -150,6 +151,7 @@
   .import-calendar {
     max-height: min(42dvh, 470px);
     overflow: auto;
+    overscroll-behavior-x: none;
   }
   .import-calendar table {
     width: 100%;

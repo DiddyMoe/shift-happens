@@ -150,6 +150,7 @@
   }
   .handoff-scroll {
     overflow: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule);
     border-radius: 9px;
     background: var(--board);

@@ -150,6 +150,7 @@
 
   .fairness-table-wrap {
     overflow: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule);
     border-radius: 10px;
     background: var(--board);

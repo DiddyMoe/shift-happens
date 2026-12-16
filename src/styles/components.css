@@ -128,6 +128,7 @@
     max-height: calc(100dvh - 40px);
     min-width: 0;
     overflow-y: auto;
+    overscroll-behavior-x: none;
     border-right: 1px solid var(--rule-alpha);
     border-radius: 10px 0 0 10px;
     background: var(--board-2);
@@ -597,6 +598,7 @@
   .table-wrap {
     width: 100%;
     overflow-x: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule-alpha);
     border-radius: 10px;
   }
@@ -690,6 +692,7 @@
     margin: auto;
     padding: 24px;
     overflow-y: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule-alpha);
     border-radius: 12px;
     background: var(--board);

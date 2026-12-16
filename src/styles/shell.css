@@ -34,6 +34,7 @@
     flex-direction: column;
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: none;
     padding: 14px 10px 12px;
   }
 
@@ -476,6 +477,7 @@
   .dialog.theme-modal {
     width: min(860px, 94vw);
     overflow: auto;
+    overscroll-behavior-x: none;
   }
   .theme-modal-head {
     display: flex;
@@ -546,6 +548,7 @@
     min-height: 0;
     margin: 8px 8px 8px 0;
     overflow: auto;
+    overscroll-behavior: none;
     border: 1px solid color-mix(in oklab, var(--rule) 72%, transparent);
     border-radius: 12px;
     background: var(--board);
@@ -621,6 +624,7 @@
   .cmdk-list {
     max-height: 360px;
     overflow-y: auto;
+    overscroll-behavior-x: none;
     padding: 6px;
     display: grid;
     gap: 2px;
@@ -684,6 +688,7 @@
     row-gap: 16px;
     height: 100dvh;
     overflow: auto;
+    overscroll-behavior: none;
     padding: 24px;
     background: var(--wall);
   }

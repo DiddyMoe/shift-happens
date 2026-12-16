@@ -54,6 +54,7 @@
     max-height: calc(100dvh - 220px);
     min-height: 260px;
     overflow: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board);
@@ -832,6 +833,7 @@
     max-width: min(300px, calc(100vw - 16px));
     max-height: min(72dvh, 420px);
     overflow-y: auto;
+    overscroll-behavior-x: none;
     padding: 5px;
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
@@ -1122,6 +1124,7 @@
   }
   .mw-rhythm-wrap {
     overflow: auto;
+    overscroll-behavior-x: none;
     max-height: calc(100dvh - 330px);
     min-height: 220px;
     border: 1px solid var(--rule);
@@ -1212,6 +1215,7 @@
     background: var(--board);
     max-height: calc(100dvh - 330px);
     overflow-y: auto;
+    overscroll-behavior-x: none;
   }
   .mw-loupe-head {
     display: flex;
@@ -1264,6 +1268,7 @@
     width: min(344px, calc(100vw - 16px));
     max-height: min(380px, 60vh);
     overflow: auto;
+    overscroll-behavior-x: none;
   }
   .board-view-check {
     display: flex !important;
@@ -1442,6 +1447,7 @@
     width: min(345px, calc(100vw - 24px));
     max-height: min(380px, 60vh);
     overflow: auto;
+    overscroll-behavior-x: none;
     padding: 14px;
     line-height: 1.5;
     font-size: 13px;

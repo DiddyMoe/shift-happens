@@ -104,6 +104,7 @@
     max-height: clamp(24rem, 100dvh - 22rem, 76dvh);
     scroll-padding: 60px 6px 62px 218px;
     overflow: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board);

@@ -269,6 +269,7 @@
   .timeline-wrap {
     --timeline-staff-width: 164px;
     overflow: auto;
+    overscroll-behavior-x: none;
     max-height: 70dvh;
     scroll-padding: 96px 8px 8px var(--timeline-staff-width);
     border: 1px solid var(--rule-alpha);

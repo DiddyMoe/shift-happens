@@ -24,6 +24,17 @@
   body {
     height: 100%;
     overflow: hidden;
+    overscroll-behavior: none;
+  }
+  /* A touchpad swipe past a scroller's edge drags its content into empty
+     space and springs back (WebView2 elastic overscroll). Each scroll
+     container turns that off sideways with overscroll-behavior-x: none next
+     to its overflow; the page panes in shell.css turn it off vertically too,
+     while inner lists keep handing the wheel on to the page at their ends.
+     Never set it on `*`: on an overflow: hidden element, such as a shift
+     chip's title, it stops a sideways swipe from scrolling the board. */
+  textarea {
+    overscroll-behavior-x: none;
   }
 
   ::selection {

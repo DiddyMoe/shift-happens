@@ -61,6 +61,7 @@
   .gen-gap-list {
     max-height: 25dvh;
     overflow-y: auto;
+    overscroll-behavior-x: none;
   }
   .gen-readiness {
     display: grid;

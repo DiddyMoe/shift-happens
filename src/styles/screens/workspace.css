@@ -391,7 +391,7 @@
   .dock-inspector .sheet-body {
     padding: 12px;
     overflow: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior: none contain;
   }
   .dock-inspector .sheet-footer {
     gap: 4px;
@@ -417,6 +417,7 @@
   .dock-inspector .sheet-feedback-pin {
     max-height: 15vh;
     overflow: auto;
+    overscroll-behavior-x: none;
   }
   @media (max-width: 1380px) {
     .page.page-workspace {
@@ -454,6 +455,7 @@
     margin: 0;
     padding: 6px;
     overflow-y: auto;
+    overscroll-behavior-x: none;
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
     background: var(--board);
@@ -1058,6 +1060,7 @@
     margin-top: 5px;
     padding: 5px 8px;
     overflow-x: auto;
+    overscroll-behavior-x: none;
   }
   .compact-tools .board-legend-items {
     flex-wrap: nowrap;

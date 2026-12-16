@@ -26,6 +26,7 @@
 }
 .print-table-scroll {
   overflow-x: auto;
+  overscroll-behavior-x: none;
 }
 .schedule-print-table {
   width: 100%;

@@ -73,6 +73,7 @@
   .welcome-body {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior-x: none;
     padding: 22px 24px;
   }
   .welcome-pane {

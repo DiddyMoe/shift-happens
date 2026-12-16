@@ -39,6 +39,7 @@
   .help-nav {
     padding: 12px 10px;
     overflow-y: auto;
+    overscroll-behavior-x: none;
     border-right: 1px solid var(--rule);
     background: var(--wall);
     display: flex;
@@ -78,6 +79,7 @@
   .help-section {
     padding: 20px 28px 28px;
     overflow-y: auto;
+    overscroll-behavior-x: none;
   }
   .help-section h3 {
     margin-bottom: 10px;

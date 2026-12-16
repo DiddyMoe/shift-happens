@@ -137,6 +137,7 @@
     list-style: none;
     max-height: 48dvh;
     overflow: auto;
+    overscroll-behavior-x: none;
   }
   .emp-shift-link {
     display: grid;
@@ -689,6 +690,7 @@
   }
   .role-matrix-wrap {
     overflow: auto;
+    overscroll-behavior-x: none;
     max-height: 70dvh;
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
