@@ -46,6 +46,7 @@ interface Workbook {
   end_date: string;
   people: Person[];
   unknown_codes: string[];
+  shared_codes: string[];
   employees: StaffMember[];
 }
 interface NewPerson {
@@ -483,6 +484,15 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
               <span>
                 Codes not recognized: {book.unknown_codes.join(", ")}. Days with
                 only these codes are listed in the review.
+              </span>
+            </p>
+          )}
+          {book.shared_codes.length > 0 && (
+            <p className="notice notice-warn">
+              <span>
+                More than one position goes by {book.shared_codes.join(", ")},
+                so those shifts are not read. Rename a position on Positions
+                &amp; coverage, then choose the file again.
               </span>
             </p>
           )}

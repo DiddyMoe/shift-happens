@@ -584,16 +584,23 @@ fn usable_template(t: &ShiftTemplate) -> bool {
 }
 
 /// Codes are position names or display labels, plus the schedule's short
-/// codes for longer names.
-fn code_map(positions: &[Position]) -> HashMap<String, usize> {
+/// codes for longer names. A code that two positions share reads as neither
+/// and is returned apart, so a shift is never placed on a guess.
+fn code_map(positions: &[Position]) -> (HashMap<String, usize>, BTreeSet<String>) {
     let mut map = HashMap::new();
+    let mut shared = BTreeSet::new();
     for (i, p) in positions.iter().enumerate() {
         if !usable_position(p) {
             continue;
         }
-        map.entry(code_key(&p.data.name)).or_insert(i);
-        if let Some(label) = &p.data.display_label {
-            map.entry(code_key(label)).or_insert(i);
+        let label = p.data.display_label.as_deref();
+        for key in std::iter::once(p.data.name.as_str())
+            .chain(label)
+            .map(code_key)
+        {
+            if *map.entry(key.clone()).or_insert(i) != i {
+                shared.insert(key);
+            }
         }
     }
     for (code, seed) in ALIASES {
@@ -604,7 +611,10 @@ fn code_map(positions: &[Position]) -> HashMap<String, usize> {
             map.entry(code.to_owned()).or_insert(i);
         }
     }
-    map
+    for key in &shared {
+        map.remove(key);
+    }
+    (map, shared)
 }
 
 /// Separators that always part codes in a cell, as in "T1/T4".
@@ -1012,6 +1022,8 @@ pub struct Workbook {
     end_date: String,
     people: Vec<PersonOut>,
     unknown_codes: Vec<String>,
+    /// Codes on the sheet that more than one position goes by.
+    shared_codes: Vec<String>,
     employees: Vec<EmployeeOut>,
 }
 #[derive(Serialize)]
@@ -1047,7 +1059,7 @@ pub async fn read(pool: &SqlitePool, request: ReadRequest) -> AppResult<Workbook
     })
     .await
     .map_err(|_| unreadable())??;
-    let codes = code_map(&positions);
+    let (codes, shared) = code_map(&positions);
     let named: Vec<Named> = staff.iter().map(Named::new).collect();
     let mut unknown = BTreeSet::new();
     let people = parsed
@@ -1071,13 +1083,18 @@ pub async fn read(pool: &SqlitePool, request: ReadRequest) -> AppResult<Workbook
             matched: match_label(&person.label, &named, &links),
         })
         .collect();
+    let is_shared = |code: &String| {
+        let key = code_key(code);
+        shared.contains(&key) || key.strip_suffix('T').is_some_and(|k| shared.contains(k))
+    };
     Ok(Workbook {
         sheets,
         sheet: parsed.sheet,
         start_date: parsed.dates[0].format(),
         end_date: parsed.dates[parsed.dates.len() - 1].format(),
         people,
-        unknown_codes: unknown.into_iter().collect(),
+        shared_codes: unknown.iter().filter(|c| is_shared(c)).cloned().collect(),
+        unknown_codes: unknown.iter().filter(|c| !is_shared(c)).cloned().collect(),
         employees: staff
             .into_iter()
             .map(|e| EmployeeOut {
@@ -1616,7 +1633,7 @@ async fn prepare(
     let templates = shift_templates::validate_templates(tx).await?;
     let staff = active_staff(tx).await?;
     let links = read_links(tx).await?;
-    let codes = code_map(&positions);
+    let (codes, _) = code_map(&positions);
     let classified: Vec<Vec<Classified>> = parsed
         .people
         .iter()
