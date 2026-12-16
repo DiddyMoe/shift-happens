@@ -84,6 +84,11 @@ pub fn stable_text_order_key(value: &str) -> String {
         .collect()
 }
 
+/// The key two names share when only their case or spacing differs.
+pub(crate) fn name_key(name: &str) -> String {
+    stable_text_order_key(&name.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// A blank query leaves the list unfiltered. Nonblank queries share the
 /// validation and Unicode ordering used for stored record names.
 pub(crate) fn search_key(search: Option<&str>) -> AppResult<Option<String>> {

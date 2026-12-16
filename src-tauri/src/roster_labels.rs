@@ -1,6 +1,6 @@
 //! Staff documents can use only the captured display name. Disambiguate
 //! matches across the whole roster, including when rendering a short sample.
-use crate::{error::AppResult, text::stable_text_order_key};
+use crate::{error::AppResult, text::name_key};
 use sqlx::{Sqlite, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,10 +12,6 @@ pub enum Source {
 
 #[derive(PartialEq)]
 pub struct Labels(BTreeMap<String, BTreeMap<String, usize>>);
-
-fn key(name: &str) -> String {
-    stable_text_order_key(&name.split_whitespace().collect::<Vec<_>>().join(" "))
-}
 
 impl Labels {
     pub async fn read(
@@ -45,7 +41,7 @@ impl Labels {
     pub fn from_names(names: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut groups = BTreeMap::<String, BTreeSet<String>>::new();
         for (id, name) in names {
-            groups.entry(key(&name)).or_default().insert(id);
+            groups.entry(name_key(&name)).or_default().insert(id);
         }
         let mut used: BTreeSet<_> = groups.keys().cloned().collect();
         let mut labels = BTreeMap::new();
@@ -71,7 +67,10 @@ impl Labels {
 
     pub fn apply(&self, id: &str, name: &mut String) {
         if !self.0.is_empty()
-            && let Some(n) = self.0.get(&key(name)).and_then(|people| people.get(id))
+            && let Some(n) = self
+                .0
+                .get(&name_key(name))
+                .and_then(|people| people.get(id))
         {
             name.push_str(&format!(" #{n}"));
         }
