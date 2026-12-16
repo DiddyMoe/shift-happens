@@ -125,7 +125,8 @@ export function Shortfalls({
     list.push(match);
     matches.set(match.employee_id, list);
   }
-  if (!result.complete)
+  // A recheck stops at the same output limit, so show what was found.
+  if (!result.complete && !result.truncated)
     return (
       <p className="notice notice-error">
         Recheck the schedule to finish evaluating minimums.
