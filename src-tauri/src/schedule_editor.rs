@@ -1059,6 +1059,6 @@ pub async fn remove_shift(
     }
     match apply(pool, clock, request).await {
         Ok(result) => result,
-        Err(error) => Err(error).into(),
+        Err(error) => Err(editor_analysis::editor_error(error)).into(),
     }
 }
