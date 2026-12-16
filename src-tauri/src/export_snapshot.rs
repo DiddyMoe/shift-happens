@@ -330,7 +330,7 @@ async fn preflight_schedule(
         .await?;
     let mut bytes = budget.used;
     for column in columns {
-        let length = usize::try_from(row.try_get::<i64, _>(*column)?).map_err(|_| structural())?;
+        let length = usize::try_from(integer(&row, column)?).map_err(|_| structural())?;
         bytes = bytes
             .checked_add(length)
             .ok_or_else(|| text_limit(usize::MAX))?;
@@ -590,7 +590,9 @@ async fn load(
             if matches!(format, ExportFormat::Print) && !context.appendix {
                 row.detail_key = index.to_string();
                 if wall_grid
-                    && let Some(id) = r.try_get::<Option<String>, _>("assigned_employee_id")?
+                    && let Some(id) = r
+                        .try_get::<Option<String>, _>("assigned_employee_id")
+                        .map_err(|_| structural())?
                 {
                     row.print_group = Some(*print_groups.entry(id).or_insert(index));
                 }

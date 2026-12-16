@@ -95,14 +95,15 @@ fn read_shift(r: &SqliteRow, context: &RowContext) -> AppResult<CapturedShift> {
         return Err(structural());
     }
     let holiday_id: Option<String> = r.try_get("holiday_id").map_err(|_| structural())?;
+    let has_text = |field: &str| {
+        r.try_get::<Option<String>, _>(field)
+            .map(|value| value.is_some())
+            .map_err(|_| structural())
+    };
     if holiday_id.is_none()
-        && (r
-            .try_get::<Option<String>, _>("holiday_name_snapshot")?
-            .is_some()
-            || r.try_get::<Option<String>, _>("holiday_set_snapshot")?
-                .is_some()
-            || r.try_get::<Option<String>, _>("holiday_coverage_behavior_snapshot")?
-                .is_some())
+        && (has_text("holiday_name_snapshot")?
+            || has_text("holiday_set_snapshot")?
+            || has_text("holiday_coverage_behavior_snapshot")?)
     {
         return Err(structural());
     }
