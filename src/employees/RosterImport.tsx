@@ -8,8 +8,10 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { CopyButton } from "../components/CopyPath";
 import { ModalDialog } from "../components/ModalDialog";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
+import { formatFileSize } from "../lib/fileDetails";
 import { staffNameKey } from "../lib/staffLabels";
 import { nameError } from "../lib/text";
 import { errorText } from "../lib/recordFeedback";
@@ -480,43 +482,41 @@ export function RosterImport({
         </>
       ) : (
         <>
-          <p>
-            Choose an XLSX workbook (first sheet), UTF-8 CSV (comma or
+          <p className="field-help" style={{ margin: 0 }}>
+            Import an XLSX workbook (first sheet), UTF-8 CSV (comma or
             semicolon) or TSV, or paste cells including the header. Up to 1,000
             employees and 2 MB. Files stay on this computer.
           </p>
-          <a download="shift-happens-employees.csv" href={template}>
-            Download CSV template
-          </a>
-          <p className="field-help">
-            Use Full-time, Part-time or PRN. Leave the display name blank to use
-            the full name. Holiday group accepts A, B or None.
-          </p>
-          <label>
-            Template header · select to copy
-            <input
-              readOnly
-              value={headers.join("\t")}
-              onFocus={(e) => e.target.select()}
-            />
-          </label>
-          {!file && (
-            <label>
-              Roster file
-              <input
-                type="file"
-                disabled={busy}
-                accept=".xlsx,.csv,.tsv"
-                onChange={(e) => {
-                  setFile(e.target.files?.[0] ?? null);
-                  setError("");
-                }}
+          <div className="roster-template-bar">
+            <div className="cluster">
+              <a
+                className="btn btn-sm"
+                download="shift-happens-employees.csv"
+                href={template}
+              >
+                Download CSV template
+              </a>
+              <CopyButton
+                text={headers.join("\t")}
+                label="Copy headers"
+                copied="Headers copied"
               />
-            </label>
-          )}
+            </div>
+            <div className="roster-accepted-pills">
+              <span className="tag tag-muted">
+                Type: Full-time / Part-time / PRN
+              </span>
+              <span className="tag tag-muted">Group: A / B / None</span>
+            </div>
+          </div>
           {file ? (
-            <>
-              <p>Selected file · {file.name}</p>
+            <div className="roster-file-card">
+              <div>
+                <strong>{file.name}</strong>
+                <span className="display roster-file-meta">
+                  {formatFileSize(file.size)}
+                </span>
+              </div>
               <button
                 className="btn btn-sm"
                 type="button"
@@ -528,18 +528,43 @@ export function RosterImport({
               >
                 Choose another file or paste cells
               </button>
-            </>
+            </div>
           ) : (
-            <label>
-              Paste spreadsheet cells
-              <textarea
-                disabled={busy}
-                value={text}
-                rows={5}
-                placeholder={headers.join(",")}
-                onChange={(e) => setText(e.target.value)}
-              />
-            </label>
+            <>
+              <div
+                className={`roster-dropzone${dragOver ? " is-dragover" : ""}`}
+                onDragEnter={() => setDragOver(true)}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={() => setDragOver(false)}
+              >
+                <input
+                  type="file"
+                  className="roster-dropzone-input"
+                  aria-label="Choose or drop roster file (.xlsx, .csv, .tsv)"
+                  disabled={busy}
+                  accept=".xlsx,.csv,.tsv"
+                  onChange={(e) => {
+                    setFile(e.target.files?.[0] ?? null);
+                    setError("");
+                    setDragOver(false);
+                  }}
+                />
+                <div className="roster-dropzone-copy" aria-hidden="true">
+                  <strong>Drop a spreadsheet here, or click to browse</strong>
+                  <span>Accepts .xlsx, .csv, or .tsv up to 2 MB</span>
+                </div>
+              </div>
+              <label>
+                Or paste spreadsheet cells (with header row)
+                <textarea
+                  disabled={busy}
+                  value={text}
+                  rows={5}
+                  placeholder={headers.join(",")}
+                  onChange={(e) => setText(e.target.value)}
+                />
+              </label>
+            </>
           )}
         </>
       )}
