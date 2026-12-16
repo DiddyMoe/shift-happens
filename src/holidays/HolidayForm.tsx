@@ -4,7 +4,7 @@ import { LoadError, RecordNameField, SaveStatusPill } from "../RecordControls";
 import { DirtyBar } from "../components/DirtyBar";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { NotesInput, ActiveStatusField } from "../components/RecordFields";
-import { holidayData, type Holiday, type HolidayData } from "../lib/holidays";
+import type { Holiday, HolidayData } from "../lib/holidays";
 import type { CoverageTemplate } from "../lib/positionsCoverage";
 import type { Feedback } from "../lib/recordFeedback";
 import { HolidayDateFields } from "./HolidayDateFields";
@@ -13,6 +13,7 @@ import { holidaySets } from "./labels";
 export function HolidayForm({
   row,
   data,
+  initial,
   dirty,
   year,
   templates,
@@ -30,6 +31,8 @@ export function HolidayForm({
   row: Holiday | null;
   /** The edited values; the page keeps them. */
   data: HolidayData;
+  /** The saved values, or the blank holiday; Discard resets to these. */
+  initial: HolidayData;
   dirty: boolean;
   year: number;
   /** Custom coverage a holiday can use, or null while it loads. */
@@ -86,10 +89,7 @@ export function HolidayForm({
         dirty={dirty}
         busy={busy}
         saveLabel="Save holiday"
-        onDiscard={() => {
-          if (row) onChange(holidayData(row));
-          else onCancel();
-        }}
+        onDiscard={() => onChange(initial)}
       />
       {archived && (
         <div className="notice notice-info">

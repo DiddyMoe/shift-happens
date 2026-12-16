@@ -100,11 +100,11 @@ export function Holidays() {
   // A fresh form for every opened record.
   const [epoch, setEpoch] = useState(0);
   const [archive, setArchive] = useState<Holiday | null>(null);
+  const initial = draft?.row ? holidayData(draft.row) : newHoliday;
   const isDirty =
     draft !== null &&
     draft.row?.archived_at == null &&
-    JSON.stringify(draft.data) !==
-      JSON.stringify(draft.row ? holidayData(draft.row) : newHoliday);
+    JSON.stringify(draft.data) !== JSON.stringify(initial);
   const {
     busy,
     feedback,
@@ -347,6 +347,7 @@ export function Holidays() {
                   headingRef={detailHeading}
                   row={draft.row}
                   data={draft.data}
+                  initial={initial}
                   dirty={isDirty}
                   year={year}
                   templates={coverage.data}
