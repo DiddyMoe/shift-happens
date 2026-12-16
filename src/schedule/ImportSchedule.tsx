@@ -1094,7 +1094,18 @@ function ReviewStep({ preview }: { preview: Preview }) {
                 </td>
                 <td>{shortDate(i.date)}</td>
                 <td>{i.text}</td>
-                <td>{issueText(i)}</td>
+                <td>
+                  <span className="cluster" style={{ gap: 6 }}>
+                    <span
+                      className={
+                        i.kind === "warning" ? "tag tag-warn" : "tag tag-danger"
+                      }
+                    >
+                      {i.kind === "warning" ? "Warning" : "Not imported"}
+                    </span>
+                    <span>{issueText(i)}</span>
+                  </span>
+                </td>
               </>
             )}
           />
