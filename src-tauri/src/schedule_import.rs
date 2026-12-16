@@ -1804,6 +1804,23 @@ async fn prepare(
     })
     .await
     .map_err(|_| arithmetic_error())??;
+    // The night check reads the shift template, which may sit under any position.
+    let night: BTreeSet<&str> = draft
+        .coverage
+        .iter()
+        .filter_map(|(slot, p)| Some((slot, (*p)?)))
+        .chain(draft.extras.iter().map(|(slot, p)| (slot, *p)))
+        .filter(|(slot, _)| slot.structure().shift_night_snapshot)
+        .map(|(_, p)| draft.employees[p.employee].id.as_str())
+        .collect();
+    for row in &new_rows {
+        if !row.data.can_work_night_shift && night.contains(row.id.as_str()) {
+            sqlx::query("UPDATE employees SET can_work_night_shift=1 WHERE id=?")
+                .bind(&row.id)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
 
     let note = Some(format!("Imported with the schedule {name}"));
     for t in &draft.time_off {
