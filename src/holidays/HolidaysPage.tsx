@@ -177,6 +177,45 @@ export function Holidays() {
           </p>
         </div>
         <div className="page-actions">
+          <div className="hol-header-year">
+            <span className="hol-year-label" id="hol-year-label">
+              Year
+            </span>
+            <div
+              className="hol-year-stepper"
+              role="group"
+              aria-labelledby="hol-year-label"
+            >
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy || !validYear || year <= 1}
+                aria-label="Previous year"
+                onClick={() => setYearText(String(year - 1))}
+              >
+                ‹
+              </button>
+              <input
+                type="number"
+                aria-label="Year"
+                min="1"
+                max="9999"
+                step="1"
+                value={yearText}
+                disabled={busy}
+                onChange={(e) => setYearText(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={busy || !validYear || year >= 9999}
+                aria-label="Next year"
+                onClick={() => setYearText(String(year + 1))}
+              >
+                ›
+              </button>
+            </div>
+          </div>
           <button
             className="btn btn-primary"
             type="button"
@@ -188,45 +227,6 @@ export function Holidays() {
         </div>
       </header>
       <div className="toolbar">
-        <div className="hol-year-field">
-          <span className="hol-year-label" id="hol-year-label">
-            Year
-          </span>
-          <div
-            className="hol-year-stepper"
-            role="group"
-            aria-labelledby="hol-year-label"
-          >
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={busy || !validYear || year <= 1}
-              aria-label="Previous year"
-              onClick={() => setYearText(String(year - 1))}
-            >
-              ‹
-            </button>
-            <input
-              type="number"
-              aria-label="Year"
-              min="1"
-              max="9999"
-              step="1"
-              value={yearText}
-              disabled={busy}
-              onChange={(e) => setYearText(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={busy || !validYear || year >= 9999}
-              aria-label="Next year"
-              onClick={() => setYearText(String(year + 1))}
-            >
-              ›
-            </button>
-          </div>
-        </div>
         <RecordFilterSelect
           label="Status"
           value={filter}

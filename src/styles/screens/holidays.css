@@ -1,10 +1,11 @@
 @layer components {
-  .hol-year-field {
-    display: grid;
-    gap: 6px;
+  .hol-header-year {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
   }
   .hol-year-label {
-    color: var(--ink);
+    color: var(--ink-2);
     font-size: 13px;
     font-weight: 600;
   }
