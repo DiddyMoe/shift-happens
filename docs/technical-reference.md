@@ -631,10 +631,12 @@ and hour rules before generating.
 - **Holiday custom templates:** Used only when explicitly linked by a holiday;
   they never become normal weekday defaults.
 - **By date** shows the holiday and the template that applies to an operational
-  date. Set any existing line to 0–100 staff. Zero omits that line, and the day
-  must retain at least one required shift. **Show only changes** filters the
-  table and **Restore default** removes the exception. New drafts and week
-  copies use the adjusted counts. Existing rosters retain their snapshots.
+  date. Set any existing line to 0–100 staff by typing or with its − and +
+  buttons; changed lines are highlighted and tagged default → new. Zero omits
+  that line, and the day must retain at least one required shift. **Show only
+  changes** filters the table and **Restore default** removes the exception.
+  New drafts and week copies use the adjusted counts. Existing rosters retain
+  their snapshots.
   If a changed line, its shift, the resolved template or the holiday identity
   changes, generation stops for that date. Review the new default, restore it
   and reapply any counts that still belong. Edits that cannot change what a

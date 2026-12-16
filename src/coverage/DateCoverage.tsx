@@ -225,11 +225,15 @@ function DayEditor({
     const changed = invalid || count !== line.base_count;
     if (Object.hasOwn(day.stale_changes, line.id)) missing--;
     if (changed) changes[line.id] = count;
-    items.push({ line, i, changed, invalid });
+    items.push({ line, i, changed, invalid, parsed: invalid ? null : count });
   }
   function edit(index: number, value: string) {
     clearFeedback();
     setValues((old) => old.map((v, i) => (i === index ? value : v)));
+  }
+  function discard() {
+    setValues(initial);
+    clearFeedback();
   }
   const count = Object.keys(changes).length;
   return (
@@ -246,10 +250,7 @@ function DayEditor({
           saveLabel={`Save for ${day.date}`}
           saveDisabled={!valid || !total}
           onSave={() => save(changes)}
-          onDiscard={() => {
-            setValues(initial);
-            clearFeedback();
-          }}
+          onDiscard={discard}
         />
       )}
       <div className="cluster">
@@ -309,44 +310,89 @@ function DayEditor({
               </tr>
             </thead>
             <tbody>
-              {items.map(({ line, i, changed, invalid }) =>
+              {items.map(({ line, i, changed, invalid, parsed }) =>
                 changesOnly && !changed && editing !== i ? null : (
-                  <tr key={line.id}>
+                  <tr
+                    key={line.id}
+                    className={
+                      changed && !stale ? "date-row-changed" : undefined
+                    }
+                  >
                     <th scope="row">{line.position}</th>
                     <td>
-                      {line.shift}
-                      <div className="fine-print">
-                        {line.start_time}–{line.end_time}
-                        {line.start_offset
-                          ? " · Starts next day"
-                          : line.end_offset
-                            ? " · Ends next day"
-                            : ""}
+                      <div className="date-shift-cell">
+                        <strong>{line.shift}</strong>
+                        <div className="fine-print display">
+                          {line.start_time}–{line.end_time}
+                          {line.start_offset
+                            ? " · +1d start"
+                            : line.end_offset
+                              ? " · ☾ overnight"
+                              : ""}
+                        </div>
                       </div>
                     </td>
-                    <td>{line.base_count}</td>
+                    <td className="display">{line.base_count}</td>
                     <td>
-                      <input
-                        className="date-headcount"
-                        aria-invalid={invalid}
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={1}
-                        required
-                        aria-label={
-                          line.position +
-                          " " +
-                          line.shift +
-                          " required staff on " +
-                          day.date
-                        }
-                        disabled={busy || stale}
-                        value={values[i]}
-                        onFocus={() => setEditing(i)}
-                        onBlur={() => setEditing(null)}
-                        onChange={(e) => edit(i, e.target.value)}
-                      />
+                      <div className="date-stepper">
+                        <button
+                          type="button"
+                          className="cov-step-btn"
+                          disabled={
+                            busy || stale || (parsed !== null && parsed <= 0)
+                          }
+                          aria-label={`Decrease ${line.position} ${line.shift} count on ${day.date}`}
+                          onClick={() =>
+                            edit(
+                              i,
+                              String(
+                                Math.max(0, (parsed ?? line.base_count) - 1),
+                              ),
+                            )
+                          }
+                        >
+                          −
+                        </button>
+                        <input
+                          className="date-headcount"
+                          aria-invalid={invalid}
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={1}
+                          required
+                          aria-label={
+                            line.position +
+                            " " +
+                            line.shift +
+                            " required staff on " +
+                            day.date
+                          }
+                          disabled={busy || stale}
+                          value={values[i]}
+                          onFocus={() => setEditing(i)}
+                          onBlur={() => setEditing(null)}
+                          onChange={(e) => edit(i, e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="cov-step-btn"
+                          disabled={
+                            busy || stale || (parsed !== null && parsed >= 100)
+                          }
+                          aria-label={`Increase ${line.position} ${line.shift} count on ${day.date}`}
+                          onClick={() =>
+                            edit(
+                              i,
+                              String(
+                                Math.min(100, (parsed ?? line.base_count) + 1),
+                              ),
+                            )
+                          }
+                        >
+                          +
+                        </button>
+                      </div>
                     </td>
                     <td>
                       {stale ? (
@@ -356,13 +402,21 @@ function DayEditor({
                           (day.changes[line.id] ?? "—")
                         )
                       ) : changed ? (
-                        <button
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => edit(i, String(line.base_count))}
-                        >
-                          Reset to {line.base_count}
-                        </button>
+                        <div className="cluster">
+                          {parsed !== null && (
+                            <span className="tag tag-warn display">
+                              {line.base_count} → {parsed}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-quiet"
+                            disabled={busy}
+                            onClick={() => edit(i, String(line.base_count))}
+                          >
+                            Reset
+                          </button>
+                        </div>
                       ) : (
                         "—"
                       )}
@@ -401,14 +455,7 @@ function DayEditor({
           </button>
         )}
         {edits.dirty && (
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={() => {
-              setValues(initial);
-              clearFeedback();
-            }}
-          >
+          <button className="btn" disabled={busy} onClick={discard}>
             Discard edits
           </button>
         )}

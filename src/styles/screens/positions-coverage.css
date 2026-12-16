@@ -1,8 +1,4 @@
 @layer components {
-  .data-table input.date-headcount {
-    width: 84px;
-    min-height: 32px;
-  }
   /* Titles one level below a section h2: detail headers, sub-sections. */
   .pc-title {
     display: flex;
