@@ -67,6 +67,11 @@ export function BoardColorField({
               maxLength={32}
               aria-describedby={helpId}
               aria-invalid={invalidHex || undefined}
+              ref={(input) => {
+                input?.setCustomValidity(
+                  invalidHex ? "Enter a 6-digit hex color like #DBEAFE." : "",
+                );
+              }}
               value={color ?? ""}
               onChange={(e) => onChange(e.target.value || null)}
             />
