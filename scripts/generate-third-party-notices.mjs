@@ -116,8 +116,9 @@ function npmPackages() {
   const lock = JSON.parse(
     readFileSync(join(root, "package-lock.json"), "utf8"),
   );
+  // devOptional entries are dev packages that a shipped one lists as optional.
   return Object.entries(lock.packages)
-    .filter(([path, entry]) => path && !entry.dev)
+    .filter(([path, entry]) => path && !entry.dev && !entry.devOptional)
     .map(([path]) => {
       const directory = join(root, path);
       const manifest = JSON.parse(
