@@ -22,8 +22,14 @@
   }
   .gen-mode {
     display: grid;
-    gap: 6px;
+    gap: 8px;
     justify-items: start;
+  }
+  .gen-presets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
   }
   .gen-mode-label {
     font-size: 13px;

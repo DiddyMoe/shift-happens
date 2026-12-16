@@ -598,56 +598,57 @@ export function GenerateDialog({
                   <span className="gen-mode-label" id="gen-mode-label">
                     Dates
                   </span>
-                  <div className="cluster" style={{ gap: 6 }}>
-                    <div
-                      className="segmented"
-                      role="group"
-                      aria-labelledby="gen-mode-label"
-                    >
-                      {(
-                        [
-                          ["month", "Calendar month"],
-                          ["custom", "Custom range"],
-                        ] as const
-                      ).map(([value, text]) => (
-                        <button
-                          key={value}
-                          type="button"
-                          aria-pressed={mode === value}
-                          onClick={() => {
-                            setMode(value);
-                            if (
-                              value === "custom" &&
-                              !customStart &&
-                              !customEnd &&
-                              monthRange.ok
-                            ) {
-                              setCustomStart(monthRange.value.start_date);
-                              setCustomEnd(monthRange.value.end_date);
-                            }
-                          }}
-                        >
-                          {text}
-                        </button>
-                      ))}
-                    </div>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-labelledby="gen-mode-label"
+                  >
+                    {(
+                      [
+                        ["month", "Calendar month"],
+                        ["custom", "Custom range"],
+                      ] as const
+                    ).map(([value, text]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={mode === value}
+                        onClick={() => {
+                          setMode(value);
+                          if (
+                            value === "custom" &&
+                            !customStart &&
+                            !customEnd &&
+                            monthRange.ok
+                          ) {
+                            setCustomStart(monthRange.value.start_date);
+                            setCustomEnd(monthRange.value.end_date);
+                          }
+                        }}
+                      >
+                        {text}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="gen-presets">
+                    <span className="fine-print">Quick fill:</span>
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="btn btn-quiet btn-sm"
                       onClick={() => applyPreset("next_month")}
                     >
                       Next month
                     </button>
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="btn btn-quiet btn-sm"
                       onClick={() => applyPreset("2w")}
                     >
                       Next 2 weeks
                     </button>
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="btn btn-quiet btn-sm"
                       onClick={() => applyPreset("4w")}
                     >
                       Next 4 weeks
