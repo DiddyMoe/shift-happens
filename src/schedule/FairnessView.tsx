@@ -76,6 +76,77 @@ function strainSummary(row: FairnessRow): {
   };
 }
 
+function isWeekendOutlier(
+  row: FairnessRow,
+  range: FairnessSummary["weekendRange"],
+) {
+  return (
+    row.weekendEligible &&
+    range !== null &&
+    range.max - range.min >= 2 &&
+    row.weekendShifts === range.max
+  );
+}
+
+function loadTone(row: FairnessRow): "danger" | "warn" | "ok" {
+  return row.overtimeMinutes > 0
+    ? "danger"
+    : row.minimum?.under
+      ? "warn"
+      : "ok";
+}
+
+function preferenceTone(pct: number): "ok" | "warn" | "danger" {
+  return pct >= 80 ? "ok" : pct >= 50 ? "warn" : "danger";
+}
+
+// One weekend or night count with its bar against the column max and a
+// dashed tick at the team average.
+function MetricCell({
+  value,
+  shifts,
+  max,
+  avg,
+  fill,
+  outlier = false,
+}: {
+  value: number;
+  shifts: number;
+  max: number;
+  avg: number;
+  fill: string;
+  outlier?: boolean;
+}) {
+  return (
+    <td className="is-num">
+      <div className="fairness-metric-cell">
+        <div className="fairness-ref-track is-metric" aria-hidden="true">
+          <span
+            className={`fairness-ref-fill ${fill}`}
+            style={{ width: `${Math.min(100, (value / max) * 100)}%` }}
+          />
+          {avg > 0 && (
+            <span
+              className="fairness-ref-tick is-dashed"
+              style={{ left: `${Math.min(100, (avg / max) * 100)}%` }}
+            />
+          )}
+        </div>
+        <span
+          className={`display${outlier ? " fairness-outlier" : value === 0 ? " muted" : ""}`}
+          title={
+            shifts
+              ? `${shiftShare(value, shifts)} of scheduled shifts`
+              : undefined
+          }
+        >
+          {value}
+        </span>
+      </div>
+    </td>
+  );
+}
+
 interface DotItem {
   readonly id: string;
   readonly name: string;
@@ -261,19 +332,17 @@ export function FairnessView({
     const { weekendRange } = summary;
     return summary.rows
       .filter((r) => r.weekendEligible)
-      .map((r) => {
-        const outlier =
-          weekendRange !== null &&
-          weekendRange.max - weekendRange.min >= 2 &&
-          r.weekendShifts === weekendRange.max;
-        return {
-          id: r.employeeId,
-          name: r.displayName,
-          value: r.weekendShifts,
-          display: `${r.weekendShifts} weekend ${r.weekendShifts === 1 ? "shift" : "shifts"}`,
-          tone: outlier ? "danger" : r.weekendShifts === 0 ? "muted" : "marker",
-        };
-      });
+      .map((r) => ({
+        id: r.employeeId,
+        name: r.displayName,
+        value: r.weekendShifts,
+        display: `${r.weekendShifts} weekend ${r.weekendShifts === 1 ? "shift" : "shifts"}`,
+        tone: isWeekendOutlier(r, weekendRange)
+          ? "danger"
+          : r.weekendShifts === 0
+            ? "muted"
+            : "marker",
+      }));
   }, [summary]);
 
   const loadDots = useMemo<readonly DotItem[]>(() => {
@@ -289,8 +358,7 @@ export function FairnessView({
           name: r.displayName,
           value: Math.min(125, pct),
           display: `${pct}% of target (${formatHours(paid)} / ${formatHours(r.targetPaidMinutes!)})`,
-          tone:
-            r.overtimeMinutes > 0 ? "danger" : r.minimum?.under ? "warn" : "ok",
+          tone: loadTone(r),
         };
       });
   }, [summary.rows]);
@@ -303,12 +371,7 @@ export function FairnessView({
         name: r.displayName,
         value: r.preferenceMatchPct!,
         display: `${r.preferenceMatchPct}% preferred shifts`,
-        tone:
-          r.preferenceMatchPct! >= 80
-            ? "ok"
-            : r.preferenceMatchPct! >= 50
-              ? "warn"
-              : "danger",
+        tone: preferenceTone(r.preferenceMatchPct!),
       }));
   }, [summary.rows]);
 
@@ -358,8 +421,7 @@ export function FairnessView({
       row.targetPaidMinutes && row.targetPaidMinutes > 0
         ? Math.round((row.targetPaidMinutes / scale) * 100)
         : null;
-    const tone =
-      row.overtimeMinutes > 0 ? "is-danger" : m?.under ? "is-warn" : "is-ok";
+    const tone = `is-${loadTone(row)}`;
     return (
       <div className="fairness-hours-cell">
         <div
@@ -567,27 +629,7 @@ export function FairnessView({
           </thead>
           <tbody>
             {rows.map((row) => {
-              const wkBarPct = Math.min(
-                100,
-                (row.weekendShifts / benchmarks.maxWeekends) * 100,
-              );
-              const wkAvgPct = Math.min(
-                100,
-                (benchmarks.avgWeekends / benchmarks.maxWeekends) * 100,
-              );
-              const ntBarPct = Math.min(
-                100,
-                (row.nightShifts / benchmarks.maxNights) * 100,
-              );
-              const ntAvgPct = Math.min(
-                100,
-                (benchmarks.avgNights / benchmarks.maxNights) * 100,
-              );
-              const isWeekendOutlier =
-                row.weekendEligible &&
-                weekendRange &&
-                weekendRange.max - weekendRange.min >= 2 &&
-                row.weekendShifts === weekendRange.max;
+              const weekendOutlier = isWeekendOutlier(row, weekendRange);
               const isFocused = focusedStaffId === row.employeeId;
               const strain = strainSummary(row);
               return (
@@ -630,64 +672,21 @@ export function FairnessView({
                       <span className="muted display">{formatHours(0)}</span>
                     )}
                   </td>
-                  <td className="is-num">
-                    <div className="fairness-metric-cell">
-                      <div
-                        className="fairness-ref-track is-metric"
-                        aria-hidden="true"
-                      >
-                        <span
-                          className={`fairness-ref-fill${isWeekendOutlier ? " is-warn" : " is-marker"}`}
-                          style={{ width: `${wkBarPct}%` }}
-                        />
-                        {benchmarks.avgWeekends > 0 && (
-                          <span
-                            className="fairness-ref-tick is-dashed"
-                            style={{ left: `${wkAvgPct}%` }}
-                          />
-                        )}
-                      </div>
-                      <span
-                        className={`display${isWeekendOutlier ? " fairness-outlier" : row.weekendShifts === 0 ? " muted" : ""}`}
-                        title={
-                          row.shiftCount
-                            ? `${shiftShare(row.weekendShifts, row.shiftCount)} of scheduled shifts`
-                            : undefined
-                        }
-                      >
-                        {row.weekendShifts}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="is-num">
-                    <div className="fairness-metric-cell">
-                      <div
-                        className="fairness-ref-track is-metric"
-                        aria-hidden="true"
-                      >
-                        <span
-                          className="fairness-ref-fill is-night"
-                          style={{ width: `${ntBarPct}%` }}
-                        />
-                        {benchmarks.avgNights > 0 && (
-                          <span
-                            className="fairness-ref-tick is-dashed"
-                            style={{ left: `${ntAvgPct}%` }}
-                          />
-                        )}
-                      </div>
-                      <span
-                        className={`display${row.nightShifts === 0 ? " muted" : ""}`}
-                        title={
-                          row.shiftCount
-                            ? `${shiftShare(row.nightShifts, row.shiftCount)} of scheduled shifts`
-                            : undefined
-                        }
-                      >
-                        {row.nightShifts}
-                      </span>
-                    </div>
-                  </td>
+                  <MetricCell
+                    value={row.weekendShifts}
+                    shifts={row.shiftCount}
+                    max={benchmarks.maxWeekends}
+                    avg={benchmarks.avgWeekends}
+                    fill={weekendOutlier ? "is-warn" : "is-marker"}
+                    outlier={weekendOutlier}
+                  />
+                  <MetricCell
+                    value={row.nightShifts}
+                    shifts={row.shiftCount}
+                    max={benchmarks.maxNights}
+                    avg={benchmarks.avgNights}
+                    fill="is-night"
+                  />
                   <td className="is-num display">
                     <span
                       className={row.holidayShifts === 0 ? "muted" : undefined}
@@ -698,7 +697,7 @@ export function FairnessView({
                   <td className="is-num">
                     {row.preferenceMatchPct !== null ? (
                       <span
-                        className={`tag display ${row.preferenceMatchPct >= 80 ? "tag-ok" : row.preferenceMatchPct >= 50 ? "tag-warn" : "tag-danger"}`}
+                        className={`tag display tag-${preferenceTone(row.preferenceMatchPct)}`}
                       >
                         {row.preferenceMatchPct}%
                       </span>
