@@ -332,7 +332,8 @@
     text-decoration: none;
   }
   .btn:disabled,
-  .btn[aria-disabled="true"] {
+  .btn[aria-disabled="true"],
+  .btn-link:disabled {
     opacity: 0.45;
   }
   .btn-primary {
@@ -384,9 +385,6 @@
   }
   .btn-link:hover:not(:disabled) {
     text-decoration-thickness: 2px;
-  }
-  .btn-link:disabled {
-    opacity: 0.45;
   }
   .btn .icon,
   .btn-link .icon {
@@ -458,7 +456,8 @@
     background: var(--info-soft);
     color: var(--marker);
   }
-  .tag-archived {
+  .tag-archived,
+  .tag-muted {
     border-color: var(--rule);
     color: var(--ink-3);
   }
@@ -481,10 +480,6 @@
     border-color: color-mix(in oklab, var(--danger) 45%, transparent);
     background: var(--danger-soft);
     color: var(--danger);
-  }
-  .tag-muted {
-    border-color: var(--rule);
-    color: var(--ink-3);
   }
 
   /* ---------- Notices (feedback) ---------- */
