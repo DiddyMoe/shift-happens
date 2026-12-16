@@ -8,7 +8,12 @@ import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 import { exclusionLabels } from "../lib/generation";
 import { editorFindingLabel } from "../lib/editorText";
-import { planChoiceDetails, planLabel, type Schedule } from "../lib/schedules";
+import {
+  planChoiceDetails,
+  planLabel,
+  scheduleHref,
+  type Schedule,
+} from "../lib/schedules";
 import { moveDate } from "../lib/localDate";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
@@ -120,10 +125,41 @@ export function CopyWeek({
       (exceptions ? preview?.rows.filter(isException) : preview?.rows) ?? [],
     [preview, exceptions],
   );
-  if (createdId)
-    return <Navigate to={"/?id=" + encodeURIComponent(createdId)} />;
+  if (createdId) return <Navigate to={scheduleHref(createdId)} />;
+  const footer = source ? (
+    <div className="cluster" style={{ width: "100%" }}>
+      <button
+        type="button"
+        className={preview ? "btn" : "btn btn-primary"}
+        disabled={busy || !from || !start}
+        onClick={() => void review(false)}
+      >
+        {preview ? "Refresh preview" : "Preview week"}
+      </button>
+      {preview && (
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={busy}
+          onClick={() => void review(true)}
+        >
+          Create draft
+        </button>
+      )}
+      {busy && (
+        <span className="summary-line" role="status">
+          Checking the new week…
+        </span>
+      )}
+    </div>
+  ) : undefined;
   return (
-    <ReviewDialog title="Copy a week" busy={busy} onClose={requestClose}>
+    <ReviewDialog
+      title="Copy a week"
+      busy={busy}
+      footer={footer}
+      onClose={requestClose}
+    >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
       {!source ? (
         <p>A source schedule must span at least seven days.</p>
@@ -263,25 +299,6 @@ export function CopyWeek({
               )}
             </>
           )}
-          <div className="cluster">
-            <button
-              className="btn"
-              disabled={busy || !from || !start}
-              onClick={() => void review(false)}
-            >
-              {preview ? "Refresh preview" : "Preview week"}
-            </button>
-            {preview && (
-              <button
-                className="btn btn-primary"
-                disabled={busy}
-                onClick={() => void review(true)}
-              >
-                Create draft
-              </button>
-            )}
-            {busy && <span role="status">Checking the new week…</span>}
-          </div>
         </>
       )}
     </ReviewDialog>
