@@ -1025,23 +1025,42 @@ function issueText(issue: Issue) {
 function ReviewStep({ preview }: { preview: Preview }) {
   return (
     <>
-      <p>
+      <p className="import-review-range">
         <strong>
           {displayLocalDate(preview.start_date)} to{" "}
           {displayLocalDate(preview.end_date)}
         </strong>
-        {" · "}
-        {plural(preview.assigned, "shift")} assigned
-        {preview.extras > 0 && ` (${preview.extras} as one-off shifts)`}
-        {" · "}
-        {plural(preview.open, "open slot")}
-        {" · "}
-        {plural(preview.days_off, "day")} off
-        {" · "}
-        {plural(preview.unavailable, "unavailable day")}
-        {preview.new_employees > 0 &&
-          ` · ${plural(preview.new_employees, "new employee")}`}
+        {preview.extras > 0 && (
+          <span className="tag tag-muted">
+            {preview.extras} as one-off{" "}
+            {preview.extras === 1 ? "shift" : "shifts"}
+          </span>
+        )}
       </p>
+      <div className="kpi-strip">
+        <div className="kpi-tile">
+          <span className="kpi-label">Shifts assigned</span>
+          <strong className="kpi-value">{preview.assigned}</strong>
+        </div>
+        <div className={`kpi-tile${preview.open > 0 ? " is-warn" : ""}`}>
+          <span className="kpi-label">Open slots</span>
+          <strong className="kpi-value">{preview.open}</strong>
+        </div>
+        <div className="kpi-tile">
+          <span className="kpi-label">Days off</span>
+          <strong className="kpi-value">{preview.days_off}</strong>
+        </div>
+        <div className="kpi-tile">
+          <span className="kpi-label">Unavailable</span>
+          <strong className="kpi-value">{preview.unavailable}</strong>
+        </div>
+        {preview.new_employees > 0 && (
+          <div className="kpi-tile">
+            <span className="kpi-label">New employees</span>
+            <strong className="kpi-value">{preview.new_employees}</strong>
+          </div>
+        )}
+      </div>
       <ReviewTable
         headers={[
           "Sheet name",
