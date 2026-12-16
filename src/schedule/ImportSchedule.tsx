@@ -194,6 +194,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
   const [newPeople, setNewPeople] = useState<Record<string, NewPerson>>({});
   const nextNew = useRef(0);
   const [current, setCurrent] = useState(0);
+  const [unmatchedOnly, setUnmatchedOnly] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef<string | null>(null);
   const [name, setName] = useState("");
@@ -253,6 +254,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       );
       setBytes(data);
       setBook(result);
+      setUnmatchedOnly(false);
       const first = startingTargets(result);
       setTargets(first);
       setNewPeople({});
@@ -415,17 +417,116 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
     }
   }
 
-  if (createdId)
-    return <Navigate to={"/?id=" + encodeURIComponent(createdId)} />;
+  const visiblePeople = useMemo(() => {
+    if (!book) return [];
+    return book.people
+      .map((p, i) => ({ person: p, index: i, status: statuses[i] }))
+      .filter(
+        (item) => !unmatchedOnly || (item.status && item.status.open > 0),
+      );
+  }, [book, statuses, unmatchedOnly]);
+
+  if (createdId) return <Navigate to={scheduleHref(createdId)} />;
   const person = book?.people[current];
+  const matchedCount = book ? book.people.length - waiting : 0;
+  const step: 1 | 2 | 3 = !book ? 1 : preview ? 3 : 2;
+  const footer = (
+    <div className="import-footer-bar">
+      {book && !preview && (
+        <>
+          <div className="cluster">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!!busy || waiting > 0 || !connected}
+              onClick={() => void review()}
+            >
+              Review import
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              disabled={!!busy}
+              onClick={() => {
+                setBytes(null);
+                setBook(null);
+                setTargets([]);
+                setNewPeople({});
+                setPreview(null);
+                setRequest(null);
+                setError("");
+              }}
+            >
+              Choose another file…
+            </button>
+          </div>
+          <span className="summary-line" role="status">
+            {busy ||
+              (waiting
+                ? `${plural(waiting, "name")} still need${waiting === 1 ? "s" : ""} a match.`
+                : connected
+                  ? "Every name is matched."
+                  : "Connect at least one name.")}
+          </span>
+        </>
+      )}
+      {preview && (
+        <>
+          <div className="cluster">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!!busy}
+              onClick={() => void create()}
+            >
+              Import as a draft
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={!!busy}
+              onClick={() => {
+                setPreview(null);
+                setRequest(null);
+              }}
+            >
+              Back to names
+            </button>
+          </div>
+          {busy && (
+            <span className="summary-line" role="status">
+              {busy}
+            </span>
+          )}
+        </>
+      )}
+      {!book && busy && (
+        <span className="summary-line" role="status">
+          {busy}
+        </span>
+      )}
+    </div>
+  );
   return (
     <ReviewDialog
       title="Import a schedule"
       className="schedule-import"
       busy={!!busy}
+      footer={book || busy ? footer : undefined}
       onClose={requestClose}
     >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
+      <ol className="import-step-strip" aria-label="Import steps">
+        <li className={step === 1 ? "is-current" : "is-done"}>1. File</li>
+        <li
+          className={
+            step === 2 ? "is-current" : step > 2 ? "is-done" : undefined
+          }
+        >
+          2. Match staff
+        </li>
+        <li className={step === 3 ? "is-current" : undefined}>3. Review</li>
+      </ol>
       {!book ? (
         <>
           <p>
@@ -503,23 +604,41 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
             </p>
           )}
           <div className="import-match">
-            <ul className="import-names" aria-label="Names on the sheet">
-              {book.people.map((p, i) => {
-                const s = statuses[i];
-                return (
-                  <li key={i}>
-                    <button
-                      type="button"
-                      aria-current={i === current}
-                      onClick={() => choosePerson(i)}
-                    >
-                      <strong>{p.label}</strong>
-                      <PersonStatus status={s} name={targetName} />
-                    </button>
+            <div className="import-names-col">
+              <div className="import-names-head">
+                <span className="display">
+                  {matchedCount} of {book.people.length} matched
+                </span>
+                <label className="import-unmatched-toggle">
+                  <input
+                    type="checkbox"
+                    checked={unmatchedOnly}
+                    onChange={(e) => setUnmatchedOnly(e.target.checked)}
+                  />
+                  <span>Unmatched only</span>
+                </label>
+              </div>
+              <ul className="import-names" aria-label="Names on the sheet">
+                {visiblePeople.length === 0 ? (
+                  <li className="import-names-empty">
+                    All names on this sheet are matched.
                   </li>
-                );
-              })}
-            </ul>
+                ) : (
+                  visiblePeople.map(({ person: p, index: i, status: s }) => (
+                    <li key={i}>
+                      <button
+                        type="button"
+                        aria-current={i === current}
+                        onClick={() => choosePerson(i)}
+                      >
+                        <strong>{p.label}</strong>
+                        <PersonStatus status={s} name={targetName} />
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
             {person && (
               <div className="import-person">
                 <Calendar
@@ -574,50 +693,6 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
           {error}
         </p>
       )}
-      <div className="cluster">
-        {book && !preview && (
-          <>
-            <button
-              className="btn btn-primary"
-              disabled={!!busy || waiting > 0 || !connected}
-              onClick={() => void review()}
-            >
-              Review import
-            </button>
-            <span role="status">
-              {busy ||
-                (waiting
-                  ? `${plural(waiting, "name")} still need${waiting === 1 ? "s" : ""} a match.`
-                  : connected
-                    ? "Every name is matched."
-                    : "Connect at least one name.")}
-            </span>
-          </>
-        )}
-        {preview && (
-          <>
-            <button
-              className="btn btn-primary"
-              disabled={!!busy}
-              onClick={() => void create()}
-            >
-              Import as a draft
-            </button>
-            <button
-              className="btn"
-              disabled={!!busy}
-              onClick={() => {
-                setPreview(null);
-                setRequest(null);
-              }}
-            >
-              Back to names
-            </button>
-            {busy && <span role="status">{busy}</span>}
-          </>
-        )}
-        {!book && busy && <span role="status">{busy}</span>}
-      </div>
     </ReviewDialog>
   );
 }
