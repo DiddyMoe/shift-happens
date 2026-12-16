@@ -1,4 +1,5 @@
-//! Local backup CLI, using the same trusted-source orchestration as the UI.
+//! Local backup CLI. The source is classified once as an existing database and
+//! then copied by `manual_backup`; its file set is not rechecked during the copy.
 use crate::{
     backup::{BackupRuntime, ClassifiedStartupBackupSource, ManualBackupRequest, manual_backup},
     database::{
