@@ -8,7 +8,7 @@ export function StaleCurrentNotice({
   onClear: () => void;
 }) {
   return (
-    <div className="notice notice-warn ws-stale" role="alert">
+    <div className="notice notice-warn" role="alert">
       <p>
         The saved current schedule is missing or archived. Clear the saved
         selection, or open a schedule and choose More › Set as current.

@@ -51,7 +51,13 @@ export function useBoardNavigation({
   const today = useLocalToday();
 
   const horizonDays =
-    view === "handoff" || horizon === "1w" ? 7 : horizon === "2w" ? 14 : 28;
+    view === "handoff" || horizon === "1w"
+      ? 7
+      : horizon === "2w"
+        ? 14
+        : horizon === "4w"
+          ? 28
+          : 42;
 
   const [clockMode, setClockMode] = useState(false);
   const onClock = view === "handoff" && clockMode;
@@ -189,7 +195,13 @@ export function useBoardNavigation({
   const pageOptions = useMemo(() => {
     if (!range) return [];
     const unit =
-      horizonDays === 7 ? "Week" : horizonDays === 14 ? "Period" : "4-Week";
+      horizonDays === 7
+        ? "Week"
+        : horizonDays === 14
+          ? "Period"
+          : horizonDays === 28
+            ? "4-Week"
+            : "6-Week";
     const list: { index: number; label: string }[] = [];
     for (let p = 0; p < range.pages; p += 1) {
       const firstDay = addLocalDays(range.originDate, p * horizonDays);

@@ -270,7 +270,7 @@ export function Holidays() {
             ))}
           </select>
         </label>
-        <label className="grow">
+        <label className="toolbar-grow">
           Search
           <input
             type="search"

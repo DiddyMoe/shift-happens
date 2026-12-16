@@ -19,6 +19,7 @@ import {
   type PrintLayoutMode,
 } from "../lib/exports";
 import type { Weekday } from "../lib/ipc";
+import { paidOnce } from "../lib/schedulingPolicy";
 
 function column(row: ExportRow, name: (typeof exportHeaders)[number]) {
   return cellText(row.cells[exportHeaders.indexOf(name)]);
@@ -80,6 +81,15 @@ function WallGridPreview({
     // Use the same historical facts as the full log. The compact table
     // combines multiple fields and formats paid minutes as H:MM.
     const names = new Map<string | null, Set<string>>();
+    const paidRows: {
+      person: WallRow;
+      shift: {
+        assigned_employee_id: string | null;
+        actual_start_datetime: string;
+        actual_end_datetime: string;
+        shift_paid_minutes_snapshot: number;
+      };
+    }[] = [];
     for (const row of snapshot.rows) {
       const date = column(row, "Schedule Date");
       const staff = weekByDate.get(date);
@@ -109,9 +119,21 @@ function WallGridPreview({
         overnight: to.slice(0, 10) > from.slice(0, 10),
       });
       person.byDate.set(date, items);
-      person.totalMinutes += Number(column(row, "Paid Minutes"));
+      paidRows.push({
+        person,
+        shift: {
+          assigned_employee_id: id,
+          actual_start_datetime: from,
+          actual_end_datetime: to,
+          shift_paid_minutes_snapshot: Number(column(row, "Paid Minutes")),
+        },
+      });
       staff.set(id, person);
     }
+    // Time a person's shifts share, as in a double shift, is paid once.
+    const paid = paidOnce(paidRows.map((r) => r.shift));
+    for (const { person, shift } of paidRows)
+      person.totalMinutes += paid(shift);
     // Reassigning a shift after a rename can leave more than one captured
     // display name for the same person. Keep the label stable across weeks.
     const ordered = Array.from(

@@ -45,7 +45,7 @@ export function PlanDetailsDialog({
     <>
       <ModalDialog
         closedby={unchanged ? "any" : "closerequest"}
-        className="dialog plan-details"
+        className="dialog"
         aria-labelledby="plan-details-title"
         busy={busy}
         onClose={requestClose}

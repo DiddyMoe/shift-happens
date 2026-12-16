@@ -116,7 +116,7 @@ export const THEMES: readonly ThemeDefinition[] = [
     name: "Solarized Light",
     category: "Calm Clinical & Light",
     description: "Precision luminance ratios engineered to reduce glare.",
-    swatches: ["#eee8d5", "#fdf6e3", "#073642", "#268bd2"],
+    swatches: ["#eee8d5", "#fdf6e3", "#073642", "#1466a3"],
     colorScheme: "light",
   },
   {
@@ -124,7 +124,7 @@ export const THEMES: readonly ThemeDefinition[] = [
     name: "Everforest Light",
     category: "Calm Clinical & Light",
     description: "Warm sage-neutral canvas that keeps eyes relaxed.",
-    swatches: ["#e6e2cc", "#f3efe0", "#3c474d", "#8da101"],
+    swatches: ["#e6e2cc", "#f3efe0", "#3c474d", "#5f6e00"],
     colorScheme: "light",
   },
   {

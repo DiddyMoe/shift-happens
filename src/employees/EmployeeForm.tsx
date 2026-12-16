@@ -365,11 +365,14 @@ export function EmployeeForm({
       <div hidden={section !== "eligibility"}>
         <fieldset className="form-section" disabled={locked}>
           <legend>Scheduling eligibility &amp; preferences</legend>
-          <div className="stack">
+          <div className="emp-toggle-groups">
             {schedulableFor.map((group) => (
-              <div key={group[0][0]} className="checks checks-compact">
+              <div key={group[0][0]} className="emp-toggle-row">
                 {group.map(([key, label]) => (
-                  <label key={key}>
+                  <label
+                    key={key}
+                    className={`emp-toggle-chip${data[key] ? " is-checked" : ""}`}
+                  >
                     <input
                       type="checkbox"
                       checked={data[key]}
@@ -379,7 +382,10 @@ export function EmployeeForm({
                         change(key, e.target.checked);
                       }}
                     />
-                    {label}
+                    <span className="emp-toggle-check" aria-hidden="true">
+                      {data[key] ? "✓" : "+"}
+                    </span>
+                    <span>{label}</span>
                   </label>
                 ))}
               </div>
@@ -433,7 +439,7 @@ export function EmployeeForm({
               </button>
               <span className="spacer" />
               <button
-                className="btn btn-danger"
+                className="btn"
                 type="button"
                 disabled={busy || typeBusy}
                 onClick={onArchive}

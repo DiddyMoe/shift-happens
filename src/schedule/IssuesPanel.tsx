@@ -1,11 +1,14 @@
-import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import { useFindingPages } from "./useFindingPages";
 import { Shortfalls } from "./Shortfalls";
-import type { Schedule } from "../lib/schedules";
-import { useEffect, useMemo, type RefObject } from "react";
+import type { Assignment, Schedule } from "../lib/schedules";
+import { useEffect, useId, useMemo, useState, type RefObject } from "react";
 import { HowItWorks, LoadError } from "../RecordControls";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import { positionWithSlot, type AssignmentIndex } from "../lib/board";
+import { formatHours } from "../lib/duration";
+import { readCommandResult } from "../lib/ipc";
+import { getCandidates, type Candidate } from "../lib/scheduleEditor";
 import { FindingDetails } from "./FindingDetails";
 import { displayLocalDate } from "../lib/localDate";
 import { displayLocalDateTime } from "../lib/localDateTime";
@@ -31,6 +34,86 @@ export interface IssueView {
   page: number;
 }
 
+function QuickFixOpenShift({
+  scheduleId,
+  assignment,
+  roster,
+  onQuickAssign,
+}: {
+  scheduleId: string;
+  assignment: Assignment;
+  roster: AssignmentIndex;
+  onQuickAssign: (assignment: Assignment, employeeId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [options, setOptions] = useState<readonly Candidate[] | null>(null);
+  const [err, setErr] = useState("");
+
+  async function load() {
+    setOpen(true);
+    if (options !== null) return;
+    setLoading(true);
+    setErr("");
+    try {
+      const data = readCommandResult(
+        await getCandidates(scheduleId, assignment.id),
+      );
+      const ready = data.candidates
+        .filter((c) => c.status === "eligible")
+        .slice(0, 3);
+      setOptions(ready);
+    } catch {
+      setErr("Could not load quick suggestions.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="btn btn-sm iss-quickfix-btn"
+        onClick={() => void load()}
+      >
+        Quick fill ›
+      </button>
+    );
+  }
+
+  return (
+    <div className="iss-quickfix">
+      {loading && <span className="fine-print">Checking eligible staff…</span>}
+      {err && <span className="fine-print">{err}</span>}
+      {options && options.length === 0 && (
+        <span className="fine-print">
+          No warning-free staff — open shift to review warnings.
+        </span>
+      )}
+      {options &&
+        options.map((c) => {
+          const before = Math.max(
+            0,
+            c.weekly_paid_minutes - c.added_paid_minutes,
+          );
+          const name = roster.label(c.employee_id, c.display_name);
+          return (
+            <button
+              key={c.employee_id}
+              type="button"
+              className="btn btn-primary btn-sm iss-quickfix-btn"
+              onClick={() => onQuickAssign(assignment, c.employee_id)}
+            >
+              Assign {name} ({formatHours(before)}→
+              {formatHours(c.weekly_paid_minutes)})
+            </button>
+          );
+        })}
+    </div>
+  );
+}
+
 /**
  * The schedule's errors and warnings, rendered either inside the Docked Right
  * Inspector (`docked={true}`) or as a responsive modal `<dialog>` drawer.
@@ -49,6 +132,7 @@ export function IssuesPanel({
   checkedAt,
   onRun,
   onOpenAssignment,
+  onQuickAssign,
   onClose,
 }: {
   schedule: Schedule | null;
@@ -69,6 +153,8 @@ export function IssuesPanel({
     assignmentId: string,
     employeeId?: string,
   ) => void;
+  onQuickAssign?:
+    ((assignment: Assignment, employeeId: string) => void) | undefined;
   onClose: () => void;
 }) {
   const employeeNames = roster?.employeeNames ?? noNames;
@@ -85,6 +171,7 @@ export function IssuesPanel({
     tab,
     setTab,
   );
+  const tabsId = useId();
   const { matching, codes, shortfalls, openShiftCount } = useMemo(() => {
     const matching: Finding[] = [];
     const present = new Set<Finding["code"]>();
@@ -189,49 +276,94 @@ export function IssuesPanel({
     return <p className="iss-when">{positionWithSlot(row)}</p>;
   }
 
+  const filterFields = (
+    <div className="iss-filters">
+      <label>
+        Issue type
+        <select
+          value={code}
+          onChange={(e) => {
+            filter({ code: e.target.value });
+          }}
+        >
+          <option value="">All issue types</option>
+          {codes.map((c) => (
+            <option key={c.code} value={c.code}>
+              {validationCodeLabel(c.code)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {employeeIds.length > 0 && (
+        <label>
+          Staff member
+          <select
+            value={employee}
+            onChange={(e) => {
+              filter({ employee: e.target.value });
+            }}
+          >
+            <option value="">All staff</option>
+            {employeeIds.map((id) => (
+              <option key={id} value={id}>
+                {employeeNames.get(id) ?? id}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+
   const inner = (
     <>
-      <div className="sheet-header">
-        <div>
-          <h2 id="issues-title" tabIndex={-1}>
-            Schedule issues
-          </h2>
-          <p className="iss-checked">
-            {status === "checking"
-              ? "Checking rules…"
-              : checkedAt && result
-                ? `Last checked at ${clock(checkedAt)}`
-                : "Not checked yet"}
-          </p>
+      {!docked ? (
+        <div className="sheet-header">
+          <div>
+            <h2 id="issues-title" tabIndex={-1}>
+              Schedule issues
+            </h2>
+            <p className="iss-checked">
+              {status === "checking"
+                ? "Checking rules…"
+                : checkedAt && result
+                  ? `Last checked at ${clock(checkedAt)}`
+                  : "Not checked yet"}
+            </p>
+          </div>
+          <div className="cluster">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={status === "checking"}
+              onClick={onRun}
+            >
+              {status === "checking" ? "Checking…" : "Recheck"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet btn-sm"
+              onClick={() => dialogRef?.current?.close()}
+            >
+              Close
+            </button>
+          </div>
         </div>
-        <div className="cluster">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={status === "checking"}
-            onClick={onRun}
-          >
-            {status === "checking" ? "Checking…" : "Recheck"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-quiet btn-sm"
-            onClick={() => (docked ? onClose() : dialogRef?.current?.close())}
-          >
-            Close
-          </button>
-        </div>
-      </div>
+      ) : (
+        <h2 id="issues-title" tabIndex={-1} className="visually-hidden">
+          Schedule issues
+        </h2>
+      )}
 
       <div
-        className="tabs iss-tabs"
+        className={`tabs iss-tabs${docked ? " is-docked-subtabs" : ""}`}
         role="tablist"
         aria-label="Issues views"
         onKeyDown={onTabKey}
       >
         <button
           type="button"
-          {...tabProps(tab === "findings")}
+          {...tabProps(tab === "findings", `${tabsId}-findings`)}
           className="tab"
           onClick={() => setTab("findings")}
         >
@@ -239,7 +371,7 @@ export function IssuesPanel({
         </button>
         <button
           type="button"
-          {...tabProps(tab === "minimums")}
+          {...tabProps(tab === "minimums", `${tabsId}-minimums`)}
           className="tab"
           onClick={() => setTab("minimums")}
         >
@@ -247,7 +379,7 @@ export function IssuesPanel({
         </button>
         <button
           type="button"
-          {...tabProps(tab === "rules")}
+          {...tabProps(tab === "rules", `${tabsId}-rules`)}
           className="tab"
           onClick={() => setTab("rules")}
         >
@@ -255,7 +387,7 @@ export function IssuesPanel({
         </button>
       </div>
 
-      <div className="sheet-body">
+      <div className="sheet-body" {...panelProps(`${tabsId}-${tab}`)}>
         {tab === "minimums" && status === "done" && result && (
           <Shortfalls
             shortfalls={shortfalls}
@@ -295,54 +427,105 @@ export function IssuesPanel({
 
             {tab === "findings" && result && (
               <>
-                <div className="iss-summary" role="status">
-                  <dl className="counts">
-                    <div
-                      className={result.error_count > 0 ? "iss-has-errors" : ""}
-                    >
-                      <dt>{result.error_count === 1 ? "error" : "errors"}</dt>
-                      <dd>{result.error_count}</dd>
+                {docked ? (
+                  <div className="iss-summary is-compact" role="status">
+                    <div className="iss-compact-bar">
+                      <span
+                        className={
+                          result.error_count > 0
+                            ? "iss-chip is-error"
+                            : "iss-chip"
+                        }
+                      >
+                        ● {result.error_count}{" "}
+                        {result.error_count === 1 ? "error" : "errors"}
+                      </span>
+                      <span
+                        className={
+                          openShiftCount > 0 ? "iss-chip is-warn" : "iss-chip"
+                        }
+                      >
+                        ○ {openShiftCount} open
+                      </span>
+                      <span
+                        className={
+                          nonOpenWarningCount > 0
+                            ? "iss-chip is-warn"
+                            : "iss-chip"
+                        }
+                      >
+                        ▲ {nonOpenWarningCount} warn
+                      </span>
+                      {checkedAt && (
+                        <span className="iss-checked-inline">
+                          {clock(checkedAt)}
+                        </span>
+                      )}
                     </div>
-                    <div
-                      className={
-                        nonOpenWarningCount > 0 ? "iss-has-warnings" : ""
-                      }
-                    >
-                      <dt>
-                        {nonOpenWarningCount === 1
-                          ? "rule warning"
-                          : "rule warnings"}
-                      </dt>
-                      <dd>{nonOpenWarningCount}</dd>
-                    </div>
-                    <div
-                      className={openShiftCount > 0 ? "iss-has-warnings" : ""}
-                    >
-                      <dt>
-                        {openShiftCount === 1 ? "open shift" : "open shifts"}
-                      </dt>
-                      <dd>{openShiftCount}</dd>
-                    </div>
-                  </dl>
-                  <p className="fine-print">
-                    {result.complete
-                      ? "Counts cover the whole schedule."
-                      : "Counts cover only the findings returned so far."}{" "}
-                    The board flags individual shifts in the visible dates. A
-                    finding can affect two shifts or a whole workweek.
-                  </p>
-                  {!result.complete && (
-                    <p className="notice notice-error">
-                      The check could not finish, so finalizing is paused until
-                      you recheck.
-                    </p>
-                  )}
-                  {result.truncated && (
+                    {!result.complete && (
+                      <p className="notice notice-error">
+                        The check could not finish, so finalizing is paused
+                        until you recheck.
+                      </p>
+                    )}
+                    {result.truncated && (
+                      <p className="fine-print">
+                        This list reached the display limit.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="iss-summary" role="status">
+                    <dl className="counts">
+                      <div
+                        className={
+                          result.error_count > 0 ? "iss-has-errors" : ""
+                        }
+                      >
+                        <dt>{result.error_count === 1 ? "error" : "errors"}</dt>
+                        <dd>{result.error_count}</dd>
+                      </div>
+                      <div
+                        className={
+                          nonOpenWarningCount > 0 ? "iss-has-warnings" : ""
+                        }
+                      >
+                        <dt>
+                          {nonOpenWarningCount === 1
+                            ? "rule warning"
+                            : "rule warnings"}
+                        </dt>
+                        <dd>{nonOpenWarningCount}</dd>
+                      </div>
+                      <div
+                        className={openShiftCount > 0 ? "iss-has-warnings" : ""}
+                      >
+                        <dt>
+                          {openShiftCount === 1 ? "open shift" : "open shifts"}
+                        </dt>
+                        <dd>{openShiftCount}</dd>
+                      </div>
+                    </dl>
                     <p className="fine-print">
-                      This list reached the display limit.
+                      {result.complete
+                        ? "Counts cover the whole schedule."
+                        : "Counts cover only the findings returned so far."}{" "}
+                      The board flags individual shifts in the visible dates. A
+                      finding can affect two shifts or a whole workweek.
                     </p>
-                  )}
-                </div>
+                    {!result.complete && (
+                      <p className="notice notice-error">
+                        The check could not finish, so finalizing is paused
+                        until you recheck.
+                      </p>
+                    )}
+                    {result.truncated && (
+                      <p className="fine-print">
+                        This list reached the display limit.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {result.findings.length > 0 && (
                   <div className="iss-filter-block">
@@ -391,42 +574,20 @@ export function IssuesPanel({
                       )}
                     </div>
 
-                    <div className="iss-filters">
-                      <label>
-                        Issue type
-                        <select
-                          value={code}
-                          onChange={(e) => {
-                            filter({ code: e.target.value });
-                          }}
-                        >
-                          <option value="">All issue types</option>
-                          {codes.map((c) => (
-                            <option key={c.code} value={c.code}>
-                              {validationCodeLabel(c.code)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {employeeIds.length > 0 && (
-                        <label>
-                          Staff member
-                          <select
-                            value={employee}
-                            onChange={(e) => {
-                              filter({ employee: e.target.value });
-                            }}
-                          >
-                            <option value="">All staff</option>
-                            {employeeIds.map((id) => (
-                              <option key={id} value={id}>
-                                {employeeNames.get(id) ?? id}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                    </div>
+                    {docked ? (
+                      <details
+                        className="iss-more-filters"
+                        open={code !== "" || employee !== ""}
+                      >
+                        <summary>
+                          Filter by type or staff
+                          {(code !== "" || employee !== "") && " •"}
+                        </summary>
+                        {filterFields}
+                      </details>
+                    ) : (
+                      filterFields
+                    )}
                     {pages.top ??
                       (hasFilters && (
                         <p className="fine-print">
@@ -513,6 +674,26 @@ export function IssuesPanel({
                                       Open related shift
                                     </button>
                                   )}
+                                  {f.assignment_id &&
+                                    f.code === "open_shift" &&
+                                    schedule &&
+                                    schedule.status === "draft" &&
+                                    !schedule.archived_at &&
+                                    roster &&
+                                    onQuickAssign &&
+                                    (() => {
+                                      const slot = roster.get(f.assignment_id);
+                                      return slot &&
+                                        slot.open_shift &&
+                                        !slot.locked ? (
+                                        <QuickFixOpenShift
+                                          scheduleId={schedule.id}
+                                          assignment={slot}
+                                          roster={roster}
+                                          onQuickAssign={onQuickAssign}
+                                        />
+                                      ) : null;
+                                    })()}
                                 </p>
                               )}
                               <FindingDetails

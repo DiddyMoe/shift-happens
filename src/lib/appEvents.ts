@@ -1,4 +1,4 @@
-import type { ShiftCardStyle } from "./theme";
+import type { MultiWeekLayout, ShiftCardStyle } from "./theme";
 import type { CommandResult } from "./ipc";
 
 export interface ScheduleBadge {
@@ -8,6 +8,7 @@ export interface ScheduleBadge {
 
 interface AppEvents {
   "shift-cards": ShiftCardStyle;
+  "multi-week-layout": MultiWeekLayout;
   "schedule-badge": ScheduleBadge;
   "dock-state": boolean;
   "data-changed": { keepFindings: boolean };

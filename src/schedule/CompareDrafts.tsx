@@ -6,6 +6,8 @@ import { LoadError } from "../RecordControls";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { getSettings } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
+import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { magnetStyle } from "../lib/magnetColor";
 import { staffLabels } from "../lib/staffLabels";
 import {
   employeeLabel,
@@ -50,6 +52,13 @@ function useDraft(plan: Schedule | undefined, policy: SchedulingPolicy | null) {
   return { ...query, data, summary };
 }
 
+interface DraftSummaryMetric {
+  readonly label: string;
+  readonly display: string;
+  readonly value: number | null;
+  readonly formatDelta: (delta: number) => string;
+}
+
 function summarize(
   {
     rows,
@@ -59,19 +68,50 @@ function summarize(
     validation: ValidationResult;
   },
   policy: SchedulingPolicy,
-) {
+): readonly DraftSummaryMetric[] {
   const minutes = uncoveredMinutes(rows, blockingAssignments(validation));
   const complete = validation.complete && !validation.truncated;
   const summary = draftWorkload(rows, policy);
+  const signedHours = (d: number) =>
+    d === 0 ? "Same" : `${d > 0 ? "+" : "−"}${formatHours(Math.abs(d))}`;
+  const signedCount = (d: number) =>
+    d === 0 ? "Same" : `${d > 0 ? "+" : "−"}${Math.abs(d)}`;
   return [
-    minutes !== null
-      ? formatHours(minutes) +
-        (provisionalCoverage(validation) ? " provisional" : "")
-      : "Unavailable",
-    String(summary.openSlots),
-    String(validation.error_count) + (complete ? "" : " (partial)"),
-    String(validation.warning_count) + (complete ? "" : " (partial)"),
-    formatHours(summary.totalOvertimeMinutes),
+    {
+      label: "Uncovered hours",
+      display:
+        minutes !== null
+          ? formatHours(minutes) +
+            (provisionalCoverage(validation) ? " provisional" : "")
+          : "Unavailable",
+      value: minutes,
+      formatDelta: signedHours,
+    },
+    {
+      label: "Open shifts",
+      display: String(summary.openSlots),
+      value: summary.openSlots,
+      formatDelta: signedCount,
+    },
+    {
+      label: "Blockers",
+      display: String(validation.error_count) + (complete ? "" : " (partial)"),
+      value: complete ? validation.error_count : null,
+      formatDelta: signedCount,
+    },
+    {
+      label: "Warnings",
+      display:
+        String(validation.warning_count) + (complete ? "" : " (partial)"),
+      value: complete ? validation.warning_count : null,
+      formatDelta: signedCount,
+    },
+    {
+      label: "Weekly overtime",
+      display: formatHours(summary.totalOvertimeMinutes),
+      value: summary.totalOvertimeMinutes,
+      formatDelta: signedHours,
+    },
   ];
 }
 
@@ -209,17 +249,29 @@ function shift(a: Assignment | undefined, other: Assignment | undefined) {
   }
   if (other ? holidayChanged(a, other) : a.holiday_name_snapshot)
     details.push(holidayLabel(a));
+  const open = isOpen(a);
   return (
     <Link
+      className={`diff-magnet${open ? " is-open" : ""}`}
+      style={open ? undefined : magnetStyle(a.shift_color_snapshot)}
       to={
         "/?" +
         new URLSearchParams({ id: a.schedule_id, assignment: a.id }).toString()
       }
     >
-      {isOpen(a) ? "Open shift" : employeeLabel(a)} · {positionWithSlot(a)} ·{" "}
-      {boardShiftClock(a)} · {formatHours(a.shift_paid_minutes_snapshot)}
-      {a.locked ? " · Locked" : ""}
-      {details.length > 0 && " · " + details.join(" · ")}
+      <span className="diff-magnet-head">
+        <strong>{open ? "Open shift" : employeeLabel(a)}</strong>
+        <span className="diff-magnet-pos">{positionWithSlot(a)}</span>
+      </span>
+      <span className="diff-magnet-meta">
+        <span>
+          {boardShiftClock(a)} · {formatHours(a.shift_paid_minutes_snapshot)}
+        </span>
+        {a.locked && <span className="tag">Locked</span>}
+      </span>
+      {details.length > 0 && (
+        <span className="diff-magnet-notes">{details.join(" · ")}</span>
+      )}
     </Link>
   );
 }
@@ -321,35 +373,62 @@ export function CompareDrafts({
           )}
           {changes && summaryA && summaryB && (
             <>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Current rules</th>
-                    {[a, b].map((p, i) => (
-                      <th key={p.id}>
-                        <Link to={"/?id=" + encodeURIComponent(p.id)}>
-                          {i ? "B" : "A"} · {p.name}
-                        </Link>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {[
-                    "Uncovered hours",
-                    "Open shifts",
-                    "Blockers",
-                    "Warnings",
-                    "Weekly overtime",
-                  ].map((label, i) => (
-                    <tr key={label}>
-                      <th scope="row">{label}</th>
-                      <td>{summaryA[i]}</td>
-                      <td>{summaryB[i]}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="diff-draft-links">
+                <Link
+                  className="btn btn-sm"
+                  to={"/?id=" + encodeURIComponent(a.id)}
+                >
+                  Open Draft A · {a.name}
+                </Link>
+                <Link
+                  className="btn btn-sm"
+                  to={"/?id=" + encodeURIComponent(b.id)}
+                >
+                  Open Draft B · {b.name}
+                </Link>
+              </div>
+              <div
+                className="diff-kpi-strip"
+                role="region"
+                aria-label="Draft comparison summary"
+              >
+                {summaryA.map((metricA, i) => {
+                  const metricB = summaryB[i]!;
+                  const delta =
+                    metricA.value !== null && metricB.value !== null
+                      ? metricB.value - metricA.value
+                      : null;
+                  const tone =
+                    delta === null || delta === 0
+                      ? "is-same"
+                      : delta < 0
+                        ? "is-better"
+                        : "is-worse";
+                  return (
+                    <div key={metricA.label} className="diff-kpi-card">
+                      <span className="diff-kpi-label">{metricA.label}</span>
+                      <div className="diff-kpi-values display">
+                        <span title={`Draft A: ${metricA.display}`}>
+                          {metricA.display}
+                        </span>
+                        <span className="diff-kpi-arrow" aria-hidden="true">
+                          →
+                        </span>
+                        <strong title={`Draft B: ${metricB.display}`}>
+                          {metricB.display}
+                        </strong>
+                      </div>
+                      {delta !== null && (
+                        <span className={`diff-kpi-delta ${tone}`}>
+                          {delta === 0
+                            ? "No change"
+                            : `B ${metricA.formatDelta(delta)}`}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
               <p className="fine-print">
                 Uncovered hours count simultaneous gaps across actual shift
                 times, including blocked slots and double bookings. Overtime
@@ -366,7 +445,9 @@ export function CompareDrafts({
                   headers={["Date", "Draft A", "Draft B"]}
                   render={(r) => (
                     <>
-                      <td>{r.date}</td>
+                      <td className="display">
+                        {displayLocalDateWithWeekday(r.date)}
+                      </td>
                       <td>{shift(r.left, r.right)}</td>
                       <td>{shift(r.right, r.left)}</td>
                     </>

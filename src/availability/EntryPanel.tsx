@@ -21,14 +21,15 @@ import { newEntry, useEntryEditor } from "./useEntryEditor";
 
 const typeFilterLabels = { "": "All types", ...availabilityLabels };
 const statusFilterLabels = { "": "All statuses", ...ptoLabels };
-// Tags follow scheduling effect: ok supplies coverage, plain is a soft
-// preference, warn is a soft avoidance, danger prohibits overlapping work, and
-// muted has no scheduling effect.
+// Tags match the Availability Timeline semantics: ok supplies coverage, plain
+// is a soft preference, warn is requested PTO, neutral strong-bordered block
+// marks unavailable/hard block, danger is reserved for approved PTO, and muted
+// has no scheduling effect.
 const effectTags: Record<AvailabilityType | PtoStatus, string> = {
   available: "tag tag-ok",
   preferred: "tag",
-  unavailable: "tag tag-danger",
-  hard_block: "tag tag-danger",
+  unavailable: "tag tag-block",
+  hard_block: "tag tag-block",
   requested: "tag tag-warn",
   approved: "tag tag-danger",
   denied: "tag tag-muted",

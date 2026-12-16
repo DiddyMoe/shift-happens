@@ -20,10 +20,12 @@
   --rule: #2a3b48;
   --rule-strong: #5c7385;
   --ink: #e8eef2;
-  --ink-2: #a2b4c0;
-  --ink-3: #8a9dab;
+  --ink-2: #b4c4d0;
+  --ink-3: #9eb1bf;
   --ink-inverse: #0f1820;
-  --primary-hover: #ffffff;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-ink: #ffffff;
   --marker: #93bcf5;
   --highlight: #f4d35e;
   --highlight-soft: #302f22;
@@ -39,6 +41,10 @@
   --ok-soft: #1c3329;
   --info-soft: #1d2d40;
 
+  /* Issue badges carry white text on every theme. */
+  --issue-error: #b42318;
+  --issue-warning: #8a5300;
+
   --magnet-ink: #16202a;
   --magnet-default: #dfe5ea;
   --magnet-edge: rgb(255 255 255 / 0.16);
@@ -47,6 +53,25 @@
   --backdrop: rgb(5 10 14 / 0.72);
 
   --weekend: #192734;
+  --rule-alpha: rgb(255 255 255 / 0.08);
+  --weekend-calm: rgb(255 255 255 / 0.025);
+}
+
+/* Primary buttons use a slightly deeper fill where white-ish text on the
+   theme accent would fall under 4.5:1. Borders and marks keep --accent. */
+:root[data-theme="dark"] {
+  --accent-fill: #3472d8;
+}
+
+/* Light-scheme translucent hairline & calm weekend wash (overridden for AAA below) */
+:root[data-color-scheme="light"] {
+  --rule-alpha: rgb(15 23 42 / 0.09);
+  --weekend-calm: rgb(15 23 42 / 0.03);
+}
+
+:root[data-theme^="high-contrast"] {
+  --rule-alpha: var(--rule-strong);
+  --weekend-calm: var(--weekend);
 }
 
 /* ---------- Classic Light ---------- */
@@ -63,7 +88,9 @@
   --ink-2: #475763;
   --ink-3: #55656f;
   --ink-inverse: #ffffff;
-  --primary-hover: #2c3d4c;
+  --accent: #1b4e9b;
+  --accent-hover: #153e7c;
+  --accent-ink: #ffffff;
   --marker: #1b4e9b;
   --highlight: #ffe066;
   --highlight-soft: #fff4c2;
@@ -104,7 +131,9 @@
   --ink-2: #3d5d66;
   --ink-3: #4e6d76;
   --ink-inverse: #ffffff;
-  --primary-hover: #1d4a57;
+  --accent: #0e7480;
+  --accent-hover: #0a5b64;
+  --accent-ink: #ffffff;
   --marker: #0e7c86;
   --highlight: #0e7c86;
   --highlight-soft: #d7eff0;
@@ -144,7 +173,9 @@
   --ink-2: #61503b;
   --ink-3: #6e5c45;
   --ink-inverse: #fffbf2;
-  --primary-hover: #53422e;
+  --accent: #2b5f8f;
+  --accent-hover: #204b73;
+  --accent-ink: #fffbf2;
   --marker: #2b5f8f;
   --highlight: #c98524;
   --highlight-soft: #f5e2ba;
@@ -184,7 +215,9 @@
   --ink-2: #52556e;
   --ink-3: #585b70;
   --ink-inverse: #ffffff;
-  --primary-hover: #383b52;
+  --accent: #1e66f5;
+  --accent-hover: #1652cc;
+  --accent-ink: #ffffff;
   --marker: #1652cc;
   --highlight: #4a5fd9;
   --highlight-soft: #dfe4ff;
@@ -225,7 +258,9 @@
   --ink-2: #5e5a7a;
   --ink-3: #615d7a;
   --ink-inverse: #faf4ed;
-  --primary-hover: #423e5e;
+  --accent: #286983;
+  --accent-hover: #1e5368;
+  --accent-ink: #faf4ed;
   --marker: #225c73;
   --highlight: #d7827e;
   --highlight-soft: #f6e4e2;
@@ -266,7 +301,9 @@
   --ink-2: #41575e;
   --ink-3: #4b6169;
   --ink-inverse: #fdf6e3;
-  --primary-hover: #002b36;
+  --accent: #1466a3;
+  --accent-hover: #0e4f80;
+  --accent-ink: #fdf6e3;
   --marker: #1466a3;
   --highlight: #b58900;
   --highlight-soft: #f7ecc4;
@@ -306,7 +343,9 @@
   --ink-2: #4b585f;
   --ink-3: #525e64;
   --ink-inverse: #faf7ec;
-  --primary-hover: #2d363b;
+  --accent: #29663d;
+  --accent-hover: #1e4f2e;
+  --accent-ink: #faf7ec;
   --marker: #1d6b94;
   --highlight: #5f6e00;
   --highlight-soft: #e7ecc9;
@@ -342,12 +381,15 @@
   --board-2: #3b4252;
   --well: #242933;
   --rule: #434c5e;
-  --rule-strong: #677691;
+  --rule-strong: #6f7f9c;
   --ink: #eceff4;
   --ink-2: #d8dee9;
-  --ink-3: #b3bfd4;
+  --ink-3: #bcc7da;
   --ink-inverse: #242933;
-  --primary-hover: #ffffff;
+  --accent: #5e81ac;
+  --accent-fill: #4f6d91;
+  --accent-hover: #43607f;
+  --accent-ink: #eceff4;
   --marker: #88c0d0;
   --highlight: #ebcb8b;
   --highlight-soft: #433e32;
@@ -384,9 +426,12 @@
   --rule-strong: #6c7086;
   --ink: #cdd6f4;
   --ink-2: #bac2de;
-  --ink-3: #9399b2;
+  --ink-3: #a6adc8;
   --ink-inverse: #181825;
-  --primary-hover: #ffffff;
+  --accent: #5578d4;
+  --accent-fill: #5071c8;
+  --accent-hover: #4466c2;
+  --accent-ink: #ffffff;
   --marker: #89b4fa;
   --highlight: #f9e2af;
   --highlight-soft: #3a342c;
@@ -420,12 +465,15 @@
   --board-2: #24283b;
   --well: #13141c;
   --rule: #333952;
-  --rule-strong: #565f89;
+  --rule-strong: #5c6693;
   --ink: #c0caf5;
   --ink-2: #a9b1d6;
-  --ink-3: #98a2cc;
+  --ink-3: #a6b0d8;
   --ink-inverse: #16161e;
-  --primary-hover: #ffffff;
+  --accent: #4c72d6;
+  --accent-fill: #4b70d3;
+  --accent-hover: #3d61c4;
+  --accent-ink: #ffffff;
   --marker: #7aa2f7;
   --highlight: #e0af68;
   --highlight-soft: #352d24;
@@ -462,9 +510,12 @@
   --rule-strong: #7c6f64;
   --ink: #ebdbb2;
   --ink-2: #d5c4a1;
-  --ink-3: #a89984;
+  --ink-3: #b8aa95;
   --ink-inverse: #1d2021;
-  --primary-hover: #fbf1c7;
+  --accent: #458588;
+  --accent-fill: #3d7578;
+  --accent-hover: #376e70;
+  --accent-ink: #fbf1c7;
   --marker: #83a598;
   --highlight: #fabd2f;
   --highlight-soft: #3f351f;
@@ -501,9 +552,12 @@
   --rule-strong: #6e6a86;
   --ink: #e0def4;
   --ink-2: #b9b5d1;
-  --ink-3: #908caa;
+  --ink-3: #a5a1bf;
   --ink-inverse: #14121d;
-  --primary-hover: #ffffff;
+  --accent: #3e7a94;
+  --accent-fill: #3c758e;
+  --accent-hover: #31647a;
+  --accent-ink: #faf4ed;
   --marker: #9ccfd8;
   --highlight: #f6c177;
   --highlight-soft: #3a2f26;
@@ -537,12 +591,14 @@
   --board-2: #073642;
   --well: #001f27;
   --rule: #164b59;
-  --rule-strong: #586e75;
+  --rule-strong: #5d757c;
   --ink: #e6e0cc;
-  --ink-2: #adb9b9;
-  --ink-3: #8a9c9e;
+  --ink-2: #b6c2c2;
+  --ink-3: #9fb1b3;
   --ink-inverse: #00212b;
-  --primary-hover: #fdf6e3;
+  --accent: #1c74b8;
+  --accent-hover: #155d96;
+  --accent-ink: #fdf6e3;
   --marker: #5bb0ec;
   --highlight: #d9a716;
   --highlight-soft: #31311a;
@@ -579,9 +635,11 @@
   --rule-strong: #7884b8;
   --ink: #f8f8f2;
   --ink-2: #d2d4e4;
-  --ink-3: #9da4c4;
+  --ink-3: #adb4d4;
   --ink-inverse: #21222c;
-  --primary-hover: #ffffff;
+  --accent: #7c52c9;
+  --accent-hover: #6940b5;
+  --accent-ink: #ffffff;
   --marker: #8be9fd;
   --highlight: #bd93f9;
   --highlight-soft: #382e4d;
@@ -621,7 +679,9 @@
   --ink-2: #f0f0f0;
   --ink-3: #d6d6d6;
   --ink-inverse: #000000;
-  --primary-hover: #ffd700;
+  --accent: #ffffff;
+  --accent-hover: #ffd700;
+  --accent-ink: #000000;
   --marker: #82c0ff;
   --highlight: #ffd700;
   --highlight-soft: #2e2600;
@@ -660,7 +720,9 @@
   --ink-2: #1a1a1a;
   --ink-3: #333333;
   --ink-inverse: #ffffff;
-  --primary-hover: #262626;
+  --accent: #004c99;
+  --accent-hover: #003770;
+  --accent-ink: #ffffff;
   --marker: #004c99;
   --highlight: #ffbf00;
   --highlight-soft: #fff2b2;
@@ -699,7 +761,9 @@
   --ink-2: #24374a;
   --ink-3: #334557;
   --ink-inverse: #ffffff;
-  --primary-hover: #1e3752;
+  --accent: #005282;
+  --accent-hover: #003e63;
+  --accent-ink: #ffffff;
   --marker: #005282;
   --highlight: #e69f00;
   --highlight-soft: #fff4d6;
@@ -715,6 +779,9 @@
   --ok: #005438;
   --ok-soft: #eaf8f2;
   --info-soft: #e6f3fb;
+
+  --issue-error: #8f3700;
+  --issue-warning: #005282;
 
   --magnet-ink: #0d1b2a;
   --magnet-default: #dfe8f0;
@@ -734,19 +801,4 @@
   --font-display:
     Bahnschrift, "DIN Alternate", "Segoe UI Variable Display", "Segoe UI",
     sans-serif;
-}
-
-@theme inline {
-  --color-wall: var(--wall);
-  --color-board: var(--board);
-  --color-board-2: var(--board-2);
-  --color-rule: var(--rule);
-  --color-ink: var(--ink);
-  --color-ink-2: var(--ink-2);
-  --color-ink-3: var(--ink-3);
-  --color-marker: var(--marker);
-  --color-highlight: var(--highlight);
-  --color-danger: var(--danger);
-  --color-warn: var(--warn);
-  --color-ok: var(--ok);
 }

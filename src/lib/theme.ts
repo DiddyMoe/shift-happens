@@ -1,13 +1,20 @@
 import { emitAppEvent } from "./appEvents";
 import { readPreference, writePreference } from "./preferences";
-import { isThemePreference, type ThemePreference } from "./themes";
+import {
+  getThemeDefinition,
+  isThemePreference,
+  type ThemePreference,
+} from "./themes";
 
 // The saved theme lives in the database, which loads after the first paint.
 // Remembering the last one locally lets that first paint use it too.
 const KEY = "shifthappens.theme";
 const CARD_STYLE_KEY = "shifthappens.shiftCardStyle";
+const MULTI_WEEK_KEY = "shifthappens.multiWeekLayout";
+const DOCK_WIDTH_KEY = "shifthappens.inspectorWidth";
 
 export type ShiftCardStyle = "tinted" | "solid";
+export type MultiWeekLayout = "grid" | "overview" | "focus";
 
 export function rememberedTheme(): ThemePreference {
   const value = readPreference(KEY);
@@ -28,6 +35,30 @@ export function applyShiftCardStyle(style: ShiftCardStyle) {
   emitAppEvent("shift-cards", style);
 }
 
+export function rememberedMultiWeekLayout(): MultiWeekLayout {
+  const saved = readPreference(MULTI_WEEK_KEY);
+  if (saved === "overview" || saved === "focus") return saved;
+  return "grid";
+}
+
+export function applyMultiWeekLayout(layout: MultiWeekLayout) {
+  writePreference(MULTI_WEEK_KEY, layout);
+  emitAppEvent("multi-week-layout", layout);
+}
+
+export function rememberedInspectorWidth(): number | null {
+  const raw = readPreference(DOCK_WIDTH_KEY);
+  if (!raw) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 280 && parsed <= 560
+    ? Math.round(parsed)
+    : null;
+}
+
+export function rememberInspectorWidth(width: number) {
+  writePreference(DOCK_WIDTH_KEY, String(Math.round(width)));
+}
+
 /** Sets the page theme; "system" follows Windows' light or dark mode. */
 export function applyTheme(theme: ThemePreference) {
   const resolved =
@@ -37,6 +68,9 @@ export function applyTheme(theme: ThemePreference) {
         : "light"
       : theme;
   document.documentElement.dataset.theme = resolved;
+  const scheme = getThemeDefinition(resolved).colorScheme;
+  document.documentElement.dataset.colorScheme =
+    scheme === "light" ? "light" : "dark";
 }
 
 const DENSITY_KEY = "shifthappens.boardDensity";

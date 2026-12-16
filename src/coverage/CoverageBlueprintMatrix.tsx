@@ -30,10 +30,7 @@ import {
   type Position,
 } from "../lib/positionsCoverage";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
-import { timings, type TimingValue } from "./timings";
-
-const defaultTiming = (shift: ShiftTemplate): TimingValue =>
-  isOvernightShift(shift) ? "0,1" : "0,0";
+import { timingFor, timings, type Timing } from "./timings";
 
 function useMatrixDay(template: CoverageTemplate | undefined, version: number) {
   const query = useCommandQuery(
@@ -92,7 +89,7 @@ export function CoverageBlueprintMatrix({
   } | null>(null);
   const [newShiftId, setNewShiftId] = useState("");
   const [newCount, setNewCount] = useState("1");
-  const [newOffsetMode, setNewOffsetMode] = useState<TimingValue>("0,0");
+  const [newTiming, setNewTiming] = useState<Timing>(timings[0]);
   const addDialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = addDialogRef.current;
@@ -199,7 +196,7 @@ export function CoverageBlueprintMatrix({
   async function reorderPosition(index: number, direction: -1 | 1) {
     const a = activePositions[index];
     const b = activePositions[index + direction];
-    if (!a || !b) return;
+    if (!a || !b || busy || positionsPending) return;
     await run(
       () => (direction < 0 ? swapPositionOrder(b, a) : swapPositionOrder(a, b)),
       {
@@ -228,7 +225,7 @@ export function CoverageBlueprintMatrix({
     if (!initialShift) return;
     setNewShiftId(initialShift.id);
     setNewCount("1");
-    setNewOffsetMode(defaultTiming(initialShift));
+    setNewTiming(timingFor(initialShift));
     setAddModal({ day, templateId: tpl.id, positionId, initialShift });
     setFeedback(null);
   }
@@ -248,7 +245,6 @@ export function CoverageBlueprintMatrix({
       templateChanged
     )
       return;
-    const [startOff, endOff] = newOffsetMode.split(",").map(Number);
     void run(
       () =>
         createCoverageItem({
@@ -258,8 +254,8 @@ export function CoverageBlueprintMatrix({
           display_label: null,
           sort_order: addPosition.sort_order,
           required_count: Number(newCount),
-          actual_start_day_offset: startOff ?? 0,
-          actual_end_day_offset: endOff ?? 0,
+          actual_start_day_offset: newTiming.start,
+          actual_end_day_offset: newTiming.end,
           active_status: "active",
           notes: null,
         }),
@@ -317,13 +313,13 @@ export function CoverageBlueprintMatrix({
         (item) =>
           item.shift_template_id === newShiftId &&
           `${item.actual_start_day_offset},${item.actual_end_day_offset}` ===
-            newOffsetMode,
+            newTiming.value,
       );
   const { requestClose, confirmation } = useDialogDraft(
     !!addModal &&
       (newShiftId !== addModal.initialShift.id ||
         newCount !== "1" ||
-        newOffsetMode !== defaultTiming(addModal.initialShift)),
+        newTiming !== timingFor(addModal.initialShift)),
     "the new coverage shift",
     closeAddModal,
   );
@@ -429,7 +425,8 @@ export function CoverageBlueprintMatrix({
                       <button
                         type="button"
                         className="btn btn-sm btn-quiet"
-                        disabled={busy || positionsPending || idx === 0}
+                        // Stays focusable at the top, so focus is not lost there.
+                        aria-disabled={busy || positionsPending || idx === 0}
                         aria-label={`Move ${pos.name} up`}
                         title="Move up"
                         onClick={() => void reorderPosition(idx, -1)}
@@ -439,7 +436,7 @@ export function CoverageBlueprintMatrix({
                       <button
                         type="button"
                         className="btn btn-sm btn-quiet"
-                        disabled={
+                        aria-disabled={
                           busy ||
                           positionsPending ||
                           idx === activePositions.length - 1
@@ -489,7 +486,7 @@ export function CoverageBlueprintMatrix({
                                   }
                                 >
                                   {shift
-                                    ? `${shift.start_time}–${shift.end_time}`
+                                    ? `${shift.display_label?.trim() || shift.name} · ${shift.start_time}–${shift.end_time}`
                                     : "Shift"}
                                 </span>
                                 {offsetTag && (
@@ -508,7 +505,7 @@ export function CoverageBlueprintMatrix({
                               <div className="cov-stepper">
                                 <button
                                   type="button"
-                                  className="cov-step-btn"
+                                  className={`cov-step-btn${item.required_count === 1 && !isLastInDay ? " is-remove-step" : ""}`}
                                   disabled={isLastInDay}
                                   aria-disabled={busy || isLastInDay}
                                   aria-label={
@@ -527,7 +524,9 @@ export function CoverageBlueprintMatrix({
                                     stepCount(day, item, -1, dayTotalActive)
                                   }
                                 >
-                                  −
+                                  {item.required_count === 1 && !isLastInDay
+                                    ? "×"
+                                    : "−"}
                                 </button>
                                 <span className="cov-step-val">
                                   {item.required_count}
@@ -580,7 +579,7 @@ export function CoverageBlueprintMatrix({
                 const { items: list, error, loading } = queries[day];
                 if (loading || error || !list)
                   return (
-                    <td key={day} className="cov-foot-cell">
+                    <td key={day}>
                       {loading
                         ? "Loading…"
                         : error
@@ -597,7 +596,7 @@ export function CoverageBlueprintMatrix({
                     paidMins += shift.paid_minutes * item.required_count;
                 }
                 return (
-                  <td key={day} className="cov-foot-cell">
+                  <td key={day}>
                     <strong>{slots}</strong> slots ·{" "}
                     <span className="muted">{formatHours(paidMins)}</span>
                   </td>
@@ -617,6 +616,12 @@ export function CoverageBlueprintMatrix({
         onCancel={(e) => {
           e.preventDefault();
           if (!mutation.busy) requestClose();
+        }}
+        onClose={(e) => {
+          // A repeated Escape can close it even though cancel was prevented.
+          if (e.currentTarget.open) return;
+          setAddModal(null);
+          confirmation?.onCancel();
         }}
       >
         {addModal && (
@@ -665,7 +670,7 @@ export function CoverageBlueprintMatrix({
                       const id = e.target.value;
                       setNewShiftId(id);
                       const sh = activeShifts.find((s) => s.id === id);
-                      if (sh) setNewOffsetMode(defaultTiming(sh));
+                      if (sh) setNewTiming(timingFor(sh, newTiming.start));
                     }}
                   >
                     {activeShifts.map((s) => (
@@ -692,12 +697,12 @@ export function CoverageBlueprintMatrix({
                   Day timing
                   <select
                     disabled={mutation.busy}
-                    value={newOffsetMode}
+                    value={newTiming.value}
                     onChange={(e) => {
                       const timing = timings.find(
                         (t) => t.value === e.target.value,
                       );
-                      if (timing) setNewOffsetMode(timing.value);
+                      if (timing) setNewTiming(timing);
                     }}
                   >
                     {timings

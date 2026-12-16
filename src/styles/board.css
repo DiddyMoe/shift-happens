@@ -5,8 +5,9 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px 16px;
-    margin-bottom: 12px;
+    gap: 5px 10px;
+    padding: 5px 0;
+    margin-bottom: 6px;
   }
   .week-pager {
     display: flex;
@@ -21,10 +22,11 @@
     width: auto;
     min-height: 28px;
     padding: 3px 26px 3px 9px;
-    font-family: var(--font-display);
-    font-size: 13.5px;
+    font-family: var(--font-sans);
+    font-size: 13px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    border-color: var(--rule-alpha);
   }
   .board-controls {
     display: flex;
@@ -52,10 +54,16 @@
     max-height: calc(100dvh - 220px);
     min-height: 260px;
     overflow: auto;
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board);
-    scroll-padding: 96px 8px 50px 188px;
+    scroll-padding: calc(
+        var(--board-head-h, 74px) + var(--board-open-h, 0px) + 8px
+      )
+      8px 56px 176px;
+  }
+  :root[data-theme^="high-contrast"] .board-wrap {
+    border-color: var(--rule-strong);
   }
   .board-table {
     width: 100%;
@@ -65,30 +73,81 @@
     table-layout: fixed;
   }
   .board-table col.board-row-col {
-    width: 180px;
+    width: 164px;
   }
   .board-table thead th {
     position: sticky;
     top: 0;
     z-index: 3;
     padding: 7px 8px 6px;
-    border-bottom: 1px solid var(--rule-strong);
-    border-right: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+    border-right: 1px solid color-mix(in oklab, var(--rule) 22%, transparent);
     background: var(--board);
     font-weight: 400;
     text-align: left;
     vertical-align: bottom;
   }
-  .board-table thead th:last-child,
-  .board-table td:last-child {
+  .board-table.is-horizon-1w thead th:not(.board-corner),
+  .board-table.is-horizon-1w td {
     border-right: 0;
+  }
+  :root[data-theme^="high-contrast"] .board-table.is-horizon-1w thead th,
+  :root[data-theme^="high-contrast"] .board-table.is-horizon-1w td {
+    border-right: 1px solid var(--rule);
+  }
+  .board-table.has-week-bands thead tr.board-week-bands th {
+    top: 0;
+    z-index: 4;
+    padding: 3px 6px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--board-2);
+    vertical-align: middle;
+  }
+  .board-table.has-week-bands thead tr.board-day-row th {
+    top: 27px;
+  }
+  .board-week-band-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-2);
+    font-family: var(--font-display);
+    font-size: 11.5px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .board-week-band-btn:hover {
+    border-color: var(--rule-strong);
+    background: var(--board);
+    color: var(--ink);
   }
   .board-table thead th.board-corner {
     left: 0;
-    z-index: 4;
+    z-index: 5;
     color: var(--ink-3);
     font-size: 12px;
     font-weight: 600;
+  }
+  .board-corner-load {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .board-corner-tick {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+    opacity: 0.85;
   }
   .board-day-eyebrow {
     display: flex;
@@ -152,14 +211,18 @@
     position: sticky;
     left: 0;
     z-index: 2;
-    padding: 8px 10px;
-    border-right: 1px solid var(--rule-strong);
-    border-bottom: 1px solid var(--rule);
+    padding: 7px 10px;
+    border-right: 1px solid var(--rule-alpha);
+    border-bottom: 1px solid var(--rule-alpha);
     background: var(--board);
     font-weight: 600;
     text-align: left;
     vertical-align: top;
     overflow-wrap: anywhere;
+  }
+  :root[data-theme^="high-contrast"] .board-table th[scope="row"] {
+    border-right-color: var(--rule-strong);
+    border-bottom-color: var(--rule);
   }
   .board-row-meta {
     display: block;
@@ -169,30 +232,55 @@
     font-weight: 400;
     font-variant-numeric: tabular-nums;
   }
+  .board-table thead th:last-child,
+  .board-table td:last-child {
+    border-right: 0;
+  }
   .board-table td {
-    padding: 4px;
-    border-right: 1px solid var(--rule);
-    border-bottom: 1px solid var(--rule);
+    padding: 4px 5px;
+    border-right: 1px solid color-mix(in oklab, var(--rule) 14%, transparent);
+    border-bottom: 1px solid var(--rule-alpha);
     vertical-align: top;
+  }
+  :root[data-theme^="high-contrast"] .board-table td {
+    border-right-color: var(--rule);
+    border-bottom-color: var(--rule);
   }
   .board-table tbody tr:last-child td,
   .board-table tbody tr:last-child th {
     border-bottom: 0;
   }
+  .board-table .is-week-even:not(.is-weekend):not(.is-outside) {
+    background: color-mix(in oklab, var(--board-2) 44%, var(--board));
+  }
   .board-table .is-weekend {
     background: var(--weekend);
+  }
+  .board-table.is-horizon-1w .is-weekend {
+    background: var(--weekend-calm);
+  }
+  /* Sticky cells cover scrolled shifts, so the calm tint sits on a solid fill. */
+  .board-table.is-horizon-1w thead th.is-weekend {
+    background:
+      linear-gradient(var(--weekend-calm), var(--weekend-calm)), var(--board);
   }
   .board-table .is-week-start {
     border-left: 2px solid var(--rule-strong);
   }
+  .board-table thead th.is-hover-col {
+    background: color-mix(in oklab, var(--marker) 13%, var(--board));
+  }
+  .board-table td.is-hover-col:not(.is-outside):not([data-drag-over]) {
+    background-color: color-mix(in oklab, var(--marker) 5%, transparent);
+  }
   .board-table tbody tr:hover td:not(.is-outside):not([data-drag-over]) {
-    background-color: color-mix(in oklab, var(--marker) 6%, transparent);
+    background-color: color-mix(in oklab, var(--marker) 7%, transparent);
   }
   .board-table
     tbody
     tr:hover
     td.is-weekend:not(.is-outside):not([data-drag-over]) {
-    background-color: color-mix(in oklab, var(--marker) 6%, var(--weekend));
+    background-color: color-mix(in oklab, var(--marker) 7%, var(--weekend));
   }
   .board-table tbody tr:hover th[scope="row"] {
     background-color: color-mix(in oklab, var(--marker) 9%, var(--board));
@@ -204,12 +292,182 @@
       color-mix(in oklab, var(--rule) 45%, transparent) 6px 7px
     );
   }
-  .board-table tr.is-open-row th[scope="row"] {
+  /* EID Day/Eve/Night Skill-Mix Micro-Bars in Day Headers */
+  .eid-period-bars {
+    display: flex;
+    gap: 3px;
+    margin-top: 5px;
+    height: 4px;
+  }
+  .eid-period-seg {
+    flex: 1;
+    border-radius: 999px;
+    background: var(--ok);
+  }
+  .eid-period-seg.is-warn {
+    background: var(--warn);
+  }
+  .eid-period-seg.is-error {
+    background: var(--danger);
+  }
+  .eid-shortfall-hint {
+    display: block;
+    margin-top: 2px;
+    color: var(--warn);
+    font-size: 10.5px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .eid-shortfall-hint.is-error {
+    color: var(--danger);
+  }
+
+  /* Fatigue Lens active toolbar pill */
+  .board-toolbar .pill.is-fatigue-on {
+    border-color: color-mix(in oklab, var(--warn) 68%, var(--rule-strong));
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-weight: 650;
+  }
+
+  /* Focus+Context Macro Heatmap Strip (3rd 4W/6W display option; leaves 4W/6W Code Grid untouched) */
+  .fc-macro-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .fc-week-btn {
+    display: grid;
+    gap: 5px;
+    padding: 7px 9px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--board-2);
     color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      box-shadow 120ms ease;
+  }
+  .fc-week-btn:hover {
+    border-color: var(--rule-strong);
+    background: var(--board);
+  }
+  .fc-week-btn.is-active {
+    border-color: var(--marker);
+    background: color-mix(in oklab, var(--marker) 18%, var(--board));
+    box-shadow: 0 0 0 1px var(--marker);
+  }
+  .fc-week-top {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  .fc-week-title {
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink);
+    flex: none;
+  }
+  .fc-week-dates {
+    font-size: 11.5px;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .fc-week-badge {
+    flex: none;
+    padding: 1px 5px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .fc-week-badge.is-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .fc-week-badge.is-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .fc-week-badge.is-error {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .fc-week-pips {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 3px;
+    height: 6px;
+  }
+  .fc-day-pip {
+    border-radius: 2px;
+    background: var(--ok);
+    opacity: 0.85;
+  }
+  .fc-day-pip.is-warn {
+    background: var(--warn);
+  }
+  .fc-day-pip.is-error {
+    background: var(--danger);
+  }
+  .fc-day-pip.is-outside {
+    background: var(--rule);
+    opacity: 0.45;
+  }
+
+  /* Pinned Sticky Open-Slots Tray on 1W & 2W horizons (4W/6W code grid untouched) */
+  .board-table tr.is-open-row th[scope="row"] {
+    color: var(--warn);
   }
   .board-table tr.is-open-row td,
   .board-table tr.is-open-row th {
-    border-bottom: 1px solid var(--rule-strong);
+    --open-surface: color-mix(in oklab, var(--warn-soft) 30%, var(--board));
+    border-bottom: 1.5px solid
+      color-mix(in oklab, var(--warn) 55%, var(--rule-strong));
+    background: var(--open-surface);
+  }
+  .board-table:is(.is-horizon-1w, .is-horizon-2w) tr.is-open-row > td {
+    position: sticky;
+    top: var(--board-head-h, 74px);
+    z-index: 2;
+    box-shadow: 0 3px 8px rgb(0 0 0 / 0.14);
+  }
+  /* The pinned row covers scrolled shifts, so its tints stay solid. */
+  .board-table.is-horizon-1w tr.is-open-row > td.is-weekend {
+    background:
+      linear-gradient(var(--weekend-calm), var(--weekend-calm)),
+      var(--open-surface);
+  }
+  .board-table:is(.is-horizon-1w, .is-horizon-2w)
+    tbody
+    tr.is-open-row:hover
+    > td:not(.is-outside):not([data-drag-over]) {
+    background-color: color-mix(
+      in oklab,
+      var(--marker) 7%,
+      var(--open-surface)
+    );
+  }
+  .board-table:is(.is-horizon-1w, .is-horizon-2w)
+    tr.is-open-row
+    > th[scope="row"] {
+    position: sticky;
+    top: var(--board-head-h, 74px);
+    left: 0;
+    z-index: 4;
+    box-shadow: 0 3px 8px rgb(0 0 0 / 0.14);
   }
   .board-cell {
     display: grid;
@@ -217,89 +475,163 @@
     min-height: 38px;
   }
 
-  /* Staff row hours & overtime progress bar */
+  /* Staff row aligned Bullet Graph & Circadian Fatigue Ribbon */
   .staff-row-head {
     display: flex;
-    gap: 7px;
+    gap: 6px;
     align-items: center;
   }
   .staff-label {
     min-width: 0;
     flex: 1;
-  }
-  .staff-ring {
-    flex: none;
-    fill: none;
-    stroke-width: 2.6;
-  }
-  .staff-ring circle {
-    transition: stroke-dasharray 180ms ease;
-  }
-  .staff-ring text {
-    fill: var(--ink);
-    font-size: 10.5px;
-    font-weight: 700;
+    display: grid;
+    gap: 3px;
   }
   .staff-row-top {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 6px;
+    gap: 5px;
   }
   .staff-row-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 13px;
+  }
+  .staff-hours-inline {
+    flex: none;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .staff-hours-inline.is-danger {
+    color: var(--danger);
+  }
+  .staff-hours-inline.is-highlight {
+    color: var(--highlight-ink);
+  }
+  .staff-bullet-track {
+    position: relative;
+    height: 6px;
+    width: 100%;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--rule) 55%, var(--board-2));
+    overflow: visible;
+  }
+  .staff-bullet-target-band {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    border-radius: 999px 0 0 999px;
+    background: color-mix(in oklab, var(--rule-strong) 30%, transparent);
+  }
+  .staff-bullet-fill {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    border-radius: 999px;
+    transition:
+      width 160ms ease,
+      background-color 140ms ease;
+  }
+  .staff-bullet-fill.is-ok {
+    background: var(--ok);
+  }
+  .staff-bullet-fill.is-marker {
+    background: var(--marker);
+  }
+  .staff-bullet-fill.is-warn {
+    background: var(--warn);
+  }
+  .staff-bullet-fill.is-danger {
+    background: var(--danger);
+  }
+  .staff-bullet-delta {
+    position: absolute;
+    inset-block: 0;
+    border-radius: 0 999px 999px 0;
+    transition:
+      width 160ms ease,
+      left 160ms ease;
+  }
+  .staff-bullet-delta.is-adding {
+    background: var(--highlight);
+  }
+  .staff-bullet-delta.is-danger {
+    background: var(--danger);
+  }
+  .staff-bullet-delta.is-removing {
+    background: color-mix(in oklab, var(--ink-3) 50%, transparent);
+  }
+  .staff-bullet-tick {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 1.5px;
+    background: var(--ink-2);
+    opacity: 0.72;
+    pointer-events: none;
   }
   .staff-hours-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
-    font-size: 12px;
+    gap: 4px;
+    font-size: 11px;
     font-weight: 500;
-    color: var(--ink-2);
+    color: var(--ink-3);
     font-variant-numeric: tabular-nums;
   }
+  .staff-sub-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .staff-badges-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+  }
+  .staff-strain-badge {
+    padding: 0 4px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .staff-strain-badge.is-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .staff-strain-badge.is-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
   .staff-ot-badge {
-    padding: 0 5px;
+    padding: 0 4px;
     border-radius: 4px;
     background: var(--danger-soft);
     color: var(--danger);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
+    line-height: 16px;
     white-space: nowrap;
   }
   .staff-under-badge {
-    padding: 0 5px;
+    padding: 0 4px;
     border-radius: 4px;
     background: var(--warn-soft);
     color: var(--warn);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
+    line-height: 16px;
     white-space: nowrap;
-  }
-  .day-coverage-ticks {
-    display: flex;
-    gap: 2px;
-    justify-content: center;
-    height: 4px;
-    margin-top: 5px;
-  }
-  .day-coverage-ticks span {
-    background: var(--ok);
-    flex: 1;
-    max-width: 16px;
-    border-radius: 2px;
-  }
-  .day-coverage-ticks .is-pending {
-    background: var(--rule-strong);
-  }
-  .day-coverage-ticks .is-error {
-    background: var(--danger);
-  }
-  .day-coverage-ticks .is-warn {
-    background: var(--warn);
   }
   /* Availability & PTO ghost overlays on empty staff cells */
   .board-table td.cell-pto-approved {
@@ -399,19 +731,39 @@
   }
   .cov-foot-btn {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 4px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
     width: 100%;
-    padding: 3px 6px;
+    padding: 4px 6px 5px;
     border: 1px solid transparent;
-    border-radius: 5px;
+    border-radius: 6px;
     background: transparent;
     color: var(--ink-2);
     font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     text-align: left;
+  }
+  .cov-foot-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .cov-foot-bar {
+    height: 4px;
+    width: 100%;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--rule-strong) 45%, transparent);
+    overflow: hidden;
+  }
+  .cov-foot-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: currentColor;
+    transition: width 160ms ease;
   }
   .cov-foot-btn.is-ok {
     color: var(--ok);
@@ -430,21 +782,491 @@
   }
   .cov-foot-btn.is-warning {
     color: var(--warn);
-    background: var(--warn-soft);
+    background: color-mix(in oklab, var(--warn-soft) 72%, transparent);
   }
   .cov-foot-btn.is-gap {
-    border-color: var(--warn);
-    background: var(--warn-soft);
+    border-color: color-mix(in oklab, var(--warn) 45%, transparent);
+    background: color-mix(in oklab, var(--warn-soft) 80%, transparent);
     color: var(--warn);
   }
   .cov-foot-btn.is-error {
-    border-color: color-mix(in oklab, var(--danger) 40%, transparent);
+    border-color: color-mix(in oklab, var(--danger) 45%, transparent);
     background: var(--danger-soft);
     color: var(--danger);
     cursor: pointer;
   }
   .cov-foot-btn:enabled:hover {
     border-color: currentColor;
+  }
+
+  /* Interactive empty cell affordance & cursor-anchored Quick-Assign popover */
+  .board-empty-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 36px;
+    padding: 2px;
+    border: 1px dashed transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 11.5px;
+    font-weight: 600;
+    opacity: 0;
+    transition:
+      opacity 120ms ease,
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .board-table td:hover .board-empty-btn,
+  .board-empty-btn:focus-visible,
+  .board-empty-btn[aria-expanded="true"] {
+    opacity: 1;
+    border-color: color-mix(in oklab, var(--rule-strong) 70%, transparent);
+    background: color-mix(in oklab, var(--board-2) 70%, transparent);
+    color: var(--ink-2);
+  }
+  .board-empty-btn:hover {
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+  .board-table.is-compact .board-empty-btn {
+    min-height: 24px;
+    font-size: 12px;
+  }
+  .board-ctx-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+  }
+  .board-ctx-menu {
+    position: fixed;
+    z-index: 45;
+    min-width: 230px;
+    max-width: min(300px, calc(100vw - 16px));
+    max-height: min(72dvh, 420px);
+    overflow-y: auto;
+    padding: 5px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board);
+    color: var(--ink);
+    box-shadow: var(--overlay-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .board-ctx-head {
+    padding: 5px 9px 6px;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 3px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-3);
+    overflow-wrap: anywhere;
+  }
+  .board-ctx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 30px;
+    padding: 5px 9px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .board-ctx-item:hover:not(:disabled) {
+    background: var(--board-2);
+  }
+  .board-ctx-item.is-accent {
+    background: var(--ok-soft);
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .board-ctx-item.is-accent:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  .board-ctx-item.is-danger {
+    color: var(--danger);
+  }
+  .board-ctx-item.is-danger:hover:not(:disabled) {
+    background: var(--danger-soft);
+  }
+  .board-ctx-item kbd {
+    font-size: 11px;
+    padding: 0 4px;
+    color: var(--ink-3);
+  }
+  .board-row-ctx-trigger {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    margin: -4px -5px -4px 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 13px;
+    line-height: 1;
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .board-table th[scope="row"]:hover .board-row-ctx-trigger,
+  .board-row-ctx-trigger:focus-visible {
+    opacity: 1;
+    background: var(--board-2);
+    color: var(--ink);
+  }
+
+  /* Multi-week Semantic Zoom (4W & 6W Pattern Overview) */
+  .mw-overview {
+    display: grid;
+    gap: 12px;
+    min-height: 0;
+    flex: 1;
+    align-content: start;
+  }
+  .mw-heatmap {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 8px;
+  }
+  .mw-week-card {
+    display: grid;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .mw-week-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .mw-week-zoom {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 12.5px;
+    font-weight: 700;
+    text-align: left;
+  }
+  .mw-week-zoom:hover {
+    color: var(--marker);
+    text-decoration: underline;
+  }
+  .mw-week-days {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .mw-day-tile {
+    display: grid;
+    place-items: center;
+    min-height: 26px;
+    padding: 2px 0;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: var(--board);
+    color: var(--ink-2);
+    font-family: var(--font-display);
+    font-size: 11.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .mw-day-tile.is-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .mw-day-tile.is-gap,
+  .mw-day-tile.is-warning {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .mw-day-tile.is-error {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .mw-day-tile.is-outside {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .mw-day-tile[aria-pressed="true"] {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
+  }
+  .board-brush-select {
+    width: auto;
+    max-width: 196px;
+    min-height: 28px;
+    padding: 2px 24px 2px 8px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .board-brush-guardrail {
+    color: var(--danger);
+    font-weight: 700;
+  }
+  .board-empty-btn.is-brush-ready {
+    opacity: 0.72;
+    border-color: color-mix(in oklab, var(--accent) 42%, transparent);
+    background: color-mix(in oklab, var(--info-soft) 45%, transparent);
+    color: var(--marker);
+  }
+  .board-empty-btn.is-brush-ready:hover {
+    opacity: 1;
+    border-color: var(--accent);
+    background: var(--info-soft);
+    color: var(--ink);
+  }
+  .cell-ghost-tag.is-brush-blocked {
+    cursor: not-allowed;
+  }
+
+  /* Call-Off Triage live board focus */
+  .board-table tbody tr.is-calloff-dimmed {
+    opacity: 0.42;
+    transition: opacity 150ms ease;
+  }
+  .board-table tbody tr.is-calloff-dimmed:hover {
+    opacity: 0.85;
+  }
+  .board-table tbody tr.is-calloff-row th[scope="row"],
+  .board-table tbody tr.is-calloff-row td:not(.is-outside) {
+    background: color-mix(in oklab, var(--danger-soft) 45%, var(--board));
+  }
+
+  /* Unified Floating Contextual Action Dock (Multi-select, Stamp Brush, Swap) — zero grid layout shift */
+  .board-floating-dock-anchor {
+    position: relative;
+    height: 0;
+    pointer-events: none;
+    z-index: 12;
+  }
+  .board-floating-dock {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    pointer-events: auto;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 8px;
+    max-width: calc(100% - 24px);
+    padding: 6px 10px 6px 12px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: var(--board-2);
+    color: var(--ink);
+    font-size: 12.5px;
+    box-shadow: var(--overlay-shadow);
+    animation: dock-rise 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .board-floating-dock.is-batch {
+    border-color: var(--highlight);
+  }
+  .board-floating-dock.is-brush {
+    border-color: var(--accent);
+  }
+  .board-floating-dock.is-swap {
+    border-color: var(--marker);
+  }
+  .board-floating-dock-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--rule-strong);
+    opacity: 0.55;
+  }
+  .board-floating-dock-label {
+    color: var(--ink);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  @keyframes dock-rise {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 8px);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  }
+  .board-batch-count {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mw-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 290px;
+    gap: 12px;
+    min-height: 0;
+    align-items: start;
+  }
+  .mw-body.is-inspector-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  @media (max-width: 1080px) {
+    .mw-body {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .mw-rhythm-wrap {
+    overflow: auto;
+    max-height: calc(100dvh - 330px);
+    min-height: 220px;
+    border: 1px solid var(--rule);
+    border-radius: 9px;
+    background: var(--board);
+  }
+  .mw-rhythm-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+  }
+  .mw-rhythm-table col.mw-row-col {
+    width: 158px;
+  }
+  .mw-rhythm-table th,
+  .mw-rhythm-table td {
+    padding: 4px 2px;
+    border-bottom: 1px solid color-mix(in oklab, var(--rule) 50%, transparent);
+    vertical-align: middle;
+  }
+  .mw-rhythm-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--board-2);
+    border-bottom: 1px solid var(--rule);
+    font-size: 11px;
+    text-align: center;
+    color: var(--ink-2);
+  }
+  .mw-rhythm-table th[scope="row"] {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    padding: 5px 8px;
+    background: var(--board);
+    border-right: 1px solid var(--rule);
+    text-align: left;
+  }
+  .mw-rhythm-table .is-week-start {
+    border-left: 2px solid var(--rule-strong);
+  }
+  .mw-rhythm-table .is-selected-col {
+    background: color-mix(in oklab, var(--highlight-soft) 55%, transparent);
+  }
+  .mw-block {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-width: 24px;
+    min-height: 26px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: var(--magnet, var(--marker));
+    color: var(--magnet-ink, var(--ink-inverse));
+    font-size: 10.5px;
+    font-weight: 700;
+    overflow: hidden;
+  }
+  .mw-block.is-open {
+    border: 1px dashed var(--warn);
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .mw-block.is-error {
+    background: var(--issue-error);
+    color: #ffffff;
+  }
+  .mw-block.is-pto {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--danger-soft) 0 4px,
+      transparent 4px 8px
+    );
+    border: 1px solid color-mix(in oklab, var(--danger) 55%, transparent);
+    color: var(--danger);
+  }
+  .mw-loupe {
+    position: sticky;
+    top: 0;
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 9px;
+    background: var(--board);
+    max-height: calc(100dvh - 330px);
+    overflow-y: auto;
+  }
+  .mw-loupe-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .mw-loupe-list {
+    display: grid;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .mw-loupe-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--board-2);
+    color: var(--ink);
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .mw-loupe-item:hover {
+    border-color: var(--rule-strong);
+  }
+  .mw-loupe-item.is-open {
+    border-style: dashed;
+    border-color: var(--warn);
+    background: color-mix(in oklab, var(--warn-soft) 60%, transparent);
+  }
+  .mw-loupe-item.is-error {
+    border-color: var(--danger);
+    background: var(--danger-soft);
   }
 
   /* Board View popover menu */
@@ -455,6 +1277,9 @@
   .board-view-menu:popover-open {
     display: grid;
     gap: 8px;
+    width: min(300px, calc(100vw - 16px));
+    max-height: min(360px, 55vh);
+    overflow: auto;
   }
   .board-view-check {
     display: flex !important;
@@ -514,15 +1339,7 @@
     display: inline-block;
     flex: 0 0 auto;
   }
-  :root[data-theme="light"] .board-legend-swatch,
-  :root[data-theme="clinical-calm"] .board-legend-swatch,
-  :root[data-theme="paper-sepia"] .board-legend-swatch,
-  :root[data-theme="catppuccin-latte"] .board-legend-swatch,
-  :root[data-theme="rose-pine-dawn"] .board-legend-swatch,
-  :root[data-theme="solarized-light"] .board-legend-swatch,
-  :root[data-theme="everforest-light"] .board-legend-swatch,
-  :root[data-theme="high-contrast-light"] .board-legend-swatch,
-  :root[data-theme="colorblind-safe"] .board-legend-swatch {
+  :root[data-color-scheme="light"] .board-legend-swatch {
     --card-accent: var(--magnet-accent-light, var(--marker));
   }
   .board-legend-open {
@@ -579,9 +1396,6 @@
   .board-table tr:is(.is-preview-target, .is-preview-source) .staff-hours-row {
     color: var(--highlight-ink);
     font-weight: 700;
-  }
-  .board-table .staff-hours-row:has(.delta-ot) span:first-child {
-    color: var(--danger);
   }
   .magnet.is-preview-moving {
     opacity: 0.55;

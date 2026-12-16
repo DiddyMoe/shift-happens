@@ -1,5 +1,5 @@
 import { positionRestrictions } from "./components/restrictionTargets";
-import { Activity, useState } from "react";
+import { Activity, useId, useState } from "react";
 import { useSearchParams } from "react-router";
 import { DirtyPageGuard, DirtySwitchDialog, LoadError } from "./RecordControls";
 import { RestrictionsPanel } from "./components/RestrictionsPanel";
@@ -8,7 +8,7 @@ import { CoverageTemplates } from "./coverage/CoverageTemplates";
 import { PositionsSection } from "./coverage/PositionsSection";
 import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
-import { tabProps, useTablistKeys } from "./hooks/useTablistKeys";
+import { panelProps, tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import { listShiftTemplates } from "./lib/shiftTemplates";
 import { listCoverageTemplates, listPositions } from "./lib/positionsCoverage";
 
@@ -50,14 +50,12 @@ export function PositionsCoverage() {
     activeTab,
     switchTab,
   );
+  const tabsId = useId();
   const activePosCount =
     positions.data?.filter((p) => p.archived_at === null).length ?? null;
 
   return (
-    <section
-      className={`page${activeTab === "coverage" ? " page-wide" : ""}`}
-      aria-labelledby="page-title"
-    >
+    <section className="page" aria-labelledby="page-title">
       <DirtyPageGuard
         dirty={positionDirty || edits.dirty}
         guardSearch={activeTab === "coverage" || edits.dirty}
@@ -95,7 +93,7 @@ export function PositionsCoverage() {
         <button
           type="button"
           className="tab"
-          {...tabProps(activeTab === "coverage")}
+          {...tabProps(activeTab === "coverage", `${tabsId}-coverage`)}
           onClick={() => switchTab("coverage")}
         >
           Daily coverage
@@ -103,7 +101,7 @@ export function PositionsCoverage() {
         <button
           type="button"
           className="tab"
-          {...tabProps(activeTab === "positions")}
+          {...tabProps(activeTab === "positions", `${tabsId}-positions`)}
           disabled={savingCoverage}
           onClick={() => switchTab("positions")}
         >
@@ -112,7 +110,7 @@ export function PositionsCoverage() {
         <button
           type="button"
           className="tab"
-          {...tabProps(activeTab === "restrictions")}
+          {...tabProps(activeTab === "restrictions", `${tabsId}-restrictions`)}
           disabled={savingCoverage}
           onClick={() => switchTab("restrictions")}
         >
@@ -120,51 +118,54 @@ export function PositionsCoverage() {
         </button>
       </div>
 
-      {error && <LoadError message={error} onRetry={refreshSources} />}
+      <div className="tab-panel" {...panelProps(`${tabsId}-${activeTab}`)}>
+        {error && <LoadError message={error} onRetry={refreshSources} />}
 
-      {positions.data && (
-        <Activity mode={activeTab === "positions" ? "visible" : "hidden"}>
-          <PositionsSection
-            formDirty={positionDirty}
-            setFormDirty={setPositionDirty}
-            positions={positions.data}
-            refreshSources={refreshSources}
-          />
-        </Activity>
-      )}
-      {activeTab === "restrictions" && (
-        <RestrictionsPanel
-          edits={edits}
-          target={positionRestrictions}
-          sourceRefresh={version}
-        />
-      )}
-      {!error &&
-        activeTab !== "restrictions" &&
-        (!positions.data ||
-          (activeTab === "coverage" && (!templates.data || !shifts.data))) && (
-          <p className="status-line" role="status">
-            Loading positions and coverage…
-          </p>
+        {positions.data && (
+          <Activity mode={activeTab === "positions" ? "visible" : "hidden"}>
+            <PositionsSection
+              formDirty={positionDirty}
+              setFormDirty={setPositionDirty}
+              positions={positions.data}
+              refreshSources={refreshSources}
+            />
+          </Activity>
         )}
-      {activeTab === "coverage" &&
-        positions.data &&
-        templates.data &&
-        shifts.data && (
-          <CoverageTemplates
-            key={dateParam}
+        {activeTab === "restrictions" && (
+          <RestrictionsPanel
             edits={edits}
-            positions={positions.data}
-            saving={savingCoverage}
-            onSavingChange={setSavingCoverage}
-            templates={templates.data}
-            shifts={shifts.data}
-            reloadPositions={positions.reload}
-            positionsPending={positions.loading || !!positions.error}
+            target={positionRestrictions}
             sourceRefresh={version}
-            refreshSources={refreshSources}
           />
         )}
+        {!error &&
+          activeTab !== "restrictions" &&
+          (!positions.data ||
+            (activeTab === "coverage" &&
+              (!templates.data || !shifts.data))) && (
+            <p className="status-line" role="status">
+              Loading positions and coverage…
+            </p>
+          )}
+        {activeTab === "coverage" &&
+          positions.data &&
+          templates.data &&
+          shifts.data && (
+            <CoverageTemplates
+              key={dateParam}
+              edits={edits}
+              positions={positions.data}
+              saving={savingCoverage}
+              onSavingChange={setSavingCoverage}
+              templates={templates.data}
+              shifts={shifts.data}
+              reloadPositions={positions.reload}
+              positionsPending={positions.loading || !!positions.error}
+              sourceRefresh={version}
+              refreshSources={refreshSources}
+            />
+          )}
+      </div>
     </section>
   );
 }

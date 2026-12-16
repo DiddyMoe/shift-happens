@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink } from "react-router";
 import { Popover } from "./Popover";
 import { onAppEvent, type ScheduleBadge } from "./lib/appEvents";
+import type { AttentionSummary } from "./lib/attentionSignals";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import {
   navGroups,
@@ -9,12 +10,19 @@ import {
   utilityKeys,
   type ManagerRouteKey,
 } from "./lib/appManifest";
-import { getThemeDefinition, THEMES, type ThemePreference } from "./lib/themes";
+import {
+  getThemeDefinition,
+  THEME_CATEGORIES,
+  THEMES,
+  type ThemePreference,
+} from "./lib/themes";
 
 export function Sidebar({
   sidebarCollapsed,
   toggleSidebar,
   openQuickJump,
+  openTriage,
+  attention,
   openHelp,
   openWelcome,
   theme,
@@ -23,6 +31,8 @@ export function Sidebar({
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   openQuickJump: () => void;
+  openTriage: () => void;
+  attention: AttentionSummary;
   openHelp: () => void;
   openWelcome: () => void;
   theme: ThemePreference;
@@ -84,6 +94,37 @@ export function Sidebar({
         )}
       </button>
 
+      <button
+        type="button"
+        className={`sidebar-attention-pill${attention.totalCount > 0 ? " has-items" : ""}`}
+        onClick={openTriage}
+        title={
+          attention.totalCount > 0
+            ? `${attention.totalCount} operational items need attention (Ctrl+I)`
+            : "Morning Triage — All caught up (Ctrl+I)"
+        }
+        aria-label={
+          attention.totalCount > 0
+            ? `${attention.totalCount} need attention, open triage`
+            : "All caught up, open triage"
+        }
+      >
+        <AttentionIcon hasItems={attention.totalCount > 0} />
+        {!sidebarCollapsed && (
+          <>
+            <span className="sidebar-attention-label">
+              {attention.totalCount > 0
+                ? `${attention.totalCount} need attention`
+                : "All caught up"}
+            </span>
+            <kbd>Ctrl+I</kbd>
+          </>
+        )}
+        {sidebarCollapsed && attention.totalCount > 0 && (
+          <span className="nav-badge-dot is-warn" aria-hidden="true" />
+        )}
+      </button>
+
       <nav aria-label="Main navigation">
         {navGroups.map((group) => (
           <div className="nav-group" key={group.keys[0]}>
@@ -104,12 +145,17 @@ export function Sidebar({
                 keys={group.keys}
                 collapsed={sidebarCollapsed}
                 scheduleBadge={scheduleBadge}
+                attention={attention}
               />
             </ul>
           </div>
         ))}
         <ul className="nav-list nav-utility">
-          <NavItems keys={utilityKeys} collapsed={sidebarCollapsed} />
+          <NavItems
+            keys={utilityKeys}
+            collapsed={sidebarCollapsed}
+            attention={attention}
+          />
         </ul>
       </nav>
 
@@ -175,27 +221,38 @@ export function Sidebar({
               Done
             </button>
           </div>
-          <div className="theme-modal-grid">
-            {THEMES.map((def) => (
-              <button
-                key={def.id}
-                type="button"
-                className="theme-pop-item"
-                aria-pressed={theme === def.id}
-                onClick={() => selectTheme(def.id)}
-                title={def.description}
-              >
-                <span className="theme-bars" aria-hidden="true">
-                  {def.swatches.map((color, i) => (
-                    <span key={i} style={{ background: color }} />
-                  ))}
-                </span>
-                <strong>
-                  {def.name} {theme === def.id && "✓"}
-                </strong>
-                <small>{def.badge ?? def.category}</small>
-              </button>
-            ))}
+          <div className="theme-modal-sections">
+            {THEME_CATEGORIES.map((category) => {
+              const group = THEMES.filter((def) => def.category === category);
+              if (!group.length) return null;
+              return (
+                <section key={category} className="theme-modal-section">
+                  <h3 className="theme-modal-cat">{category}</h3>
+                  <div className="theme-modal-grid">
+                    {group.map((def) => (
+                      <button
+                        key={def.id}
+                        type="button"
+                        className="theme-pop-item"
+                        aria-pressed={theme === def.id}
+                        onClick={() => selectTheme(def.id)}
+                        title={def.description}
+                      >
+                        <span className="theme-bars" aria-hidden="true">
+                          {def.swatches.map((color, i) => (
+                            <span key={i} style={{ background: color }} />
+                          ))}
+                        </span>
+                        <strong>
+                          {def.name} {theme === def.id && "✓"}
+                        </strong>
+                        <small>{def.badge ?? def.description}</small>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
           </div>
         </dialog>
       </div>
@@ -399,53 +456,136 @@ function NavItems({
   keys,
   collapsed,
   scheduleBadge,
+  attention,
 }: {
   keys: readonly ManagerRouteKey[];
   collapsed: boolean;
   scheduleBadge?: ScheduleBadge;
+  attention?: AttentionSummary;
 }) {
   return keys.map((key) => {
     const route = routeByKey[key];
-    const badgeCount =
-      route.key === "schedule" && scheduleBadge
-        ? scheduleBadge.errors > 0
+    let badgeCount = 0;
+    let badgeTone: "is-error" | "is-warn" | "is-info" = "is-warn";
+    let badgeTitle = "";
+    let showDotOnly = false;
+
+    if (route.key === "schedule" && scheduleBadge) {
+      badgeCount =
+        scheduleBadge.errors > 0
           ? scheduleBadge.errors
-          : scheduleBadge.openShifts
-        : 0;
-    const badgeTone =
-      route.key === "schedule" && scheduleBadge && scheduleBadge.errors > 0
-        ? "is-error"
-        : "is-warn";
+          : scheduleBadge.openShifts;
+      badgeTone = scheduleBadge.errors > 0 ? "is-error" : "is-warn";
+      badgeTitle =
+        scheduleBadge.errors > 0
+          ? `${scheduleBadge.errors} blocking errors`
+          : `${scheduleBadge.openShifts} open shifts`;
+    } else if (route.key === "availability_pto" && attention) {
+      badgeCount = attention.pendingPto.length;
+      badgeTone = "is-warn";
+      badgeTitle = `${badgeCount} pending PTO ${badgeCount === 1 ? "request" : "requests"}`;
+    } else if (route.key === "schedules" && attention) {
+      const dueCount = attention.dueDrafts.length;
+      const pubCount = attention.awaitingPublication.length;
+      badgeCount = dueCount + pubCount;
+      badgeTone = dueCount > 0 ? "is-warn" : "is-info";
+      badgeTitle = [
+        dueCount > 0 ? `${dueCount} due soon` : "",
+        pubCount > 0 ? `${pubCount} awaiting publication` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    } else if (route.key === "backup" && attention?.backupStale) {
+      showDotOnly = true;
+      badgeTone = "is-warn";
+      badgeTitle = attention.backupLastFailed
+        ? "Last backup failed"
+        : attention.backupNeverSaved
+          ? "No backup saved yet"
+          : `Last backup ${attention.backupAgeDays} days ago`;
+    }
+
     return (
       <li key={route.key}>
         <NavLink
           to={route.path}
           end
           title={collapsed ? route.label : undefined}
-          aria-label={collapsed ? route.label : undefined}
+          aria-label={
+            collapsed
+              ? badgeTitle
+                ? `${route.label}, ${badgeTitle}`
+                : route.label
+              : undefined
+          }
           className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
         >
           <NavIcon routeKey={route.key} />
           {!collapsed && <span className="nav-label">{route.label}</span>}
           {!collapsed && badgeCount > 0 && (
-            <span
-              className={`nav-badge ${badgeTone}`}
-              title={
-                scheduleBadge && scheduleBadge.errors > 0
-                  ? `${scheduleBadge.errors} blocking errors`
-                  : `${scheduleBadge?.openShifts ?? 0} open shifts`
-              }
-            >
+            <span className={`nav-badge ${badgeTone}`} title={badgeTitle}>
               {badgeCount}
             </span>
           )}
-          {collapsed && badgeCount > 0 && (
+          {!collapsed && showDotOnly && (
+            <span
+              className={`nav-inline-dot ${badgeTone}`}
+              role="img"
+              title={badgeTitle}
+              aria-label={badgeTitle}
+            />
+          )}
+          {collapsed && (badgeCount > 0 || showDotOnly) && (
             <span className={`nav-badge-dot ${badgeTone}`} aria-hidden="true" />
           )}
         </NavLink>
       </li>
     );
   });
+}
+
+function AttentionIcon({ hasItems }: { hasItems: boolean }) {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      {hasItems ? (
+        <>
+          <circle
+            cx="8"
+            cy="8"
+            r="3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+          <path
+            d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+          />
+        </>
+      ) : (
+        <>
+          <circle
+            cx="8"
+            cy="8"
+            r="6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+          />
+          <path
+            d="M5.4 8.2 7.2 10l3.5-3.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
+    </svg>
+  );
 }
 
 function HelpIcon() {

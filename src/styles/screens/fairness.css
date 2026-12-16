@@ -18,28 +18,35 @@
   }
   .fairness-kpis {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 10px;
   }
   .fairness-kpi {
     display: grid;
-    gap: 2px;
+    gap: 4px;
     padding: 12px 14px;
-    border: 1px solid var(--rule);
+    border: 1px solid color-mix(in oklab, var(--rule) 75%, transparent);
     border-radius: 10px;
     background: var(--board);
   }
+  .fairness-kpi-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
   .fairness-kpi-label {
     color: var(--ink-3);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 11.5px;
+    font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.04em;
   }
   .fairness-kpi-value {
     font-family: var(--font-display);
-    font-size: 24px;
+    font-size: 22px;
     font-weight: 700;
+    line-height: 1.1;
     font-variant-numeric: tabular-nums;
   }
   .fairness-kpi-value.is-danger {
@@ -52,28 +59,121 @@
     color: var(--ink-2);
     font-size: 12px;
   }
+
+  /* Interactive Distribution Strip (Tufte / Munzner Dot-Plot) */
+  .fairness-strip-wrap {
+    margin-top: 4px;
+    display: grid;
+    gap: 2px;
+  }
+  .fairness-strip-track {
+    position: relative;
+    height: 28px;
+    display: flex;
+    align-items: center;
+  }
+  .fairness-strip-rail {
+    width: 100%;
+    height: 2px;
+    border-radius: 999px;
+    background: var(--rule);
+  }
+  .fairness-strip-ref {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    width: 0;
+    border-left: 1.5px dashed var(--ink-3);
+    pointer-events: none;
+  }
+  /* 24x24px WCAG 2.2 SC 2.5.8 hit target wrapping a crisp 10px visual dot */
+  .fairness-dot {
+    --dot-bg: var(--marker);
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+  }
+  .fairness-dot::after {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    border: 1.5px solid var(--board);
+    background: var(--dot-bg);
+    transition:
+      transform 120ms ease,
+      box-shadow 120ms ease;
+  }
+  .fairness-dot:hover {
+    z-index: 2;
+  }
+  .fairness-dot:hover::after {
+    transform: scale(1.3);
+  }
+  .fairness-dot.is-active {
+    z-index: 3;
+  }
+  .fairness-dot.is-active::after {
+    transform: scale(1.45);
+    box-shadow: 0 0 0 2px var(--highlight);
+  }
+  .fairness-dot.is-ok {
+    --dot-bg: var(--ok);
+  }
+  .fairness-dot.is-marker {
+    --dot-bg: var(--marker);
+  }
+  .fairness-dot.is-warn {
+    --dot-bg: var(--warn);
+  }
+  .fairness-dot.is-danger {
+    --dot-bg: var(--danger);
+  }
+  .fairness-dot.is-muted {
+    --dot-bg: var(--ink-3);
+  }
+  .fairness-strip-axis {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
   .fairness-table-wrap {
     overflow: auto;
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--rule);
     border-radius: 10px;
     background: var(--board);
   }
+  :root[data-theme^="high-contrast"] .fairness-table-wrap,
+  :root[data-theme^="high-contrast"] .fairness-kpi {
+    border-color: var(--rule-strong);
+  }
   .fairness-table {
     width: 100%;
-    min-width: 720px;
+    min-width: 780px;
     border-collapse: collapse;
     font-size: 13px;
   }
   .fairness-table th,
   .fairness-table td {
     padding: 8px 10px;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid color-mix(in oklab, var(--rule) 58%, transparent);
     text-align: left;
     vertical-align: middle;
   }
   .fairness-table thead th {
     background: var(--board-2);
-    border-bottom-color: var(--rule-strong);
+    border-bottom-color: var(--rule);
     font-weight: 650;
   }
   .fairness-table th.is-num,
@@ -83,6 +183,11 @@
   .fairness-table thead th.is-sorted {
     background: var(--highlight-soft);
     color: var(--highlight-ink);
+  }
+  .fairness-col-ref {
+    font-weight: 400;
+    font-size: 10.5px;
+    color: var(--ink-3);
   }
   .fairness-sort-btn.is-num {
     justify-content: flex-end;
@@ -94,33 +199,92 @@
     justify-content: flex-end;
     gap: 8px;
   }
-  .fairness-micro-track {
-    width: 42px;
-    height: 5px;
+  .fairness-ref-track {
+    position: relative;
+    width: 100%;
+    max-width: 112px;
+    height: 6px;
     border-radius: 999px;
-    background: var(--rule);
-    overflow: hidden;
+    background: color-mix(in oklab, var(--rule) 55%, var(--board-2));
+    overflow: visible;
   }
-  .fairness-micro-fill {
+  .fairness-ref-track.is-metric {
+    width: 56px;
+  }
+  .fairness-ref-fill {
+    display: block;
     height: 100%;
     border-radius: 999px;
     background: var(--marker);
   }
-  .fairness-micro-fill.is-warn {
+  .fairness-ref-fill.is-ok {
+    background: var(--ok);
+  }
+  .fairness-ref-fill.is-warn {
     background: var(--warn);
   }
-  .fairness-micro-fill.is-night {
+  .fairness-ref-fill.is-danger {
+    background: var(--danger);
+  }
+  .fairness-ref-fill.is-night {
     background: var(--ink-2);
+  }
+  .fairness-ref-tick {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 1.5px;
+    background: var(--ink-2);
+    opacity: 0.78;
+    pointer-events: none;
+  }
+  .fairness-ref-tick.is-dashed {
+    width: 0;
+    background: transparent;
+    border-left: 1.5px dashed var(--ink-2);
+  }
+  .fairness-min-note {
+    font-size: 11px;
+    color: var(--warn);
+    font-weight: 600;
   }
   .fairness-outlier {
     color: var(--warn);
     font-weight: 700;
   }
+  .fairness-strain-pill {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .fairness-strain-pill.is-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .fairness-strain-pill.is-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .fairness-strain-pill.is-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .fairness-strain-pill.is-muted {
+    color: var(--ink-3);
+  }
   .fairness-row {
     cursor: pointer;
+    transition: background-color 110ms ease;
   }
   .fairness-row:hover {
     background: var(--board-2);
+  }
+  .fairness-row.is-focused {
+    background: var(--highlight-soft);
+    box-shadow: inset 3px 0 0 var(--highlight);
   }
   .fairness-sort-btn {
     display: inline-flex;
@@ -154,7 +318,7 @@
   .fairness-hours-cell {
     display: grid;
     gap: 4px;
-    min-width: 150px;
+    min-width: 140px;
   }
   .fairness-hours-text {
     font-variant-numeric: tabular-nums;

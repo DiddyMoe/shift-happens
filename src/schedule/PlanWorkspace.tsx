@@ -1,12 +1,14 @@
 import { emitAppEvent } from "../lib/appEvents";
-import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import { useWindowDraft } from "../hooks/useWindowDraft";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   lazy,
   memo,
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -15,6 +17,7 @@ import {
 } from "react";
 import { useSearchParams } from "react-router";
 import { Finalization } from "../Finalization";
+import { rememberedInspectorWidth, rememberInspectorWidth } from "../lib/theme";
 import { usePlanData } from "./usePlanData";
 import { useInspectorLayout } from "./useInspectorLayout";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
@@ -33,7 +36,11 @@ import {
   type EditorOutcome,
   type RemovedShift,
 } from "../lib/scheduleEditor";
-import { useAssignmentEdits, type EditCommand } from "./useAssignmentEdits";
+import {
+  useAssignmentEdits,
+  type EditCommand,
+  type RowEditCommand,
+} from "./useAssignmentEdits";
 import { useWorkspaceOperation, type IsCurrent } from "./useWorkspaceOperation";
 import {
   canDeleteSchedule,
@@ -50,7 +57,13 @@ import { IssuesPanel, type IssueView } from "./IssuesPanel";
 import { PlanLifecycleDialog, type Lifecycle } from "./PlanLifecycleDialog";
 import { useShiftNotes } from "./useShiftNotes";
 import { PlanMenu } from "./PlanMenu";
-import { PlanTitle, HistoryActions, ReviewIssuesButton } from "./PlanHeader";
+import {
+  PlanTitle,
+  HistoryActions,
+  ReviewIssuesButton,
+  WorkspaceViewSwitcher,
+} from "./PlanHeader";
+import { useBoardPreferences } from "./useBoardPreferences";
 import { usePlanShortcuts } from "./usePlanShortcuts";
 import { useCurrentSelection } from "./useCurrentSelection";
 import {
@@ -60,6 +73,7 @@ import {
 } from "../lib/validation";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import { useIssues } from "./useIssues";
+import type { CallOffFocus } from "./CallOff";
 
 const initialIssueView: IssueView = {
   tab: "findings",
@@ -139,8 +153,12 @@ export function PlanWorkspace({
       ? { shift: params.get("assignment") ?? "", absent: params.get("absent") }
       : null,
   );
+  const [callOffFocus, setCallOffFocus] = useState<CallOffFocus | null>(null);
   const [linkedAssignmentId] = useState(() => params.get("assignment"));
   const linked = useRef(linkedAssignmentId);
+  /** The linked shift was just added: focus it once it is on the board. */
+  const focusLinked = useRef(false);
+  const focusAfterRender = useFocusAfterRender();
   const [selectedId, setSelectedId] = useState("");
   const [focusRequest, setFocusRequest] = useState(0);
   const [hoverId, setHoverId] = useState("");
@@ -181,20 +199,34 @@ export function PlanWorkspace({
     null,
   );
   const [output, setOutput] = useState<OutputDialogKind | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<{
+    date?: string;
+    employeeId?: string;
+  } | null>(null);
   const [titleFocus, setTitleFocus] = useState(0);
+  const [dockWidth, setDockWidth] = useState<number | null>(
+    rememberedInspectorWidth,
+  );
+  const [resizingDock, setResizingDock] = useState(false);
+  const boardPrefs = useBoardPreferences();
 
-  // `?open=issues` opens Issues each time it appears in the address.
-  const issuesRequested = params.get("open") === "issues";
-  const [seenIssuesRequest, setSeenIssuesRequest] = useState(false);
-  if (issuesRequested !== seenIssuesRequest) {
-    setSeenIssuesRequest(issuesRequested);
-    if (issuesRequested) {
+  // `?open=issues` or `?open=calloff` opens the requested tool each time it appears.
+  const openParam = params.get("open");
+  const [seenOpenParam, setSeenOpenParam] = useState<string | null>(null);
+  if (openParam !== seenOpenParam) {
+    setSeenOpenParam(openParam);
+    if (openParam === "issues") {
       setSheetFor(null);
       setReturnTo(null);
       setIssuesFocus(null);
       setIssueView(initialIssueView);
       setInspectorMode("issues");
+    } else if (openParam === "calloff") {
+      setInspectorMode(null);
+      setCallOff({
+        shift: params.get("assignment") ?? "",
+        absent: params.get("absent"),
+      });
     }
   }
 
@@ -205,6 +237,8 @@ export function PlanWorkspace({
     pending,
     cancelPending,
     editFor,
+    batchEdit,
+    applyDominoChain,
     performSwap,
     replay,
     addFor,
@@ -215,6 +249,7 @@ export function PlanWorkspace({
     runOperation,
     setFeedback,
     onSaved: applyEdit,
+    onApplied: applySaved,
     onRemoved: applyRemoval,
     onAdvance: advanceAfterSave,
     onOutdated: planData.reload,
@@ -230,10 +265,19 @@ export function PlanWorkspace({
 
   function receiveRows(assignments: readonly Assignment[]) {
     const linkedId = linked.current;
+    const focus = focusLinked.current;
     linked.current = null;
+    focusLinked.current = false;
     reconcileNotes(assignments);
     if (linkedId && assignments.some((r) => r.id === linkedId)) {
       setSelectedId(linkedId);
+      // Without a card for it, focus stays where the add dialog returned it.
+      if (focus)
+        focusAfterRender(() =>
+          document.querySelector<HTMLElement>(
+            `button[data-board-key="shift-${CSS.escape(linkedId)}"]`,
+          ),
+        );
     } else {
       if (linkedId) {
         setSheetFor(null);
@@ -388,14 +432,25 @@ export function PlanWorkspace({
       // A new row changes the board's order. Reload, then show the shift.
       clearCandidate();
       linked.current = data.assignment.id;
+      focusLinked.current = true;
       setSheetFor(data.assignment.id);
       setStepContext("shift");
       setInspectorMode("shift");
       planData.reload();
       return;
     }
+    applySaved(command, data);
+    setSelectedId(data.assignment.id);
+    if (inspectorMode === "shift") setSheetFor(data.assignment.id);
+  }
+  // Puts a saved edit on the board and leaves the selection alone.
+  function applySaved(command: RowEditCommand, data: EditorOutcome) {
+    onEdited(data.schedule);
     if (command.kind === "edit" && command.request.action.kind === "note")
-      updateDraft(data.assignment.id);
+      // Text typed while this note was saving is newer than what was sent.
+      reconcileNotes([
+        { id: data.assignment.id, notes: command.request.action.notes },
+      ]);
     else if (command.kind === "replay") {
       const { assignment, secondary_assignment } = data;
       reconcileNotes(
@@ -405,17 +460,21 @@ export function PlanWorkspace({
       );
     }
     clearCandidate();
-    setSelectedId(data.assignment.id);
-    if (inspectorMode === "shift") setSheetFor(data.assignment.id);
     planData.applyEdit(command.request.expected_schedule_revision, data);
   }
 
   function applyRemoval(data: RemovedShift) {
+    const removed = data.assignment_id;
     onEdited(data.schedule);
     clearCandidate();
-    setSelectedId((id) => (id === data.assignment_id ? "" : id));
-    setSheetFor((id) => (id === data.assignment_id ? null : id));
-    setInspectorMode((mode) => (mode === "shift" ? null : mode));
+    // A removed shift cannot be opened again, so its unsaved note goes too.
+    updateDraft(removed);
+    setSelectedId((id) => (id === removed ? "" : id));
+    // The shift can be removed from the board while another one is open.
+    if (sheetFor === removed) {
+      setSheetFor(null);
+      setInspectorMode((mode) => (mode === "shift" ? null : mode));
+    }
     planData.reload();
   }
 
@@ -518,11 +577,14 @@ export function PlanWorkspace({
   // A link can request Issues before the roster has loaded. Wait for its
   // actual size before showing the manual-check prompt or opening a modal.
   const issuesOpen = inspectorMode === "issues" && detail !== null;
+  const callOffOpen =
+    callOff !== null && detail !== null && !detail.schedule.archived_at;
 
   const { isDocked, dockedOpen, sheet, inspector, issuesDialog, issuesButton } =
     useInspectorLayout({
       shiftOpen,
       issuesOpen,
+      callOffOpen,
       issuesFocus,
       candidateId,
       returnTo,
@@ -533,6 +595,8 @@ export function PlanWorkspace({
         setReturnTo(null);
         setSheetFor(null);
         setInspectorMode(null);
+        setCallOff(null);
+        setCallOffFocus(null);
       },
     });
 
@@ -558,6 +622,8 @@ export function PlanWorkspace({
   }
 
   function selectInspectorTab(mode: "shift" | "issues") {
+    setCallOff(null);
+    setCallOffFocus(null);
     if (mode === "shift") {
       if (!row) return;
       setSheetFor(row.id);
@@ -567,7 +633,7 @@ export function PlanWorkspace({
         setIssuesFocus(returnTo);
         setReturnTo(null);
       }
-      if (issues.status === "idle") issues.run();
+      if (issues.status === "idle") void issues.run();
     }
     setInspectorMode(mode);
   }
@@ -576,6 +642,7 @@ export function PlanWorkspace({
     inspectorMode ?? "issues",
     selectInspectorTab,
   );
+  const inspectorTabsId = useId();
 
   const changeIssueView = useCallback((view: IssueView) => {
     setIssueView(view);
@@ -584,13 +651,16 @@ export function PlanWorkspace({
 
   function showIssues() {
     clearCandidate();
+    setCallOff(null);
+    setCallOffFocus(null);
     setReturnTo(null);
     setIssuesFocus(null);
     setIssueView(initialIssueView);
     setInspectorMode((prev) =>
       prev === "issues" && isDocked ? null : "issues",
     );
-    if (issues.status === "idle" && !(isDocked && issuesOpen)) issues.run();
+    if (issues.status === "idle" && !(isDocked && issuesOpen))
+      void issues.run();
   }
 
   function openShift(
@@ -598,6 +668,8 @@ export function PlanWorkspace({
     fromIssuesKey: string | null = null,
     employeeId?: string,
   ) {
+    setCallOff(null);
+    setCallOffFocus(null);
     setHoverId("");
     setChoice(employeeId ? { id: employeeId, suggested: true } : null);
     setReturnTo(fromIssuesKey);
@@ -666,6 +738,11 @@ export function PlanWorkspace({
 
   function closeInspector() {
     clearCandidate();
+    if (callOffOpen) {
+      setCallOff(null);
+      setCallOffFocus(null);
+      return;
+    }
     if (returnTo) {
       setIssuesFocus(returnTo);
       setReturnTo(null);
@@ -677,7 +754,7 @@ export function PlanWorkspace({
   }
 
   usePlanShortcuts({
-    canDismiss: isDocked && !!inspectorMode && !busy,
+    canDismiss: isDocked && (!!inspectorMode || callOffOpen) && !busy,
     closeInspector,
     print: () => {
       if (plan && !disabled) setOutput("print");
@@ -703,6 +780,12 @@ export function PlanWorkspace({
           onSwitch={onSwitch}
           onGenerate={onGenerate}
         />
+        {detail && (
+          <WorkspaceViewSwitcher
+            view={boardPrefs.view}
+            onChange={boardPrefs.setView}
+          />
+        )}
         <div
           className="ws-cmd-actions"
           role="group"
@@ -716,6 +799,27 @@ export function PlanWorkspace({
               redo={redo}
             />
           )}
+          {detail && !detail.schedule.archived_at && (
+            <button
+              type="button"
+              className="btn btn-sm ws-calloff-btn"
+              disabled={disabled}
+              aria-pressed={isDocked ? callOffOpen : undefined}
+              title="Find compliant replacements for a last-minute call-off"
+              onClick={() => {
+                setFeedback(null);
+                if (isDocked && callOffOpen) {
+                  setCallOff(null);
+                  setCallOffFocus(null);
+                } else {
+                  setInspectorMode(null);
+                  setCallOff({ shift: "", absent: null });
+                }
+              }}
+            >
+              Call-off
+            </button>
+          )}
           <ReviewIssuesButton
             ref={issuesButton}
             result={result}
@@ -725,6 +829,7 @@ export function PlanWorkspace({
             isDocked={isDocked}
             issuesOpen={issuesOpen}
             onClick={showIssues}
+            onJumpTier={(tier) => jumpToIssue(tier)}
           />
           {detail && (
             <ScheduleOutputActions
@@ -771,7 +876,7 @@ export function PlanWorkspace({
             }}
             onAddShift={() => {
               setFeedback(null);
-              setAdding(true);
+              setAdding({});
             }}
             onDetails={() => {
               setFeedback(null);
@@ -798,8 +903,14 @@ export function PlanWorkspace({
       status={issues.status}
       error={issues.error}
       checkedAt={issues.checkedAt}
-      onRun={issues.run}
+      onRun={() => void issues.run()}
       onOpenAssignment={openFromIssues}
+      onQuickAssign={
+        !readOnly
+          ? (item, employeeId) =>
+              editFor(item, { kind: "assign", employee_id: employeeId })
+          : undefined
+      }
       onClose={() => {
         if (!issuesOpen) return;
         setInspectorMode(null);
@@ -834,6 +945,7 @@ export function PlanWorkspace({
       policy={detail.policy}
       onAssignNext={canStep ? assignNext : undefined}
       notes={notes}
+      notesDisabled={loading || pending !== null || lifecycle !== null}
       onNotesChange={(text) =>
         updateDraft(row.id, text === savedNotes ? undefined : text)
       }
@@ -845,6 +957,16 @@ export function PlanWorkspace({
       onClose={isDocked ? closeInspector : () => sheet.current?.close()}
       generationWarnings={generationWarnings}
       onSwap={(other) => performSwap(row, other)}
+      onApplyDomino={(chain) =>
+        applyDominoChain(
+          row,
+          chain.empAId,
+          chain.empAName,
+          chain.shiftA,
+          chain.empBId,
+          chain.empBName,
+        )
+      }
       onPrevShift={canStep ? () => stepShift(-1) : undefined}
       onNextShift={canStep ? () => stepShift(1) : undefined}
       shiftIndexLabel={
@@ -865,33 +987,65 @@ export function PlanWorkspace({
   const toggleLock = useBoardAction((item: Assignment) =>
     editFor(item, { kind: item.locked ? "unlock" : "lock" }),
   );
+  const batchFromBoard = useBoardAction(
+    (targets: readonly Assignment[], kind: "lock" | "unlock" | "open") =>
+      batchEdit(targets, kind),
+  );
   const swapFromBoard = useBoardAction(performSwap);
+  const callOffFromBoard = useBoardAction(
+    (employeeId: string, shiftId?: string) => {
+      setFeedback(null);
+      setInspectorMode(null);
+      setCallOff({ shift: shiftId ?? "", absent: employeeId });
+    },
+  );
+  const addShiftFromBoard = useBoardAction(
+    (date: string, employeeId: string) => {
+      setFeedback(null);
+      setAdding({ date, employeeId });
+    },
+  );
+  const removeFromBoard = useBoardAction((item: Assignment) => remove(item));
+  const callOffElement = callOffOpen && detail && (
+    <Suspense
+      fallback={
+        <p className="status-line" role="status">
+          Loading replacements…
+        </p>
+      }
+    >
+      <CallOff
+        candidateRefresh={candidateRefresh}
+        initialShift={callOff.shift}
+        expectedEmployee={callOff.absent}
+        roster={detail.roster}
+        schedule={detail.schedule}
+        policy={detail.policy}
+        busy={disabled}
+        docked={isDocked}
+        feedback={feedback}
+        onEdit={editFor}
+        onReload={reload}
+        onClose={() => {
+          setCallOff(null);
+          setCallOffFocus(null);
+        }}
+        onReview={(a) => {
+          setCallOff(null);
+          setCallOffFocus(null);
+          openShift(a);
+        }}
+        onReopen={() =>
+          setLifecycle({ kind: "reopen", schedule: detail.schedule })
+        }
+        onFocusChange={setCallOffFocus}
+      />
+    </Suspense>
+  );
+
   return (
     <>
-      {callOff !== null && detail && !detail.schedule.archived_at && (
-        <Suspense fallback={<p role="status">Loading replacements…</p>}>
-          <CallOff
-            candidateRefresh={candidateRefresh}
-            initialShift={callOff.shift}
-            expectedEmployee={callOff.absent}
-            roster={detail.roster}
-            schedule={detail.schedule}
-            policy={detail.policy}
-            busy={disabled}
-            feedback={feedback}
-            onEdit={editFor}
-            onReload={reload}
-            onClose={() => setCallOff(null)}
-            onReview={(a) => {
-              setCallOff(null);
-              openShift(a);
-            }}
-            onReopen={() =>
-              setLifecycle({ kind: "reopen", schedule: detail.schedule })
-            }
-          />
-        </Suspense>
-      )}
+      {!isDocked && callOffElement}
       {showChanges && detail && (
         <Suspense fallback={<p role="status">Loading changes…</p>}>
           <RosterChanges
@@ -965,7 +1119,14 @@ export function PlanWorkspace({
       {error && <LoadError message={error} onRetry={reload} />}
 
       {detail && (
-        <div className={`ws-dock-shell${dockedOpen ? " has-dock" : ""}`}>
+        <div
+          className={`ws-dock-shell${dockedOpen ? " has-dock" : ""}${resizingDock ? " is-resizing-dock" : ""}`}
+          style={
+            dockedOpen && dockWidth !== null
+              ? ({ "--dock-width": `${dockWidth}px` } as React.CSSProperties)
+              : undefined
+          }
+        >
           <div className="ws-dock-main">
             {detail.history.unavailable && (
               <p className="notice notice-error">
@@ -975,6 +1136,7 @@ export function PlanWorkspace({
             )}
             {detail.roster.rows.length > 0 ? (
               <Board
+                preferences={boardPrefs}
                 schedules={schedules}
                 schedule={detail.schedule}
                 candidateRefresh={candidateRefresh}
@@ -985,6 +1147,8 @@ export function PlanWorkspace({
                 focusRequest={focusRequest}
                 focusShift={shiftOpen ? row : undefined}
                 reassignmentPreview={reassignmentPreview}
+                inspectorOpen={dockedOpen}
+                callOffFocus={isDocked && callOffOpen ? callOffFocus : null}
                 onJumpToNextIssue={jumpFromBoard}
                 issueDetails={result ? issueDetails : undefined}
                 coverageNotice={
@@ -1001,7 +1165,13 @@ export function PlanWorkspace({
                 onQuickAssign={quickAssign}
                 onQuickOpen={quickOpen}
                 onQuickLockToggle={toggleLock}
+                onBatchEdit={!readOnly ? batchFromBoard : undefined}
                 onSwapShifts={swapFromBoard}
+                onCallOff={
+                  !detail.schedule.archived_at ? callOffFromBoard : undefined
+                }
+                onAddShiftAt={!readOnly ? addShiftFromBoard : undefined}
+                onRemoveShift={!readOnly ? removeFromBoard : undefined}
               />
             ) : (
               <div className="empty">
@@ -1017,34 +1187,154 @@ export function PlanWorkspace({
               aria-label="Schedule inspector"
             >
               <div
-                className="tabs dock-tabs"
-                role="tablist"
-                aria-label="Inspector mode"
-                onKeyDown={onInspectorKey}
-              >
-                <button
-                  type="button"
-                  className="tab"
-                  {...tabProps(inspectorMode === "shift")}
-                  disabled={!row}
-                  onClick={() => selectInspectorTab("shift")}
-                >
-                  Shift
-                </button>
-                <button
-                  type="button"
-                  className="tab"
-                  {...tabProps(inspectorMode === "issues")}
-                  onClick={() => selectInspectorTab("issues")}
-                >
-                  Issues
-                  {result && result.findings.length > 0
-                    ? ` (${result.findings.length})`
-                    : ""}
-                </button>
-              </div>
-              {shiftContent}
-              {issuesContent}
+                className="ws-dock-splitter"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize inspector panel"
+                aria-valuemin={280}
+                aria-valuemax={560}
+                aria-valuenow={dockWidth ?? 360}
+                tabIndex={0}
+                title="Drag or press the arrow keys to resize the inspector (double-click to reset)"
+                onDoubleClick={() => {
+                  setDockWidth(null);
+                }}
+                onKeyDown={(event) => {
+                  // The handle is the panel's left edge: left widens it.
+                  const step =
+                    event.key === "ArrowLeft"
+                      ? 24
+                      : event.key === "ArrowRight"
+                        ? -24
+                        : 0;
+                  if (!step) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const width =
+                    inspector.current?.getBoundingClientRect().width ??
+                    dockWidth ??
+                    360;
+                  const next = Math.max(
+                    280,
+                    Math.min(
+                      560,
+                      Math.round(window.innerWidth * 0.48),
+                      Math.round(width + step),
+                    ),
+                  );
+                  setDockWidth(next);
+                  rememberInspectorWidth(next);
+                }}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const el = event.currentTarget;
+                  el.setPointerCapture(event.pointerId);
+                  const startX = event.clientX;
+                  const startW =
+                    inspector.current?.getBoundingClientRect().width ??
+                    dockWidth ??
+                    360;
+                  setResizingDock(true);
+                  let latest = startW;
+                  const onMove = (moveEvent: PointerEvent) => {
+                    const maxW = Math.min(
+                      560,
+                      Math.round(window.innerWidth * 0.48),
+                    );
+                    latest = Math.max(
+                      280,
+                      Math.min(
+                        maxW,
+                        Math.round(startW - (moveEvent.clientX - startX)),
+                      ),
+                    );
+                    setDockWidth(latest);
+                  };
+                  const onUp = () => {
+                    setResizingDock(false);
+                    rememberInspectorWidth(latest);
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                    window.removeEventListener("pointercancel", onUp);
+                  };
+                  window.addEventListener("pointermove", onMove);
+                  window.addEventListener("pointerup", onUp);
+                  window.addEventListener("pointercancel", onUp);
+                }}
+              />
+              {callOffOpen ? (
+                callOffElement
+              ) : (
+                <>
+                  <div className="dock-header-rail">
+                    <div
+                      className="tabs dock-tabs"
+                      role="tablist"
+                      aria-label="Inspector mode"
+                      onKeyDown={onInspectorKey}
+                    >
+                      <button
+                        type="button"
+                        className="tab"
+                        {...tabProps(
+                          inspectorMode === "shift",
+                          `${inspectorTabsId}-shift`,
+                        )}
+                        disabled={!row}
+                        onClick={() => selectInspectorTab("shift")}
+                      >
+                        Shift
+                      </button>
+                      <button
+                        type="button"
+                        className="tab"
+                        {...tabProps(
+                          inspectorMode === "issues",
+                          `${inspectorTabsId}-issues`,
+                        )}
+                        onClick={() => selectInspectorTab("issues")}
+                      >
+                        Issues
+                        {result && result.findings.length > 0
+                          ? ` (${result.findings.length})`
+                          : ""}
+                      </button>
+                    </div>
+                    <div className="dock-header-actions">
+                      {inspectorMode === "issues" && (
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          disabled={issues.status === "checking"}
+                          onClick={() => void issues.run()}
+                          title="Recheck rules now"
+                        >
+                          {issues.status === "checking" ? "…" : "↻"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-sm"
+                        onClick={closeInspector}
+                        aria-label="Close inspector"
+                        title="Close inspector (Esc)"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                  {inspectorMode && (
+                    <div
+                      className="tab-panel"
+                      {...panelProps(`${inspectorTabsId}-${inspectorMode}`)}
+                    >
+                      {shiftContent}
+                      {issuesContent}
+                    </div>
+                  )}
+                </>
+              )}
             </aside>
           )}
         </div>
@@ -1070,11 +1360,14 @@ export function PlanWorkspace({
         <AddShift
           schedule={detail.schedule}
           roster={detail.roster}
-          initialDate={row?.schedule_date ?? detail.schedule.start_date}
+          initialDate={
+            adding.date ?? row?.schedule_date ?? detail.schedule.start_date
+          }
+          initialEmployeeId={adding.employeeId ?? ""}
           busy={busy}
-          onClose={() => setAdding(false)}
+          onClose={() => setAdding(null)}
           onAdd={(request) => {
-            setAdding(false);
+            setAdding(null);
             addFor(request);
           }}
         />

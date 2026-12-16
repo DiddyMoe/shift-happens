@@ -59,28 +59,8 @@ export function CoverageTemplates(props: Sources) {
     if (next !== viewMode) props.edits.change(() => setViewMode(next));
   }
   return (
-    <section className="section" aria-labelledby="coverage-title">
-      <header className="section-header">
-        <div>
-          <h2 id="coverage-title">Daily coverage</h2>
-          <p className="section-lede">
-            How many people each operational day needs, by position and shift.
-          </p>
-          <HowItWorks label="How coverage works">
-            <p>
-              Each weekday uses its default template. Edit headcounts directly
-              in the weekly matrix, or switch to{" "}
-              <strong>Templates &amp; holidays</strong> to manage alternative
-              day templates and holiday custom templates. Use{" "}
-              <strong>By date</strong> to change headcounts for a single
-              operational date.
-            </p>
-            <p>
-              An item&rsquo;s timing places its shift on the operational day or
-              the next, so a night shift can end the next morning.
-            </p>
-          </HowItWorks>
-        </div>
+    <section className="section" aria-label="Daily coverage">
+      <header className="section-header" style={{ alignItems: "center" }}>
         <div className="segmented" role="group" aria-label="Coverage view mode">
           <button
             type="button"
@@ -107,6 +87,19 @@ export function CoverageTemplates(props: Sources) {
             Templates &amp; holidays
           </button>
         </div>
+        <HowItWorks label="How coverage works">
+          <p>
+            Each weekday uses its default template. Edit headcounts directly in
+            the weekly matrix, or switch to{" "}
+            <strong>Templates &amp; holidays</strong> to manage alternative day
+            templates and holiday custom templates. Use <strong>By date</strong>{" "}
+            to change headcounts for a single operational date.
+          </p>
+          <p>
+            An item&rsquo;s timing places its shift on the operational day or
+            the next, so a night shift can end the next morning.
+          </p>
+        </HowItWorks>
       </header>
       {viewMode === "matrix" ? (
         <CoverageBlueprintMatrix {...props} />
@@ -320,7 +313,7 @@ function DayCoverage({
             })
           }
         />
-        <label className="grow">
+        <label className="toolbar-grow">
           Template
           <select
             ref={templateSelect}

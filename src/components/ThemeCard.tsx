@@ -12,6 +12,14 @@ export function ThemeCard({
   showActive?: boolean;
 }) {
   const [wall, board, ink, highlight] = theme.swatches;
+  const isDark = theme.colorScheme === "dark";
+  const isHighContrast = theme.id.startsWith("high-contrast");
+  const magnetAccents =
+    theme.id === "colorblind-safe"
+      ? ["#005282", "#005438", "#e69f00"]
+      : isDark
+        ? ["#60a5fa", "#34d399", highlight]
+        : ["#1d4ed8", "#047857", highlight];
   return (
     <button
       type="button"
@@ -38,9 +46,20 @@ export function ThemeCard({
             />
           </span>
           <span className="theme-mini-magnets">
-            <span style={{ background: "#dbeafe" }} />
-            <span style={{ background: "#ccfbf1" }} />
-            <span style={{ background: "#fde68a" }} />
+            {magnetAccents.map((accent, index) => (
+              <span
+                key={index}
+                style={{
+                  background: isHighContrast
+                    ? board
+                    : `color-mix(in oklab, ${accent} ${isDark ? "22%" : "18%"}, ${board})`,
+                  borderLeft: `3px solid ${accent}`,
+                  borderTop: isHighContrast ? `1px solid ${ink}` : undefined,
+                  borderRight: isHighContrast ? `1px solid ${ink}` : undefined,
+                  borderBottom: isHighContrast ? `1px solid ${ink}` : undefined,
+                }}
+              />
+            ))}
           </span>
         </span>
       </span>

@@ -1,8 +1,7 @@
-import { useMemo } from "react";
+import type { RefObject } from "react";
 import { MenuChevron, Popover } from "../Popover";
-import type { AssignmentIssue } from "../lib/validation";
 import type { useBoardNavigation } from "./useBoardNavigation";
-import type { BoardView, useBoardPreferences } from "./useBoardPreferences";
+import type { useBoardPreferences } from "./useBoardPreferences";
 import type { useBoardRows } from "./useBoardRows";
 
 interface PeriodProps {
@@ -32,8 +31,9 @@ function PeriodControls({ navigation, preferences, gridView }: PeriodProps) {
       <button
         type="button"
         className="btn btn-sm"
-        disabled={shownPage === 0}
-        onClick={() => movePage(-1)}
+        // Stays focusable at either end, so focus is not lost there.
+        aria-disabled={shownPage === 0}
+        onClick={() => shownPage > 0 && movePage(-1)}
         aria-label="Previous period"
       >
         <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -68,8 +68,8 @@ function PeriodControls({ navigation, preferences, gridView }: PeriodProps) {
       <button
         type="button"
         className="btn btn-sm"
-        disabled={shownPage >= range.pages - 1}
-        onClick={() => movePage(1)}
+        aria-disabled={shownPage >= range.pages - 1}
+        onClick={() => shownPage < range.pages - 1 && movePage(1)}
         aria-label="Next period"
       >
         <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -86,7 +86,7 @@ function PeriodControls({ navigation, preferences, gridView }: PeriodProps) {
       {todayInRange && (
         <button
           type="button"
-          className="btn btn-sm"
+          className="btn btn-sm btn-quiet"
           onClick={() => setAnchor(today)}
         >
           Today
@@ -99,6 +99,7 @@ function PeriodControls({ navigation, preferences, gridView }: PeriodProps) {
               ["1w", "1W"],
               ["2w", "2W"],
               ["4w", "4W"],
+              ["6w", "6W"],
             ] as const
           ).map(([h, text]) => (
             <button
@@ -116,17 +117,20 @@ function PeriodControls({ navigation, preferences, gridView }: PeriodProps) {
   );
 }
 
+export interface BrushOption {
+  readonly key: string;
+  readonly label: string;
+  readonly count: number;
+}
+
 interface ToolbarProps extends PeriodProps {
   filters: Omit<ReturnType<typeof useBoardRows>, "rows" | "matchingStaff">;
-  compactTools: boolean;
   readOnly: boolean;
-  disabled: boolean;
   overlay: { loading: boolean; error: string };
-  openInWindow: number;
-  issuesInWindow: number;
-  issueDetails: ReadonlyMap<string, AssignmentIssue> | undefined;
-  cancelSwap: () => void;
-  onJumpToNextIssue: ((kind: "error" | "warning") => void) | undefined;
+  filterInputRef?: RefObject<HTMLInputElement | null> | undefined;
+  brushMode?: string | null | undefined;
+  brushOptions?: readonly BrushOption[] | undefined;
+  onBrushChange?: ((next: string | null) => void) | undefined;
 }
 
 export function BoardToolbar({
@@ -134,63 +138,41 @@ export function BoardToolbar({
   preferences,
   filters,
   gridView,
-  compactTools,
   readOnly,
-  disabled,
   overlay,
-  openInWindow,
-  issuesInWindow,
-  issueDetails,
-  cancelSwap,
-  onJumpToNextIssue,
+  filterInputRef,
+  brushMode = null,
+  brushOptions = [],
+  onBrushChange,
 }: ToolbarProps) {
   const {
     view,
-    setView,
+    horizon,
     showOverlay,
     setShowOverlay,
+    fatigueLens,
+    setFatigueLens,
     showLegend,
     setShowLegend,
     density,
     setDensity,
     cardStyle,
     setCardStyle,
+    multiWeekLayout,
+    setMultiWeekLayout,
   } = preferences;
   const {
     filterText,
-    exactStaffId,
     setFilter,
     quickFilter,
     setQuickFilter,
     hideEmpty,
     setHideEmpty,
   } = filters;
-  // The jump buttons count the entire schedule. Quick filters count visible dates.
-  const blockerCount = useMemo(() => {
-    let errors = 0;
-    for (const value of issueDetails?.values() ?? [])
-      if (value.severity === "error") errors++;
-    return errors;
-  }, [issueDetails]);
-  const warningCount = (issueDetails?.size ?? 0) - blockerCount;
   const hasBoardFilters =
     filterText.trim() !== "" || quickFilter !== "all" || hideEmpty;
+  const isMultiWeek = horizon === "4w" || horizon === "6w";
 
-  const views = [
-    ["employees", "By staff"],
-    ["positions", "By position"],
-    ["handoff", "Day handoff"],
-    ["fairness", "Fairness"],
-  ] as const;
-  function changeView(value: BoardView) {
-    cancelSwap();
-    if (
-      (view === "positions") !== (value === "positions") ||
-      (exactStaffId && value !== "employees")
-    )
-      setFilter("");
-    setView(value);
-  }
   const keyGuide = (
     <>
       <strong>Board shortcuts</strong>
@@ -208,30 +190,14 @@ export function BoardToolbar({
       <p>
         <kbd>Enter</kbd> opens a shift.
         {!readOnly &&
-          " R reassigns, S starts or completes a swap, L toggles the lock and O marks a shift open. Escape cancels a swap."}
+          " R reassigns, S starts or completes a swap, L toggles the lock, O marks a shift open, B toggles the quick-fill brush, and Ctrl/Shift+Click multi-selects shifts for batch actions. Right-click a shift or staff row for quick actions. Escape cancels."}
       </p>
       <p>
         <kbd>F1</kbd> opens Help.
       </p>
     </>
   );
-  const overlayControl = view === "employees" && (
-    <button
-      type="button"
-      className="pill"
-      aria-pressed={showOverlay}
-      onClick={() => setShowOverlay(!showOverlay)}
-      title="Show approved/requested PTO and availability overlays on empty cells"
-    >
-      {overlay.loading
-        ? "Loading availability…"
-        : overlay.error
-          ? "Availability unavailable"
-          : showOverlay
-            ? "✓ Availability"
-            : "Availability"}
-    </button>
-  );
+
   return (
     <div className="board-toolbar">
       <div className="week-pager">
@@ -242,136 +208,108 @@ export function BoardToolbar({
             gridView={gridView}
           />
         )}
-        {compactTools && (
-          <select
-            aria-label="Board view"
-            className="board-view-select"
-            value={view}
-            onChange={(e) => changeView(e.target.value as BoardView)}
-          >
-            {views.map(([value, text]) => (
-              <option key={value} value={value}>
-                {text}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
 
       <div className="board-controls">
         {view !== "handoff" && (
           <input
+            ref={filterInputRef}
             type="search"
             className="board-filter-input"
             aria-label={
               view === "positions" ? "Filter positions" : "Filter staff"
             }
             placeholder={
-              view === "positions" ? "Filter positions…" : "Filter staff…"
+              view === "positions"
+                ? "Filter positions… (/)"
+                : "Filter staff… (/)"
             }
             value={filterText}
             onChange={(e) => setFilter(e.target.value)}
           />
         )}
-        {gridView && (openInWindow > 0 || quickFilter === "open") && (
+        {view === "employees" && !readOnly && onBrushChange && (
           <button
             type="button"
             className="pill"
-            aria-pressed={quickFilter === "open"}
+            aria-pressed={brushMode !== null}
             onClick={() =>
-              setQuickFilter((prev) => (prev === "open" ? "all" : "open"))
+              onBrushChange(
+                brushMode !== null ? null : (brushOptions[0]?.key ?? "__any__"),
+              )
             }
-            title="Show only open shifts in this window"
+            title="Toggle Quick-Fill Stamp Brush (B) — click empty staff cells to fill matching open shifts or add shifts"
           >
-            Open ({openInWindow})
+            {brushMode !== null ? "✓ Brush" : "Brush"}
           </button>
         )}
-        {gridView && (issuesInWindow > 0 || quickFilter === "issues") && (
+        {view === "employees" && (
+          <button
+            type="button"
+            className={`pill${fatigueLens ? " is-fatigue-on" : ""}`}
+            aria-pressed={fatigueLens}
+            onClick={() => setFatigueLens(!fatigueLens)}
+            title="Highlight quick turnarounds, night streaks, and consecutive-day stretches on the board"
+          >
+            {fatigueLens ? "⚡ Fatigue ✓" : "⚡ Fatigue"}
+          </button>
+        )}
+        {view === "employees" && (
           <button
             type="button"
             className="pill"
-            aria-pressed={quickFilter === "issues"}
-            onClick={() =>
-              setQuickFilter((prev) => (prev === "issues" ? "all" : "issues"))
-            }
-            title={
-              issueDetails
-                ? "Filter to distinct shifts with findings in these dates. Review issues includes employee and schedule findings too."
-                : "Showing all shifts until the rules are checked. Click to clear this filter."
-            }
-            aria-label={
-              issueDetails
-                ? `Flagged shifts in view (${issuesInWindow})`
-                : "Flagged shifts filter paused until rules are checked"
-            }
+            aria-pressed={showOverlay}
+            onClick={() => setShowOverlay(!showOverlay)}
+            title="Show approved/requested PTO and availability overlays on empty cells"
           >
-            {issueDetails
-              ? `Flagged in view (${issuesInWindow})`
-              : "Flagged (paused)"}
+            {overlay.loading
+              ? "Loading availability…"
+              : overlay.error
+                ? "Availability unavailable"
+                : showOverlay
+                  ? "✓ Availability"
+                  : "Availability"}
           </button>
-        )}
-        {view !== "fairness" && onJumpToNextIssue && (
-          <>
-            {blockerCount > 0 && (
-              <button
-                type="button"
-                className="pill issue-jump is-danger"
-                title={`Next blocked shift · ${blockerCount} across the schedule`}
-                aria-label={`Next blocked shift · ${blockerCount} across the schedule`}
-                disabled={disabled}
-                onClick={() => {
-                  cancelSwap();
-                  onJumpToNextIssue("error");
-                }}
-              >
-                Next blocked shift ›
-              </button>
-            )}
-            {warningCount > 0 && (
-              <button
-                type="button"
-                className="pill issue-jump is-warn"
-                title={`Next shift with a warning · ${warningCount} across the schedule`}
-                aria-label={`${blockerCount ? "Next shift with a warning" : "Next flagged shift"} · ${warningCount} across the schedule`}
-                disabled={disabled}
-                onClick={() => {
-                  cancelSwap();
-                  onJumpToNextIssue("warning");
-                }}
-              >
-                {blockerCount
-                  ? "Next shift with a warning"
-                  : "Next flagged shift"}{" "}
-                ›
-              </button>
-            )}
-          </>
-        )}
-        {!compactTools && overlayControl}
-        {gridView && !compactTools && (
-          <Popover
-            label="Keys"
-            ariaLabel="Board keyboard shortcuts"
-            className="btn btn-sm btn-quiet"
-            panelLabel="Board keyboard shortcuts"
-            panelClassName="board-key-guide"
-          >
-            {keyGuide}
-          </Popover>
         )}
         {gridView && (
           <Popover
             label={
               <>
-                View{hideEmpty ? " •" : ""}
+                Display{hideEmpty || quickFilter !== "all" ? " •" : ""}
                 <MenuChevron />
               </>
             }
-            ariaLabel="Board view options"
+            ariaLabel="Board display options"
             className="btn btn-sm btn-quiet"
-            panelLabel="Board view options"
+            panelLabel="Board display options"
             panelClassName="board-view-menu"
           >
+            <div className="board-view-style-row">
+              <span className="board-view-style-label">Show shifts</span>
+              <div
+                className="segmented"
+                role="group"
+                aria-label="Filter visible shifts"
+              >
+                {(
+                  [
+                    ["all", "All"],
+                    ["open", "Open"],
+                    ["issues", "Flagged"],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={quickFilter === val}
+                    onClick={() => setQuickFilter(val)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <hr className="menu-sep" />
             <label className="board-view-check">
               <input
                 type="checkbox"
@@ -398,15 +336,6 @@ export function BoardToolbar({
               />
               <span>Show board legend &amp; shortcuts</span>
             </label>
-            {compactTools && (
-              <>
-                {overlayControl}
-                <details className="board-key-guide">
-                  <summary>Keyboard shortcuts</summary>
-                  {keyGuide}
-                </details>
-              </>
-            )}
             <hr className="menu-sep" />
             <div className="board-view-style-row">
               <span className="board-view-style-label">Shift cards</span>
@@ -431,6 +360,50 @@ export function BoardToolbar({
                 </button>
               </div>
             </div>
+            <div className="board-view-style-row">
+              <span
+                className="board-view-style-label"
+                title={
+                  isMultiWeek
+                    ? "Applies immediately to 4W and 6W views"
+                    : "Applies when viewing 4W or 6W"
+                }
+              >
+                4W / 6W view
+              </span>
+              <div
+                className="segmented"
+                role="group"
+                aria-label="Multi-week board layout"
+              >
+                <button
+                  type="button"
+                  aria-pressed={multiWeekLayout === "grid"}
+                  onClick={() => setMultiWeekLayout("grid")}
+                >
+                  Code grid
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={multiWeekLayout === "overview"}
+                  onClick={() => setMultiWeekLayout("overview")}
+                >
+                  Pattern
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={multiWeekLayout === "focus"}
+                  onClick={() => setMultiWeekLayout("focus")}
+                >
+                  Focus
+                </button>
+              </div>
+            </div>
+            <hr className="menu-sep" />
+            <details className="board-key-guide">
+              <summary>Keyboard shortcuts</summary>
+              {keyGuide}
+            </details>
           </Popover>
         )}
         {hasBoardFilters && gridView && (
@@ -445,20 +418,6 @@ export function BoardToolbar({
           >
             Reset
           </button>
-        )}
-        {!compactTools && (
-          <div className="segmented" role="group" aria-label="Board view">
-            {views.map(([value, text]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={view === value}
-                onClick={() => changeView(value)}
-              >
-                {text}
-              </button>
-            ))}
-          </div>
         )}
       </div>
     </div>

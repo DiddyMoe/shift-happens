@@ -7,7 +7,7 @@ import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useRecordMutation } from "../hooks/useRecordMutation";
-import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import {
   archiveRestriction,
   createRestriction,
@@ -115,6 +115,7 @@ export function EmployeeRestrictions({
   const [archive, setArchive] = useState<EmployeeRestriction | null>(null);
   const { busy, feedback, setFeedback, run } = useRecordMutation();
   const titleId = useId();
+  const tabsId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const focusHeading = (onlyIfLost = false) =>
@@ -200,7 +201,7 @@ export function EmployeeRestrictions({
         <button
           type="button"
           className="pill"
-          {...tabProps(subTab === "times")}
+          {...tabProps(subTab === "times", `${tabsId}-times`)}
           onClick={() => switchTab("times")}
         >
           Times &amp; shift types
@@ -211,7 +212,7 @@ export function EmployeeRestrictions({
         <button
           type="button"
           className="pill"
-          {...tabProps(subTab === "templates")}
+          {...tabProps(subTab === "templates", `${tabsId}-templates`)}
           onClick={() => switchTab("templates")}
         >
           Shift templates
@@ -222,7 +223,7 @@ export function EmployeeRestrictions({
         <button
           type="button"
           className="pill"
-          {...tabProps(subTab === "positions")}
+          {...tabProps(subTab === "positions", `${tabsId}-positions`)}
           onClick={() => switchTab("positions")}
         >
           Positions
@@ -232,147 +233,149 @@ export function EmployeeRestrictions({
         </button>
       </div>
 
-      {subTab === "times" && (
-        <>
-          <div className="toolbar">
-            <RecordFilterSelect
-              label="Status"
-              value={filter}
-              disabled={busy}
-              onChange={setFilter}
-            />
-            <div className="toolbar-end">
-              <button
-                className="btn"
-                type="button"
-                disabled={busy || archived || draft?.restriction === null}
-                onClick={() => edit(null)}
-              >
-                Add time restriction
-              </button>
+      <div className="tab-panel" {...panelProps(`${tabsId}-${subTab}`)}>
+        {subTab === "times" && (
+          <>
+            <div className="toolbar">
+              <RecordFilterSelect
+                label="Status"
+                value={filter}
+                disabled={busy}
+                onChange={setFilter}
+              />
+              <div className="toolbar-end">
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={busy || archived || draft?.restriction === null}
+                  onClick={() => edit(null)}
+                >
+                  Add time restriction
+                </button>
+              </div>
             </div>
-          </div>
-          <RecordFeedback
-            feedback={feedback}
-            busy={busy}
-            onReload={() => {
-              setDraft(null);
-              setFeedback(null);
-              refreshTimes();
-            }}
-            reloadLabel="Reload restrictions and discard edits"
-          />
-          {rows.error ? (
-            <LoadError message={rows.error} onRetry={rows.reload} />
-          ) : rows.data === null || rows.stale ? (
-            <p role="status" className="status-line">
-              Loading restrictions…
-            </p>
-          ) : rows.data.length === 0 ? (
-            <p className="muted">
-              No time or shift-type restrictions match this filter.
-            </p>
-          ) : (
-            <ul className="ruled-list" aria-labelledby={titleId}>
-              {rows.data.map((r) => (
-                <li key={r.id} className="emp-restriction">
-                  <div className="emp-restriction-body">
-                    <p className="emp-restriction-title">
-                      <span>
-                        <RestrictionSummary restriction={r} />
-                      </span>
-                      <RecordStatusTag record={r} />
-                    </p>
-                    {r.notes && <p className="prewrap emp-note">{r.notes}</p>}
-                  </div>
-                  {!archived && r.archived_at === null && (
-                    <div className="cluster">
-                      <button
-                        className="btn btn-sm"
-                        type="button"
-                        disabled={busy || draft?.restriction?.id === r.id}
-                        onClick={() => edit(r)}
-                      >
-                        Edit
-                        <span className="visually-hidden">
-                          {" "}
-                          {restrictionDescription(r)}
-                        </span>
-                      </button>
-                      <button
-                        className="btn btn-sm btn-danger"
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          edits.change(() => {
-                            setDraft(null);
-                            setArchive(r);
-                          })
-                        }
-                      >
-                        Archive
-                        <span className="visually-hidden">
-                          {" "}
-                          {restrictionDescription(r)}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {draft && (
-            <RestrictionForm
-              key={`${draft.restriction?.id ?? "new"}:${draft.restriction?.revision ?? 0}`}
-              edits={edits}
-              initial={draft.data}
+            <RecordFeedback
+              feedback={feedback}
               busy={busy}
-              onSave={save}
-              onCancel={() => {
+              onReload={() => {
                 setDraft(null);
                 setFeedback(null);
-                focusHeading();
+                refreshTimes();
               }}
+              reloadLabel="Reload restrictions and discard edits"
             />
-          )}
-          {archive && (
-            <Confirmation
-              title="Archive restriction?"
-              confirmLabel="Archive"
-              busyLabel="Archiving…"
-              danger
-              busy={busy}
-              onConfirm={() => confirmArchive(archive)}
-              onCancel={() => setArchive(null)}
-            >
-              <p>
-                {restrictionDescription(archive)} will stop applying to{" "}
-                {employee.display_name}. Archiving can&rsquo;t be undone. Past
-                schedules keep their copy.
+            {rows.error ? (
+              <LoadError message={rows.error} onRetry={rows.reload} />
+            ) : rows.data === null || rows.stale ? (
+              <p role="status" className="status-line">
+                Loading restrictions…
               </p>
-            </Confirmation>
-          )}
-        </>
-      )}
+            ) : rows.data.length === 0 ? (
+              <p className="muted">
+                No time or shift-type restrictions match this filter.
+              </p>
+            ) : (
+              <ul className="ruled-list" aria-labelledby={titleId}>
+                {rows.data.map((r) => (
+                  <li key={r.id} className="emp-restriction">
+                    <div className="emp-restriction-body">
+                      <p className="emp-restriction-title">
+                        <span>
+                          <RestrictionSummary restriction={r} />
+                        </span>
+                        <RecordStatusTag record={r} />
+                      </p>
+                      {r.notes && <p className="prewrap emp-note">{r.notes}</p>}
+                    </div>
+                    {!archived && r.archived_at === null && (
+                      <div className="cluster">
+                        <button
+                          className="btn btn-sm"
+                          type="button"
+                          disabled={busy || draft?.restriction?.id === r.id}
+                          onClick={() => edit(r)}
+                        >
+                          Edit
+                          <span className="visually-hidden">
+                            {" "}
+                            {restrictionDescription(r)}
+                          </span>
+                        </button>
+                        <button
+                          className="btn btn-sm btn-danger"
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            edits.change(() => {
+                              setDraft(null);
+                              setArchive(r);
+                            })
+                          }
+                        >
+                          Archive
+                          <span className="visually-hidden">
+                            {" "}
+                            {restrictionDescription(r)}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {draft && (
+              <RestrictionForm
+                key={`${draft.restriction?.id ?? "new"}:${draft.restriction?.revision ?? 0}`}
+                edits={edits}
+                initial={draft.data}
+                busy={busy}
+                onSave={save}
+                onCancel={() => {
+                  setDraft(null);
+                  setFeedback(null);
+                  focusHeading();
+                }}
+              />
+            )}
+            {archive && (
+              <Confirmation
+                title="Archive restriction?"
+                confirmLabel="Archive"
+                busyLabel="Archiving…"
+                danger
+                busy={busy}
+                onConfirm={() => confirmArchive(archive)}
+                onCancel={() => setArchive(null)}
+              >
+                <p>
+                  {restrictionDescription(archive)} will stop applying to{" "}
+                  {employee.display_name}. Archiving can&rsquo;t be undone. Past
+                  schedules keep their copy.
+                </p>
+              </Confirmation>
+            )}
+          </>
+        )}
 
-      {subTab === "templates" && (
-        <EmployeeRestrictionSection
-          edits={edits}
-          currentRows={tplCounts}
-          target={templateTarget}
-          employee={employee}
-        />
-      )}
+        {subTab === "templates" && (
+          <EmployeeRestrictionSection
+            edits={edits}
+            currentRows={tplCounts}
+            target={templateTarget}
+            employee={employee}
+          />
+        )}
 
-      {subTab === "positions" && (
-        <EmployeeRestrictionSection
-          edits={edits}
-          currentRows={posCounts}
-          target={positionTarget}
-          employee={employee}
-        />
-      )}
+        {subTab === "positions" && (
+          <EmployeeRestrictionSection
+            edits={edits}
+            currentRows={posCounts}
+            target={positionTarget}
+            employee={employee}
+          />
+        )}
+      </div>
     </section>
   );
 }

@@ -1,4 +1,144 @@
 @layer components {
+  .handoff-shell {
+    display: grid;
+    gap: 10px;
+  }
+  .handoff-top-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .handoff-unified {
+    --lane-height: clamp(44px, 6dvh, 66px);
+    display: grid;
+    gap: 10px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .handoff-day-strip {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .handoff-day-pill {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 6px;
+    min-height: 36px;
+    padding: 5px 9px;
+    border: 1px solid color-mix(in oklab, var(--rule) 75%, transparent);
+    border-radius: 8px;
+    background: var(--board-2);
+    text-align: left;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .handoff-day-pill:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+  }
+  .handoff-day-pill[aria-pressed="true"] {
+    background: var(--highlight-soft);
+    border-color: var(--highlight);
+    box-shadow: inset 3px 0 0 var(--highlight);
+  }
+  .handoff-day-ratio {
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+  .handoff-day-ratio b {
+    color: var(--warn);
+  }
+  .handoff-day-ratio .is-error {
+    color: var(--danger);
+  }
+
+  /* Scrubber Header */
+  .handoff-scrubber-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 8px 12px;
+    border: 1px solid color-mix(in oklab, var(--rule) 75%, transparent);
+    border-radius: 9px;
+    background: var(--board-2);
+    margin-bottom: 10px;
+  }
+  .handoff-scrubber-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .handoff-scrubber-status h3 {
+    margin: 0;
+    font-size: 14px;
+  }
+  .handoff-legend-inline {
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .handoff-legend-inline b {
+    color: var(--ok);
+  }
+  .handoff-legend-inline em {
+    color: var(--danger);
+    font-style: normal;
+  }
+  .handoff-live-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .handoff-live-badge.is-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .handoff-live-badge.is-gap {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .handoff-scrubber-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 280px;
+    justify-content: flex-end;
+  }
+  .handoff-scrubber-slider {
+    flex: 1 1 160px;
+    max-width: 280px;
+    min-height: 24px;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    accent-color: var(--highlight);
+    cursor: ew-resize;
+  }
+  .handoff-presets {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .handoff-gap-btn {
+    border-color: color-mix(in oklab, var(--danger) 55%, transparent);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  /* Legacy OnDuty split layout (kept for Cross-schedule clock mode) */
   .handoff {
     --lane-height: clamp(46px, 6.4dvh, 76px);
     display: grid;
@@ -32,39 +172,25 @@
     font-size: 12px;
     color: var(--ink-2);
   }
-  .handoff-days b {
-    margin-left: 3px;
-    color: var(--warn);
+  .handoff-main {
+    min-width: 0;
   }
-  .handoff-days .is-error,
-  .handoff-main header em {
-    color: var(--danger);
-    font-style: normal;
-  }
-  .handoff-main header b {
-    color: var(--ok);
-  }
-  .handoff-main header,
   .handoff-issues {
     display: flex;
     gap: 6px;
     align-items: center;
     flex-wrap: wrap;
-    margin-block: 6px 10px;
-  }
-  .handoff-main header {
-    justify-content: space-between;
-  }
-  .handoff-main header h3 {
-    font-size: 14px;
-  }
-  .handoff-main {
-    min-width: 0;
+    margin-top: 10px;
   }
   .handoff-scroll {
     overflow: auto;
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--rule);
     border-radius: 9px;
+    background: var(--board);
+  }
+  :root[data-theme^="high-contrast"] .handoff-scroll,
+  :root[data-theme^="high-contrast"] .handoff-scrubber-bar {
+    border-color: var(--rule-strong);
   }
   .handoff-grid {
     min-width: 640px;
@@ -72,7 +198,7 @@
   .handoff-line {
     display: grid;
     grid-template-columns: 112px 1fr;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
   }
   .handoff-line:last-child {
     border: 0;
@@ -90,6 +216,9 @@
     position: relative;
     overflow: hidden;
   }
+  .handoff-plot {
+    height: clamp(82px, 11dvh, 130px);
+  }
   .handoff-plot svg {
     position: absolute;
     inset: 0;
@@ -98,8 +227,10 @@
   }
   .handoff-ratio {
     position: absolute;
-    transform: translateX(-50%);
-    padding: 2px 5px;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2;
+    padding: 2px 6px;
     border-radius: 5px;
     background: var(--board);
     color: var(--ok);
@@ -107,23 +238,21 @@
     font-weight: 700;
     font-size: 11px;
   }
-  .handoff-ratio:disabled {
-    opacity: 1;
-  }
   .handoff-ratio.is-gap {
     color: var(--danger);
     background: var(--danger-soft);
   }
   .handoff-axis {
-    height: 43px;
+    height: 40px;
   }
   .handoff-axis span {
     position: absolute;
     top: 0;
     text-align: center;
     background: var(--info-soft);
-    border-right: 1px solid var(--rule-strong);
-    line-height: 22px;
+    border-right: 1px solid var(--rule);
+    line-height: 20px;
+    font-size: 11.5px;
     font-weight: 650;
     white-space: nowrap;
     overflow: hidden;
@@ -140,14 +269,51 @@
     position: absolute;
     inset-block: 0;
     pointer-events: none;
-    border-left: 1px solid var(--rule);
+    border-left: 1px solid color-mix(in oklab, var(--rule) 55%, transparent);
   }
   .handoff-midnight {
     z-index: 1;
     border-left: 1px dashed var(--ink-2);
   }
+  .handoff-playhead {
+    position: absolute;
+    inset-block: 0;
+    z-index: 4;
+    width: 2px;
+    background: var(--highlight);
+    box-shadow: 0 0 8px color-mix(in oklab, var(--highlight) 50%, transparent);
+    pointer-events: none;
+  }
+  .handoff-overlap-band {
+    position: absolute;
+    inset-block: 0;
+    z-index: 1;
+    pointer-events: none;
+    border-left: 1px dashed
+      color-mix(in oklab, var(--highlight) 70%, transparent);
+    border-right: 1px dashed
+      color-mix(in oklab, var(--highlight) 70%, transparent);
+    background: repeating-linear-gradient(
+      -45deg,
+      color-mix(in oklab, var(--highlight) 22%, transparent) 0 4px,
+      transparent 4px 8px
+    );
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .handoff-overlap-glyph {
+    padding: 0 3px;
+    border-radius: 3px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 13px;
+  }
   .handoff-bar {
     position: absolute;
+    z-index: 2;
     padding: 2px 6px;
     height: calc(var(--lane-height) - 6px);
     display: grid;
@@ -159,6 +325,15 @@
     border: 1px solid var(--magnet-edge);
     background: var(--magnet, var(--magnet-default));
     color: var(--magnet-ink);
+    transition:
+      opacity 120ms ease,
+      box-shadow 120ms ease;
+  }
+  .handoff-bar.is-scrub-dimmed {
+    opacity: 0.36;
+  }
+  .handoff-bar.is-scrub-active {
+    box-shadow: 0 0 0 1.5px var(--highlight);
   }
   .handoff-bar > * {
     min-width: 0;
@@ -192,6 +367,22 @@
     outline: 2px solid var(--ink);
     outline-offset: -2px;
   }
+  .handoff-active-ribbon {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in oklab, var(--rule) 75%, transparent);
+    border-radius: 8px;
+    background: var(--board-2);
+    font-size: 12px;
+  }
+  .handoff-active-label {
+    font-weight: 700;
+    color: var(--ink-2);
+  }
   .handoff-issues .pill {
     white-space: normal;
     text-align: left;
@@ -202,33 +393,19 @@
     border-color: var(--ink);
     color: var(--ink);
   }
-  @media (max-width: 1100px) {
+  @media (max-width: 900px) {
+    .handoff-day-strip {
+      grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    }
     .handoff {
       grid-template-columns: minmax(0, 1fr);
     }
     .handoff-days {
       grid-template-columns: repeat(7, minmax(0, 1fr));
     }
-    .handoff-days button {
-      padding-inline: 4px;
-      text-align: center;
-    }
   }
-  .ws-dock-shell.has-dock .handoff {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ws-dock-shell.has-dock .handoff-days {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-  }
-  .ws-dock-shell.has-dock .handoff-days button {
-    padding-inline: 3px;
-    text-align: center;
-  }
-}
-
-@layer components {
   .handoff-mode {
-    margin-bottom: 10px;
+    margin-bottom: 0;
   }
   .duty-cursor {
     width: 100%;

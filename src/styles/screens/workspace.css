@@ -2,20 +2,141 @@
   /* ---------- Schedule workspace: full-bleed Command Center + Docked Inspector ---------- */
   .page.page-workspace {
     max-width: none;
-    padding: 14px 20px 20px;
+    padding: 10px 16px 14px;
   }
   .page-workspace > .notice {
-    margin: 0 0 12px;
+    margin: 0 0 10px;
   }
   .ws-command-header {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px 16px;
-    padding-bottom: 12px;
-    margin-bottom: 12px;
-    border-bottom: 1px solid var(--rule);
+    gap: 5px 10px;
+    padding-bottom: 6px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--rule-alpha);
+  }
+  .ws-calloff-btn {
+    border-color: var(--rule-alpha);
+    background: transparent;
+    color: var(--danger);
+  }
+  .ws-calloff-btn:hover:not(:disabled),
+  .ws-calloff-btn[aria-pressed="true"] {
+    border-color: color-mix(in oklab, var(--danger) 65%, transparent);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .ws-status-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex: none;
+    background: var(--highlight);
+  }
+  .ws-view-switcher {
+    flex: 0 0 auto;
+  }
+  .ws-health-pill {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: var(--board-2);
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .ws-health-pill[data-open="true"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .ws-health-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 26px;
+    padding: 2px 9px;
+    border: 0;
+    border-right: 1px solid var(--rule);
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .ws-health-seg:last-child {
+    border-right: 0;
+  }
+  .ws-health-seg:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--rule) 45%, transparent);
+    color: var(--ink);
+  }
+  .ws-health-seg.is-error {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .ws-health-seg.is-open {
+    color: var(--warn);
+  }
+  .ws-health-seg.is-warn {
+    color: var(--ink-2);
+  }
+  .ws-health-seg.is-ok {
+    color: var(--ok);
+  }
+  .iss-quickfix {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+  }
+  .iss-quickfix-btn {
+    padding: 2px 8px;
+    min-height: 24px;
+    font-size: 11.5px;
+  }
+  .note-autosave-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .note-autosave-status {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+  .note-autosave-status.is-saved {
+    color: var(--ok);
+  }
+  .cand-hours-bar {
+    grid-column: 1 / -1;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--rule);
+    overflow: hidden;
+    margin-top: 2px;
+  }
+  .cand-hours-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  .cand-hours-fill.is-ok {
+    background: var(--ok);
+  }
+  .cand-hours-fill.is-warn {
+    background: var(--warn);
+  }
+  .cand-hours-fill.is-danger {
+    background: var(--danger);
   }
   .ws-cmd-left {
     display: grid;
@@ -26,9 +147,11 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 10px;
+    padding: 3px 9px;
+    border-color: var(--rule-alpha);
+    background: var(--board-2);
     font-family: var(--font-display);
-    font-size: 19px;
+    font-size: 16px;
     font-weight: 650;
     line-height: 1.2;
     max-width: 100%;
@@ -52,18 +175,32 @@
     opacity: 0.6;
   }
   .ws-date-inline {
-    color: var(--ink-2);
-    font-size: 13.5px;
+    color: var(--ink-3);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
+  }
+  @media (max-width: 1260px) {
+    .ws-date-inline {
+      display: none;
+    }
   }
   .ws-dock-shell {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
+    gap: 12px;
     align-items: start;
   }
   .ws-dock-shell.has-dock {
-    grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 396px);
+    grid-template-columns: minmax(0, 1fr) var(
+        --dock-width,
+        clamp(320px, 26vw, 396px)
+      );
+  }
+  .ws-dock-shell.is-resizing-dock {
+    user-select: none;
+    cursor: col-resize;
   }
   .ws-dock-main {
     min-width: 0;
@@ -73,18 +210,67 @@
     top: 12px;
     display: flex;
     flex-direction: column;
-    height: max(380px, calc(100dvh - 114px));
+    height: max(380px, calc(100dvh - 104px));
     overflow: hidden;
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--rule);
     border-radius: 10px;
     background: var(--board);
     box-shadow: var(--overlay-shadow);
   }
-  .dock-tabs {
-    padding: 0 14px;
-    margin: 0;
+  .ws-dock-splitter {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    z-index: 8;
+    width: 7px;
+    cursor: col-resize;
+    transition: background-color 120ms ease;
+  }
+  .ws-dock-splitter::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 2px;
+    width: 2px;
+    height: 32px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: var(--rule-strong);
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+  .ws-dock-splitter:hover,
+  .ws-dock-splitter:focus-visible,
+  .ws-dock-shell.is-resizing-dock .ws-dock-splitter {
+    background: color-mix(in oklab, var(--accent) 26%, transparent);
+  }
+  .ws-dock-splitter:hover::after,
+  .ws-dock-splitter:focus-visible::after,
+  .ws-dock-shell.is-resizing-dock .ws-dock-splitter::after {
+    opacity: 1;
+  }
+  .dock-header-rail {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 8px 0 12px;
     background: var(--board-2);
     border-bottom: 1px solid var(--rule);
+  }
+  .dock-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  :root[data-theme^="high-contrast"] .dock-inspector {
+    border-color: var(--rule-strong);
+  }
+  .dock-tabs {
+    padding: 0;
+    margin: 0;
+    border-bottom: 0;
+    background: transparent;
   }
   .dock-stepper {
     display: inline-flex;
@@ -97,14 +283,6 @@
     color: var(--ink-3);
     font-variant-numeric: tabular-nums;
     padding: 0 3px;
-  }
-  .board-swap-banner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin: 0 0 10px;
   }
   .open-explain-list {
     margin: 6px 0 0;
@@ -156,32 +334,11 @@
     border-radius: 9px;
     background: var(--board-2);
     color: var(--ink-2);
-    font-family: var(--font-display);
-    font-size: 12px;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
     font-variant-numeric: tabular-nums;
     line-height: 18px;
     text-align: center;
-  }
-  .ws-issues-status {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0 8px;
-    padding-left: 8px;
-    border-left: 1px solid var(--rule-strong);
-    color: var(--ink-2);
-    font-weight: 500;
-  }
-  .ws-issue {
-    font-weight: 600;
-  }
-  .ws-issue.is-error {
-    color: var(--danger);
-  }
-  .ws-issue.is-warn {
-    color: var(--warn);
-  }
-  .ws-issue.is-ok {
-    color: var(--ok);
   }
   .page-workspace .board {
     margin-top: 0;
@@ -234,7 +391,8 @@
     flex: none;
   }
 
-  .dock-inspector > :not(.sheet-body) {
+  .dock-inspector > :not(.sheet-body, .tab-panel),
+  .dock-inspector > .tab-panel > :not(.sheet-body) {
     flex-shrink: 0;
   }
   .dock-inspector .sheet-body {
@@ -262,9 +420,6 @@
   }
   .dock-inspector .cand-quick-assign {
     padding-inline: 6px;
-  }
-  .dock-inspector .cand-filter-pill {
-    padding: 3px 6px;
   }
   .dock-inspector .sheet-feedback-pin {
     max-height: 15vh;
@@ -400,11 +555,63 @@
   }
 
   /* ---------- Assignment sheet ---------- */
-  .sheet-actions {
-    margin-top: 12px;
-  }
+
   .sheet .notice {
     margin-top: 16px;
+  }
+
+  /* 2-Step Domino-Swap Mapper cards in AssignmentSheet */
+  .domino-section {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+  }
+  .domino-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+  }
+  .domino-card {
+    display: grid;
+    gap: 7px;
+    padding: 9px 10px;
+    border: 1px solid color-mix(in oklab, var(--marker) 42%, var(--rule));
+    border-radius: 8px;
+    background: color-mix(in oklab, var(--info-soft) 45%, var(--board-2));
+    font-size: 12px;
+  }
+  .domino-reason {
+    margin: 0;
+    color: var(--marker);
+    font-weight: 650;
+    font-size: 11.5px;
+  }
+  .domino-steps {
+    margin: 0;
+    padding-left: 16px;
+    display: grid;
+    gap: 5px;
+    color: var(--ink);
+    line-height: 1.35;
+  }
+  .domino-hours {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--ok-soft);
+    color: var(--ok);
+    font-family: var(--font-display);
+    font-size: 11px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .domino-card .btn {
+    justify-self: start;
   }
 
   /* ---------- Issues: a side panel like the assignment sheet ---------- */
@@ -447,6 +654,55 @@
   .iss-tabs {
     padding: 0 9px;
     margin-bottom: 0;
+  }
+  .iss-tabs.is-docked-subtabs {
+    padding: 0 10px;
+    background: color-mix(in oklab, var(--board-2) 55%, var(--board));
+  }
+  .iss-tabs.is-docked-subtabs .tab {
+    padding-block: 5px;
+    font-size: 12.5px;
+  }
+  .iss-summary.is-compact {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .iss-compact-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: var(--board-2);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .iss-chip {
+    color: var(--ink-2);
+  }
+  .iss-chip.is-error {
+    color: var(--danger);
+  }
+  .iss-chip.is-warn {
+    color: var(--warn);
+  }
+  .iss-checked-inline {
+    margin-left: auto;
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .iss-more-filters {
+    font-size: 12px;
+  }
+  .iss-more-filters summary {
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .iss-more-filters .iss-filters {
+    margin-top: 6px;
   }
   .iss-filter-block {
     display: grid;
@@ -726,13 +982,6 @@
     max-width: 100%;
     font-size: 12px;
   }
-  .board-view-select {
-    width: auto;
-    min-height: 28px;
-    padding: 3px 22px 3px 8px;
-    font-size: 12.5px;
-    font-weight: 600;
-  }
   .page-workspace .compact-tools .board-controls {
     gap: 4px;
   }
@@ -753,11 +1002,6 @@
   }
   .compact-tools .board-legend-keys {
     display: none;
-  }
-  .board-view-menu:popover-open {
-    width: min(300px, calc(100vw - 16px));
-    max-height: min(360px, 55vh);
-    overflow: auto;
   }
   .board-view-menu .board-key-guide summary {
     cursor: pointer;

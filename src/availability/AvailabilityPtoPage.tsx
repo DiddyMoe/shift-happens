@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { staffLabels, staffSearchIndex } from "../lib/staffLabels";
 import { Link, useSearchParams } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import type { AvailabilityType, EntryFilters } from "../lib/availabilityPto";
 import { employmentLabels, listEmployees } from "../lib/employees";
 import { LoadError, RecordFilterSelect } from "../RecordControls";
@@ -36,6 +36,7 @@ export function AvailabilityPto() {
     newKind,
     setNewKind,
   );
+  const tabsId = useId();
   const [staffSearch, setStaffSearch] = useState("");
   const [activeOnly, setActiveOnly] = useState(true);
   const [criteria, setFilters] = useState<Omit<EntryFilters, "employee_id">>({
@@ -80,10 +81,7 @@ export function AvailabilityPto() {
   const allSelected = filters.employee_id === null;
 
   return (
-    <section
-      className={`page${mode === "timeline" ? " page-wide" : ""}`}
-      aria-labelledby="page-title"
-    >
+    <section className="page" aria-labelledby="page-title">
       <header className="page-header">
         <div className="page-heading">
           <h1 id="page-title">Availability &amp; PTO</h1>
@@ -309,7 +307,10 @@ export function AvailabilityPto() {
                     <button
                       type="button"
                       className="tab"
-                      {...tabProps(newKind === "availability")}
+                      {...tabProps(
+                        newKind === "availability",
+                        `${tabsId}-availability`,
+                      )}
                       onClick={() => setNewKind("availability")}
                     >
                       Availability
@@ -317,28 +318,33 @@ export function AvailabilityPto() {
                     <button
                       type="button"
                       className="tab"
-                      {...tabProps(newKind === "pto")}
+                      {...tabProps(newKind === "pto", `${tabsId}-pto`)}
                       onClick={() => setNewKind("pto")}
                     >
                       Time off (PTO)
                     </button>
                   </div>
 
-                  <EntryPanel
-                    key={newKind}
-                    kind={newKind}
-                    newType={newType}
-                    setNewType={setNewType}
-                    employees={list}
-                    defaultEmployeeId={
-                      chosen?.id ??
-                      (allSelected && visibleStaff.length === 1
-                        ? (visibleStaff[0]?.id ?? "")
-                        : "")
-                    }
-                    filters={filters}
-                    dateRangeInvalid={dateRangeInvalid}
-                  />
+                  <div
+                    className="tab-panel"
+                    {...panelProps(`${tabsId}-${newKind}`)}
+                  >
+                    <EntryPanel
+                      key={newKind}
+                      kind={newKind}
+                      newType={newType}
+                      setNewType={setNewType}
+                      employees={list}
+                      defaultEmployeeId={
+                        chosen?.id ??
+                        (allSelected && visibleStaff.length === 1
+                          ? (visibleStaff[0]?.id ?? "")
+                          : "")
+                      }
+                      filters={filters}
+                      dateRangeInvalid={dateRangeInvalid}
+                    />
+                  </div>
                 </div>
               </div>
             </>

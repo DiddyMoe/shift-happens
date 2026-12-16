@@ -80,7 +80,7 @@
   .employee-schedule section {
     border: 1px solid var(--rule);
     border-radius: 9px;
-    overflow: hidden;
+    overflow: clip;
   }
   .employee-schedule header {
     display: flex;
@@ -160,5 +160,451 @@
   }
   .import-names-known .btn-link {
     font-size: 12px;
+  }
+
+  /* Staff Command Center: Roster overview dashboard + capability strip */
+  .emp-roster-overview {
+    display: grid;
+    gap: 18px;
+    padding: 8px 4px;
+    align-content: start;
+  }
+  .emp-overview-head h2 {
+    margin: 0 0 4px;
+    font-size: 18px;
+  }
+  .emp-overview-head p {
+    margin: 0;
+    max-width: 60ch;
+    font-size: 13.5px;
+  }
+  .emp-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+  }
+  .emp-kpi-card {
+    display: grid;
+    gap: 3px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .emp-kpi-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+  }
+  .emp-kpi-val {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--ink);
+  }
+  .emp-rhythm-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 8px 10px;
+    margin-bottom: 14px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--board-2);
+  }
+  .emp-rhythm-strip.is-inline {
+    padding: 8px 0 0;
+    margin: 0;
+    border: 0;
+    border-top: 1px solid var(--rule-alpha);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  /* Scannable left-pane roster micro-badges */
+  .emp-list-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .emp-list-group {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--board);
+    border: 1px solid var(--rule-alpha);
+    color: var(--ink-2);
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 16px;
+    flex: none;
+  }
+  .emp-list-caps {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .emp-list-avail {
+    color: var(--warn);
+    font-weight: 600;
+  }
+
+  /* Pinned Employee Profile Hero Card */
+  .emp-hero-card {
+    display: grid;
+    gap: 10px;
+    padding: 14px 16px 12px;
+    margin-bottom: 16px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 10px;
+    background: var(--board-2);
+  }
+  .emp-hero-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .emp-hero-id {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .emp-hero-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border-radius: 10px;
+    background: var(--info-soft);
+    color: var(--marker);
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .emp-hero-titles {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .emp-hero-name-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .emp-hero-name-row h2 {
+    margin: 0;
+    font-size: 20px;
+    line-height: 1.2;
+  }
+  .emp-hero-sub {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .emp-hero-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .emp-hero-load {
+    display: grid;
+    gap: 4px;
+    min-width: 132px;
+  }
+  .emp-hero-load-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .emp-hero-load-row strong {
+    color: var(--ink);
+  }
+  .emp-hero-load-track {
+    height: 5px;
+    border-radius: 999px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .emp-hero-load-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--ok);
+  }
+
+  /* Tactile Capability Toggle Chips (native accessible checkbox underneath) */
+  .emp-toggle-groups {
+    display: grid;
+    gap: 8px;
+  }
+  .emp-toggle-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .emp-toggle-chip {
+    position: relative;
+    display: inline-flex !important;
+    flex-direction: row !important;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--well);
+    color: var(--ink-2);
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    cursor: pointer;
+    user-select: none;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .emp-toggle-chip:hover {
+    border-color: var(--rule-strong);
+    color: var(--ink);
+  }
+  .emp-toggle-chip:has(:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .emp-toggle-chip input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+  }
+  .emp-toggle-chip.is-checked {
+    border-color: color-mix(in oklab, var(--marker) 60%, var(--rule));
+    background: var(--info-soft);
+    color: var(--marker);
+  }
+  .emp-toggle-check {
+    font-size: 11.5px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .emp-cap-chip {
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--rule);
+    background: var(--board);
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.65;
+  }
+  .emp-cap-chip.is-on {
+    border-color: color-mix(in oklab, var(--ok) 48%, var(--rule));
+    background: var(--ok-soft);
+    color: var(--ok);
+    opacity: 1;
+  }
+  .emp-cap-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--rule);
+    margin: 0 2px;
+  }
+
+  /* Department Role × Staff Eligibility Matrix */
+  .role-matrix-section {
+    display: grid;
+    gap: 12px;
+  }
+  .role-matrix-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+  }
+  .role-matrix-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .rm-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    margin-right: 4px;
+  }
+  .rm-dot.is-yes {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .rm-dot.is-no {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .role-matrix-wrap {
+    overflow: auto;
+    max-height: 70dvh;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board);
+  }
+  .role-matrix-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 12.5px;
+  }
+  .role-matrix-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 8px 6px;
+    border-bottom: 1.5px solid var(--rule-strong);
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    text-align: center;
+    font-size: 11.5px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .role-matrix-table thead th.rm-staff-col {
+    left: 0;
+    z-index: 4;
+    text-align: left;
+    padding-left: 12px;
+    min-width: 190px;
+  }
+  .role-matrix-table thead th.rm-pos-col {
+    min-width: 68px;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .role-matrix-table .rm-group-end {
+    border-right: 2px solid var(--rule-strong);
+  }
+  .role-matrix-table tbody th.rm-staff-head,
+  .role-matrix-table tfoot th.rm-staff-head {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    padding: 5px 10px 5px 12px;
+    border-right: 1px solid var(--rule-strong);
+    border-bottom: 1px solid var(--rule);
+    background: var(--board);
+    text-align: left;
+    font-weight: 600;
+  }
+  .rm-staff-link {
+    display: grid;
+    gap: 1px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .rm-staff-link:hover .rm-staff-name {
+    color: var(--marker);
+    text-decoration: underline;
+  }
+  .rm-staff-name {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .rm-staff-type {
+    font-size: 11px;
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+  .role-matrix-table tbody td {
+    padding: 4px;
+    border-right: 1px solid color-mix(in oklab, var(--rule) 55%, transparent);
+    border-bottom: 1px solid var(--rule);
+    text-align: center;
+  }
+  .rm-cell-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      border-color 110ms ease,
+      background-color 110ms ease;
+  }
+  .rm-cell-btn.is-yes {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .rm-cell-btn[aria-disabled="true"] {
+    cursor: default;
+  }
+  .rm-cell-btn.is-yes:hover:not(:disabled) {
+    border-color: var(--ok);
+  }
+  .rm-cell-btn.is-off {
+    background: var(--board-2);
+    color: var(--ink-3);
+  }
+  .rm-cell-btn.is-off:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+    color: var(--ink);
+  }
+  .rm-cell-btn.is-no {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .rm-cell-btn.is-no:hover:not(:disabled) {
+    border-color: var(--danger);
+  }
+  .role-matrix-table tfoot th,
+  .role-matrix-table tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    padding: 7px 6px;
+    border-top: 1.5px solid var(--rule-strong);
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .role-matrix-table tfoot th.rm-staff-head {
+    z-index: 4;
+    background: var(--board-2);
+  }
+  .rm-foot-count.is-low {
+    color: var(--warn);
   }
 }

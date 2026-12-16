@@ -477,12 +477,15 @@ offered. Instead, the manager can:
 
 ### Settings
 
-Seven settings are editable by the manager (each guarded by optimistic-locking
+Eight settings are editable by the manager (each guarded by optimistic-locking
 revision checks):
 
 1. `workweek_start_weekday` (default `sunday`)
 2. `two_week_period_anchor_date` (default `null`; required before generating
-   schedules when any active employee has a two-week minimum or maximum)
+   schedules when any active employee has a two-week minimum or maximum.
+   Settings warns, without blocking the save, when it does not fall on the
+   workweek start day, since two-week limits and weekly overtime then do not
+   line up)
 3. `max_consecutive_workdays` (default `5`, range `1–31`)
 4. `quick_turnaround_rule_enabled` (default `true`)
 5. `minimum_rest_minutes_between_shifts` (default `600` = 10 h, range `0–2880`)
@@ -494,9 +497,13 @@ revision checks):
    `colorblind-safe`)
 7. `welcome_completed` (default `false`; opens the Welcome Guide automatically
    on first launch until dismissed or toggled in Settings)
+8. `publication_lead_days` (default `null` = no reminders, range `0–365`; how
+   many days before a schedule starts it should be finalized. It only drives
+   reminders and never blocks finalization)
 
 Read-only settings expose the holiday rotation start year (`2026`), weekly
-overtime threshold (`2400` min = 40 h), and wall-clock date/time policies.
+overtime threshold (`2400` min = 40 h), wall-clock date/time policies and the
+selected schedule (`current_schedule_id`).
 
 ---
 

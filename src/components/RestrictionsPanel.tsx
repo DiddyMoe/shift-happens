@@ -132,7 +132,7 @@ export function RestrictionsPanel<
         </div>
       </header>
       <div className="toolbar">
-        <label className="grow">
+        <label className="toolbar-grow">
           Employee
           <select
             value={employeeId}

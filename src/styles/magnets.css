@@ -26,39 +26,31 @@
   }
 
   /* Light themes use deepened accent bars for >= 4.5:1 non-text contrast */
-  :root[data-theme="light"] .magnet,
-  :root[data-theme="clinical-calm"] .magnet,
-  :root[data-theme="paper-sepia"] .magnet,
-  :root[data-theme="catppuccin-latte"] .magnet,
-  :root[data-theme="rose-pine-dawn"] .magnet,
-  :root[data-theme="solarized-light"] .magnet,
-  :root[data-theme="everforest-light"] .magnet,
-  :root[data-theme="high-contrast-light"] .magnet,
-  :root[data-theme="colorblind-safe"] .magnet {
+  :root[data-color-scheme="light"] .magnet {
     --card-accent: var(--magnet-accent-light, var(--marker));
   }
 
-  /* Default mode: calm tinted left-accent shift cards */
+  /* Default mode: calm tinted left-accent shift cards (Tufte quiet canvas, flush 3px role rail) */
   :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) {
-    padding-left: 13px;
-    border: 1px solid color-mix(in oklab, var(--card-accent) 34%, var(--rule));
-
-    background: color-mix(in oklab, var(--card-accent) 13%, var(--board-2));
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+    padding-left: 10px;
+    border: 1px solid var(--rule-alpha);
+    background: color-mix(in oklab, var(--card-accent) 10%, var(--board-2));
+    box-shadow: none;
     color: var(--ink);
+    overflow: hidden;
   }
   :root:not([data-shift-cards="solid"])
     button.magnet:not(.is-open, .has-warning, .has-error):hover:not(:disabled) {
     filter: none;
     border-color: color-mix(
       in oklab,
-      var(--card-accent) 60%,
+      var(--card-accent) 56%,
       var(--rule-strong)
     );
-    background: color-mix(in oklab, var(--card-accent) 20%, var(--board-2));
+    background: color-mix(in oklab, var(--card-accent) 16%, var(--board-2));
   }
   :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) .magnet-time {
-    color: var(--ink-2);
+    color: var(--ink-3);
     opacity: 1;
   }
   :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) .icon {
@@ -67,26 +59,84 @@
   }
 
   :root:not([data-shift-cards="solid"])
-    .magnet:not(.is-open, .has-error, .has-warning)
+    .magnet:not(.is-open, .has-error)
     .magnet-tab {
     position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    left: 4px;
-    width: 4px;
-    height: 22px;
-    border-radius: 3px;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 3px;
+    height: auto;
+    transform: none;
+    border-radius: 0;
     background: var(--card-accent);
   }
-  :root:not([data-shift-cards="solid"])
-    .magnet:is(.has-error, .has-warning):not(.is-open) {
-    padding-left: 6px;
-    background: var(--warn-soft);
-    border: 1px dashed var(--warn);
-  }
+  /* Endsley 3-Tier SA: Tier 3 advisory warnings preserve the shift's role color
+     and left accent bar, adding only a quiet corner triangle instead of wiping out
+     card tint. Tier 1 blocking errors command crimson salience. */
   :root:not([data-shift-cards="solid"]) .magnet.has-error:not(.is-open) {
+    padding-left: 11px;
     background: var(--danger-soft);
-    border: 1px solid var(--danger);
+    border: 1px solid color-mix(in oklab, var(--danger) 70%, transparent);
+    overflow: hidden;
+  }
+  :root:not([data-shift-cards="solid"])
+    .magnet.has-error:not(.is-open)
+    .magnet-tab {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 4px;
+    height: auto;
+    transform: none;
+    border-radius: 0;
+    background: var(--danger);
+  }
+  .magnet-error-cause {
+    color: var(--danger);
+    font-size: 11px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Circadian Fatigue Lens overlays — works cleanly on 1W, 2W, Focus+Context,
+     and non-intrusively on the untouched 4W/6W Compact Code Grid. */
+  .magnet.is-fatigue-clopening:not(.is-open) {
+    box-shadow:
+      0 0 0 2px var(--danger),
+      0 2px 6px color-mix(in oklab, var(--danger) 28%, transparent);
+    border-color: var(--danger);
+  }
+  .magnet.is-fatigue-night_streak:not(.is-open),
+  .magnet.is-fatigue-consecutive_streak:not(.is-open) {
+    box-shadow: inset 0 -3px 0 0 var(--warn);
+    border-bottom-color: var(--warn);
+  }
+  .magnet-fatigue-cause {
+    color: var(--warn);
+    font-size: 10.5px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .magnet.is-fatigue-clopening .magnet-fatigue-cause {
+    color: var(--danger);
+  }
+  .board-table.is-compact .magnet-fatigue-cause {
+    display: none;
+  }
+  .magnet-open-cta {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--warn);
+    color: var(--on-highlight);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 15px;
+    opacity: 0.9;
   }
   :root:not([data-shift-cards="solid"]) .magnet:not(.is-open) .magnet-grip {
     display: none;
@@ -130,7 +180,7 @@
     padding-left: 13px;
   }
   :root:not([data-shift-cards="solid"]) .magnet.is-draggable:not(.is-open) {
-    padding-left: 14px;
+    padding-left: 10px;
   }
   .magnet-grip {
     position: absolute;
@@ -260,17 +310,11 @@
     color: #ffffff;
   }
   .magnet-issue-badge.is-error {
-    background: #b42318;
+    background: var(--issue-error);
   }
   .magnet-issue-badge.is-warning {
     border-radius: 3px;
-    background: #8a5300;
-  }
-  :root[data-theme="colorblind-safe"] .magnet-issue-badge.is-error {
-    background: #8f3700;
-  }
-  :root[data-theme="colorblind-safe"] .magnet-issue-badge.is-warning {
-    background: #005282;
+    background: var(--issue-warning);
   }
   .magnet-overnight {
     font-size: 11px;
@@ -282,12 +326,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 4px;
-    font-family: var(--font-display);
-    font-size: 12px;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0.01em;
+    letter-spacing: 0;
     /* Kept in step with TIME_OPACITY in lib/magnetColor.ts. */
-    opacity: var(--magnet-muted, 0.8);
+    opacity: var(--magnet-muted, 0.85);
   }
   .magnet .icon {
     width: 11px;
@@ -312,6 +356,28 @@
     outline: 2px dashed var(--marker);
     outline-offset: 1px;
   }
+  .magnet.is-multi-selected {
+    z-index: 1;
+    border-color: var(--highlight);
+    box-shadow: 0 0 0 2px var(--highlight);
+  }
+  .magnet-multi-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .magnet.is-calloff-affected {
+    border-color: var(--danger);
+    box-shadow: 0 0 0 2px var(--danger);
+  }
   .board-table button.magnet {
     /* The scroll container already reserves the pinned headers and footer. */
     scroll-margin: 4px;
@@ -327,22 +393,33 @@
     outline-offset: 3px;
   }
 
-  /* Compact density mode for 2W and 4W board horizons */
+  /* Compact density mode for 2W, 4W and 6W board horizons.
+     4W & 6W enforce comfortable minimum day-column widths (~34px) and scroll
+     smoothly horizontally on narrower screens instead of shrinking codes to 8px. */
 
   .board-wrap {
     container-type: inline-size;
   }
   .board-table.is-horizon-2w {
-    min-width: clamp(665px, 100%, 880px);
+    min-width: clamp(720px, 100%, 920px);
   }
   .board-table.is-horizon-4w {
-    min-width: clamp(700px, 100%, 960px);
+    min-width: max(1060px, 100%);
+  }
+  .board-table.is-horizon-6w {
+    min-width: max(1490px, 100%);
   }
   .board-table.is-horizon-2w col.board-row-col {
     width: 164px;
   }
   .board-table.is-horizon-4w col.board-row-col {
     width: 148px;
+  }
+  .board-table.is-horizon-6w col.board-row-col {
+    width: 140px;
+  }
+  .board-table.is-horizon-6w .staff-row-name {
+    font-size: 12px;
   }
   .board-table.is-compact td,
   .board-table.is-compact thead th:not(.board-corner) {
@@ -369,9 +446,6 @@
   .board-table.is-compact .board-day-note {
     font-size: 10px;
   }
-  .board-table.is-compact .day-coverage-ticks {
-    gap: 1px;
-  }
   .board-table.is-compact .board-cell {
     min-height: 0;
     gap: 2px;
@@ -384,6 +458,7 @@
     gap: 3px;
     padding: 1px !important;
     font-size: 11px;
+    overflow: visible;
   }
   .board-table.is-compact .magnet .magnet-tab {
     position: static !important;
@@ -394,48 +469,62 @@
     border-radius: 50%;
     background: var(--card-accent);
   }
-  .board-table.is-compact
-    .magnet:is(.has-error, .has-warning, .is-open)
-    .magnet-tab,
+  .board-table.is-compact .magnet:is(.has-error, .is-open) .magnet-tab,
   .board-table.is-horizon-4w .magnet-tab,
+  .board-table.is-horizon-6w .magnet-tab,
   .magnet-badges:empty {
+    display: none;
+  }
+  .board-table.is-compact .magnet-open-cta,
+  .board-table.is-compact .magnet-error-cause {
     display: none;
   }
   .board-table.is-horizon-2w .magnet-title {
     font-size: 12px;
   }
+  .board-table.is-horizon-4w .magnet,
+  .board-table.is-horizon-6w .magnet {
+    font-size: 11px;
+    min-height: 26px;
+    min-width: 26px;
+  }
   .board-table.is-compact .magnet-title {
     gap: 1px;
   }
   .board-table.is-compact .magnet-issue-badge {
-    min-width: 11px;
-    height: 12px;
-    font-size: 8px;
-    padding: 0;
+    min-width: 15px;
+    height: 15px;
+    font-size: 10px;
+    padding: 0 2px;
   }
-  .board-table.is-horizon-4w .magnet-badges {
+  .board-table.is-horizon-4w .magnet-badges,
+  .board-table.is-horizon-6w .magnet-badges {
     position: absolute;
     top: -3px;
     right: -2px;
   }
   .board-table.is-compact .cell-ghost-tag {
-    padding-inline: 1px;
+    padding-inline: 2px;
     max-width: 100%;
     overflow: hidden;
+    font-size: 10.5px;
   }
   .board-table.is-compact tfoot td {
-    padding-inline: 0;
+    padding-inline: 1px;
   }
   .board-table.is-compact .cov-foot-btn {
-    padding: 2px 0;
-    gap: 1px;
-    justify-content: center;
-    font-size: 11px;
+    padding: 3px 2px;
+    gap: 2px;
+    font-size: 10.5px;
   }
-  .board-table.is-horizon-4w .cov-foot-btn {
-    flex-direction: column;
+  .board-table.is-horizon-4w .cov-foot-row,
+  .board-table.is-horizon-6w .cov-foot-row {
+    justify-content: center;
     font-size: 10px;
-    letter-spacing: -0.4px;
+    letter-spacing: -0.3px;
+  }
+  .board-table.is-horizon-6w .cov-foot-row > span:first-child {
+    display: none;
   }
   .board-table.is-compact th[scope="row"] {
     padding: 6px;
@@ -477,10 +566,6 @@
     .is-compact-rows .magnet-time {
       display: none;
     }
-    .board-table.is-horizon-4w .magnet {
-      font-size: 10px;
-      letter-spacing: -0.3px;
-    }
   }
   @container (max-width:950px) {
     .board-table.is-horizon-1w .magnet-time {
@@ -518,32 +603,17 @@
     .board-table.is-horizon-1w .magnet-time {
       font-size: 10px;
     }
-    .board-table.is-horizon-4w .magnet.is-long-code {
-      font-size: 8px;
-      letter-spacing: -0.55px;
-    }
     .board-table.is-horizon-1w .magnet.is-open {
       padding-left: 4px;
     }
     .board-table.is-horizon-1w .magnet-grip {
       display: none;
     }
-
-    .board-table.is-horizon-4w col.board-row-col {
-      width: 128px;
-    }
-    .board-table.is-horizon-4w .magnet {
-      font-size: 9px;
-      padding-inline: 0 !important;
-    }
     .board-table.is-compact .staff-row-head {
-      gap: 3px;
+      gap: 4px;
     }
     .board-table.is-compact .staff-hours-row {
-      font-size: 10px;
-    }
-    .board-table.is-compact td {
-      padding-inline: 0;
+      font-size: 10.5px;
     }
   }
 }

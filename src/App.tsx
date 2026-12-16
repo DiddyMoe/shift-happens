@@ -13,7 +13,7 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { Sidebar } from "./Sidebar";
 import { onAppEvent } from "./lib/appEvents";
 import { readPreference, writePreference } from "./lib/preferences";
-import { trapDialogFocus } from "./lib/dialogFocus";
+import { isTypingTarget, trapDialogFocus } from "./lib/dialogFocus";
 import { errorText } from "./lib/recordFeedback";
 import { HelpContent, HelpQuickReference } from "./HelpContent";
 import { applyTheme, rememberTheme, rememberedTheme } from "./lib/theme";
@@ -26,6 +26,13 @@ import { Backup } from "./Backup";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { WelcomeModal } from "./WelcomeModal";
 import { CommandPalette } from "./CommandPalette";
+import { MorningTriage } from "./MorningTriage";
+import {
+  EMPTY_ATTENTION,
+  loadAttentionSummary,
+  type AttentionSummary,
+} from "./lib/attentionSignals";
+import { useLocalToday } from "./hooks/useLocalToday";
 import {
   getSettings,
   readCommandResult,
@@ -213,6 +220,55 @@ export function App({ startup }: { startup: StartupReport }) {
     };
   }, []);
   const [cmdkOpen, setCmdkOpen] = useState(false);
+  const [triageOpen, setTriageOpen] = useState(false);
+  const [attention, setAttention] = useState<AttentionSummary>(EMPTY_ATTENTION);
+  const [attentionLoading, setAttentionLoading] = useState(false);
+  const today = useLocalToday();
+  const attentionRequest = useRef(0);
+  const attentionTimer = useRef(0);
+  // Only the newest load may update the summary or end the loading state.
+  const loadAttention = useCallback(() => {
+    window.clearTimeout(attentionTimer.current);
+    const request = ++attentionRequest.current;
+    void loadAttentionSummary(today)
+      .then((next) => {
+        if (request === attentionRequest.current) setAttention(next);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (request === attentionRequest.current) setAttentionLoading(false);
+      });
+  }, [today]);
+  const refreshAttention = useCallback(() => {
+    setAttentionLoading(true);
+    loadAttention();
+  }, [loadAttention]);
+  const openTriage = useCallback(() => {
+    refreshAttention();
+    setTriageOpen(true);
+  }, [refreshAttention]);
+
+  useEffect(() => {
+    loadAttention();
+    // Every data-changed follows a successful operation with changesRecords.
+    const unsubscribe = onAppEvent(
+      "operation",
+      ({ command, changesRecords, status }) => {
+        // Backups don't change records, but they change the backup reminder.
+        if (
+          (changesRecords && status === "success") ||
+          command === "create_manual_backup"
+        ) {
+          window.clearTimeout(attentionTimer.current);
+          attentionTimer.current = window.setTimeout(loadAttention, 220);
+        }
+      },
+    );
+    return () => {
+      window.clearTimeout(attentionTimer.current);
+      unsubscribe();
+    };
+  }, [loadAttention]);
   const toggleSidebar = useCallback(() => {
     const next = !sidebarCollapsed;
     if (dockOpen || narrow) setManualDockToggle(true);
@@ -331,7 +387,9 @@ export function App({ startup }: { startup: StartupReport }) {
   useEffect(() => {
     return onAppEvent("operation", ({ origin, status, message }) => {
       // A change finished after you moved to another screen: say how it went.
-      if (origin === window.location.hash) return;
+      // The part after "?" is a tab or filter of the same screen.
+      const screen = (hash: string) => hash.split("?")[0];
+      if (screen(origin) === screen(window.location.hash)) return;
       if (status === "success")
         setOperationNotice("A change you started on another screen was saved.");
       else if (
@@ -356,12 +414,13 @@ export function App({ startup }: { startup: StartupReport }) {
   }, [pathname]);
 
   const [helpOpen, setHelpOpen] = useState(false);
-  function openHelp() {
+  const openHelp = useCallback(() => {
     if (help.current && !help.current.open) {
       help.current.showModal();
       setHelpOpen(true);
     }
-  }
+  }, []);
+  const closeCommandPalette = useCallback(() => setCmdkOpen(false), []);
   const openWelcome = useCallback(() => {
     if (help.current?.open) help.current.close();
 
@@ -381,14 +440,23 @@ export function App({ startup }: { startup: StartupReport }) {
       if (key === "k") {
         event.preventDefault();
         setCmdkOpen((open) => !open);
-      } else if (key === "b") {
-        const target = event.target as HTMLElement | null;
-        if (
-          target?.closest(
-            "input, textarea, select, [contenteditable='true'], dialog[open]",
-          )
-        )
+      } else if (key === "i") {
+        const dialog =
+          event.target instanceof Element
+            ? event.target.closest("dialog[open]")
+            : null;
+        // Inside the triage sheet, Ctrl+I closes it the way Escape does.
+        if (dialog?.classList.contains("triage-sheet")) {
+          event.preventDefault();
+          dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
           return;
+        }
+        if (isTypingTarget(event.target)) return;
+        event.preventDefault();
+        if (triageOpen) setTriageOpen(false);
+        else openTriage();
+      } else if (key === "b") {
+        if (isTypingTarget(event.target)) return;
         event.preventDefault();
         toggleSidebar();
       }
@@ -438,6 +506,8 @@ export function App({ startup }: { startup: StartupReport }) {
           sidebarCollapsed={sidebarCollapsed}
           toggleSidebar={toggleSidebar}
           openQuickJump={() => setCmdkOpen(true)}
+          openTriage={openTriage}
+          attention={attention}
           openHelp={openHelp}
           openWelcome={openWelcome}
           theme={theme}
@@ -515,12 +585,21 @@ export function App({ startup }: { startup: StartupReport }) {
 
       <CommandPalette
         open={cmdkOpen}
-        onClose={() => setCmdkOpen(false)}
+        onClose={closeCommandPalette}
+        onOpenTriage={openTriage}
         onOpenWelcome={openWelcome}
         onOpenHelp={openHelp}
         onToggleSidebar={toggleSidebar}
         onSelectTheme={selectTheme}
         currentTheme={theme}
+      />
+
+      <MorningTriage
+        open={triageOpen}
+        summary={attention}
+        loading={attentionLoading}
+        onRefresh={refreshAttention}
+        onClose={() => setTriageOpen(false)}
       />
 
       <dialog

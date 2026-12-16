@@ -2,7 +2,7 @@ import { type RecordFilter } from "../lib/records";
 import { pendingDrafts, useWindowDraft } from "../hooks/useWindowDraft";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
 import { RosterImport } from "./RosterImport";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { staffLabels, staffSearchIndex } from "../lib/staffLabels";
 import { useBlocker, useSearchParams } from "react-router";
 import {
@@ -12,7 +12,7 @@ import {
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
-import { tabProps, useTablistKeys } from "../hooks/useTablistKeys";
+import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import { formatHours } from "../lib/duration";
 import {
   archiveEmployee,
@@ -47,11 +47,14 @@ import {
 import {
   getScheduleDashboard,
   listEmployeeAssignments,
+  type Schedule,
 } from "../lib/schedules";
+import { localDateOrdinal, parseLocalDate } from "../lib/localDate";
 import { EmployeeSchedule } from "./EmployeeSchedule";
 import { SetScheduleSection } from "./SetScheduleSection";
 import { EmployeeForm } from "./EmployeeForm";
 import { EmployeeRestrictions } from "./EmployeeRestrictions";
+import { RoleMatrix } from "./RoleMatrix";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { assignmentWord, availabilityLabel, minimumDetail } from "./format";
 import { LabelSelect } from "./LabelSelect";
@@ -63,6 +66,22 @@ type SwitchTarget =
   | { kind: "close" }
   | { kind: "link"; proceed: () => void };
 const typeFilterLabels = { all: "All types", ...employmentLabels };
+
+function staffInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+}
+
+function capMicroSummary(emp: Employee): string {
+  const parts: string[] = [];
+  if (emp.can_work_day_shift) parts.push("D");
+  if (emp.can_work_evening_shift) parts.push("E");
+  if (emp.can_work_night_shift) parts.push("N");
+  if (emp.can_work_ortho_or) parts.push("OR");
+  return parts.join("·");
+}
 
 /** The minimum for a list row, e.g. "minimum 40 h each workweek". */
 function MinimumPhrase({ rule }: { rule: EmploymentDefaults }) {
@@ -80,6 +99,22 @@ function MinimumPhrase({ rule }: { rule: EmploymentDefaults }) {
       {assignmentWord(rule.minimum_assignment_count)} {period}
     </>
   );
+}
+
+/** A paid-hours minimum scaled to a schedule's dates, or null without one. */
+function minimumForSchedule(
+  rule: EmploymentDefaults,
+  schedule: Pick<Schedule, "start_date" | "end_date">,
+): number | null {
+  if (rule.minimum_period === "none" || rule.minimum_paid_minutes === null)
+    return null;
+  const start = parseLocalDate(schedule.start_date);
+  const end = parseLocalDate(schedule.end_date);
+  if (!start.ok || !end.ok) return null;
+  const days = localDateOrdinal(end.value) - localDateOrdinal(start.value) + 1;
+  const periodDays = rule.minimum_period === "week" ? 7 : 14;
+  const minutes = (rule.minimum_paid_minutes * days) / periodDays;
+  return minutes > 0 ? minutes : null;
 }
 
 function newEmployee(defaults: EmploymentDefaults): EmployeeData {
@@ -133,6 +168,7 @@ function EmployeeDirectory({
     "all",
   );
   const [search, setSearch] = useState("");
+  const [viewMode, setViewMode] = useState<"profiles" | "matrix">("profiles");
   const list = useCommandQuery(filter, () => listEmployees(filter, null, ""));
   const { label } = useMemo(() => staffLabels(list.data ?? []), [list.data]);
   const findStaff = useMemo(
@@ -145,6 +181,29 @@ function EmployeeDirectory({
       ? matches
       : matches.filter((e) => e.employment_type === employmentType);
   }, [findStaff, search, employmentType]);
+  const roster = useMemo(() => {
+    const counts = {
+      active: 0,
+      full_time: 0,
+      part_time: 0,
+      prn: 0,
+      night: 0,
+      weekend: 0,
+      explicit: 0,
+    };
+    for (const e of list.data ?? []) {
+      if (e.archived_at !== null || e.active_status !== "active") continue;
+      counts.active++;
+      counts[e.employment_type]++;
+      if (e.can_work_night_shift) counts.night++;
+      if (e.can_work_weekends) counts.weekend++;
+      if (e.requires_explicit_availability) counts.explicit++;
+    }
+    return counts;
+  }, [list.data]);
+  // The summary counts active staff, which these filters leave out.
+  const showRoster =
+    !list.stale && filter !== "inactive" && filter !== "archived";
   // A save that finishes after you left and came back shows in the list.
   useOtherScreenChanges(() => {
     list.reload();
@@ -233,6 +292,14 @@ function EmployeeDirectory({
       });
     }
   }
+  // Role matrix saves land in the list; an unedited profile follows them.
+  const openEmployee = selection?.employee;
+  const latestOpen =
+    openEmployee && !dirty
+      ? list.data?.find((e) => e.id === openEmployee.id)
+      : undefined;
+  if (openEmployee && latestOpen && latestOpen.revision > openEmployee.revision)
+    setSelection({ employee: latestOpen, draft: employeeData(latestOpen) });
 
   const availableTabs: readonly EmployeeTab[] = selection?.employee
     ? ["profile", "eligibility", "restrictions", "schedule"]
@@ -241,6 +308,7 @@ function EmployeeDirectory({
     if (tab !== detailTab) restrictions.change(() => setDetailTab(tab));
   }
   const onTabKeyDown = useTablistKeys(availableTabs, detailTab, switchTab);
+  const tabsId = useId();
 
   function open(employee: Employee | null, draft: EmployeeData) {
     setSelection({ employee, draft });
@@ -414,6 +482,10 @@ function EmployeeDirectory({
       : null,
     () => listEmployeeAssignments(schedule!, selectedEmployeeId!),
   );
+  const heroMinimum =
+    selection?.employee && schedule
+      ? minimumForSchedule(selection.employee, schedule)
+      : null;
   return (
     <section aria-labelledby="page-title" className="page">
       <header className="page-header">
@@ -425,6 +497,36 @@ function EmployeeDirectory({
           </p>
         </div>
         <div className="page-actions">
+          <div className="segmented" role="group" aria-label="Employees view">
+            <button
+              type="button"
+              aria-pressed={viewMode === "profiles"}
+              onClick={() => setViewMode("profiles")}
+            >
+              Profiles
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "matrix"}
+              disabled={busy}
+              onClick={() => {
+                if (dirty) {
+                  setPendingSwitch({
+                    kind: "link",
+                    proceed: () => {
+                      setSelection(null);
+                      setFormDirty(false);
+                      setViewMode("matrix");
+                    },
+                  });
+                  return;
+                }
+                setViewMode("matrix");
+              }}
+            >
+              Role matrix
+            </button>
+          </div>
           <button
             type="button"
             className="btn"
@@ -441,7 +543,10 @@ function EmployeeDirectory({
             className="btn btn-primary"
             type="button"
             disabled={busy}
-            onClick={addEmployee}
+            onClick={() => {
+              setViewMode("profiles");
+              addEmployee();
+            }}
           >
             Add employee
           </button>
@@ -475,7 +580,7 @@ function EmployeeDirectory({
         </div>
       )}
       <div className="toolbar">
-        <label className="grow">
+        <label className="toolbar-grow">
           Search names
           <input
             type="search"
@@ -522,227 +627,485 @@ function EmployeeDirectory({
         onReload={reloadSelected}
         reloadLabel="Reload latest employee and discard edits"
       />
-      <div className="split">
-        <div className="split-list">
-          {list.error ? (
-            <div className="emp-list-state">
-              <LoadError message={list.error} onRetry={list.reload} />
-            </div>
-          ) : list.data === null || list.stale ? (
-            <div className="emp-list-state">
-              <p role="status" className="status-line">
-                Loading employees…
-              </p>
-            </div>
-          ) : visible.length === 0 ? (
-            <div className="emp-list-state">
-              <p className="muted">No employees match these filters.</p>
-            </div>
-          ) : (
-            <>
-              <p className="split-list-header">
-                <span>
-                  <span className="display">{visible.length}</span>{" "}
-                  {visible.length === 1 ? "employee" : "employees"}
-                </span>
-              </p>
-              {schedule && minutes && (
-                <p className="field-help">
-                  Hours on{" "}
-                  {dashboard.data?.current.kind === "current"
-                    ? "current schedule"
-                    : "most recent schedule"}{" "}
-                  · {schedule.name} ({schedule.status})
+      {viewMode === "matrix" ? (
+        <RoleMatrix
+          employees={visible}
+          label={label}
+          onSelectEmployee={(emp) => {
+            setViewMode("profiles");
+            choose(emp);
+          }}
+          onEmployeesChanged={list.reload}
+          reloading={list.loading}
+        />
+      ) : (
+        <div className="split">
+          <div className="split-list">
+            {list.error ? (
+              <div className="emp-list-state">
+                <LoadError message={list.error} onRetry={list.reload} />
+              </div>
+            ) : list.data === null || list.stale ? (
+              <div className="emp-list-state">
+                <p role="status" className="status-line">
+                  Loading employees…
                 </p>
-              )}
-              <ul
-                ref={listRef}
-                className="record-list"
-                aria-label="Employees"
-                aria-busy={list.loading}
-              >
-                {visible.map((employee) => {
-                  const selected = selection?.employee?.id === employee.id;
-                  return (
-                    <li key={employee.id}>
+              </div>
+            ) : visible.length === 0 ? (
+              <div className="emp-list-state">
+                <p className="muted">No employees match these filters.</p>
+              </div>
+            ) : (
+              <>
+                <p className="split-list-header">
+                  <span>
+                    <span className="display">{visible.length}</span>{" "}
+                    {visible.length === 1 ? "employee" : "employees"}
+                  </span>
+                </p>
+                {schedule && minutes && (
+                  <p
+                    className="field-help"
+                    style={{ padding: "0 14px 8px", margin: 0 }}
+                  >
+                    Hours on{" "}
+                    {dashboard.data?.current.kind === "current"
+                      ? "current schedule"
+                      : "most recent schedule"}{" "}
+                    · {schedule.name} ({schedule.status})
+                  </p>
+                )}
+                <ul
+                  ref={listRef}
+                  className="record-list"
+                  aria-label="Employees"
+                  aria-busy={list.loading}
+                >
+                  {visible.map((employee) => {
+                    const selected = selection?.employee?.id === employee.id;
+                    return (
+                      <li key={employee.id}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className={`record-item${selected ? " is-selected" : ""}`}
+                          aria-current={selected ? "true" : undefined}
+                          data-employee={employee.id}
+                          onClick={() => choose(employee)}
+                        >
+                          <span className="record-title">
+                            <span className="emp-list-name">
+                              {label(employee.id, employee.display_name)}
+                            </span>
+                            {selected && dirty && <UnsavedIndicator />}
+                            <RecordStatusTag record={employee} />
+                            {employee.holiday_group !== "none" && (
+                              <span className="emp-list-group">
+                                Grp {employee.holiday_group}
+                              </span>
+                            )}
+                          </span>
+                          <span className="record-meta">
+                            {employmentLabels[employee.employment_type]}{" "}
+                            {schedule && minutes && (
+                              <span
+                                className="tag employee-hours"
+                                title={schedule.name + " scheduled hours"}
+                              >
+                                {formatHours(minutes[employee.id] ?? 0)}
+                              </span>
+                            )}{" "}
+                            · <MinimumPhrase rule={employee} />
+                            {capMicroSummary(employee) && (
+                              <span className="emp-list-caps">
+                                {" "}
+                                · {capMicroSummary(employee)}
+                              </span>
+                            )}
+                            {employee.requires_explicit_availability && (
+                              <span className="emp-list-avail">
+                                {" "}
+                                · Avail req
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
+          <div className="split-detail">
+            {selection ? (
+              <>
+                {selection.employee ? (
+                  <div className="emp-hero-card">
+                    <div className="emp-hero-top">
+                      <div className="emp-hero-id">
+                        <span className="emp-hero-avatar" aria-hidden="true">
+                          {staffInitials(
+                            label(
+                              selection.employee.id,
+                              selection.employee.display_name,
+                            ),
+                          )}
+                        </span>
+                        <div className="emp-hero-titles">
+                          <div className="emp-hero-name-row">
+                            <h2 ref={heading} tabIndex={-1}>
+                              {label(
+                                selection.employee.id,
+                                selection.employee.display_name,
+                              )}
+                            </h2>
+                            <span className="tag tag-ok">
+                              {
+                                employmentLabels[
+                                  selection.employee.employment_type
+                                ]
+                              }
+                            </span>
+                            {selection.employee.holiday_group !== "none" && (
+                              <span className="tag">
+                                Group {selection.employee.holiday_group}
+                              </span>
+                            )}
+                            <RecordStatusTag record={selection.employee} />
+                          </div>
+                          <p className="emp-hero-sub">
+                            <MinimumPhrase rule={selection.employee} />
+                            {selection.employee.weekend_rotation_pattern ===
+                            "every_other_weekend"
+                              ? " · Every other weekend"
+                              : ""}
+                            {selection.employee.requires_explicit_availability
+                              ? " · Requires explicit availability"
+                              : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="emp-hero-right">
+                        {schedule && minutes && (
+                          <div
+                            className="emp-hero-load"
+                            title={`Scheduled hours on ${schedule.name}`}
+                          >
+                            <div className="emp-hero-load-row">
+                              <span>{schedule.name}</span>
+                              <strong>
+                                {formatHours(
+                                  minutes[selection.employee.id] ?? 0,
+                                )}
+                              </strong>
+                            </div>
+                            {heroMinimum !== null && (
+                              <div
+                                className="emp-hero-load-track"
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className="emp-hero-load-fill"
+                                  style={{
+                                    width: `${Math.min(
+                                      100,
+                                      Math.round(
+                                        ((minutes[selection.employee.id] ?? 0) /
+                                          heroMinimum) *
+                                          100,
+                                      ),
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        <div className="cluster">
+                          {detailTab === "restrictions" ||
+                          detailTab === "schedule" ? (
+                            formDirty ? (
+                              <>
+                                <SaveStatusPill dirty feedback={feedback} />
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => switchTab("profile")}
+                                >
+                                  Review edits
+                                </button>
+                              </>
+                            ) : (
+                              <span className="tag tag-muted">
+                                Saves per section
+                              </span>
+                            )
+                          ) : (
+                            <SaveStatusPill dirty={dirty} feedback={feedback} />
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-quiet"
+                            disabled={busy}
+                            onClick={close}
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      className="emp-rhythm-strip is-inline"
+                      aria-label="Capability summary"
+                    >
+                      <span
+                        className={`emp-cap-chip${selection.employee.can_work_day_shift ? " is-on" : ""}`}
+                      >
+                        Day
+                      </span>
+                      <span
+                        className={`emp-cap-chip${selection.employee.can_work_evening_shift ? " is-on" : ""}`}
+                      >
+                        Eve
+                      </span>
+                      <span
+                        className={`emp-cap-chip${selection.employee.can_work_night_shift ? " is-on" : ""}`}
+                      >
+                        Night
+                      </span>
+                      <span className="emp-cap-sep" aria-hidden="true" />
+                      <span
+                        className={`emp-cap-chip${selection.employee.can_work_weekdays ? " is-on" : ""}`}
+                      >
+                        Wkdy
+                      </span>
+                      <span
+                        className={`emp-cap-chip${selection.employee.can_work_weekends ? " is-on" : ""}`}
+                      >
+                        Wknd
+                      </span>
+                      <span
+                        className={`emp-cap-chip${selection.employee.can_work_holidays ? " is-on" : ""}`}
+                      >
+                        Hol
+                      </span>
+                      {selection.employee.can_work_ortho_or && (
+                        <span className="emp-cap-chip is-on">OR</span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="detail-header">
+                    <div>
+                      <h2 ref={heading} tabIndex={-1}>
+                        New employee
+                      </h2>
+                    </div>
+                    <div className="cluster">
+                      <SaveStatusPill dirty={dirty} feedback={feedback} />
                       <button
                         type="button"
+                        className="btn btn-quiet"
                         disabled={busy}
-                        className={`record-item${selected ? " is-selected" : ""}`}
-                        aria-current={selected ? "true" : undefined}
-                        data-employee={employee.id}
-                        onClick={() => choose(employee)}
+                        onClick={close}
                       >
-                        <span className="record-title">
-                          {label(employee.id, employee.display_name)}
-                          {selected && dirty && <UnsavedIndicator />}
-                          <RecordStatusTag record={employee} />
-                        </span>
-                        <span className="record-meta">
-                          {employmentLabels[employee.employment_type]}{" "}
-                          {schedule && minutes && (
-                            <span
-                              className="tag employee-hours"
-                              title={schedule.name + " scheduled hours"}
-                            >
-                              {formatHours(minutes[employee.id] ?? 0)}
-                            </span>
-                          )}{" "}
-                          ·
-                          <MinimumPhrase rule={employee} />
-                        </span>
+                        Close
                       </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-        </div>
-        <div className="split-detail">
-          {selection ? (
-            <>
-              <div className="detail-header">
-                <div>
-                  <h2 ref={heading} tabIndex={-1}>
-                    {selection.employee
-                      ? label(
-                          selection.employee.id,
-                          selection.employee.display_name,
-                        )
-                      : "New employee"}
-                  </h2>
-                </div>
-                <div className="cluster">
-                  <SaveStatusPill dirty={dirty} feedback={feedback} />
+                    </div>
+                  </div>
+                )}
+                <div
+                  className="tabs"
+                  role="tablist"
+                  aria-label="Employee sections"
+                  onKeyDown={onTabKeyDown}
+                >
+                  <button
+                    type="button"
+                    className="tab"
+                    {...tabProps(detailTab === "profile", `${tabsId}-profile`)}
+                    onClick={() => switchTab("profile")}
+                  >
+                    Profile &amp; hours
+                  </button>
+                  <button
+                    type="button"
+                    className="tab"
+                    {...tabProps(
+                      detailTab === "eligibility",
+                      `${tabsId}-eligibility`,
+                    )}
+                    onClick={() => switchTab("eligibility")}
+                  >
+                    Eligibility &amp; rotation
+                  </button>
                   {selection.employee && (
-                    <RecordStatusTag record={selection.employee} />
+                    <button
+                      type="button"
+                      className="tab"
+                      {...tabProps(
+                        detailTab === "restrictions",
+                        `${tabsId}-restrictions`,
+                      )}
+                      onClick={() => switchTab("restrictions")}
+                    >
+                      Restrictions
+                    </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-quiet"
-                    disabled={busy}
-                    onClick={close}
-                  >
-                    Close
-                  </button>
+                  {selection.employee && (
+                    <button
+                      type="button"
+                      className="tab"
+                      {...tabProps(
+                        detailTab === "schedule",
+                        `${tabsId}-schedule`,
+                      )}
+                      onClick={() => switchTab("schedule")}
+                    >
+                      Schedule &amp; time off
+                    </button>
+                  )}
                 </div>
-              </div>
-              <div
-                className="tabs"
-                role="tablist"
-                aria-label="Employee sections"
-                onKeyDown={onTabKeyDown}
-              >
-                <button
-                  type="button"
-                  className="tab"
-                  {...tabProps(detailTab === "profile")}
-                  onClick={() => switchTab("profile")}
+                <div
+                  className="tab-panel"
+                  {...panelProps(`${tabsId}-${detailTab}`)}
                 >
-                  Profile &amp; hours
-                </button>
-                <button
-                  type="button"
-                  className="tab"
-                  {...tabProps(detailTab === "eligibility")}
-                  onClick={() => switchTab("eligibility")}
-                >
-                  Eligibility &amp; rotation
-                </button>
-                {selection.employee && (
-                  <button
-                    type="button"
-                    className="tab"
-                    {...tabProps(detailTab === "restrictions")}
-                    onClick={() => switchTab("restrictions")}
+                  <div
+                    hidden={
+                      detailTab === "restrictions" || detailTab === "schedule"
+                    }
                   >
-                    Restrictions
-                  </button>
-                )}
-                {selection.employee && (
-                  <button
-                    type="button"
-                    className="tab"
-                    {...tabProps(detailTab === "schedule")}
-                    onClick={() => switchTab("schedule")}
-                  >
-                    Schedule &amp; time off
-                  </button>
+                    <EmployeeForm
+                      key={formKey}
+                      initial={selection.draft}
+                      employee={selection.employee}
+                      section={
+                        detailTab === "eligibility" ? "eligibility" : "profile"
+                      }
+                      busy={busy}
+                      onSave={save}
+                      onClose={close}
+                      onSwitchSection={(nextSec) => setDetailTab(nextSec)}
+                      onDirtyChange={setFormDirty}
+                      saveActionRef={saveActionRef}
+                      onArchive={() => {
+                        if (selection.employee)
+                          setConfirmation({
+                            kind: "archive",
+                            employee: selection.employee,
+                          });
+                      }}
+                      onDelete={() => {
+                        if (selection.employee)
+                          previewDelete(selection.employee);
+                      }}
+                      onReset={() => {
+                        if (selection.employee)
+                          previewReset(selection.employee);
+                      }}
+                    />
+                  </div>
+                  {detailTab === "schedule" && selection.employee && (
+                    <EmployeeSchedule
+                      employeeId={selection.employee.id}
+                      schedule={schedule}
+                      minutes={minutes?.[selection.employee.id] ?? 0}
+                      shifts={assigned.stale ? [] : (assigned.data ?? [])}
+                      loading={dashboard.loading || assigned.loading}
+                      error={dashboard.error || assigned.error}
+                      onRetry={() => {
+                        dashboard.reload();
+                        assigned.reload();
+                      }}
+                    >
+                      <SetScheduleSection
+                        key={formKey}
+                        employee={selection.employee}
+                        edits={restrictions}
+                      />
+                    </EmployeeSchedule>
+                  )}
+                  {detailTab === "restrictions" && selection.employee && (
+                    <EmployeeRestrictions
+                      edits={restrictions}
+                      key={formKey}
+                      employee={selection.employee}
+                    />
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="emp-roster-overview">
+                <div className="emp-overview-head">
+                  <h2>Department roster summary</h2>
+                  <p className="muted">
+                    Select a staff member from the list to edit their profile,
+                    or open the department Role Matrix to audit capabilities and
+                    position restrictions in bulk.
+                  </p>
+                </div>
+                {list.data && list.data.length > 0 && (
+                  <>
+                    {showRoster && (
+                      <div className="emp-kpi-grid">
+                        <div className="emp-kpi-card">
+                          <span className="emp-kpi-label">Active roster</span>
+                          <strong className="emp-kpi-val display">
+                            {roster.active}
+                          </strong>
+                          <span className="fine-print">
+                            {roster.full_time} FT · {roster.part_time} PT ·{" "}
+                            {roster.prn} PRN
+                          </span>
+                        </div>
+                        <div className="emp-kpi-card">
+                          <span className="emp-kpi-label">Night-eligible</span>
+                          <strong className="emp-kpi-val display">
+                            {roster.night}
+                          </strong>
+                          <span className="fine-print">
+                            {roster.weekend} weekend-eligible
+                          </span>
+                        </div>
+                        <div className="emp-kpi-card">
+                          <span className="emp-kpi-label">
+                            Explicit availability
+                          </span>
+                          <strong className="emp-kpi-val display">
+                            {roster.explicit}
+                          </strong>
+                          <span className="fine-print">
+                            Require entered dates before scheduling
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    <div className="cluster" style={{ gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => setViewMode("matrix")}
+                      >
+                        Open Role Matrix →
+                      </button>
+                      {visible[0] && (
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => choose(visible[0]!)}
+                        >
+                          Edit {label(visible[0].id, visible[0].display_name)}
+                        </button>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
-              <div
-                hidden={
-                  detailTab === "restrictions" || detailTab === "schedule"
-                }
-              >
-                <EmployeeForm
-                  key={formKey}
-                  initial={selection.draft}
-                  employee={selection.employee}
-                  section={
-                    detailTab === "eligibility" ? "eligibility" : "profile"
-                  }
-                  busy={busy}
-                  onSave={save}
-                  onClose={close}
-                  onSwitchSection={(nextSec) => setDetailTab(nextSec)}
-                  onDirtyChange={setFormDirty}
-                  saveActionRef={saveActionRef}
-                  onArchive={() => {
-                    if (selection.employee)
-                      setConfirmation({
-                        kind: "archive",
-                        employee: selection.employee,
-                      });
-                  }}
-                  onDelete={() => {
-                    if (selection.employee) previewDelete(selection.employee);
-                  }}
-                  onReset={() => {
-                    if (selection.employee) previewReset(selection.employee);
-                  }}
-                />
-              </div>
-              {detailTab === "schedule" && selection.employee && (
-                <EmployeeSchedule
-                  employeeId={selection.employee.id}
-                  schedule={schedule}
-                  minutes={minutes?.[selection.employee.id] ?? 0}
-                  shifts={assigned.stale ? [] : (assigned.data ?? [])}
-                  loading={dashboard.loading || assigned.loading}
-                  error={dashboard.error || assigned.error}
-                  onRetry={() => {
-                    dashboard.reload();
-                    assigned.reload();
-                  }}
-                >
-                  <SetScheduleSection
-                    key={formKey}
-                    employee={selection.employee}
-                    edits={restrictions}
-                  />
-                </EmployeeSchedule>
-              )}
-              {detailTab === "restrictions" && selection.employee && (
-                <EmployeeRestrictions
-                  edits={restrictions}
-                  key={formKey}
-                  employee={selection.employee}
-                />
-              )}
-            </>
-          ) : (
-            <div className="split-empty">
-              <h2>Select an employee</h2>
-              <p>
-                Choose a staff member from the list to view or edit their
-                profile, or add a new employee.
-              </p>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
       {confirmation?.kind === "archive" && (
         <Confirmation
           title={`Archive ${label(confirmation.employee.id, confirmation.employee.display_name)}?`}

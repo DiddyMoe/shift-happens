@@ -200,6 +200,7 @@ export function useBoardInteractions({
     draggingShift,
     dragCandidates,
     keyboardSwapSource,
+    startSwap: setKeyboardSwapSource,
     cancelButton,
     cancelSwap,
     handleCardClick,

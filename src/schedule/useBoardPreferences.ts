@@ -1,16 +1,20 @@
+import { onAppEvent } from "../lib/appEvents";
 import { readPreference, writePreference } from "../lib/preferences";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
+  applyMultiWeekLayout,
   applyShiftCardStyle,
   rememberBoardDensity,
   rememberedBoardDensity,
+  rememberedMultiWeekLayout,
   rememberedShiftCardStyle,
   type BoardDensity,
+  type MultiWeekLayout,
   type ShiftCardStyle,
 } from "../lib/theme";
 
 export type BoardView = "employees" | "positions" | "handoff" | "fairness";
-export type BoardHorizon = "1w" | "2w" | "4w";
+export type BoardHorizon = "1w" | "2w" | "4w" | "6w";
 
 function usePreference<T extends string | boolean>(
   key: string,
@@ -34,18 +38,37 @@ export function useBoardPreferences() {
   );
   const [horizon, setHorizon] = usePreference<BoardHorizon>(
     "shifthappens.boardHorizon",
-    (value) => (value === "1w" || value === "4w" ? value : "2w"),
+    (value) =>
+      value === "1w" || value === "4w" || value === "6w" ? value : "2w",
   );
   const [showOverlay, setShowOverlay] = usePreference(
     "shifthappens.showAvailabilityOverlay",
     (value) => value === "1",
   );
+  const [fatigueLens, setFatigueLens] = usePreference(
+    "shifthappens.fatigueLens",
+    (value) => value === "1",
+  );
+  // Legend starts hidden to reclaim vertical board space; toggleable in Display ▾.
   const [showLegend, setShowLegend] = usePreference(
     "shifthappens.showBoardLegend",
-    (value) => value !== "0",
+    (value) => value === "1",
   );
   const [density, setDensity] = useState(rememberedBoardDensity);
   const [cardStyle, setCardStyle] = useState(rememberedShiftCardStyle);
+  const [multiWeekLayout, setMultiWeekLayout] = useState(
+    rememberedMultiWeekLayout,
+  );
+
+  useEffect(() => {
+    const offCards = onAppEvent("shift-cards", setCardStyle);
+    const offLayout = onAppEvent("multi-week-layout", setMultiWeekLayout);
+    return () => {
+      offCards();
+      offLayout();
+    };
+  }, []);
+
   return {
     view,
     setView,
@@ -53,17 +76,24 @@ export function useBoardPreferences() {
     setHorizon,
     showOverlay,
     setShowOverlay,
+    fatigueLens,
+    setFatigueLens,
     showLegend,
     setShowLegend,
     density,
-    setDensity(next: BoardDensity) {
+    setDensity: (next: BoardDensity) => {
       setDensity(next);
       rememberBoardDensity(next);
     },
     cardStyle,
-    setCardStyle(next: ShiftCardStyle) {
+    setCardStyle: (next: ShiftCardStyle) => {
       setCardStyle(next);
       applyShiftCardStyle(next);
+    },
+    multiWeekLayout,
+    setMultiWeekLayout: (next: MultiWeekLayout) => {
+      setMultiWeekLayout(next);
+      applyMultiWeekLayout(next);
     },
   };
 }

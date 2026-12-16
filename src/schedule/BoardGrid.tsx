@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Popover } from "../Popover";
 import { shortWeekdays, shortMonths } from "../lib/calendar";
-import { boardShiftClock, initials, isOpen } from "../lib/board";
+import { boardShiftClock, isOpen } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { magnetStyle } from "../lib/magnetColor";
 import type { Assignment } from "../lib/schedules";
@@ -23,43 +23,141 @@ export function BoardHeader({
   view,
   today,
   previewDate,
+  hoverDate,
   dailyCoverage,
-  coverageNotice,
+  onZoomToWeek,
+  theadRef,
 }: CoverageProps & {
   horizon: BoardHorizon;
   view: BoardView;
   today: string;
   previewDate: string | undefined;
+  hoverDate?: string | undefined;
+  onZoomToWeek?: ((date: string) => void) | undefined;
+  theadRef?: React.RefObject<HTMLTableSectionElement | null> | undefined;
 }) {
+  const showWeekBands = horizon === "4w" || horizon === "6w";
+  const weekBands = useMemo(() => {
+    if (!showWeekBands) return [];
+    const bands: {
+      key: string;
+      label: string;
+      span: number;
+      zoomDate: string | undefined;
+      even: boolean;
+    }[] = [];
+    for (let i = 0; i < days.length; i += 7) {
+      const slice = days.slice(i, i + 7);
+      if (!slice.length) continue;
+      const a = slice[0]!;
+      const b = slice.at(-1)!;
+      const mA = shortMonths[Number(a.date.slice(5, 7)) - 1] ?? "";
+      const mB = shortMonths[Number(b.date.slice(5, 7)) - 1] ?? "";
+      const dA = Number(a.date.slice(8));
+      const dB = Number(b.date.slice(8));
+      const spanText =
+        mA === mB ? `${mA} ${dA}–${dB}` : `${mA} ${dA}–${mB} ${dB}`;
+      const wk = Math.floor(i / 7) + 1;
+      bands.push({
+        key: a.date,
+        label: `Wk ${wk} · ${spanText}`,
+        span: slice.length,
+        zoomDate: slice.find((d) => d.inRange)?.date,
+        even: wk % 2 === 0,
+      });
+    }
+    return bands;
+  }, [days, showWeekBands]);
+
   return (
-    <thead>
-      <tr>
+    <thead ref={theadRef}>
+      {showWeekBands && (
+        <tr className="board-week-bands">
+          <th scope="col" className="board-corner" aria-label="Weeks">
+            {horizon === "6w" ? "6 weeks" : "4 weeks"}
+          </th>
+          {weekBands.map((band, bi) => (
+            <th
+              key={band.key}
+              colSpan={band.span}
+              className={[
+                bi > 0 ? "is-week-start" : "",
+                band.even ? "is-week-even" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {onZoomToWeek && band.zoomDate ? (
+                <button
+                  type="button"
+                  className="board-week-band-btn"
+                  title={`Zoom into 1W view for ${band.label}`}
+                  onClick={() => onZoomToWeek(band.zoomDate!)}
+                >
+                  <span>{band.label}</span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+              ) : (
+                <span className="board-week-band-btn">{band.label}</span>
+              )}
+            </th>
+          ))}
+        </tr>
+      )}
+      <tr className="board-day-row">
         <th scope="col" className="board-corner">
-          {view === "employees" ? "Staff & hours" : "Position"}
+          {view === "employees" ? (
+            <span className="board-corner-load">
+              <span>Staff · Load</span>
+              <span
+                className="board-corner-tick"
+                title="Vertical reference tick marks the weekly overtime threshold"
+              >
+                | OT
+              </span>
+            </span>
+          ) : (
+            "Position"
+          )}
         </th>
         {days.map((d, idx) => {
           const isWeekStart = d.startsWeek;
           const weekNum = Math.floor(idx / 7) + 1;
           const coverage = dailyCoverage.get(d.date);
-          const tones = coverage?.slotTones ?? [];
           const holiday = coverage?.holiday;
           const showMonth =
             idx === 0 || d.date.slice(0, 7) !== days[idx - 1]?.date.slice(0, 7);
           const monthLabel = shortMonths[Number(d.date.slice(5, 7)) - 1] ?? "";
+          const headerTitle = [
+            `${shortWeekdays[d.weekday]} ${d.date}`,
+            holiday,
+            coverage?.periodSummary,
+            coverage?.shortfallHint,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          const activePeriods =
+            !showWeekBands && coverage && coverage.total > 0
+              ? (["day", "evening", "night"] as const)
+                  .map((key) => ({ key, p: coverage.periods[key] }))
+                  .filter(({ p }) => p.total > 0)
+              : [];
           return (
             <th
               key={d.date}
               scope="col"
               className={[
                 d.weekday === 0 || d.weekday === 6 ? "is-weekend" : "",
+                weekNum % 2 === 0 && showWeekBands ? "is-week-even" : "",
                 d.date === previewDate ? "is-focused-col" : "",
+                d.date === hoverDate ? "is-hover-col" : "",
                 d.date === today ? "is-today" : "",
                 isWeekStart ? "is-week-start" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
-              title={`${shortWeekdays[d.weekday]} ${d.date} ${holiday ?? ""}`}
-              aria-label={`${shortWeekdays[d.weekday]} ${d.date}${d.date === today ? ", today" : ""}${holiday ? `, ${holiday}` : ""}`}
+              title={headerTitle}
+              aria-label={`${shortWeekdays[d.weekday]} ${d.date}${d.date === today ? ", today" : ""}${holiday ? `, ${holiday}` : ""}${coverage?.periodSummary ? `, ${coverage.periodSummary}` : ""}`}
             >
               <span className="board-day-eyebrow">
                 {showMonth ? (
@@ -71,29 +169,39 @@ export function BoardHeader({
               </span>
               <span className="board-day">
                 <span className="board-day-name">
-                  {horizon === "4w"
+                  {horizon === "4w" || horizon === "6w"
                     ? shortWeekdays[d.weekday]?.[0]
                     : shortWeekdays[d.weekday]}
                 </span>
                 <span className="board-day-num">{d.date.slice(8)}</span>
               </span>
-              {horizon !== "4w" && (
-                <span className="day-coverage-ticks" aria-hidden="true">
-                  {tones.map((tone, i) => (
-                    <span
-                      key={i}
-                      className={
-                        tone !== "ok"
-                          ? `is-${tone}`
-                          : coverageNotice
-                            ? "is-pending"
-                            : ""
-                      }
-                    />
-                  ))}
+              {holiday && <span className="board-day-note">{holiday}</span>}
+              {activePeriods.length > 0 && (
+                <span className="eid-period-bars" aria-hidden="true">
+                  {activePeriods.map(({ key, p }) => {
+                    const tone =
+                      p.errors > 0
+                        ? "is-error"
+                        : p.open > 0
+                          ? "is-warn"
+                          : "is-ok";
+                    return (
+                      <span
+                        key={key}
+                        className={`eid-period-seg ${tone}`}
+                        title={`${key}: ${p.filled}/${p.total}`}
+                      />
+                    );
+                  })}
                 </span>
               )}
-              {holiday && <span className="board-day-note">{holiday}</span>}
+              {horizon === "1w" && coverage?.shortfallHint && (
+                <span
+                  className={`eid-shortfall-hint${coverage.errors > 0 ? " is-error" : ""}`}
+                >
+                  {coverage.shortfallHint}
+                </span>
+              )}
             </th>
           );
         })}
@@ -182,9 +290,19 @@ export function BoardFooter({
                   if (jump) onSelect?.(jump);
                 }}
               >
-                <span aria-hidden="true">{symbol}</span>
-                <span>
-                  {cov.filled}/{cov.total}
+                <span className="cov-foot-row">
+                  <span aria-hidden="true">{symbol}</span>
+                  <span>
+                    {cov.filled}/{cov.total}
+                  </span>
+                </span>
+                <span className="cov-foot-bar" aria-hidden="true">
+                  <span
+                    className="cov-foot-fill"
+                    style={{
+                      width: `${Math.min(100, Math.round((cov.filled / Math.max(1, cov.total)) * 100))}%`,
+                    }}
+                  />
                 </span>
               </button>
             </td>
@@ -202,39 +320,88 @@ const noHours: StaffWindowMetrics = {
   targetMinutes: null,
   overtimeMinutes: 0,
   underMinimum: false,
+  maxConsecutiveDays: 0,
+  maxNightStreak: 0,
+  quickTurnaroundCount: 0,
+  shortestQuickTurnaroundMinutes: null,
+  employmentType: null,
 };
 
-function StaffHoursRing({
-  name,
-  pct,
-  tone,
+const shortEmpType = {
+  full_time: "FT",
+  part_time: "PT",
+  prn: "PRN",
+} as const;
+
+/**
+ * Stephen Few Bullet Graph for staff weekly/window hours:
+ * Replaces circular SVG rings with an aligned horizontal bar along a shared
+ * 0 → 1.2×OT scale so managers can scan shortfalls, target fit, overtime, and
+ * hover-preview deltas vertically down the roster in <0.5s.
+ */
+function StaffBulletBar({
+  baseMinutes,
+  projectedMinutes,
+  targetMinutes,
+  otThresholdMinutes,
+  overtimeMinutes,
+  underMinimum,
+  affected,
 }: {
-  name: string;
-  pct: number;
-  tone: string;
+  baseMinutes: number;
+  projectedMinutes: number;
+  targetMinutes: number | null;
+  otThresholdMinutes: number;
+  overtimeMinutes: number;
+  underMinimum: boolean;
+  affected: boolean;
 }) {
+  const maxScale = Math.max(60, Math.round(otThresholdMinutes * 1.2));
+  const otTickPct = Math.min(96, (otThresholdMinutes / maxScale) * 100);
+  const targetPct =
+    targetMinutes && targetMinutes > 0
+      ? Math.min(100, (targetMinutes / maxScale) * 100)
+      : null;
+  const shownBase = affected
+    ? Math.min(baseMinutes, projectedMinutes)
+    : projectedMinutes;
+  const basePct = Math.min(100, (shownBase / maxScale) * 100);
+  const deltaMinutes = affected ? Math.abs(projectedMinutes - baseMinutes) : 0;
+  const deltaPct = Math.min(100 - basePct, (deltaMinutes / maxScale) * 100);
+  const tone =
+    overtimeMinutes > 0
+      ? "is-danger"
+      : underMinimum
+        ? "is-warn"
+        : targetMinutes && projectedMinutes >= targetMinutes
+          ? "is-ok"
+          : "is-marker";
+  const deltaTone =
+    projectedMinutes < baseMinutes
+      ? "is-removing"
+      : overtimeMinutes > 0
+        ? "is-danger"
+        : "is-adding";
   return (
-    <svg
-      className="staff-ring"
-      width="30"
-      height="30"
-      viewBox="0 0 30 30"
-      aria-hidden="true"
-    >
-      <circle cx="15" cy="15" r="13" stroke="var(--rule)" />
-      <circle
-        cx="15"
-        cy="15"
-        r="13"
-        pathLength="100"
-        stroke={`var(--${tone})`}
-        strokeDasharray={`${pct} 100`}
-        transform="rotate(-90 15 15)"
+    <div className="staff-bullet-track" aria-hidden="true">
+      {targetPct !== null && (
+        <span
+          className="staff-bullet-target-band"
+          style={{ width: `${targetPct}%` }}
+        />
+      )}
+      <span
+        className={`staff-bullet-fill ${tone}`}
+        style={{ width: `${basePct}%` }}
       />
-      <text x="15" y="19" textAnchor="middle">
-        {initials(name)}
-      </text>
-    </svg>
+      {deltaPct > 0 && (
+        <span
+          className={`staff-bullet-delta ${deltaTone}`}
+          style={{ left: `${basePct}%`, width: `${deltaPct}%` }}
+        />
+      )}
+      <span className="staff-bullet-tick" style={{ left: `${otTickPct}%` }} />
+    </div>
   );
 }
 
@@ -245,6 +412,9 @@ export function BoardRowHeader({
   affected,
   staffMetrics,
   projected,
+  otThresholdMinutes = 2400,
+  maxConsecutiveLimit = 5,
+  onRowContextMenu,
 }: {
   row: ReturnType<typeof useBoardRows>["rows"][number];
   view: BoardView;
@@ -252,6 +422,15 @@ export function BoardRowHeader({
   affected: boolean;
   staffMetrics: ReadonlyMap<string, StaffWindowMetrics> | null;
   projected: ReadonlyMap<string, StaffWindowMetrics> | null;
+  otThresholdMinutes?: number | undefined;
+  maxConsecutiveLimit?: number | undefined;
+  onRowContextMenu?:
+    | ((
+        e: React.MouseEvent<HTMLElement>,
+        rowKey: string,
+        label: string,
+      ) => void)
+    | undefined;
 }) {
   const copyNames = row.copyNames && [...row.copyNames].join(" / ");
   const original =
@@ -260,40 +439,68 @@ export function BoardRowHeader({
       : undefined;
   const metrics =
     affected && original ? (projected?.get(row.key) ?? noHours) : original;
-  const pct =
-    metrics?.targetMinutes && metrics.targetMinutes > 0
-      ? Math.min(
-          100,
-          Math.floor(
-            (metrics.visiblePaidMinutes / metrics.targetMinutes) * 100,
-          ),
-        )
-      : null;
-  return (
-    <th scope="row">
-      <div className="staff-row-head">
-        {metrics && (
-          <StaffHoursRing
-            name={row.label}
-            pct={pct ?? 0}
-            tone={
-              affected
-                ? "highlight"
-                : metrics.overtimeMinutes
-                  ? "danger"
-                  : metrics.underMinimum
-                    ? "warn"
-                    : pct === 100
-                      ? "ok"
-                      : "marker"
+  const hasQuickTurn = (metrics?.quickTurnaroundCount ?? 0) > 0;
+  const highStreak =
+    (metrics?.maxConsecutiveDays ?? 0) >= Math.max(4, maxConsecutiveLimit);
+  const highNights = (metrics?.maxNightStreak ?? 0) >= 3;
+  const strainBadge =
+    metrics && (hasQuickTurn || highStreak || highNights)
+      ? hasQuickTurn
+        ? {
+            tone: "is-danger",
+            text: `⚡${metrics.shortestQuickTurnaroundMinutes !== null ? formatHours(metrics.shortestQuickTurnaroundMinutes) : "Short"}`,
+            title: `${metrics.quickTurnaroundCount} quick turnaround${metrics.quickTurnaroundCount === 1 ? "" : "s"} in view${highStreak ? ` · ${metrics.maxConsecutiveDays} consecutive days` : ""}`,
+          }
+        : highNights
+          ? {
+              tone: "is-warn",
+              text: `☾${metrics.maxNightStreak}d`,
+              title: `${metrics.maxNightStreak} consecutive night shifts in view`,
             }
-          />
-        )}
+          : {
+              tone: "is-warn",
+              text: `${metrics.maxConsecutiveDays}d`,
+              title: `${metrics.maxConsecutiveDays} consecutive working days in view`,
+            }
+      : null;
+
+  return (
+    <th
+      scope="row"
+      onContextMenu={
+        onRowContextMenu && view === "employees" && !row.open
+          ? (e) => onRowContextMenu(e, row.key, row.label)
+          : undefined
+      }
+    >
+      <div className="staff-row-head">
         <div className="staff-label">
           <div className="staff-row-top">
             <span className="staff-row-name" title={row.label}>
               {row.label}
             </span>
+            {metrics && (
+              <span
+                className={`staff-hours-inline${metrics.overtimeMinutes > 0 ? " is-danger" : affected ? " is-highlight" : ""}`}
+                title="Paid hours in view"
+              >
+                {affected && original
+                  ? `${formatHours(original.visiblePaidMinutes)}→${formatHours(metrics.visiblePaidMinutes)}`
+                  : formatHours(metrics.visiblePaidMinutes)}
+              </span>
+            )}
+            {onRowContextMenu && view === "employees" && !row.open && (
+              <button
+                type="button"
+                className="board-row-ctx-trigger"
+                aria-label={`Actions for ${row.label}`}
+                aria-haspopup="menu"
+                title={`Actions for ${row.label} (or right-click)`}
+                onClick={(e) => onRowContextMenu(e, row.key, row.label)}
+              >
+                ⋮
+              </button>
+            )}
           </div>
           {copyNames && (
             <span className="board-row-meta" title={copyNames}>
@@ -301,38 +508,58 @@ export function BoardRowHeader({
             </span>
           )}
           {row.open ? (
-            <span className="board-row-meta">{openInWindow} open in view</span>
+            <span className="board-row-meta">
+              {openInWindow} open in view
+              {openInWindow > 0 && " · Pinned"}
+            </span>
           ) : metrics ? (
             <>
+              <StaffBulletBar
+                baseMinutes={original?.visiblePaidMinutes ?? 0}
+                projectedMinutes={metrics.visiblePaidMinutes}
+                targetMinutes={metrics.targetMinutes}
+                otThresholdMinutes={otThresholdMinutes}
+                overtimeMinutes={metrics.overtimeMinutes}
+                underMinimum={metrics.underMinimum}
+                affected={affected}
+              />
               <div className="staff-hours-row">
-                <span title="Paid hours in view. Minimum targets appear only for whole workweeks or pay periods.">
-                  {affected && original && (
-                    <span
-                      className={metrics.overtimeMinutes ? "delta-ot" : "delta"}
-                    >
-                      {formatHours(original.visiblePaidMinutes)} →{" "}
-                    </span>
-                  )}
-                  {formatHours(metrics.visiblePaidMinutes)}
-                  {!affected && metrics.targetMinutes !== null
-                    ? ` / ${formatHours(metrics.targetMinutes)}`
+                <span
+                  className="staff-sub-meta"
+                  title="Employment type and minimum target for complete periods in view"
+                >
+                  {metrics.employmentType
+                    ? shortEmpType[metrics.employmentType]
+                    : "Staff"}
+                  {metrics.targetMinutes !== null
+                    ? ` · ${formatHours(metrics.targetMinutes)}`
                     : ""}
                 </span>
-                {metrics.overtimeMinutes > 0 ? (
-                  <span
-                    className="staff-ot-badge"
-                    title={`${formatHours(metrics.overtimeMinutes)} overtime across workweeks touching this view, including scheduled days outside the view`}
-                  >
-                    OT
-                  </span>
-                ) : metrics.underMinimum ? (
-                  <span
-                    className="staff-under-badge"
-                    title="Below minimum target in a complete period"
-                  >
-                    Low
-                  </span>
-                ) : null}
+                <span className="staff-badges-inline">
+                  {strainBadge && (
+                    <span
+                      className={`staff-strain-badge ${strainBadge.tone}`}
+                      title={strainBadge.title}
+                    >
+                      {strainBadge.text}
+                    </span>
+                  )}
+                  {metrics.overtimeMinutes > 0 ? (
+                    <span
+                      className="staff-ot-badge"
+                      title={`${formatHours(metrics.overtimeMinutes)} overtime across workweeks touching this view`}
+                    >
+                      +{formatHours(metrics.overtimeMinutes)} OT
+                    </span>
+                  ) : metrics.underMinimum ? (
+                    <span
+                      className="staff-under-badge"
+                      title="Below minimum target in a complete period"
+                    >
+                      Low
+                    </span>
+                  ) : null}
+                </span>
               </div>
             </>
           ) : (
@@ -393,7 +620,11 @@ export function BoardLegend({
   }, [assignments]);
 
   return (
-    <div className="board-legend" aria-label="Board legend and shortcuts">
+    <div
+      className="board-legend"
+      role="group"
+      aria-label="Board legend and shortcuts"
+    >
       <div className="board-legend-items">
         {legendChips.slice(0, 6)}
         {legendChips.length > 6 && (

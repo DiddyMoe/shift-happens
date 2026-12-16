@@ -1,17 +1,21 @@
 @layer components {
   .hol-year-field {
     display: grid;
-    gap: 5px;
+    gap: 6px;
   }
   .hol-year-label {
-    color: var(--ink-2);
+    color: var(--ink);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
   }
   .hol-year-stepper {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+  }
+  .hol-year-stepper .btn {
+    min-height: 34px;
+    padding-inline: 10px;
   }
   .hol-year-stepper input {
     width: 82px;

@@ -8,20 +8,31 @@ import {
 import { useLocation, useNavigate } from "react-router";
 import { managerRoutes } from "./lib/appManifest";
 import { trapDialogFocus } from "./lib/dialogFocus";
+import {
+  employmentLabels,
+  listEmployees,
+  type Employee,
+} from "./lib/employees";
+import { readCommandResult } from "./lib/ipc";
+import { displayLocalDate } from "./lib/localDate";
+import { listSchedules, type Schedule } from "./lib/schedules";
 import { THEMES, type ThemePreference } from "./lib/themes";
 
 interface CommandItem {
   readonly id: string;
-  readonly group: "Quick actions" | "Screens" | "Color themes";
+  readonly group:
+    "Quick actions" | "People" | "Schedules" | "Screens" | "Color themes";
   readonly label: string;
   readonly detail: string;
   readonly keywords: string;
+  readonly shortcut?: string | undefined;
   readonly run: () => void;
 }
 
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  onOpenTriage: () => void;
   onOpenWelcome: () => void;
   onOpenHelp: () => void;
   onToggleSidebar: () => void;
@@ -32,6 +43,7 @@ interface CommandPaletteProps {
 export function CommandPalette({
   open,
   onClose,
+  onOpenTriage,
   onOpenWelcome,
   onOpenHelp,
   onToggleSidebar,
@@ -47,12 +59,21 @@ export function CommandPalette({
     pathname === "/" ? new URLSearchParams(search).get("id") : null;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [loadingEntities, setLoadingEntities] = useState(false);
+  const [entitiesError, setEntitiesError] = useState(false);
+  const keyboardNavRef = useRef(false);
+  const [entities, setEntities] = useState<{
+    employees: readonly Employee[];
+    schedules: readonly Schedule[];
+  }>({ employees: [], schedules: [] });
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
       setQuery("");
       setActiveIndex(0);
+      setEntitiesError(false);
+      setLoadingEntities(true);
     }
   }
 
@@ -67,6 +88,36 @@ export function CommandPalette({
     }
   }, [open]);
 
+  // Load active staff and schedules lazily when the palette opens for instant entity search.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    let failed = false;
+    void Promise.all([
+      listEmployees("active", null, "", { omit_notes: true })
+        .then(readCommandResult)
+        .catch(() => {
+          failed = true;
+          return [] as Employee[];
+        }),
+      listSchedules("non_archived")
+        .then(readCommandResult)
+        .catch(() => {
+          failed = true;
+          return [] as Schedule[];
+        }),
+    ]).then(([employees, schedules]) => {
+      if (!cancelled) {
+        setEntities({ employees, schedules });
+        setEntitiesError(failed);
+        setLoadingEntities(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
   const items = useMemo<readonly CommandItem[]>(() => {
     const go = (path: string) => () => {
       onClose();
@@ -75,9 +126,32 @@ export function CommandPalette({
     const scheduleAction = (open: string) =>
       go(
         "/?" +
-          new URLSearchParams(scheduleId ? { id: scheduleId, open } : { open }),
+          new URLSearchParams(
+            scheduleId ? { id: scheduleId, open } : { open },
+          ).toString(),
       );
     const quickActions: CommandItem[] = [
+      {
+        id: "action-triage",
+        group: "Quick actions",
+        label: "Open Morning Triage",
+        detail:
+          "Review pending PTO, due drafts, unpublished finals, and backup health",
+        keywords: "attention inbox triage pto overdue publish backup morning",
+        shortcut: "Ctrl+I",
+        run: () => {
+          onClose();
+          onOpenTriage();
+        },
+      },
+      {
+        id: "action-calloff",
+        group: "Quick actions",
+        label: "Cover a call-off…",
+        detail: "Find compliant replacements for an unplanned absence",
+        keywords: "sick absent replace coverage emergency callout call off",
+        run: scheduleAction("calloff"),
+      },
       {
         id: "action-generate",
         group: "Quick actions",
@@ -108,9 +182,10 @@ export function CommandPalette({
       {
         id: "action-help",
         group: "Quick actions",
-        label: "Open Help & Quick Reference (F1)",
+        label: "Open Help & Quick Reference",
         detail: "How-to guides, shortcuts, and printable cheat sheet",
         keywords: "docs manual f1 shortcuts",
+        shortcut: "F1",
         run: () => {
           onClose();
           onOpenHelp();
@@ -119,15 +194,34 @@ export function CommandPalette({
       {
         id: "action-sidebar",
         group: "Quick actions",
-        label: "Toggle navigation sidebar (Ctrl+B)",
+        label: "Toggle navigation sidebar",
         detail: "Expand or collapse the left navigation rail",
         keywords: "collapse expand rail menu",
+        shortcut: "Ctrl+B",
         run: () => {
           onClose();
           onToggleSidebar();
         },
       },
     ];
+
+    const peopleItems: CommandItem[] = entities.employees.map((emp) => ({
+      id: `emp-${emp.id}`,
+      group: "People",
+      label: emp.display_name,
+      detail: `${emp.first_name} ${emp.last_name} · ${employmentLabels[emp.employment_type]}`,
+      keywords: `staff employee person ${emp.display_name} ${emp.first_name} ${emp.last_name} ${emp.employment_type}`,
+      run: go(`/employees?employee=${encodeURIComponent(emp.id)}`),
+    }));
+
+    const scheduleItems: CommandItem[] = entities.schedules.map((s) => ({
+      id: `plan-${s.id}`,
+      group: "Schedules",
+      label: s.name,
+      detail: `${s.status === "final" ? "Final" : "Draft"} · ${displayLocalDate(s.start_date)} to ${displayLocalDate(s.end_date)}`,
+      keywords: `schedule roster plan ${s.name} ${s.status} ${s.start_date}`,
+      run: go(`/?id=${encodeURIComponent(s.id)}`),
+    }));
 
     const screenItems: CommandItem[] = managerRoutes.map((route) => ({
       id: `route-${route.key}`,
@@ -150,12 +244,21 @@ export function CommandPalette({
       },
     }));
 
-    return [...quickActions, ...screenItems, ...themeItems];
+    return [
+      ...quickActions,
+      ...peopleItems,
+      ...scheduleItems,
+      ...screenItems,
+      ...themeItems,
+    ];
   }, [
     currentTheme,
+    entities.employees,
+    entities.schedules,
     navigate,
     onClose,
     onOpenHelp,
+    onOpenTriage,
     onOpenWelcome,
     onSelectTheme,
     onToggleSidebar,
@@ -165,15 +268,32 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) {
-      // Show quick actions + all screens by default; themes surface on search or scroll.
-      return items.filter((item) => item.group !== "Color themes");
+      // Show quick actions, recent schedules, and screens by default; people & themes appear on search.
+      return items.filter(
+        (item) =>
+          item.group === "Quick actions" ||
+          item.group === "Screens" ||
+          (item.group === "Schedules" &&
+            entities.schedules
+              .slice(0, 4)
+              .some((s) => `plan-${s.id}` === item.id)),
+      );
     }
     const terms = trimmed.split(/\s+/);
-    return items.filter((item) => {
-      const hay = `${item.label} ${item.detail} ${item.keywords}`.toLowerCase();
-      return terms.every((term) => hay.includes(term));
-    });
-  }, [items, query]);
+    const scored: { item: CommandItem; score: number }[] = [];
+    for (const item of items) {
+      const labelLow = item.label.toLowerCase();
+      const hay = `${labelLow} ${item.detail} ${item.keywords}`.toLowerCase();
+      if (!terms.every((term) => hay.includes(term))) continue;
+      let score = 0;
+      if (labelLow === trimmed) score += 100;
+      else if (labelLow.startsWith(trimmed)) score += 60;
+      else if (terms.every((term) => labelLow.includes(term))) score += 30;
+      scored.push({ item, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((entry) => entry.item);
+  }, [items, query, entities.schedules]);
 
   const safeIndex =
     filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
@@ -193,6 +313,7 @@ export function CommandPalette({
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
+      keyboardNavRef.current = true;
       setActiveIndex((i) =>
         filtered.length === 0 ? 0 : (i + 1) % filtered.length,
       );
@@ -200,6 +321,7 @@ export function CommandPalette({
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
+      keyboardNavRef.current = true;
       setActiveIndex((i) =>
         filtered.length === 0 ? 0 : (i - 1 + filtered.length) % filtered.length,
       );
@@ -232,7 +354,7 @@ export function CommandPalette({
               ref={inputRef}
               type="search"
               role="combobox"
-              aria-label="Jump to a screen, action, or color theme"
+              aria-label="Jump to an employee, schedule, screen, action, or theme"
               aria-expanded="true"
               aria-controls="cmdk-listbox"
               aria-activedescendant={
@@ -241,7 +363,7 @@ export function CommandPalette({
                   : undefined
               }
               className="cmdk-input"
-              placeholder="Jump to a screen, action, or color theme…"
+              placeholder="Jump to a person, schedule, screen, action, or theme…"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -251,59 +373,74 @@ export function CommandPalette({
             <button
               type="button"
               className="btn btn-quiet btn-sm"
+              aria-label="Close (Esc)"
               onClick={onClose}
             >
               Esc
             </button>
           </div>
+          <p className="visually-hidden" role="status">
+            {filtered.length === 0
+              ? ""
+              : `${filtered.length} ${filtered.length === 1 ? "match" : "matches"}`}
+          </p>
+          {filtered.length === 0 && (
+            <p className="cmdk-empty" role="status">
+              No matching staff, schedules, screens, actions, or themes.
+            </p>
+          )}
           <div
             ref={listRef}
             id="cmdk-listbox"
             className="cmdk-list"
             role="listbox"
             aria-label="Matching commands"
+            hidden={filtered.length === 0}
           >
-            {filtered.length === 0 ? (
-              <p className="cmdk-empty">
-                No matching screens, actions, or themes.
-              </p>
-            ) : (
-              filtered.map((item, index) => {
-                const showGroup =
-                  index === 0 || filtered[index - 1]?.group !== item.group;
-                return (
-                  <div key={item.id}>
-                    {showGroup && (
-                      <div className="cmdk-group-label" aria-hidden="true">
-                        {item.group}
-                      </div>
-                    )}
-                    <button
-                      id={`cmdk-opt-${item.id}`}
-                      data-cmdk-index={index}
-                      type="button"
-                      role="option"
-                      tabIndex={-1}
-                      aria-selected={index === safeIndex}
-                      className={`cmdk-item${index === safeIndex ? " is-active" : ""}`}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      onClick={item.run}
-                    >
-                      <div className="cmdk-item-main">
-                        <strong>{item.label}</strong>
-                        <span className="cmdk-item-detail">{item.detail}</span>
-                      </div>
-                      <span className="tag">{item.group}</span>
-                    </button>
-                  </div>
-                );
-              })
-            )}
+            {filtered.map((item, index) => {
+              const showGroup =
+                index === 0 || filtered[index - 1]?.group !== item.group;
+              return (
+                <div key={item.id} role="presentation">
+                  {showGroup && (
+                    <div className="cmdk-group-label" aria-hidden="true">
+                      {item.group}
+                    </div>
+                  )}
+                  <button
+                    id={`cmdk-opt-${item.id}`}
+                    data-cmdk-index={index}
+                    type="button"
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={index === safeIndex}
+                    className={`cmdk-item${index === safeIndex ? " is-active" : ""}`}
+                    onMouseMove={() => {
+                      if (keyboardNavRef.current) {
+                        keyboardNavRef.current = false;
+                        return;
+                      }
+                      if (activeIndex !== index) setActiveIndex(index);
+                    }}
+                    onClick={item.run}
+                  >
+                    <div className="cmdk-item-main">
+                      <strong>{item.label}</strong>
+                      <span className="cmdk-item-detail">{item.detail}</span>
+                    </div>
+                    {item.shortcut && <kbd>{item.shortcut}</kbd>}
+                  </button>
+                </div>
+              );
+            })}
           </div>
           <footer className="cmdk-footer">
             <span>
-              Type a theme name (like Nord, Paper, or Clinical) to switch
-              instantly
+              {loadingEntities
+                ? "Refreshing staff & schedules…"
+                : entitiesError
+                  ? "Some staff or schedule records couldn’t load."
+                  : "Type a staff name, schedule, “call off”, or theme (Nord, Clinical, Paper)"}
             </span>
             <span>↑↓ Navigate · Enter Select</span>
           </footer>

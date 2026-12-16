@@ -6,7 +6,43 @@ import type { Schedule } from "../lib/schedules";
 import type { ValidationResult } from "../lib/validation";
 import { PlanPicker } from "./PlanPicker";
 import { PlanTags } from "./PlanTags";
+import type { BoardView } from "./useBoardPreferences";
 import type { IssuesStatus } from "./useIssues";
+
+const VIEW_CHOICES: readonly (readonly [BoardView, string, string])[] = [
+  ["employees", "Staff", "View schedule by staff member"],
+  ["positions", "Position", "View schedule by department position"],
+  ["handoff", "Handoff", "View 24-hour day handoff timeline and scrubber"],
+  ["fairness", "Fairness", "View workload, weekend, night, and rest fairness"],
+];
+
+export function WorkspaceViewSwitcher({
+  view,
+  onChange,
+}: {
+  view: BoardView;
+  onChange: (next: BoardView) => void;
+}) {
+  return (
+    <div
+      className="segmented ws-view-switcher"
+      role="group"
+      aria-label="Board view"
+    >
+      {VIEW_CHOICES.map(([value, text, title]) => (
+        <button
+          key={value}
+          type="button"
+          title={title}
+          aria-pressed={view === value}
+          onClick={() => onChange(value)}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function PlanTitle({
   ref,
@@ -49,15 +85,19 @@ export function PlanTitle({
           triggerClassName="btn ws-title-picker"
           triggerLabel={
             <>
+              {kind === "current" && (
+                <span
+                  className="ws-status-dot is-current"
+                  title="Current schedule"
+                  aria-hidden="true"
+                />
+              )}
               <span className="ws-title-picker-text">{plan.name}</span>
               <MenuChevron />
             </>
           }
         />
         <span className="ws-kind">
-          {kind === "current" && (
-            <span className="tag tag-current">Current</span>
-          )}
           {kind === "most_recent" && <span className="tag">Most recent</span>}
           <PlanTags schedule={plan} current={false} />
         </span>
@@ -66,10 +106,8 @@ export function PlanTitle({
           {displayLocalDate(plan.end_date)}
         </span>
         {planDetail && <span className="fine-print">{planDetail}</span>}
-        {final && <span className="ws-readonly-hint">Read-only (Final)</span>}
-        {archived && (
-          <span className="ws-readonly-hint">Read-only (Archived)</span>
-        )}
+        {final && <span className="ws-readonly-hint">Read-only</span>}
+        {archived && <span className="ws-readonly-hint">Archived</span>}
       </div>
     </div>
   );
@@ -96,7 +134,7 @@ export function HistoryActions({
     <>
       <button
         type="button"
-        className="btn btn-sm"
+        className="btn btn-sm btn-quiet"
         disabled={disabled || !history.undo}
         aria-label={undoTitle}
         aria-keyshortcuts="Control+Z"
@@ -104,14 +142,13 @@ export function HistoryActions({
         onClick={undo}
       >
         <span aria-hidden="true">↶</span>
-        <span>Undo</span>
         {history.undo_count > 0 && (
           <span className="ws-count">{history.undo_count}</span>
         )}
       </button>
       <button
         type="button"
-        className="btn btn-sm"
+        className="btn btn-sm btn-quiet"
         disabled={disabled || !history.redo}
         aria-label={redoTitle}
         aria-keyshortcuts="Control+Y Control+Shift+Z"
@@ -119,7 +156,6 @@ export function HistoryActions({
         onClick={redo}
       >
         <span aria-hidden="true">↷</span>
-        <span>Redo</span>
         {history.redo_count > 0 && (
           <span className="ws-count">{history.redo_count}</span>
         )}
@@ -132,6 +168,12 @@ export function HistoryActions({
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
+/**
+ * Unified Schedule Health Pill (Endsley 3-Tier SA).
+ * Replaces Review issues + 4 redundant toolbar issue pills with one compact
+ * triage pill: click a tier segment to jump straight to that issue kind, or
+ * click the summary to open the full Issues panel.
+ */
 export function ReviewIssuesButton({
   ref,
   result,
@@ -141,6 +183,7 @@ export function ReviewIssuesButton({
   isDocked,
   issuesOpen,
   onClick,
+  onJumpTier,
 }: {
   ref: Ref<HTMLButtonElement>;
   result: ValidationResult | null;
@@ -150,45 +193,109 @@ export function ReviewIssuesButton({
   isDocked: boolean;
   issuesOpen: boolean;
   onClick: () => void;
+  onJumpTier?: ((kind: "error" | "open" | "warning") => void) | undefined;
 }) {
-  const issueCount = (result?.error_count ?? 0) + (result?.warning_count ?? 0);
+  const errors = result?.error_count ?? 0;
+  const warnings = Math.max(0, (result?.warning_count ?? 0) - openCount);
+  const issueCount = errors + (result?.warning_count ?? 0);
+  const incomplete = Boolean(result && (!result.complete || result.truncated));
+
   const issuesLabel =
     status === "checking"
-      ? "Review issues · Checking"
+      ? "Schedule health · Checking rules"
       : status === "failed"
-        ? "Review issues · Check failed"
+        ? "Schedule health · Check failed"
         : status === "idle"
-          ? "Review issues · Not checked"
-          : !result?.complete || result.truncated
-            ? `Review issues · Incomplete check · ${plural(issueCount, "finding", "findings")} returned · ${plural(openCount, "open shift", "open shifts")} on the schedule`
-            : `Review issues · ${plural(issueCount, "finding", "findings")} across the schedule · ${plural(openCount, "open shift", "open shifts")} · ${plural(Math.max(0, result.warning_count - openCount), "rule warning", "rule warnings")} · ${plural(result.error_count, "blocking error", "blocking errors")}`;
+          ? "Schedule health · Check rules"
+          : incomplete
+            ? `Schedule health · Incomplete check · ${plural(issueCount, "finding", "findings")} · ${plural(openCount, "open shift", "open shifts")}`
+            : `Schedule health · ${plural(errors, "blocker", "blockers")} · ${plural(openCount, "open shift", "open shifts")} · ${plural(warnings, "warning", "warnings")}`;
+
+  if (
+    status !== "done" ||
+    !result ||
+    (errors === 0 && openCount === 0 && warnings === 0 && !incomplete)
+  ) {
+    return (
+      <button
+        ref={ref}
+        type="button"
+        className="btn btn-sm"
+        disabled={disabled}
+        aria-pressed={isDocked ? issuesOpen : undefined}
+        aria-haspopup={isDocked ? undefined : "dialog"}
+        aria-label={issuesLabel}
+        title={issuesLabel}
+        onClick={onClick}
+      >
+        {status === "checking"
+          ? "Checking…"
+          : status === "failed"
+            ? "Check failed"
+            : status === "idle"
+              ? "Check issues"
+              : "✓ Ready"}
+      </button>
+    );
+  }
 
   return (
-    <button
-      ref={ref}
-      type="button"
-      className="btn btn-sm ws-issues"
-      disabled={disabled}
-      aria-pressed={isDocked ? issuesOpen : undefined}
-      aria-haspopup={isDocked ? undefined : "dialog"}
+    <div
+      className="ws-health-pill"
+      data-open={issuesOpen ? "true" : undefined}
+      role="group"
       aria-label={issuesLabel}
-      title={issuesLabel}
-      onClick={onClick}
     >
-      Review issues
-      <span className="ws-issues-status" aria-hidden="true">
-        {status === "checking" && "…"}
-        {status === "failed" && "failed"}
-        {status === "idle" && "check"}
-        {status === "done" && result && (
-          <span
-            className={`ws-issue ${result.error_count ? "is-error" : issueCount || !result.complete || result.truncated ? "is-warn" : "is-ok"}`}
-          >
-            {issueCount}
-            {(!result.complete || result.truncated) && "+"}
+      {errors > 0 && (
+        <button
+          type="button"
+          className="ws-health-seg is-error"
+          disabled={disabled}
+          title={`Jump to next blocking error (${errors} total)`}
+          onClick={() => (onJumpTier ? onJumpTier("error") : onClick())}
+        >
+          <span aria-hidden="true">●</span>
+          <span>
+            {errors} {errors === 1 ? "blocker" : "blockers"}
           </span>
-        )}
-      </span>
-    </button>
+        </button>
+      )}
+      {openCount > 0 && (
+        <button
+          type="button"
+          className="ws-health-seg is-open"
+          disabled={disabled}
+          title={`Jump to next open shift (${openCount} total)`}
+          onClick={() => (onJumpTier ? onJumpTier("open") : onClick())}
+        >
+          <span aria-hidden="true">○</span>
+          <span>{openCount} open</span>
+        </button>
+      )}
+      {warnings > 0 && (
+        <button
+          type="button"
+          className="ws-health-seg is-warn"
+          disabled={disabled}
+          title={`Jump to next advisory warning (${warnings} total)`}
+          onClick={() => (onJumpTier ? onJumpTier("warning") : onClick())}
+        >
+          <span aria-hidden="true">▲</span>
+          <span>{warnings}</span>
+        </button>
+      )}
+      <button
+        ref={ref}
+        type="button"
+        className="ws-health-seg"
+        disabled={disabled}
+        aria-pressed={isDocked ? issuesOpen : undefined}
+        aria-haspopup={isDocked ? undefined : "dialog"}
+        title="Open Issues panel"
+        onClick={onClick}
+      >
+        Issues{incomplete ? "+" : ""}
+      </button>
+    </div>
   );
 }

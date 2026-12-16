@@ -58,3 +58,14 @@ export function trapDialogFocus(event: KeyboardEvent<HTMLDialogElement>) {
   if (target) target.focus();
   else dialog.focus();
 }
+
+/** Whether a key press belongs to a field or an open dialog, so a one-key
+ * shortcut should leave it alone. */
+export function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest(
+      "input, textarea, select, [contenteditable='true'], dialog[open]",
+    ) !== null
+  );
+}

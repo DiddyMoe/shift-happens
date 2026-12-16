@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
+import { DirtyBar } from "../components/DirtyBar";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useLocalToday } from "../hooks/useLocalToday";
@@ -54,6 +55,14 @@ export function DateCoverage({
     desktopInvoke<Day>("get_date_coverage", { date }),
   );
   const mutation = useRecordMutation(onSavingChange);
+  // A save remounts the editor, so focus its heading once the reload ends.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (query.loading || !refocus.current) return;
+    refocus.current = false;
+    heading.current?.focus();
+  }, [query.loading]);
   useOtherScreenChanges(() => {
     if (!edits.dirty) query.reload();
   });
@@ -83,7 +92,10 @@ export function DateCoverage({
         success: Object.keys(changes).length
           ? "Coverage saved for " + date + "."
           : "Default restored for " + date + ".",
-        onSuccess: query.reload,
+        onSuccess: () => {
+          refocus.current = true;
+          query.reload();
+        },
       },
     );
   }
@@ -158,19 +170,19 @@ export function DateCoverage({
       )}
       {!parsed.ok ? (
         <p>Choose a date to see its coverage.</p>
-      ) : query.loading ? (
-        <p role="status">Resolving coverage…</p>
+      ) : day ? (
+        <DayEditor
+          key={day.date + day.version}
+          day={day}
+          edits={edits}
+          busy={mutation.busy}
+          refreshing={query.loading}
+          headingRef={heading}
+          save={save}
+          clearFeedback={() => mutation.setFeedback(null)}
+        />
       ) : (
-        day && (
-          <DayEditor
-            key={day.date + day.version}
-            day={day}
-            edits={edits}
-            busy={mutation.busy}
-            save={save}
-            clearFeedback={() => mutation.setFeedback(null)}
-          />
-        )
+        query.loading && <p role="status">Resolving coverage…</p>
       )}
     </div>
   );
@@ -180,12 +192,17 @@ function DayEditor({
   day,
   edits,
   busy,
+  refreshing,
+  headingRef,
   save,
   clearFeedback,
 }: {
   day: Day;
   edits: DraftSwitch;
   busy: boolean;
+  /** A same-date reload keeps this editor visible but inert. */
+  refreshing: boolean;
+  headingRef: RefObject<HTMLHeadingElement | null>;
   save: (changes: Record<string, number>) => void;
   clearFeedback: () => void;
 }) {
@@ -225,9 +242,29 @@ function DayEditor({
   }
   const count = Object.keys(changes).length;
   return (
-    <section className="stack" aria-label="Coverage for one date">
+    <section
+      className={`stack${refreshing ? " is-refreshing" : ""}`}
+      inert={refreshing}
+      aria-busy={refreshing}
+      aria-label="Coverage for one date"
+    >
+      {!stale && (
+        <DirtyBar
+          dirty={edits.dirty}
+          busy={busy}
+          saveLabel={`Save for ${day.date}`}
+          saveDisabled={!valid || !total}
+          onSave={() => save(changes)}
+          onDiscard={() => {
+            setValues(initial);
+            clearFeedback();
+          }}
+        />
+      )}
       <div className="cluster">
-        <h3 className="pc-title">{day.template}</h3>
+        <h3 ref={headingRef} tabIndex={-1} className="pc-title">
+          {day.template}
+        </h3>
         <span className="tag">
           {day.custom ? "Custom holiday coverage" : "Weekday default"}
         </span>

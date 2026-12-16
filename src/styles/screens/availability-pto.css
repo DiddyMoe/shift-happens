@@ -33,6 +33,11 @@
   .avail-table .display {
     white-space: nowrap;
   }
+  .tag-block {
+    background: var(--board-2);
+    border: 1px solid var(--rule-strong);
+    color: var(--ink-2);
+  }
   .avail-window {
     gap: 6px;
   }
@@ -71,17 +76,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px 14px;
-  }
-  .timeline-type label {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    font-size: 13px;
-  }
-  .timeline-type select {
-    width: auto;
-    min-height: 30px;
-    padding-block: 3px;
   }
   .timeline-toolbar-group {
     display: flex;
@@ -150,10 +144,77 @@
     overflow: auto;
     max-height: 70dvh;
     scroll-padding: 96px 8px 8px var(--timeline-staff-width);
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board);
     user-select: none;
+  }
+  .timeline-quick-chooser {
+    position: fixed;
+    z-index: 46;
+    width: min(284px, calc(100vw - 24px));
+    padding: 10px 12px 12px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board);
+    color: var(--ink);
+    box-shadow: var(--overlay-shadow);
+    display: grid;
+    gap: 10px;
+  }
+  .timeline-chooser-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--rule-alpha);
+    font-size: 13px;
+  }
+  .timeline-chooser-dates {
+    display: block;
+    margin-top: 2px;
+    color: var(--ink-3);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .timeline-chooser-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .timeline-chooser-btn {
+    padding: 7px 9px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--board-2);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    transition:
+      border-color 110ms ease,
+      background-color 110ms ease;
+  }
+  .timeline-chooser-btn:hover {
+    border-color: var(--rule-strong);
+    background: var(--board);
+  }
+  .timeline-chooser-btn.is-pto-approved {
+    border-color: color-mix(in oklab, var(--danger) 45%, var(--rule));
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .timeline-chooser-btn.is-pto-requested {
+    border-color: color-mix(in oklab, var(--warn) 45%, var(--rule));
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .timeline-chooser-btn.is-avail {
+    border-color: color-mix(in oklab, var(--ok) 45%, var(--rule));
+    background: var(--ok-soft);
+    color: var(--ok);
   }
   .timeline-table {
     width: 100%;
@@ -193,6 +254,33 @@
     color: var(--ink-3);
     font-size: 11px;
     font-weight: 600;
+  }
+  .timeline-month-tag {
+    display: inline-block;
+    margin-bottom: 2px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--board-2);
+    color: var(--ink-2);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .timeline-table thead th.is-month-start {
+    border-left: 1.5px solid var(--rule-strong);
+  }
+  .timeline-undo-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    background: var(--board-2);
+    font-size: 13px;
   }
   .timeline-day-num {
     display: block;
@@ -303,6 +391,26 @@
     background: var(--ok-soft);
     border-color: var(--ok);
     color: var(--ok);
+  }
+  .timeline-footer-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px 16px;
+  }
+  .timeline-keys-details {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .timeline-keys-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .timeline-keys-details p {
+    margin: 4px 0 0;
+    max-width: 52ch;
   }
   .timeline-legend {
     display: flex;

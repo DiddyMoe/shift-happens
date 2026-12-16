@@ -17,9 +17,14 @@ export function useBoardKeys(
   disabled: boolean | undefined,
   interactive: boolean,
   page: number,
+  /** Changes whenever the board shows a different set of day columns. */
+  layout: string,
   movePage: (step: number) => void,
 ) {
   const last = useRef("");
+  /** Row and column of the cell that last held focus. */
+  const cell = useRef<readonly [number, number] | null>(null);
+  const view = useRef("");
   const stop = useRef<HTMLButtonElement | null>(null);
   const inside = useRef(false);
   const order = useRef<HTMLButtonElement[] | null>(null);
@@ -32,6 +37,10 @@ export function useBoardKeys(
 
   useLayoutEffect(() => {
     order.current = null;
+    // The remembered cell only means something on the page it was seen on.
+    const shown = `${page} ${layout}`;
+    if (view.current !== shown) cell.current = null;
+    view.current = shown;
     const root = wrap.current;
     if (!root) {
       stop.current = null;
@@ -45,14 +54,13 @@ export function useBoardKeys(
       active.matches(enabled)
         ? active
         : null;
+    const same = last.current
+      ? root.querySelector<HTMLButtonElement>(
+          `button[data-board-key="${CSS.escape(last.current)}"]:enabled`,
+        )
+      : null;
     const next =
-      focused ??
-      (last.current
-        ? root.querySelector<HTMLButtonElement>(
-            `button[data-board-key="${CSS.escape(last.current)}"]:enabled`,
-          )
-        : null) ??
-      root.querySelector<HTMLButtonElement>(enabled);
+      focused ?? same ?? root.querySelector<HTMLButtonElement>(enabled);
     mark(next);
     // A scrollable, empty board is still keyboard accessible.
     root.setAttribute("tabindex", next ? "-1" : "0");
@@ -62,9 +70,18 @@ export function useBoardKeys(
       (active === document.body || active === root) &&
       !document.querySelector("dialog[open]")
     ) {
-      (next ?? root).focus();
+      // A removed shift leaves an empty cell: stay there, not at the top.
+      const emptied =
+        same || !cell.current
+          ? null
+          : root
+              .querySelector("table")
+              ?.rows[cell.current[0]]?.cells[
+                cell.current[1]
+              ]?.querySelector<HTMLButtonElement>("button:enabled");
+      (emptied ?? next ?? root).focus();
     }
-  }, [wrap, rows, coverage, disabled, interactive, page]);
+  }, [wrap, rows, coverage, disabled, interactive, page, layout]);
 
   function onFocusCapture(event: FocusEvent<HTMLDivElement>) {
     inside.current = true;
@@ -72,15 +89,19 @@ export function useBoardKeys(
     if (!(button instanceof HTMLButtonElement) || !button.dataset.boardKey)
       return;
     last.current = button.dataset.boardKey;
+    const td = button.closest("td");
+    const tr = td?.closest("tr");
+    cell.current = td && tr ? [tr.rowIndex, td.cellIndex] : null;
     mark(button);
     button.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function onBlurCapture(event: FocusEvent<HTMLDivElement>) {
-    if (
-      event.relatedTarget ||
-      (event.target.isConnected && !event.target.matches(":disabled"))
-    )
-      inside.current = false;
+    // A cell that loses focus by being disabled or removed held the focus,
+    // even when its arrival was not seen: a closing menu hands focus back
+    // while React is not listening.
+    inside.current =
+      !event.relatedTarget &&
+      (!event.target.isConnected || event.target.matches(":disabled"));
   }
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (
@@ -120,7 +141,9 @@ export function useBoardKeys(
       const buttons = (order.current ??= [
         ...table.querySelectorAll<HTMLButtonElement>(enabled),
       ]);
-      buttons[buttons.indexOf(button) + step]?.focus();
+      // An empty cell is its own tab stop and has no place in this order.
+      const at = buttons.indexOf(button);
+      if (at >= 0) buttons[at + step]?.focus();
       return;
     }
     const stack = [...td.querySelectorAll<HTMLButtonElement>(enabled)];

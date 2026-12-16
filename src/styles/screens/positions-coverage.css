@@ -105,7 +105,7 @@
   .cov-matrix-scroll {
     /* Give sticky headers and totals a vertical scrollport. Keep keyboard
        focus clear of both and of the pinned position column. */
-    max-height: clamp(22rem, 100dvh - 28rem, 72dvh);
+    max-height: clamp(24rem, 100dvh - 22rem, 76dvh);
     scroll-padding: 60px 6px 62px 218px;
     overflow: auto;
     border: 1px solid var(--rule-strong);
@@ -214,15 +214,7 @@
     background: color-mix(in oklab, var(--card-accent) 12%, var(--board-2));
     color: var(--ink);
   }
-  :root[data-theme="light"] .cov-shift-pill,
-  :root[data-theme="clinical-calm"] .cov-shift-pill,
-  :root[data-theme="paper-sepia"] .cov-shift-pill,
-  :root[data-theme="catppuccin-latte"] .cov-shift-pill,
-  :root[data-theme="rose-pine-dawn"] .cov-shift-pill,
-  :root[data-theme="solarized-light"] .cov-shift-pill,
-  :root[data-theme="everforest-light"] .cov-shift-pill,
-  :root[data-theme="high-contrast-light"] .cov-shift-pill,
-  :root[data-theme="colorblind-safe"] .cov-shift-pill {
+  :root[data-color-scheme="light"] .cov-shift-pill {
     --card-accent: var(--magnet-accent-light, var(--marker));
   }
   .cov-pill-info {
@@ -265,6 +257,14 @@
   }
   .cov-step-btn:hover:not([aria-disabled="true"]) {
     border-color: var(--highlight);
+  }
+  .cov-step-btn.is-remove-step {
+    border-color: color-mix(in oklab, var(--danger) 48%, var(--rule-strong));
+    color: var(--danger);
+  }
+  .cov-step-btn.is-remove-step:hover:not([aria-disabled="true"]) {
+    border-color: var(--danger);
+    background: var(--danger-soft);
   }
   .cov-step-btn[aria-disabled="true"] {
     opacity: 0.4;

@@ -21,6 +21,7 @@ import { formatHours } from "../lib/duration";
 import { localWeekday, parseLocalDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import type { Assignment } from "../lib/schedules";
+import type { FatigueHighlight } from "../lib/schedulingPolicy";
 import type { BoardView, BoardHorizon } from "./useBoardPreferences";
 
 function LockIcon() {
@@ -138,6 +139,8 @@ export const Magnet = memo(function Magnet({
   assignment,
   view,
   selected,
+  multiSelected = false,
+  callOffAffected = false,
   disabled,
   horizon = "1w",
   dense = false,
@@ -147,8 +150,12 @@ export const Magnet = memo(function Magnet({
   isDragging = false,
   isSwapSource = false,
   issueSeverity,
+  issueLabel,
   issueMessages,
+  fatigueHighlight,
   onSelect,
+  onMultiToggle,
+  onContextMenu,
   onDragStart,
   onDragEnd,
   onDropOnCard,
@@ -157,6 +164,8 @@ export const Magnet = memo(function Magnet({
   assignment: Assignment;
   view: BoardView;
   selected: boolean;
+  multiSelected?: boolean | undefined;
+  callOffAffected?: boolean | undefined;
   disabled?: boolean | undefined;
   horizon?: BoardHorizon;
   dense?: boolean;
@@ -166,8 +175,14 @@ export const Magnet = memo(function Magnet({
   isDragging?: boolean | undefined;
   isSwapSource?: boolean | undefined;
   issueSeverity?: "error" | "warning" | undefined;
+  issueLabel?: string | undefined;
   issueMessages?: readonly string[] | undefined;
+  fatigueHighlight?: FatigueHighlight | undefined;
   onSelect?: ((assignment: Assignment) => void) | undefined;
+  onMultiToggle?: ((assignment: Assignment) => void) | undefined;
+  onContextMenu?:
+    | ((e: React.MouseEvent<HTMLButtonElement>, a: Assignment) => void)
+    | undefined;
   onDragStart?: ((assignment: Assignment) => void) | undefined;
   onDragEnd?: (() => void) | undefined;
   onDropOnCard?: ((target: Assignment) => void) | undefined;
@@ -200,6 +215,7 @@ export const Magnet = memo(function Magnet({
     open ? "open shift" : employeeLabel(assignment),
     assignment.locked ? "locked" : null,
     hasNote ? "has note" : null,
+    multiSelected ? "in the selection" : null,
     issueSeverity === "error"
       ? "has blocking error"
       : issueSeverity === "warning"
@@ -212,7 +228,7 @@ export const Magnet = memo(function Magnet({
   let label = title;
   if (showPosition) {
     // Keep short manager-defined labels intact before abbreviating longer names.
-    if (horizon === "4w" && position.length > 3)
+    if ((horizon === "4w" || horizon === "6w") && position.length > 3)
       label = shortPositionCode(assignment);
     else if (horizon === "1w" && position === "Midnight / Night Shift")
       label = "Midnight";
@@ -236,8 +252,12 @@ export const Magnet = memo(function Magnet({
       <span className="magnet-title">
         <span>{label}</span>
         <span className="magnet-badges" aria-hidden="true">
+          {multiSelected && <span className="magnet-multi-check">✓</span>}
           {isPreview && !issueSeverity && (
             <span className="preview-check">✓</span>
+          )}
+          {open && horizon === "1w" && !dense && (
+            <span className="magnet-open-cta">+ Fill</span>
           )}
           {issueSeverity === "error" && (
             <span
@@ -259,14 +279,25 @@ export const Magnet = memo(function Magnet({
           {assignment.locked && <LockIcon />}
         </span>
       </span>
-      <span className="magnet-time">
-        <span>{boardShiftClock(assignment, dense)}</span>
-        {isNight && (
-          <span className="magnet-overnight" title="Overnight / night shift">
-            ☾
-          </span>
-        )}
-      </span>
+      {issueSeverity === "error" && issueLabel && horizon === "1w" && !dense ? (
+        <span className="magnet-error-cause">{issueLabel}</span>
+      ) : fatigueHighlight && horizon === "1w" && !dense ? (
+        <span
+          className={`magnet-fatigue-cause is-${fatigueHighlight.kind}`}
+          title={fatigueHighlight.detail}
+        >
+          {fatigueHighlight.label} · {boardShiftClock(assignment, true)}
+        </span>
+      ) : (
+        <span className="magnet-time">
+          <span>{boardShiftClock(assignment, dense)}</span>
+          {isNight && (
+            <span className="magnet-overnight" title="Overnight / night shift">
+              ☾
+            </span>
+          )}
+        </span>
+      )}
     </>
   );
   const className = [
@@ -276,6 +307,9 @@ export const Magnet = memo(function Magnet({
     isMoving && "is-preview-moving",
     open ? "is-open" : "",
     issueSeverity && `has-${issueSeverity}`,
+    multiSelected ? "is-multi-selected" : "",
+    callOffAffected ? "is-calloff-affected" : "",
+    fatigueHighlight ? `is-fatigue-${fatigueHighlight.kind}` : "",
     canDragCard ? "is-draggable" : "",
     isDragging ? "is-dragging" : "",
     isSwapSource ? "is-swap-target" : "",
@@ -343,8 +377,21 @@ export const Magnet = memo(function Magnet({
         onDropOnCard(assignment);
       }}
       onKeyDown={onKeyDown ? (e) => onKeyDown(e, assignment) : undefined}
-      onClick={() => {
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              setShowDetails(false);
+              onContextMenu(e, assignment);
+            }
+          : undefined
+      }
+      onClick={(e) => {
         setShowDetails(false);
+        if ((e.ctrlKey || e.metaKey || e.shiftKey) && onMultiToggle) {
+          e.preventDefault();
+          onMultiToggle(assignment);
+          return;
+        }
         onSelect(assignment);
       }}
     >
@@ -374,7 +421,8 @@ export const Magnet = memo(function Magnet({
           </div>
           {shiftName && shiftName !== position && <p>{shiftName}</p>}
           {assignment.position_display_snapshot &&
-            assignment.position_name_snapshot !== position && (
+            assignment.position_name_snapshot !== position &&
+            assignment.position_name_snapshot !== shiftName && (
               <p>{assignment.position_name_snapshot}</p>
             )}
           <p className="magnet-hover-date">
@@ -394,6 +442,13 @@ export const Magnet = memo(function Magnet({
                   {issueMessages.length - 2 === 1 ? "issue" : "issues"}
                 </p>
               )}
+            </div>
+          )}
+          {fatigueHighlight && (
+            <div
+              className={`magnet-hover-issue ${fatigueHighlight.kind === "clopening" ? "is-error" : "is-warn"}`}
+            >
+              <p>{fatigueHighlight.detail}</p>
             </div>
           )}
           {hasNote && <p className="magnet-hover-note">“{clippedNote}”</p>}

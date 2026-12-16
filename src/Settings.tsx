@@ -1,7 +1,12 @@
 import { ThemeCard } from "./components/ThemeCard";
 import { capitalize } from "./lib/text";
-import { sundayFirst as weekdays } from "./lib/calendar";
-import { Activity, useRef, useState, type SubmitEvent } from "react";
+import {
+  sundayFirst as weekdays,
+  weekdayLabels,
+  weekdayOffset,
+} from "./lib/calendar";
+import { localWeekday, parseLocalDate } from "./lib/localDate";
+import { Activity, useId, useRef, useState, type SubmitEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useCommandQuery } from "./hooks/useCommandQuery";
@@ -21,12 +26,15 @@ import {
   type ThemePreference,
 } from "./lib/ipc";
 import {
+  applyMultiWeekLayout,
   applyShiftCardStyle,
+  rememberedMultiWeekLayout,
   rememberedShiftCardStyle,
+  type MultiWeekLayout,
   type ShiftCardStyle,
 } from "./lib/theme";
 import { THEME_CATEGORIES, THEMES } from "./lib/themes";
-import { tabProps, useTablistKeys } from "./hooks/useTablistKeys";
+import { panelProps, tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import {
   Confirmation,
   DirtyPageGuard,
@@ -164,11 +172,13 @@ function SettingForm({
   reload,
   pending,
   onDraft,
+  onSaved,
 }: {
   setting: SettingView;
   reload: () => void;
   pending: RuleDraft | undefined;
   onDraft: (value: RuleDraft | null) => void;
+  onSaved: (saved: SettingView) => void;
 }) {
   const [current, setCurrent] = useState(setting);
   const [input, setDraft] = useState(() => draftText(setting));
@@ -211,6 +221,7 @@ function SettingForm({
       success: "Saved.",
       onSuccess: (saved) => {
         if (pending) onDraft(null);
+        onSaved(saved);
         setCurrent(saved);
         setDraft(draftText(saved));
         setAnchorChange(null);
@@ -242,121 +253,138 @@ function SettingForm({
   }
 
   return (
-    <form ref={form} className="set-item" onSubmit={submit} aria-busy={busy}>
-      <div className="set-item-head">
-        <label htmlFor={editable ? id : undefined}>{labels[current.key]}</label>
-        {!editable && <span className="tag tag-muted">Read-only</span>}
-      </div>
-      <p id={`${id}-description`} className="field-help">
-        {current.key === "quick_turnaround_rule_enabled"
-          ? "Check minimum rest between shifts during automatic draft generation. Recovery shifts still require rest when this is off."
-          : current.description}
-        {inHours(current) && ". Enter 10.5 or 10:30 for ten and a half hours."}
-      </p>
-      {!editable ? (
-        <p className="set-value">{displayValue(current)}</p>
-      ) : (
-        <div className="set-item-control">
-          {current.value_type === "boolean" ? (
-            <div className="cluster" style={{ gap: 10 }}>
-              <label>
-                <input
+    <form ref={form} className="set-row" onSubmit={submit} aria-busy={busy}>
+      <div className="set-row-main">
+        <div className="set-row-copy">
+          <div className="set-item-head">
+            <label htmlFor={editable ? id : undefined}>
+              {labels[current.key]}
+            </label>
+            {!editable && <span className="tag tag-muted">Read-only</span>}
+          </div>
+          <p id={`${id}-description`} className="field-help">
+            {current.key === "quick_turnaround_rule_enabled"
+              ? "Check minimum rest between shifts during automatic draft generation. Recovery shifts still require rest when this is off."
+              : current.description}
+            {inHours(current) &&
+              ". Enter 10.5 or 10:30 for ten and a half hours."}
+          </p>
+        </div>
+        {!editable ? (
+          <p className="set-value">{displayValue(current)}</p>
+        ) : (
+          <div className="set-row-control">
+            <div className="set-item-control">
+              {current.value_type === "boolean" ? (
+                <div className="cluster" style={{ gap: 10 }}>
+                  <label className="set-switch">
+                    <input
+                      id={id}
+                      type="checkbox"
+                      role="switch"
+                      checked={draft === "true"}
+                      disabled={busy}
+                      aria-describedby={`${id}-description`}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setDraft(String(next));
+                        save({ kind: "boolean", value: next });
+                      }}
+                    />
+                    <span className="set-switch-track" aria-hidden="true">
+                      <span className="set-switch-thumb" />
+                    </span>
+                    <span className="set-switch-text">
+                      {draft === "true" ? "On" : "Off"}
+                    </span>
+                  </label>
+                  <span className="tag tag-muted">
+                    {busy
+                      ? "Saving…"
+                      : feedback && !feedback.failed
+                        ? "✓ Saved"
+                        : "Auto-saves"}
+                  </span>
+                </div>
+              ) : current.value_type === "weekday" ? (
+                <select
                   id={id}
-                  type="checkbox"
-                  checked={draft === "true"}
+                  value={draft}
                   disabled={busy}
                   aria-describedby={`${id}-description`}
-                  onChange={(e) => {
-                    const next = e.target.checked;
-                    setDraft(String(next));
-                    save({ kind: "boolean", value: next });
-                  }}
+                  onChange={(e) => edit(e.target.value)}
+                >
+                  {weekdays.map((v) => (
+                    <option key={v} value={v}>
+                      {capitalize(v)}
+                    </option>
+                  ))}
+                </select>
+              ) : current.value_type === "date" ? (
+                <input
+                  id={id}
+                  type="date"
+                  value={draft}
+                  disabled={busy}
+                  aria-describedby={`${id}-description`}
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  onChange={(e) => edit(e.target.value)}
                 />
-                {draft === "true" ? "Enabled" : "Disabled"}
-              </label>
-              <span className="tag tag-muted">
-                {busy
-                  ? "Saving…"
-                  : feedback && !feedback.failed
-                    ? "✓ Saved"
-                    : "Auto-saves"}
-              </span>
+              ) : inHours(current) ? (
+                <input
+                  id={id}
+                  type="text"
+                  inputMode="decimal"
+                  value={draft}
+                  disabled={busy}
+                  aria-describedby={`${id}-description`}
+                  onChange={(e) => edit(e.target.value)}
+                />
+              ) : (
+                <input
+                  id={id}
+                  type="number"
+                  value={draft}
+                  disabled={busy}
+                  aria-describedby={`${id}-description`}
+                  placeholder={current.nullable ? "Off" : undefined}
+                  min={current.nullable ? 0 : 1}
+                  max={current.nullable ? 365 : 31}
+                  step={1}
+                  onChange={(e) => edit(e.target.value)}
+                />
+              )}
+              {current.value_type !== "boolean" && (
+                <div className="cluster" hidden={!changed && !busy}>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={
+                      busy || !changed || stale || feedback?.stale === true
+                    }
+                  >
+                    {busy ? "Saving…" : "Save"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    disabled={busy || !changed}
+                    onClick={() => {
+                      onDraft(null);
+                      setDraft(draftText(current));
+                      if (!feedback?.stale) setFeedback(null);
+                      focusControl();
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
             </div>
-          ) : current.value_type === "weekday" ? (
-            <select
-              id={id}
-              value={draft}
-              disabled={busy}
-              aria-describedby={`${id}-description`}
-              onChange={(e) => edit(e.target.value)}
-            >
-              {weekdays.map((v) => (
-                <option key={v} value={v}>
-                  {capitalize(v)}
-                </option>
-              ))}
-            </select>
-          ) : current.value_type === "date" ? (
-            <input
-              id={id}
-              type="date"
-              value={draft}
-              disabled={busy}
-              aria-describedby={`${id}-description`}
-              min="0001-01-01"
-              max="9999-12-31"
-              onChange={(e) => edit(e.target.value)}
-            />
-          ) : inHours(current) ? (
-            <input
-              id={id}
-              type="text"
-              inputMode="decimal"
-              value={draft}
-              disabled={busy}
-              aria-describedby={`${id}-description`}
-              onChange={(e) => edit(e.target.value)}
-            />
-          ) : (
-            <input
-              id={id}
-              type="number"
-              value={draft}
-              disabled={busy}
-              aria-describedby={`${id}-description`}
-              placeholder={current.nullable ? "Off" : undefined}
-              min={current.nullable ? 0 : 1}
-              max={current.nullable ? 365 : 31}
-              step={1}
-              onChange={(e) => edit(e.target.value)}
-            />
-          )}
-          {current.value_type !== "boolean" && (
-            <div className="cluster" hidden={!changed && !busy}>
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm"
-                disabled={busy || !changed || stale || feedback?.stale === true}
-              >
-                {busy ? "Saving…" : "Save"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                disabled={busy || !changed}
-                onClick={() => {
-                  onDraft(null);
-                  setDraft(draftText(current));
-                  if (!feedback?.stale) setFeedback(null);
-                  focusControl();
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
       {current.key === "two_week_period_anchor_date" &&
         current.value === null && (
           <p className="notice notice-warn">
@@ -429,8 +457,15 @@ export function Settings({
   const [drafts, setDrafts] = useState(
     new Map<SettingView["key"], RuleDraft>(),
   );
+  // Saves made here don't reload `data`, so the preview reads them from here.
+  const [savedRows, setSavedRows] = useState(
+    new Map<SettingView["key"], SettingView>(),
+  );
   const [cardStyle, setCardStyle] = useState<ShiftCardStyle>(
     rememberedShiftCardStyle,
+  );
+  const [multiWeekLayout, setMultiWeekLayout] = useState<MultiWeekLayout>(
+    rememberedMultiWeekLayout,
   );
   const tabParam = params.get("tab");
   const activeTab: SettingsTab =
@@ -445,6 +480,7 @@ export function Settings({
     setParams(updated, { replace: true });
   }
   const onTabKeyDown = useTablistKeys(SETTINGS_TABS, activeTab, setTab);
+  const tabsId = useId();
 
   const settings = useCommandQuery("settings", getSettings);
   useOtherScreenChanges(settings.reload);
@@ -453,6 +489,54 @@ export function Settings({
   const holidayYearSetting = data?.find(
     (s) => s.key === "holiday_rotation_start_year",
   );
+
+  // Live plain-English rule preview combining saved settings with any typed drafts.
+  const rulePreview = (() => {
+    if (!data) return null;
+    const readLive = (key: SettingView["key"]): SettingValue | null => {
+      const loaded = data.find((s) => s.key === key);
+      if (!loaded) return null;
+      const own = savedRows.get(key);
+      const setting = own && own.revision > loaded.revision ? own : loaded;
+      const pending = drafts.get(key);
+      if (pending) {
+        const parsed = parseDraft(setting, pending.text);
+        if (parsed.ok) return parsed.value;
+      }
+      return setting.value;
+    };
+    const wk = readLive("workweek_start_weekday");
+    const maxDays = readLive("max_consecutive_workdays");
+    const restOn = readLive("quick_turnaround_rule_enabled");
+    const restMins = readLive("minimum_rest_minutes_between_shifts");
+    const restMinutesNum = restMins?.kind === "integer" ? restMins.value : null;
+    const maxDaysNum = maxDays?.kind === "integer" ? maxDays.value : null;
+    const wkName = wk?.kind === "weekday" ? capitalize(wk.value) : null;
+    const restEnabled = restOn?.kind === "boolean" ? restOn.value : true;
+
+    let turnaroundExample = "";
+    if (restMinutesNum !== null && restMinutesNum >= 0) {
+      const nextTotal = (19 * 60 + restMinutesNum) % 1440;
+      const hh = String(Math.floor(nextTotal / 60)).padStart(2, "0");
+      const mm = String(nextTotal % 60).padStart(2, "0");
+      const nextDays = Math.floor((19 * 60 + restMinutesNum) / 1440);
+      const daySuffix = nextDays > 0 ? ` (+${nextDays}d)` : "";
+      turnaroundExample = restEnabled
+        ? `A shift ending at 19:00 allows next start at ${hh}:${mm}${daySuffix} (${formatHours(restMinutesNum)} rest)`
+        : `Minimum rest check is off for auto-drafting (recovery shifts still require ${formatHours(restMinutesNum)})`;
+    }
+    // A two-week pay period is two whole workweeks, so it starts with one.
+    const anchor = readLive("two_week_period_anchor_date");
+    const periodStart =
+      anchor?.kind === "date" ? parseLocalDate(anchor.value) : null;
+    const periodDay =
+      periodStart?.ok &&
+      wk?.kind === "weekday" &&
+      weekdayOffset(periodStart.value, wk.value) !== 0
+        ? weekdayLabels[weekdays[localWeekday(periodStart.value)]]
+        : null;
+    return { turnaroundExample, maxDaysNum, wkName, periodDay };
+  })();
 
   return (
     <section className="page" aria-labelledby="page-title">
@@ -476,7 +560,7 @@ export function Settings({
         <button
           type="button"
           className="tab"
-          {...tabProps(activeTab === "rules")}
+          {...tabProps(activeTab === "rules", `${tabsId}-rules`)}
           onClick={() => setTab("rules")}
         >
           Scheduling rules
@@ -484,7 +568,7 @@ export function Settings({
         <button
           type="button"
           className="tab"
-          {...tabProps(activeTab === "appearance")}
+          {...tabProps(activeTab === "appearance", `${tabsId}-appearance`)}
           onClick={() => setTab("appearance")}
         >
           Appearance &amp; Themes ({THEMES.length})
@@ -492,204 +576,295 @@ export function Settings({
         <button
           type="button"
           className="tab"
-          {...tabProps(activeTab === "welcome")}
+          {...tabProps(activeTab === "welcome", `${tabsId}-welcome`)}
           onClick={() => setTab("welcome")}
         >
           Welcome &amp; System
         </button>
       </div>
 
-      {activeTab === "appearance" && (
-        <div className="set-themes">
-          <section className="panel" style={{ marginBottom: 18 }}>
-            <div className="set-themes-intro" style={{ marginBottom: 10 }}>
-              <div>
-                <h2 style={{ fontSize: 16, marginBottom: 4 }}>
-                  Board shift card style
-                </h2>
-                <p className="field-help" style={{ margin: 0 }}>
-                  Choose calm tinted cards with a crisp color accent bar
-                  (recommended for low eye strain in dark &amp; clinical themes)
-                  or classic solid-fill magnets.
-                </p>
-              </div>
-              <div
-                className="segmented"
-                role="group"
-                aria-label="Board shift card style"
-              >
-                <button
-                  type="button"
-                  aria-pressed={cardStyle === "tinted"}
-                  onClick={() => {
-                    setCardStyle("tinted");
-                    applyShiftCardStyle("tinted");
-                  }}
-                >
-                  Tinted cards (Recommended)
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={cardStyle === "solid"}
-                  onClick={() => {
-                    setCardStyle("solid");
-                    applyShiftCardStyle("solid");
-                  }}
-                >
-                  Classic solid magnets
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <div className="set-themes-intro">
-            <p className="muted">
-              Select any palette below to apply and save it immediately across
-              every screen. Shift cards automatically keep WCAG AA text contrast
-              on every theme.
-            </p>
-            <span className="tag tag-ok">Saves automatically</span>
-          </div>
-
-          {THEME_CATEGORIES.map((category) => {
-            const group = THEMES.filter((item) => item.category === category);
-            return (
-              <section key={category} className="set-theme-group">
-                <h2>{category}</h2>
-                <div className="theme-gallery">
-                  {group.map((item) => (
-                    <ThemeCard
-                      key={item.id}
-                      theme={item}
-                      selected={theme === item.id}
-                      onSelect={onSelectTheme}
-                      showActive
-                    />
-                  ))}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      )}
-
-      <Activity mode={activeTab === "rules" ? "visible" : "hidden"}>
-        <div className="set-narrow">
-          {settings.error && (
-            <LoadError message={settings.error} onRetry={settings.reload} />
-          )}
-          {data === null
-            ? !settings.error && (
-                <p className="status-line" role="status">
-                  Loading saved settings…
-                </p>
-              )
-            : ruleGroups.map((group) => {
-                const rows = group.keys.flatMap((key) =>
-                  data.filter((setting) => setting.key === key),
-                );
-                return (
-                  rows.length > 0 && (
-                    <section key={group.title} className="set-group">
-                      <h2>{group.title}</h2>
-                      {rows.map((setting) => (
-                        <SettingForm
-                          key={`${setting.key}:${setting.revision}`}
-                          setting={setting}
-                          reload={settings.reload}
-                          pending={drafts.get(setting.key)}
-                          onDraft={(value) =>
-                            setDrafts((previous) => {
-                              const next = new Map(previous);
-                              if (value) next.set(setting.key, value);
-                              else next.delete(setting.key);
-                              return next;
-                            })
-                          }
-                        />
-                      ))}
-                    </section>
-                  )
-                );
-              })}
-        </div>
-      </Activity>
-
-      {activeTab === "welcome" && (
-        <div className="set-narrow">
-          <section className="panel set-welcome-card">
-            <div className="set-welcome-head">
-              <div>
-                <h2>Welcome Guide</h2>
-                <p className="field-help">
-                  Replay the interactive tour, review your live setup checklist,
-                  or pick a starter theme anytime. The guide automatically stays
-                  in sync with your app layout.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={onOpenWelcome}
-              >
-                Open Welcome Guide
-              </button>
-            </div>
-            <label className="set-welcome-toggle">
-              <input
-                type="checkbox"
-                checked={!welcomeCompleted}
-                onChange={(e) => onToggleWelcomeOnStartup(e.target.checked)}
-              />
-              <span>
-                Show the Welcome Guide automatically next time Shift Happens
-                opens
-              </span>
-            </label>
-          </section>
-
-          {holidayYearSetting && (
-            <section className="set-group">
-              <div className="set-link-row">
+      <div className="tab-panel" {...panelProps(`${tabsId}-${activeTab}`)}>
+        {activeTab === "appearance" && (
+          <div className="set-themes">
+            <section className="panel" style={{ marginBottom: 18 }}>
+              <div className="set-themes-intro" style={{ marginBottom: 14 }}>
                 <div>
-                  <h2>Holiday rotation start year</h2>
-                  <p className="field-help">
-                    Currently set to{" "}
-                    <strong className="display">
-                      {displayValue(holidayYearSetting)}
-                    </strong>
-                    . Manage holiday dates and alternating sets on the Holidays
-                    screen.
+                  <h2 style={{ fontSize: 16, marginBottom: 4 }}>
+                    Board shift card style
+                  </h2>
+                  <p className="field-help" style={{ margin: 0 }}>
+                    Choose calm tinted cards with a crisp color accent bar
+                    (recommended for low eye strain in dark &amp; clinical
+                    themes) or classic solid-fill magnets.
                   </p>
                 </div>
-                <Link className="btn" to="/holidays">
-                  Open Holidays
-                </Link>
+                <div
+                  className="segmented"
+                  role="group"
+                  aria-label="Board shift card style"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={cardStyle === "tinted"}
+                    onClick={() => {
+                      setCardStyle("tinted");
+                      applyShiftCardStyle("tinted");
+                    }}
+                  >
+                    Tinted cards (Recommended)
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={cardStyle === "solid"}
+                    onClick={() => {
+                      setCardStyle("solid");
+                      applyShiftCardStyle("solid");
+                    }}
+                  >
+                    Classic solid magnets
+                  </button>
+                </div>
+              </div>
+              <div
+                className="set-themes-intro rule-top"
+                style={{ marginTop: 14, paddingTop: 14, marginBottom: 0 }}
+              >
+                <div>
+                  <h2 style={{ fontSize: 16, marginBottom: 4 }}>
+                    Multi-week board layout (4W &amp; 6W)
+                  </h2>
+                  <p className="field-help" style={{ margin: 0 }}>
+                    Keep the compact spreadsheet-style code grid (all 28 or 42
+                    days side by side), or switch to Pattern overview or
+                    Focus+Context (4W/6W heatmap strip above a full-detail week
+                    lens). Also available under Display on the Schedule board.
+                  </p>
+                </div>
+                <div
+                  className="segmented"
+                  role="group"
+                  aria-label="Multi-week board layout"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={multiWeekLayout === "grid"}
+                    onClick={() => {
+                      setMultiWeekLayout("grid");
+                      applyMultiWeekLayout("grid");
+                    }}
+                  >
+                    Compact code grid
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={multiWeekLayout === "overview"}
+                    onClick={() => {
+                      setMultiWeekLayout("overview");
+                      applyMultiWeekLayout("overview");
+                    }}
+                  >
+                    Pattern overview
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={multiWeekLayout === "focus"}
+                    onClick={() => {
+                      setMultiWeekLayout("focus");
+                      applyMultiWeekLayout("focus");
+                    }}
+                  >
+                    Focus+Context
+                  </button>
+                </div>
               </div>
             </section>
-          )}
 
-          {data && data.some(isSystemDefaultFact) && (
-            <section className="set-group">
-              <HowItWorks label="System defaults (read-only)">
-                <dl className="facts set-readonly">
-                  {data.filter(isSystemDefaultFact).map((setting) => (
-                    <div key={setting.key}>
-                      <dt>{labels[setting.key]}</dt>
-                      <dd>
-                        {displayValue(setting)}
-                        <span className="field-help">
-                          {setting.description}
-                        </span>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </HowItWorks>
+            <div className="set-themes-intro">
+              <p className="muted">
+                Select any palette below to apply and save it immediately across
+                every screen. Shift cards automatically keep WCAG AA text
+                contrast on every theme.
+              </p>
+              <span className="tag tag-ok">Saves automatically</span>
+            </div>
+
+            {THEME_CATEGORIES.map((category) => {
+              const group = THEMES.filter((item) => item.category === category);
+              return (
+                <section key={category} className="set-theme-group">
+                  <h2>{category}</h2>
+                  <div className="theme-gallery">
+                    {group.map((item) => (
+                      <ThemeCard
+                        key={item.id}
+                        theme={item}
+                        selected={theme === item.id}
+                        onSelect={onSelectTheme}
+                        showActive
+                      />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+
+        <Activity mode={activeTab === "rules" ? "visible" : "hidden"}>
+          <div className="set-narrow">
+            {settings.error && (
+              <LoadError message={settings.error} onRetry={settings.reload} />
+            )}
+            {data === null
+              ? !settings.error && (
+                  <p className="status-line" role="status">
+                    Loading saved settings…
+                  </p>
+                )
+              : ruleGroups.map((group) => {
+                  const rows = group.keys.flatMap((key) =>
+                    data.filter((setting) => setting.key === key),
+                  );
+                  return (
+                    rows.length > 0 && (
+                      <section key={group.title} className="set-card">
+                        <header className="set-card-head">
+                          <h2>{group.title}</h2>
+                        </header>
+                        <div className="set-card-rows">
+                          {rows.map((setting) => (
+                            <SettingForm
+                              key={`${setting.key}:${setting.revision}`}
+                              setting={setting}
+                              reload={settings.reload}
+                              pending={drafts.get(setting.key)}
+                              onDraft={(value) =>
+                                setDrafts((previous) => {
+                                  const next = new Map(previous);
+                                  if (value) next.set(setting.key, value);
+                                  else next.delete(setting.key);
+                                  return next;
+                                })
+                              }
+                              onSaved={(saved) =>
+                                setSavedRows((previous) =>
+                                  new Map(previous).set(saved.key, saved),
+                                )
+                              }
+                            />
+                          ))}
+                        </div>
+                        {group.title === "Workweek and payroll" &&
+                          rulePreview?.periodDay && (
+                            <p className="notice notice-warn" role="status">
+                              The two-week pay period starts on a{" "}
+                              {rulePreview.periodDay}, but workweeks start on{" "}
+                              {rulePreview.wkName}. A pay period is normally two
+                              whole workweeks, so two-week limits and weekly
+                              overtime will not line up. Your payroll office can
+                              confirm both.
+                            </p>
+                          )}
+                        {group.title === "Rest and consecutive-day rules" &&
+                          rulePreview && (
+                            <div className="set-live-preview" role="status">
+                              <strong>Live rule preview:</strong>{" "}
+                              {[
+                                rulePreview.turnaroundExample,
+                                rulePreview.maxDaysNum !== null
+                                  ? `Max ${rulePreview.maxDaysNum} consecutive working ${rulePreview.maxDaysNum === 1 ? "day" : "days"}`
+                                  : "",
+                                rulePreview.wkName
+                                  ? `Workweek starts ${rulePreview.wkName}`
+                                  : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                          )}
+                      </section>
+                    )
+                  );
+                })}
+          </div>
+        </Activity>
+
+        {activeTab === "welcome" && (
+          <div className="set-narrow">
+            <section className="panel set-welcome-card">
+              <div className="set-welcome-head">
+                <div>
+                  <h2>Welcome Guide</h2>
+                  <p className="field-help">
+                    Replay the interactive tour, review your live setup
+                    checklist, or pick a starter theme anytime. The guide
+                    automatically stays in sync with your app layout.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={onOpenWelcome}
+                >
+                  Open Welcome Guide
+                </button>
+              </div>
+              <label className="set-welcome-toggle">
+                <input
+                  type="checkbox"
+                  checked={!welcomeCompleted}
+                  onChange={(e) => onToggleWelcomeOnStartup(e.target.checked)}
+                />
+                <span>
+                  Show the Welcome Guide automatically next time Shift Happens
+                  opens
+                </span>
+              </label>
             </section>
-          )}
-        </div>
-      )}
+
+            {holidayYearSetting && (
+              <section className="set-group">
+                <div className="set-link-row">
+                  <div>
+                    <h2>Holiday rotation start year</h2>
+                    <p className="field-help">
+                      Currently set to{" "}
+                      <strong className="display">
+                        {displayValue(holidayYearSetting)}
+                      </strong>
+                      . Manage holiday dates and alternating sets on the
+                      Holidays screen.
+                    </p>
+                  </div>
+                  <Link className="btn" to="/holidays">
+                    Open Holidays
+                  </Link>
+                </div>
+              </section>
+            )}
+
+            {data && data.some(isSystemDefaultFact) && (
+              <section className="set-group">
+                <HowItWorks label="System defaults (read-only)">
+                  <dl className="facts set-readonly">
+                    {data.filter(isSystemDefaultFact).map((setting) => (
+                      <div key={setting.key}>
+                        <dt>{labels[setting.key]}</dt>
+                        <dd>
+                          {displayValue(setting)}
+                          <span className="field-help">
+                            {setting.description}
+                          </span>
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </HowItWorks>
+              </section>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

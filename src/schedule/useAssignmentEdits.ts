@@ -34,6 +34,13 @@ export type EditCommand =
     }
   | { kind: "add"; request: Omit<AddShiftRequest, "acknowledged_warning_ids"> };
 type Pending = EditCommand & { outcome: EditorOutcome; advance: boolean };
+/** A save that changes rows already on the board. */
+export type RowEditCommand = Exclude<EditCommand, { kind: "add" }>;
+type StepCommand = Extract<EditCommand, { kind: "edit" }>;
+
+function countShifts(count: number) {
+  return `${count} ${count === 1 ? "shift" : "shifts"}`;
+}
 
 function editError(error: AppError) {
   if (error.code !== "employee_ineligible") return describeError(error);
@@ -67,6 +74,7 @@ export function useAssignmentEdits({
   runOperation,
   setFeedback,
   onSaved,
+  onApplied,
   onRemoved,
   onAdvance,
   onOutdated,
@@ -75,6 +83,11 @@ export function useAssignmentEdits({
   runOperation: RunOperation;
   setFeedback: (feedback: Feedback | null) => void;
   onSaved: (command: EditCommand, data: EditorOutcome) => void;
+  /**
+   * Records one save of a chain without moving the selection. Selecting a
+   * row starts a new operation, which would abandon the rest of the chain.
+   */
+  onApplied: (command: RowEditCommand, data: EditorOutcome) => void;
   onRemoved: (data: RemovedShift) => void;
   onAdvance: (isCurrent: IsCurrent) => Promise<void>;
   onOutdated: () => void;
@@ -277,10 +290,191 @@ export function useAssignmentEdits({
     const ids = pending.outcome.analysis.warnings.map((w) => w.warning_id);
     void submit(pending, pending.advance, ids);
   }
+  function batchEdit(
+    targets: readonly Assignment[],
+    kind: "lock" | "unlock" | "open",
+  ) {
+    if (!schedule || targets.length === 0) return;
+    const eligible = targets.filter((row) => {
+      if (kind === "lock") return !row.locked;
+      if (kind === "unlock") return row.locked;
+      return !row.locked && !row.open_shift;
+    });
+    if (eligible.length === 0) {
+      setFeedback({
+        message: "No selected shifts needed that change.",
+        stale: false,
+        failed: false,
+      });
+      return;
+    }
+    void runOperation(async (isCurrent) => {
+      setFeedback(null);
+      cancelPending();
+      let scheduleRevision = schedule.revision;
+      let applied = 0;
+      const action: EditorAction = { kind };
+      try {
+        for (const row of eligible) {
+          const command: StepCommand = {
+            kind: "edit",
+            request: {
+              schedule_id: schedule.id,
+              assignment_id: row.id,
+              expected_assignment_revision: row.revision,
+              expected_schedule_revision: scheduleRevision,
+              action,
+            },
+          };
+          const result = await send(command, null);
+          if (!isCurrent()) {
+            if (result.status === "success" || applied > 0) onOutdated();
+            return;
+          }
+          if (result.status === "success") {
+            applied += 1;
+            scheduleRevision = result.data.schedule.revision;
+            onApplied(command, result.data);
+          } else if (result.status === "no_change") {
+            scheduleRevision = result.data.schedule.revision;
+            onApplied(command, result.data);
+          } else if (result.status === "requires_confirmation") {
+            setPending({ ...command, outcome: result.data, advance: false });
+            if (applied > 0) {
+              setFeedback({
+                message: `Updated ${applied} of ${countShifts(eligible.length)}. Review the warnings for the next one; the rest were not changed.`,
+                stale: false,
+                failed: false,
+              });
+            }
+            return;
+          } else {
+            outcome(result, command, false);
+            if (applied > 0 && "error" in result) {
+              setFeedback({
+                message: `Updated ${applied} of ${countShifts(eligible.length)}, then stopped. ${editError(result.error)}`,
+                stale: result.status === "stale_revision",
+                failed: true,
+              });
+            }
+            return;
+          }
+        }
+        const verb =
+          kind === "lock"
+            ? "Locked"
+            : kind === "unlock"
+              ? "Unlocked"
+              : "Marked open";
+        setFeedback({
+          message: `${verb} ${countShifts(applied)}.`,
+          stale: false,
+          failed: false,
+        });
+      } catch (e) {
+        if (isCurrent()) {
+          cancelPending();
+          if (applied > 0) onOutdated();
+          setFeedback({ message: errorText(e), stale: true, failed: true });
+        }
+      }
+    });
+  }
+
+  function applyDominoChain(
+    target: Assignment,
+    empAId: string,
+    empAName: string,
+    shiftA: Assignment,
+    empBId: string,
+    empBName: string,
+  ) {
+    if (!schedule || target.id === shiftA.id) return;
+    void runOperation(async (isCurrent) => {
+      setFeedback(null);
+      cancelPending();
+      const step1: StepCommand = {
+        kind: "edit",
+        request: {
+          schedule_id: schedule.id,
+          assignment_id: shiftA.id,
+          expected_assignment_revision: shiftA.revision,
+          expected_schedule_revision: schedule.revision,
+          action: { kind: "assign", employee_id: empBId },
+        },
+      };
+      try {
+        const res1 = await send(step1, null);
+        if (!isCurrent()) {
+          if (res1.status === "success") onOutdated();
+          return;
+        }
+        if (res1.status === "requires_confirmation") {
+          setPending({ ...step1, outcome: res1.data, advance: false });
+          setFeedback({
+            message: `Step 1 (${empBName}) requires confirmation before completing the chain.`,
+            stale: false,
+            failed: false,
+          });
+          return;
+        }
+        if (res1.status !== "success" && res1.status !== "no_change") {
+          outcome(res1, step1, false);
+          return;
+        }
+        // The first step must not select its shift: the second step's result
+        // belongs to the shift that is still open.
+        onApplied(step1, res1.data);
+        const step2: StepCommand = {
+          kind: "edit",
+          request: {
+            schedule_id: schedule.id,
+            assignment_id: target.id,
+            expected_assignment_revision: target.revision,
+            expected_schedule_revision: res1.data.schedule.revision,
+            action: { kind: "assign", employee_id: empAId },
+          },
+        };
+        const res2 = await send(step2, null);
+        if (!isCurrent()) {
+          onOutdated();
+          return;
+        }
+        if (res2.status === "requires_confirmation") {
+          setPending({ ...step2, outcome: res2.data, advance: false });
+          setFeedback({
+            message: `Step 1 applied (${empBName} covered ${shiftA.schedule_date}); review warnings to assign ${empAName}.`,
+            stale: false,
+            failed: false,
+          });
+          return;
+        }
+        if (res2.status !== "success" && res2.status !== "no_change") {
+          outcome(res2, step2, false);
+          return;
+        }
+        onSaved(step2, res2.data);
+        setFeedback({
+          message: `Domino chain applied: ${empBName} covered ${shiftA.schedule_date} and ${empAName} took this shift.`,
+          stale: false,
+          failed: false,
+        });
+      } catch (e) {
+        if (isCurrent()) {
+          cancelPending();
+          onOutdated();
+          setFeedback({ message: errorText(e), stale: true, failed: true });
+        }
+      }
+    });
+  }
+
   return {
     pending,
     cancelPending,
     editFor,
+    batchEdit,
+    applyDominoChain,
     performSwap,
     replay,
     addFor,

@@ -1,6 +1,5 @@
-import { shortWeekdays } from "../lib/calendar";
+import { shortMonths, shortWeekdays } from "../lib/calendar";
 import { useLocalToday } from "../hooks/useLocalToday";
-import { LabelSelect } from "../employees/LabelSelect";
 import { useTimelineKeys } from "./useTimelineKeys";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
@@ -16,6 +15,7 @@ import {
   type AvailabilityType,
   type Entry,
   type PtoEntry,
+  type PtoStatus,
 } from "../lib/availabilityPto";
 import type { Employee } from "../lib/employees";
 import { readCommandResult } from "../lib/ipc";
@@ -95,8 +95,31 @@ export function AvailabilityTimeline({
   const startDate = start ?? today;
   const newLabel = newKind === "pto" ? "PTO" : availabilityLabels[newType];
 
-  // Click-and-drag cell range creation state
+  // Click-and-drag cell range creation state + drag-first cursor chooser
   const [dragRange, setDragRange] = useState<Selection | null>(null);
+  const [quickPick, setQuickPick] = useState<{
+    employeeId: string;
+    from: string;
+    to: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const quickPickRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!quickPick) return;
+    const firstBtn =
+      quickPickRef.current?.querySelector<HTMLButtonElement>("button");
+    firstBtn?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setQuickPick(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [quickPick]);
 
   const days = useMemo(() => {
     const parsed = parseLocalDate(startDate);
@@ -267,8 +290,9 @@ export function AvailabilityTimeline({
   const { draft, open, busy, feedback, setFeedback, run } = editor;
   const originCell = useRef<HTMLTableCellElement>(null);
   const body = useRef<HTMLTableSectionElement>(null);
+  // Return focus to the grid when the chooser or editor closes.
   useEffect(() => {
-    if (draft || busy || timelineQuery.loading) return;
+    if (draft || busy || timelineQuery.loading || quickPick) return;
     const cell = originCell.current;
     originCell.current = null;
     if (
@@ -279,7 +303,7 @@ export function AvailabilityTimeline({
       cell.focus({ preventScroll: true });
       cell.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-  }, [draft, busy, timelineQuery.loading]);
+  }, [draft, busy, timelineQuery.loading, quickPick]);
   const rememberCell = useCallback(() => {
     originCell.current =
       document.activeElement?.closest<HTMLTableCellElement>(
@@ -288,13 +312,44 @@ export function AvailabilityTimeline({
   }, []);
 
   const openNewEntry = useCallback(
-    (employeeId: string, from: string, to: string) => {
+    (
+      employeeId: string,
+      from: string,
+      to: string,
+      anchorPoint?: { x: number; y: number },
+    ) => {
       rememberCell();
       const [a, b] = from <= to ? [from, to] : [to, from];
-      open(null, newEntry(newKind, newType, employeeId, a, b));
+      const rect = originCell.current?.getBoundingClientRect();
+      const x = anchorPoint?.x ?? (rect ? rect.left : window.innerWidth / 2);
+      const y =
+        anchorPoint?.y ?? (rect ? rect.bottom + 6 : window.innerHeight / 2);
+      setQuickPick({ employeeId, from: a, to: b, x, y });
     },
-    [newKind, newType, rememberCell, open],
+    [rememberCell],
   );
+
+  function chooseQuickEntry(
+    choice:
+      | { kind: "pto"; status: PtoStatus }
+      | { kind: "availability"; entryType: AvailabilityType },
+  ) {
+    if (!quickPick) return;
+    const { employeeId, from, to } = quickPick;
+    setQuickPick(null);
+    if (choice.kind === "pto") {
+      setNewKind("pto");
+      const base = newEntry("pto", newType, employeeId, from, to);
+      open(null, "status" in base ? { ...base, status: choice.status } : base);
+    } else {
+      setNewKind("availability");
+      setNewType(choice.entryType);
+      open(
+        null,
+        newEntry("availability", choice.entryType, employeeId, from, to),
+      );
+    }
+  }
 
   const keys = useTimelineKeys(visibleStaff, days, openNewEntry);
   const { select } = keys;
@@ -325,14 +380,30 @@ export function AvailabilityTimeline({
     open(entry, data);
   }
 
+  const [lastDenied, setLastDenied] = useState<PtoEntry | null>(null);
+
   function denyPto(entry: PtoEntry) {
     rememberRequest(entry);
     const updated = { ...entryData(entry), status: "denied" as const };
     void run(() => updatePto(entry, updated), {
       success: `Denied PTO for ${employeeName(entry.employee_id)}.`,
-      onSuccess: () => {
+      onSuccess: (saved) => {
+        setLastDenied(saved);
         timelineQuery.reload();
       },
+    });
+  }
+
+  function undoDenyPto() {
+    if (!lastDenied || busy) return;
+    const restored = { ...entryData(lastDenied), status: "requested" as const };
+    void run(() => updatePto(lastDenied, restored), {
+      success: `Restored PTO request for ${employeeName(lastDenied.employee_id)}.`,
+      onSuccess: () => {
+        setLastDenied(null);
+        timelineQuery.reload();
+      },
+      onFailure: () => setLastDenied(null),
     });
   }
 
@@ -425,38 +496,7 @@ export function AvailabilityTimeline({
         </div>
 
         <div className="cluster">
-          <span className="fine-print">Drag to add</span>
-          <div
-            className="segmented"
-            role="group"
-            aria-label="Drag to create type"
-          >
-            <button
-              type="button"
-              aria-pressed={newKind === "pto"}
-              onClick={() => setNewKind("pto")}
-            >
-              PTO
-            </button>
-            <button
-              type="button"
-              aria-pressed={newKind === "availability"}
-              onClick={() => setNewKind("availability")}
-            >
-              Availability
-            </button>
-          </div>
-          {newKind === "availability" && (
-            <div className="timeline-type">
-              <LabelSelect
-                label="New entry type"
-                labels={availabilityLabels}
-                value={newType}
-                onChange={setNewType}
-                disabled={busy}
-              />
-            </div>
-          )}
+          <span className="fine-print">Click or drag dates to add</span>
           <button
             type="button"
             className="btn btn-primary btn-sm"
@@ -464,7 +504,10 @@ export function AvailabilityTimeline({
             onClick={() => {
               const targetEmp =
                 visibleStaff.length === 1 ? (visibleStaff[0]?.id ?? "") : "";
-              openNewEntry(targetEmp, firstDate, firstDate);
+              open(
+                null,
+                newEntry(newKind, newType, targetEmp, firstDate, firstDate),
+              );
             }}
           >
             + Add {newLabel}
@@ -483,9 +526,43 @@ export function AvailabilityTimeline({
           reloadLabel="Reload"
         />
       )}
+      {!draft && lastDenied && (
+        <div className="timeline-undo-bar" role="status">
+          <span>
+            Denied PTO for{" "}
+            <strong>{employeeName(lastDenied.employee_id)}</strong> (
+            {lastDenied.start_date}
+            {lastDenied.end_date !== lastDenied.start_date
+              ? ` – ${lastDenied.end_date}`
+              : ""}
+            ).
+          </span>
+          <div className="cluster" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={undoDenyPto}
+            >
+              Undo deny
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              onClick={() => setLastDenied(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {pendingPto.length > 0 && (
-        <div className="timeline-pto-triage" aria-label="Pending PTO requests">
+        <div
+          className="timeline-pto-triage"
+          role="group"
+          aria-label="Pending PTO requests"
+        >
           <div className="timeline-triage-head">
             <strong>
               Pending PTO requests in this window ({pendingPto.length})
@@ -558,11 +635,6 @@ export function AvailabilityTimeline({
       {timelineQuery.loading && (
         <p role="status">Loading availability and PTO…</p>
       )}
-      <p className="field-help" id="timeline-keys">
-        Use arrows to move, Shift + Left or Right to select dates and Enter to
-        add {newLabel}. F2 focuses existing entries. Use Up or Down to browse
-        them and Escape to return.
-      </p>
       <div className="visually-hidden" aria-live="polite">
         {keys.range &&
           `Selected ${keys.range.anchorDate} to ${keys.range.hoverDate}`}
@@ -598,23 +670,35 @@ export function AvailabilityTimeline({
               <th scope="col" className="timeline-corner">
                 Staff
               </th>
-              {days.map((d) => (
-                <th
-                  key={d.date}
-                  scope="col"
-                  className={[
-                    d.weekday === 0 || d.weekday === 6 ? "is-weekend" : "",
-                    d.date === today ? "is-today" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                >
-                  <span className="timeline-day-wd">
-                    {shortWeekdays[d.weekday]}
-                  </span>
-                  <span className="timeline-day-num">{d.date.slice(8)}</span>
-                </th>
-              ))}
+              {days.map((d, idx) => {
+                const month = d.date.slice(5, 7);
+                const prevMonth =
+                  idx > 0 ? days[idx - 1]!.date.slice(5, 7) : "";
+                const showMonth = idx === 0 || month !== prevMonth;
+                return (
+                  <th
+                    key={d.date}
+                    scope="col"
+                    className={[
+                      d.weekday === 0 || d.weekday === 6 ? "is-weekend" : "",
+                      d.date === today ? "is-today" : "",
+                      showMonth && idx > 0 ? "is-month-start" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    {showMonth && (
+                      <span className="timeline-month-tag">
+                        {shortMonths[Number(month) - 1]}
+                      </span>
+                    )}
+                    <span className="timeline-day-wd">
+                      {shortWeekdays[d.weekday]}
+                    </span>
+                    <span className="timeline-day-num">{d.date.slice(8)}</span>
+                  </th>
+                );
+              })}
             </tr>
             <tr className="timeline-heat-row">
               <th scope="row" className="timeline-heat-label">
@@ -696,28 +780,149 @@ export function AvailabilityTimeline({
         </table>
       </div>
 
-      <div className="timeline-legend">
-        <span>
-          <span className="timeline-pill is-pto-approved">PTO</span> Approved
-          (blocks)
-        </span>
-        <span>
-          <span className="timeline-pill is-pto-requested">PTO?</span> Requested
-          (warns)
-        </span>
-        <span>
-          <span className="timeline-pill is-avail-unavailable">Away</span>{" "}
-          Unavailable
-        </span>
-        <span>
-          <span className="timeline-pill is-avail-hard_block">Block</span> Hard
-          block
-        </span>
-        <span>
-          <span className="timeline-pill is-avail-available">Avail</span>{" "}
-          Available / Preferred
-        </span>
+      <div className="timeline-footer-bar">
+        <div className="timeline-legend">
+          <span>
+            <span className="timeline-pill is-pto-approved">PTO</span> Approved
+            (blocks)
+          </span>
+          <span>
+            <span className="timeline-pill is-pto-requested">PTO?</span>{" "}
+            Requested (warns)
+          </span>
+          <span>
+            <span className="timeline-pill is-avail-unavailable">Away</span>{" "}
+            Unavailable
+          </span>
+          <span>
+            <span className="timeline-pill is-avail-hard_block">Block</span>{" "}
+            Hard block
+          </span>
+          <span>
+            <span className="timeline-pill is-avail-available">Avail</span>{" "}
+            Available / Preferred
+          </span>
+        </div>
+        <details className="timeline-keys-details">
+          <summary>Keyboard shortcuts</summary>
+          <p className="field-help" id="timeline-keys">
+            Use arrows to move, Shift + Left or Right to select dates and Enter
+            to choose an entry type. F2 focuses existing entries. Use Up or Down
+            to browse them and Escape to return.
+          </p>
+        </details>
       </div>
+
+      {quickPick && (
+        <>
+          <div
+            className="board-ctx-backdrop"
+            onClick={() => setQuickPick(null)}
+          />
+          <div
+            ref={quickPickRef}
+            className="timeline-quick-chooser"
+            role="dialog"
+            aria-label="Choose availability or PTO entry type"
+            style={{
+              left: Math.max(
+                12,
+                Math.min(quickPick.x, window.innerWidth - 296),
+              ),
+              top: Math.max(
+                12,
+                Math.min(quickPick.y, window.innerHeight - 230),
+              ),
+            }}
+          >
+            <div className="timeline-chooser-head">
+              <div>
+                <strong>{employeeName(quickPick.employeeId)}</strong>
+                <span className="timeline-chooser-dates">
+                  {quickPick.from}
+                  {quickPick.to !== quickPick.from ? ` – ${quickPick.to}` : ""}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => setQuickPick(null)}
+                aria-label="Cancel selection"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="timeline-chooser-grid">
+              <button
+                type="button"
+                className="timeline-chooser-btn is-pto-approved"
+                onClick={() =>
+                  chooseQuickEntry({ kind: "pto", status: "approved" })
+                }
+              >
+                Approved PTO
+              </button>
+              <button
+                type="button"
+                className="timeline-chooser-btn is-pto-requested"
+                onClick={() =>
+                  chooseQuickEntry({ kind: "pto", status: "requested" })
+                }
+              >
+                Requested PTO
+              </button>
+              <button
+                type="button"
+                className="timeline-chooser-btn"
+                onClick={() =>
+                  chooseQuickEntry({
+                    kind: "availability",
+                    entryType: "unavailable",
+                  })
+                }
+              >
+                Unavailable
+              </button>
+              <button
+                type="button"
+                className="timeline-chooser-btn"
+                onClick={() =>
+                  chooseQuickEntry({
+                    kind: "availability",
+                    entryType: "hard_block",
+                  })
+                }
+              >
+                Hard block
+              </button>
+              <button
+                type="button"
+                className="timeline-chooser-btn is-avail"
+                onClick={() =>
+                  chooseQuickEntry({
+                    kind: "availability",
+                    entryType: "available",
+                  })
+                }
+              >
+                Available
+              </button>
+              <button
+                type="button"
+                className="timeline-chooser-btn is-avail"
+                onClick={() =>
+                  chooseQuickEntry({
+                    kind: "availability",
+                    entryType: "preferred",
+                  })
+                }
+              >
+                Preferred
+              </button>
+            </div>
+          </div>
+        </>
+      )}
 
       <EntryEditor
         editor={editor}
@@ -758,7 +963,12 @@ const TimelineRow = memo(function TimelineRow({
   dragRange: Selection | null;
   setDragRange: React.Dispatch<React.SetStateAction<Selection | null>>;
   select: (employee: string, date: string) => void;
-  openNewEntry: (employee: string, from: string, to: string) => void;
+  openNewEntry: (
+    employee: string,
+    from: string,
+    to: string,
+    anchorPoint?: { x: number; y: number },
+  ) => void;
   openExisting: (entry: Entry, date: string, button: HTMLButtonElement) => void;
 }) {
   const selStart = selection
@@ -834,10 +1044,11 @@ const TimelineRow = memo(function TimelineRow({
             }}
             onMouseUp={(event) => {
               if (event.button === 0 && dragRange) {
+                const point = { x: event.clientX, y: event.clientY + 8 };
                 // Let the trailing click finish. WebView2 otherwise
                 // treats it as a click outside the new dialog.
                 requestAnimationFrame(() =>
-                  openNewEntry(emp.id, dragRange.anchorDate, d.date),
+                  openNewEntry(emp.id, dragRange.anchorDate, d.date, point),
                 );
               }
             }}

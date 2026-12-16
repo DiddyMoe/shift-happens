@@ -1,11 +1,19 @@
 import type { KeyboardEvent } from "react";
 
-export function tabProps(selected: boolean) {
+/** Props for one tab. Give it an `id` so its panel can name it. */
+export function tabProps(selected: boolean, id?: string) {
   return {
+    id,
     role: "tab",
     "aria-selected": selected,
     tabIndex: selected ? 0 : -1,
   };
+}
+
+/** Props for the panel that shows the selected tab's content, named by that
+ * tab's `id`. */
+export function panelProps(tabId: string) {
+  return { role: "tabpanel", "aria-labelledby": tabId };
 }
 
 /**

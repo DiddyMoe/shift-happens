@@ -44,6 +44,7 @@ export function AddShift({
   schedule,
   roster,
   initialDate,
+  initialEmployeeId = "",
   busy,
   onAdd,
   onClose,
@@ -51,6 +52,7 @@ export function AddShift({
   schedule: Schedule;
   roster: AssignmentIndex;
   initialDate: string;
+  initialEmployeeId?: string;
   busy: boolean;
   onAdd: (request: Request) => void;
   onClose: () => void;
@@ -64,7 +66,7 @@ export function AddShift({
   const [date, setDate] = useState(initialDate);
   const [positionId, setPositionId] = useState("");
   const [shiftId, setShiftId] = useState("");
-  const [employeeId, setEmployeeId] = useState("");
+  const [employeeId, setEmployeeId] = useState(initialEmployeeId);
   const activePositions = useMemo(
     () => (positions.data ?? []).filter(isActive),
     [positions.data],

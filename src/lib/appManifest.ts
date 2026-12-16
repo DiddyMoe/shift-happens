@@ -1,3 +1,5 @@
+import { THEMES } from "./themes";
+
 /**
  * Single Source of Truth (SSoT) for Shift Happens navigation, feature metadata,
  * Welcome Guide tour cards, Help topics, Command Palette actions, and printable
@@ -149,8 +151,7 @@ export const welcomeTourAreas: readonly {
     id: "settings",
     title: "Themes, Rules & Backups",
     routeKeys: ["settings", "backup"],
-    summary:
-      "Choose from 19 accessible color themes, configure workweek and rest rules, reopen this Welcome Guide anytime, and save verified local backups.",
+    summary: `Choose from ${THEMES.length} accessible color themes, configure workweek and rest rules, reopen this Welcome Guide anytime, and save verified local backups.`,
   },
 ];
 
@@ -364,7 +365,7 @@ export const howTo = [
   {
     title: "Customize appearance & Welcome Guide",
     text: [
-      "Shift Happens includes 19 color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from Settings → Appearance & Themes or the quick Theme button in the sidebar footer.",
+      `Shift Happens includes ${THEMES.length} color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from Settings → Appearance & Themes or the quick Theme button in the sidebar footer.`,
       "To revisit the first-time walkthrough or check your setup progress, open Settings → Welcome & System and select Open Welcome Guide.",
     ],
   },
@@ -372,7 +373,13 @@ export const howTo = [
 
 export const shortcuts = [
   { keys: "Ctrl+K", action: "Open Quick Jump (screens, actions, and themes)" },
+  {
+    keys: "Ctrl+I",
+    action:
+      "Open Morning Triage (pending PTO, due drafts, publication & backup)",
+  },
   { keys: "Ctrl+B", action: "Collapse or expand the navigation sidebar" },
+  { keys: "/", action: "Focus the staff or position filter on Schedule" },
   { keys: "F1", action: "Open Help and Quick Reference" },
   { keys: "Ctrl+Z", action: "Undo the last shift edit or swap (Schedule)" },
   {
@@ -393,6 +400,14 @@ export const shortcuts = [
   {
     keys: "R / S / L / O",
     action: "On a focused shift: Reassign, Swap, Lock/Unlock, or Mark Open",
+  },
+  {
+    keys: "B",
+    action: "Toggle Quick-Fill Stamp Brush on the staff schedule board",
+  },
+  {
+    keys: "Ctrl/Shift+Click",
+    action: "Multi-select shifts for batch Lock, Unlock, or Mark Open",
   },
   { keys: "Escape", action: "Close the open dialog, drawer, or cancel swap" },
   {

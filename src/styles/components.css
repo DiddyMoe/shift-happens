@@ -237,7 +237,7 @@
     flex: 1 1 170px;
     max-width: 280px;
   }
-  .toolbar > label.grow {
+  .toolbar > label.toolbar-grow {
     flex: 2 1 220px;
     max-width: 360px;
   }
@@ -292,10 +292,6 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
     gap: 10px 20px;
   }
-  /* Short labels, so a row of three fits beside the form's other fields. */
-  .checks-compact {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
-  }
   .form-actions {
     display: flex;
     flex-wrap: wrap;
@@ -335,17 +331,18 @@
     background: var(--board-2);
     text-decoration: none;
   }
-  .btn:disabled {
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
     opacity: 0.45;
   }
   .btn-primary {
-    border-color: var(--ink);
-    background: var(--ink);
-    color: var(--ink-inverse);
+    border-color: var(--accent-fill, var(--accent));
+    background: var(--accent-fill, var(--accent));
+    color: var(--accent-ink);
   }
   .btn-primary:hover:not(:disabled) {
-    border-color: var(--primary-hover);
-    background: var(--primary-hover);
+    border-color: var(--accent-hover);
+    background: var(--accent-hover);
   }
   .btn-quiet {
     border-color: transparent;
@@ -402,27 +399,38 @@
     display: inline-flex;
     padding: 2px;
     gap: 2px;
-    border: 1px solid var(--rule-strong);
+    border: 1px solid var(--rule);
     border-radius: 8px;
     background: var(--well);
   }
   .segmented button {
     min-height: 26px;
-    padding: 3px 12px;
-    border: 0;
+    padding: 3px 11px;
+    border: 1px solid transparent;
     border-radius: 6px;
     background: transparent;
     color: var(--ink-2);
     font-size: 13px;
     font-weight: 600;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease,
+      border-color 120ms ease;
   }
   .segmented button:not([aria-pressed="true"]):hover:not(:disabled) {
     color: var(--ink);
-    background: color-mix(in oklab, var(--rule) 50%, transparent);
+    background: color-mix(in oklab, var(--rule) 45%, transparent);
   }
   .segmented button[aria-pressed="true"] {
+    border-color: var(--rule-strong);
+    background: var(--board-2);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  }
+  :root[data-theme^="high-contrast"] .segmented button[aria-pressed="true"] {
     background: var(--ink);
     color: var(--ink-inverse);
+    border-color: var(--ink);
   }
 
   /* ---------- Tags (statuses) ---------- */
@@ -446,9 +454,9 @@
     color: var(--ink);
   }
   .tag-final {
-    border-color: var(--ink);
-    background: var(--ink);
-    color: var(--ink-inverse);
+    border-color: color-mix(in oklab, var(--marker) 45%, transparent);
+    background: var(--info-soft);
+    color: var(--marker);
   }
   .tag-archived {
     border-color: var(--rule);
@@ -846,6 +854,11 @@
     border-bottom-color: var(--highlight);
     color: var(--ink);
   }
+  /* Names the selected tab's content for screen readers without adding a box
+     to the layout. */
+  .tab-panel {
+    display: contents;
+  }
 
   /* ---------- Theme Swatch Cards (Settings & Welcome) ---------- */
   .theme-card {
@@ -989,5 +1002,37 @@
   }
   .fields-2 {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Windows contrast themes drop backgrounds and shadows, so states shown only
+   by a fill or an inset stripe get an outline in the system highlight colour. */
+@media (forced-colors: active) {
+  .magnet[aria-pressed="true"],
+  .magnet.is-multi-selected,
+  .cmdk-item.is-active,
+  .record-item[aria-pressed="true"],
+  .record-item.is-selected,
+  .plan-picker-item[aria-current="true"],
+  .tpl-swatch-btn.is-active,
+  .fairness-dot.is-active,
+  .fc-week-btn.is-active,
+  .welcome-step-btn[aria-current="step"],
+  .import-names button[aria-current="true"],
+  .weekday-choices .btn[aria-pressed="true"],
+  .mw-rhythm-table .is-selected-col,
+  .avail-table tbody tr.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .set-switch input:checked + .set-switch-track {
+    border-color: Highlight;
+    background: Highlight;
+  }
+  .set-switch-thumb {
+    background: ButtonText;
+  }
+  .set-switch input:checked + .set-switch-track .set-switch-thumb {
+    background: HighlightText;
   }
 }

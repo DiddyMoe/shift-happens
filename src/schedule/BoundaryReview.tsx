@@ -1,4 +1,4 @@
-import { wallClockMinutes, displayLocalDateTime } from "../lib/localDateTime";
+import { displayLocalDateTime } from "../lib/localDateTime";
 import { useMemo, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
@@ -17,6 +17,8 @@ import {
 import { staffLabels } from "../lib/staffLabels";
 import {
   paidOnce,
+  shortRestMinutes,
+  stretchEnd,
   workweekRange,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
@@ -242,43 +244,15 @@ function analyze(
     if (a.schedule_date <= startLimit || a.schedule_date >= endLimit) add(a);
   before?.forEach(add);
   after?.forEach(add);
-  // On equal ends prefer an applicable rest rule, then a generated shift.
-  function restPriority(shift: Shift) {
-    if (!policy.quickTurnaroundRuleEnabled && !shift.shift_recovery_snapshot)
-      return 0;
-    return shift.assignment_source === "generated" ? 2 : 1;
-  }
-  function later(prior: Shift | undefined, current: Shift) {
-    if (
-      !prior ||
-      current.actual_end_datetime > prior.actual_end_datetime ||
-      (current.actual_end_datetime === prior.actual_end_datetime &&
-        restPriority(current) > restPriority(prior))
-    )
-      return current;
-    return prior;
-  }
   function checkRest(prior: Shift, current: Shift, name: string) {
-    // A shift that overlaps or starts as the last ends, as in a double, owes no rest.
-    if (
-      prior.schedule_id === current.schedule_id ||
-      prior.actual_end_datetime >= current.actual_start_datetime ||
-      (!policy.quickTurnaroundRuleEnabled && !prior.shift_recovery_snapshot)
-    )
-      return;
-    const end = wallClockMinutes(prior.actual_end_datetime),
-      start = wallClockMinutes(current.actual_start_datetime);
-    if (
-      end === null ||
-      start === null ||
-      start - end >= policy.minimumRestMinutes
-    )
-      return;
+    if (prior.schedule_id === current.schedule_id) return;
+    const rest = shortRestMinutes(prior, current, policy);
+    if (rest === null) return;
     const manual =
       prior.assignment_source === "manual" ||
       current.assignment_source === "manual";
     alerts.push(
-      `${name} · ${formatHours(start - end)} rest from ${displayLocalDateTime(prior.actual_end_datetime)} to ${displayLocalDateTime(current.actual_start_datetime)} (target ${formatHours(policy.minimumRestMinutes)}${manual ? ", manual override" : ""})`,
+      `${name} · ${formatHours(rest)} rest from ${displayLocalDateTime(prior.actual_end_datetime)} to ${displayLocalDateTime(current.actual_start_datetime)} (target ${formatHours(policy.minimumRestMinutes)}${manual ? ", manual override" : ""})`,
     );
   }
   for (const [id, items] of grouped) {
@@ -314,9 +288,9 @@ function analyze(
       if (current.assignment_source === "generated") {
         if (generated && generated !== latest)
           checkRest(generated, current, name);
-        generated = later(generated, current);
+        generated = stretchEnd(generated, current, policy);
       }
-      latest = later(latest, current);
+      latest = stretchEnd(latest, current, policy);
     }
   }
   const runs = crossingRuns(schedule, rows, previous, next, names);

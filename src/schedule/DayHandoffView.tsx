@@ -1,5 +1,5 @@
 import { shortWeekdays } from "../lib/calendar";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   boardShiftClock,
   employeeLabel,
@@ -14,7 +14,7 @@ import type { Assignment, Schedule } from "../lib/schedules";
 import type { AssignmentIssue } from "../lib/validation";
 
 function clock(minutes: number) {
-  const time = minutes % 1440;
+  const time = ((minutes % 1440) + 1440) % 1440;
   return (
     String(Math.floor(time / 60)).padStart(2, "0") +
     ":" +
@@ -22,6 +22,7 @@ function clock(minutes: number) {
     (minutes >= 2880 ? "⁺²" : minutes >= 1440 ? "⁺¹" : "")
   );
 }
+
 function periods(start: number, end: number) {
   const result = [];
   for (let t = start; t < end;) {
@@ -60,34 +61,38 @@ type HandoffProps = {
   onSelect: ((a: Assignment) => void) | undefined;
   onNext: (() => void) | undefined;
 };
+
 export function DayHandoffView(props: HandoffProps) {
   return (
-    <>
-      <div
-        className="segmented handoff-mode"
-        role="group"
-        aria-label="Handoff view"
-      >
-        <button
-          type="button"
-          aria-pressed={!props.clockMode}
-          onClick={() => props.onClockMode(false)}
+    <div className="handoff-shell">
+      <div className="handoff-top-bar">
+        <div
+          className="segmented handoff-mode"
+          role="group"
+          aria-label="Handoff view mode"
         >
-          Operational day
-        </button>
-        <button
-          type="button"
-          aria-pressed={props.clockMode}
-          onClick={() => props.onClockMode(true)}
-        >
-          On duty at…
-        </button>
+          <button
+            type="button"
+            aria-pressed={!props.clockMode}
+            onClick={() => props.onClockMode(false)}
+          >
+            24h Timeline &amp; Scrubber
+          </button>
+          <button
+            type="button"
+            aria-pressed={props.clockMode}
+            onClick={() => props.onClockMode(true)}
+          >
+            Cross-schedule clock…
+          </button>
+        </div>
       </div>
       <OnDuty {...props} />
       {!props.clockMode && <OperationalDay {...props} />}
-    </>
+    </div>
   );
 }
+
 function OperationalDay({
   positionRank,
   days,
@@ -101,6 +106,8 @@ function OperationalDay({
   onSelect,
   onNext,
 }: HandoffProps) {
+  const [scrubMinute, setScrubMinute] = useState<number | null>(null);
+
   const byDate = useMemo(() => {
     const groups = new Map<
       string,
@@ -127,6 +134,7 @@ function OperationalDay({
     }
     return groups;
   }, [assignments, issues]);
+
   const model = useMemo(
     () =>
       handoffTimeline(
@@ -141,20 +149,46 @@ function OperationalDay({
       ),
     [date, byDate, positionRank, issues],
   );
+
   if (!model)
     return (
       <p className="notice notice-error">
         Unable to display the shift times for this day.
       </p>
     );
+
   const { start, end, percent, midnightPct, segments, lanes } = model;
   const max = Math.max(1, ...segments.map((s) => s.required));
-  const y = (count: number) => 96 - (count * 78) / max;
+  const y = (count: number) => 94 - (count * 76) / max;
+
+  // Clamp scrubber to the active operational day span when active.
+  const activeScrub =
+    scrubMinute !== null
+      ? Math.max(start, Math.min(end - 15, scrubMinute))
+      : null;
+
+  const currentSegment =
+    activeScrub !== null
+      ? segments.find((s) => s.start <= activeScrub && activeScrub < s.end)
+      : undefined;
+
+  const firstGap = segments.find((s) => s.gap !== null);
+
+  const activeAtScrub =
+    activeScrub !== null
+      ? lanes.flatMap((lane) =>
+          lane.bars
+            .filter((b) => b.start <= activeScrub && activeScrub < b.end)
+            .map((b) => ({ lane: lane.name, assignment: b.assignment })),
+        )
+      : [];
+
   const flagged: Assignment[] = [];
   for (const lane of lanes)
     for (const { assignment } of lane.bars)
       if (isOpen(assignment) || issues?.has(assignment.id))
         flagged.push(assignment);
+
   const ticks = Array.from(
     { length: Math.ceil((end - start) / 120) },
     (_, i) => start + 120 * i,
@@ -165,17 +199,44 @@ function OperationalDay({
         `${percent(s.start)},${y(s.required)} ${percent(s.end)},${y(s.required)}`,
     )
     .join(" ");
-  // Stagger labels for brief overlaps without changing the intervals they describe.
-  const labelEnds: number[] = [];
-  const badges = segments
-    .filter((s) => s.required > 0)
-    .map((s) => {
-      const center = Math.max(4, Math.min(96, percent((s.start + s.end) / 2)));
-      let level = labelEnds.findIndex((last) => last + 8 <= center);
-      if (level < 0) level = labelEnds.length;
-      labelEnds[level] = center;
-      return { s, center, level };
-    });
+
+  // Show only shortfall callouts on the curve (eliminates cluttered staggered ratio badges).
+  const gapCallouts = segments
+    .filter((s) => s.gap !== null && s.required > 0)
+    .map((s) => ({
+      s,
+      center: Math.max(5, Math.min(95, percent((s.start + s.end) / 2))),
+    }));
+
+  // Compute handoff overlap zones per lane (brief 15–120 min overlaps between consecutive shifts).
+  const laneOverlaps = (bars: (typeof lanes)[number]["bars"]) => {
+    const overlaps: { start: number; end: number; label: string }[] = [];
+    for (let i = 0; i < bars.length; i++) {
+      for (let j = i + 1; j < bars.length; j++) {
+        const a = bars[i]!;
+        const b = bars[j]!;
+        if (a.start === b.start) continue; // parallel same-start slots, not a handoff
+        const ovStart = Math.max(a.start, b.start);
+        const ovEnd = Math.min(a.end, b.end);
+        const dur = ovEnd - ovStart;
+        if (dur >= 10 && dur <= 120) {
+          overlaps.push({
+            start: ovStart,
+            end: ovEnd,
+            label: `Handoff overlap ${clock(ovStart)}–${clock(ovEnd)} (${dur} min)`,
+          });
+        }
+      }
+    }
+    return overlaps;
+  };
+
+  const presets = [
+    { label: "07:15", min: 7 * 60 + 15 },
+    { label: "14:30", min: 14 * 60 + 30 },
+    { label: "21:15", min: 21 * 60 + 15 },
+  ].filter((p) => p.min >= start && p.min < end);
+
   const midnight = (
     <span
       className="handoff-midnight"
@@ -183,9 +244,24 @@ function OperationalDay({
       style={{ left: midnightPct + "%" }}
     />
   );
+
+  const playhead =
+    activeScrub !== null ? (
+      <span
+        className="handoff-playhead"
+        aria-hidden="true"
+        style={{ left: percent(activeScrub) + "%" }}
+      />
+    ) : null;
+
   return (
-    <div className="handoff">
-      <div className="handoff-days" role="group" aria-label="Operational day">
+    <div className="handoff-unified">
+      {/* Compact Horizontal 7-Day Strip (reclaims 108px horizontal timeline width) */}
+      <div
+        className="handoff-day-strip"
+        role="group"
+        aria-label="Operational day"
+      >
         {days.map((d) => {
           const {
             rows = [],
@@ -197,6 +273,7 @@ function OperationalDay({
             <button
               type="button"
               key={d.date}
+              className="handoff-day-pill"
               title={`${d.date} · ${assigned} of ${rows.length} slots assigned`}
               disabled={!d.inRange}
               aria-pressed={date === d.date}
@@ -205,11 +282,13 @@ function OperationalDay({
               <strong>
                 {shortWeekdays[d.weekday]} {Number(d.date.slice(-2))}
               </strong>
-              <span>
-                {assigned}/{rows.length}{" "}
+              <span className="handoff-day-ratio">
+                {assigned}/{rows.length}
                 {problems > 0 && (
                   <b className={error ? "is-error" : "is-warn"}>
-                    {error ? "!" : "▲"} {problems}
+                    {" "}
+                    {error ? "!" : "▲"}
+                    {problems}
                   </b>
                 )}
               </span>
@@ -217,15 +296,84 @@ function OperationalDay({
           );
         })}
       </div>
+
       <div className="handoff-main">
-        <header>
-          <h3>
-            {date} · {clock(start)} – {clock(end)}
-          </h3>
-          <span>
-            Required ━　<b>Distinct staff</b>　<em>▧ Shortfall</em>
-          </span>
+        {/* Live 24h Interactive Scrubber Header */}
+        <header className="handoff-scrubber-bar">
+          <div className="handoff-scrubber-status">
+            <h3 className="display">
+              {date} · {clock(start)} – {clock(end)}
+            </h3>
+            {activeScrub !== null ? (
+              <span
+                className={`handoff-live-badge${currentSegment?.gap ? " is-gap" : " is-ok"}`}
+                role="status"
+              >
+                ⏱ {clock(activeScrub)} ·{" "}
+                {currentSegment
+                  ? `${currentSegment.validCovered}/${currentSegment.required} on floor`
+                  : "0 on floor"}
+                {currentSegment?.gap ? ` · ${currentSegment.gap.reason}` : ""}
+              </span>
+            ) : (
+              <span className="handoff-legend-inline">
+                Required ━　<b>Covered</b>　<em>▧ Shortfall</em>　⇄ Handoff
+              </span>
+            )}
+          </div>
+
+          <div className="handoff-scrubber-controls">
+            <input
+              type="range"
+              className="handoff-scrubber-slider"
+              min={start}
+              max={Math.max(start, end - 15)}
+              step={15}
+              value={
+                activeScrub ?? Math.min(end - 15, Math.max(start, 14 * 60 + 30))
+              }
+              aria-label="Scrub operational day timeline"
+              aria-valuetext={
+                activeScrub !== null ? clock(activeScrub) : "Full day overview"
+              }
+              onChange={(e) => setScrubMinute(Number(e.target.value))}
+            />
+            <div className="handoff-presets">
+              {presets.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  aria-pressed={activeScrub === p.min}
+                  onClick={() =>
+                    setScrubMinute(activeScrub === p.min ? null : p.min)
+                  }
+                >
+                  {p.label}
+                </button>
+              ))}
+              {firstGap && (
+                <button
+                  type="button"
+                  className="btn btn-sm handoff-gap-btn"
+                  onClick={() => setScrubMinute(firstGap.start)}
+                >
+                  Jump to gap ({clock(firstGap.start)})
+                </button>
+              )}
+              {activeScrub !== null && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setScrubMinute(null)}
+                >
+                  All hours
+                </button>
+              )}
+            </div>
+          </div>
         </header>
+
         {coverageNotice && (
           <p role="status" className="notice notice-warn">
             {coverageNotice}
@@ -250,13 +398,8 @@ function OperationalDay({
           >
             <div className="handoff-grid">
               <div className="handoff-line">
-                <strong>Staffing</strong>
-                <div
-                  className="handoff-plot"
-                  style={{
-                    height: `calc(clamp(108px,14dvh,190px) + ${Math.max(0, labelEnds.length - 1) * 22}px)`,
-                  }}
-                >
+                <strong>Coverage</strong>
+                <div className="handoff-plot">
                   <svg
                     viewBox="0 0 100 100"
                     preserveAspectRatio="none"
@@ -283,22 +426,25 @@ function OperationalDay({
                       </pattern>
                     </defs>
                     {segments.map((s) => {
-                      const x = percent(s.start),
-                        width = percent(s.end) - x;
+                      const x = percent(s.start);
+                      const width = percent(s.end) - x;
                       return (
                         <g key={s.start}>
                           <rect
                             x={x}
                             width={width}
                             y={y(s.validCovered)}
-                            height={96 - y(s.validCovered)}
+                            height={94 - y(s.validCovered)}
                             fill="var(--ok-soft)"
                           />
                           <rect
                             x={x}
                             width={width}
                             y={y(s.required)}
-                            height={y(s.validCovered) - y(s.required)}
+                            height={Math.max(
+                              0,
+                              y(s.validCovered) - y(s.required),
+                            )}
                             fill="url(#shortfall)"
                           />
                         </g>
@@ -313,19 +459,20 @@ function OperationalDay({
                     />
                   </svg>
                   {midnight}
-                  {badges.map(({ s, center, level }) => {
-                    const missing = s.gap?.shift;
-                    const label = `${clock(s.start)}–${clock(s.end)} · ${s.validCovered} of ${s.required} covered${missing ? " · " + s.gap?.reason + " · " + positionWithSlot(missing) : ""}`;
+                  {playhead}
+                  {gapCallouts.map(({ s, center }) => {
+                    const missing = s.gap!.shift;
+                    const label = `${clock(s.start)}–${clock(s.end)} · ${s.validCovered}/${s.required} · ${s.gap!.reason} · ${positionWithSlot(missing)}`;
                     return (
                       <button
                         type="button"
                         key={s.start}
-                        className={`handoff-ratio${missing ? " is-gap" : ""}`}
-                        style={{ left: center + "%", top: 25 + level * 22 }}
+                        className="handoff-ratio is-gap"
+                        style={{ left: center + "%" }}
                         title={label}
                         aria-label={label}
-                        disabled={!missing || disabled || !onSelect}
-                        onClick={() => missing && onSelect?.(missing)}
+                        disabled={disabled || !onSelect}
+                        onClick={() => onSelect?.(missing)}
                       >
                         {s.validCovered}/{s.required}
                       </button>
@@ -333,6 +480,7 @@ function OperationalDay({
                   })}
                 </div>
               </div>
+
               <div className="handoff-line">
                 <strong>Position</strong>
                 <div className="handoff-axis">
@@ -358,74 +506,145 @@ function OperationalDay({
                     </small>
                   ))}
                   {midnight}
+                  {playhead}
                 </div>
               </div>
-              {lanes.map((lane) => (
-                <div className="handoff-line" key={lane.id}>
-                  <strong>{lane.name}</strong>
-                  <div
-                    className="handoff-lane"
-                    style={{
-                      height: `calc(var(--lane-height) * ${lane.ends.length})`,
-                    }}
-                  >
-                    {ticks.map((t) => (
-                      <i key={t} style={{ left: percent(t) + "%" }} />
-                    ))}
-                    {midnight}
-                    {lane.bars.map(
-                      ({ assignment: a, track, leftPct, widthPct }) => {
-                        const issue = issues?.get(a.id);
-                        const name = isOpen(a) ? "Open" : employeeLabel(a);
-                        const title = [
-                          positionWithSlot(a),
-                          name,
-                          boardShiftClock(a),
-                          a.locked ? "Locked" : "",
-                          a.notes,
-                          ...(issue?.messages ?? []),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ");
-                        return (
-                          <button
-                            type="button"
-                            key={a.id}
-                            className={`handoff-bar ${isOpen(a) ? "is-open" : ""} ${issue?.severity ?? ""}`}
-                            style={{
-                              ...magnetStyle(a.shift_color_snapshot),
-                              top: `calc(var(--lane-height) * ${track} + 3px)`,
-                              left: leftPct + "%",
-                              width: widthPct + "%",
-                            }}
-                            title={title}
-                            aria-label={title}
-                            aria-pressed={a.id === selectedId}
-                            disabled={disabled || !onSelect}
-                            onClick={() => onSelect?.(a)}
-                          >
-                            <strong>
-                              {issue?.severity === "error"
-                                ? "! "
-                                : issue
-                                  ? "▲ "
-                                  : ""}
-                              {name} {a.locked && "🔒"} {a.notes && "✎"}
-                            </strong>
-                            <small>{boardShiftClock(a)}</small>
-                          </button>
-                        );
-                      },
-                    )}
+
+              {lanes.map((lane) => {
+                const overlaps = laneOverlaps(lane.bars);
+                return (
+                  <div className="handoff-line" key={lane.id}>
+                    <strong>{lane.name}</strong>
+                    <div
+                      className="handoff-lane"
+                      style={{
+                        height: `calc(var(--lane-height) * ${lane.ends.length})`,
+                      }}
+                    >
+                      {ticks.map((t) => (
+                        <i key={t} style={{ left: percent(t) + "%" }} />
+                      ))}
+                      {midnight}
+                      {overlaps.map((ov, idx) => (
+                        <span
+                          key={`${ov.start}-${idx}`}
+                          className="handoff-overlap-band"
+                          style={{
+                            left: percent(ov.start) + "%",
+                            width: percent(ov.end) - percent(ov.start) + "%",
+                          }}
+                          title={ov.label}
+                          aria-hidden="true"
+                        >
+                          <span className="handoff-overlap-glyph">⇄</span>
+                        </span>
+                      ))}
+                      {playhead}
+                      {lane.bars.map(
+                        ({
+                          assignment: a,
+                          track,
+                          leftPct,
+                          widthPct,
+                          start: barStart,
+                          end: barEnd,
+                        }) => {
+                          const issue = issues?.get(a.id);
+                          const name = isOpen(a) ? "Open" : employeeLabel(a);
+                          const isAtPlayhead =
+                            activeScrub === null ||
+                            (barStart <= activeScrub && activeScrub < barEnd);
+                          const title = [
+                            positionWithSlot(a),
+                            name,
+                            boardShiftClock(a),
+                            a.locked ? "Locked" : "",
+                            a.notes,
+                            ...(issue?.messages ?? []),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return (
+                            <button
+                              type="button"
+                              key={a.id}
+                              className={[
+                                "handoff-bar",
+                                isOpen(a) ? "is-open" : "",
+                                issue?.severity ?? "",
+                                activeScrub !== null && !isAtPlayhead
+                                  ? "is-scrub-dimmed"
+                                  : "",
+                                activeScrub !== null && isAtPlayhead
+                                  ? "is-scrub-active"
+                                  : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                              style={{
+                                ...magnetStyle(a.shift_color_snapshot),
+                                top: `calc(var(--lane-height) * ${track} + 3px)`,
+                                left: leftPct + "%",
+                                width: widthPct + "%",
+                              }}
+                              title={title}
+                              aria-label={title}
+                              aria-pressed={a.id === selectedId}
+                              disabled={disabled || !onSelect}
+                              onClick={() => onSelect?.(a)}
+                            >
+                              <strong>
+                                {issue?.severity === "error"
+                                  ? "! "
+                                  : issue
+                                    ? "▲ "
+                                    : ""}
+                                {name} {a.locked && "🔒"} {a.notes && "✎"}
+                              </strong>
+                              <small>{boardShiftClock(a)}</small>
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
+
+        {/* Live On-Duty Staff Ribbon when Scrubbing */}
+        {activeScrub !== null && (
+          <div className="handoff-active-ribbon" role="status">
+            <span className="handoff-active-label">
+              On floor at {clock(activeScrub)}:
+            </span>
+            {activeAtScrub.length === 0 ? (
+              <span className="muted">No shifts scheduled at this time.</span>
+            ) : (
+              activeAtScrub.map(({ lane, assignment }) => {
+                const open = isOpen(assignment);
+                return (
+                  <button
+                    key={assignment.id}
+                    type="button"
+                    className={`pill${open ? " is-warn" : ""}`}
+                    disabled={disabled || !onSelect}
+                    onClick={() => onSelect?.(assignment)}
+                  >
+                    <strong>{lane}</strong> ·{" "}
+                    {open ? "Open" : employeeLabel(assignment)}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+
         <div className="handoff-issues">
           {!coverageNotice && !flagged.length && (
-            <span>No shift issues reported</span>
+            <span className="muted">No shift issues reported</span>
           )}
           {flagged.map((a) => {
             const issue = issues?.get(a.id);

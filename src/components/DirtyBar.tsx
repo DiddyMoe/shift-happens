@@ -5,12 +5,14 @@ export function DirtyBar({
   dirty,
   busy = false,
   saveLabel = "Save changes",
+  onSave,
   onDiscard,
   saveDisabled = false,
 }: {
   dirty: boolean;
   busy?: boolean | undefined;
   saveLabel?: string | undefined;
+  onSave?: (() => void) | undefined;
   onDiscard: () => void;
   saveDisabled?: boolean;
 }) {
@@ -31,9 +33,10 @@ export function DirtyBar({
           Discard
         </button>
         <button
-          type="submit"
+          type={onSave ? "button" : "submit"}
           className="btn btn-sm btn-primary"
           disabled={busy || saveDisabled}
+          onClick={onSave}
         >
           {busy ? "Saving…" : saveLabel}
         </button>

@@ -21,6 +21,7 @@ function useDockedViewport(): boolean {
 export function useInspectorLayout({
   shiftOpen,
   issuesOpen,
+  callOffOpen = false,
   issuesFocus,
   candidateId,
   returnTo,
@@ -29,6 +30,7 @@ export function useInspectorLayout({
 }: {
   shiftOpen: boolean;
   issuesOpen: boolean;
+  callOffOpen?: boolean | undefined;
   issuesFocus: string | null;
   candidateId: string;
   returnTo: string | null;
@@ -36,7 +38,7 @@ export function useInspectorLayout({
   onDismiss: () => void;
 }) {
   const isDocked = useDockedViewport();
-  const dockedOpen = isDocked && (shiftOpen || issuesOpen);
+  const dockedOpen = isDocked && (shiftOpen || issuesOpen || callOffOpen);
   const sheet = useRef<HTMLDialogElement>(null);
   const inspector = useRef<HTMLElement>(null);
   const issuesDialog = useRef<HTMLDialogElement>(null);

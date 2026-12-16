@@ -316,7 +316,7 @@ export function RosterImport({
   return (
     <ModalDialog
       closedby="closerequest"
-      className="dialog dialog-wide roster-import"
+      className="dialog roster-import"
       aria-labelledby="import-title"
       busy={busy}
       onClose={requestClose}
@@ -471,7 +471,7 @@ export function RosterImport({
           {error}
         </p>
       )}
-      <div className="form-actions">
+      <div className="dialog-actions">
         <button
           type="button"
           className="btn"

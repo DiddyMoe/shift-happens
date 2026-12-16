@@ -67,7 +67,7 @@
     width: 18px;
     height: 18px;
     border-radius: 999px;
-    background: rgb(0 0 0 / 0.14);
+    background: color-mix(in oklab, currentColor 16%, transparent);
     font-size: 11px;
   }
   .welcome-body {
