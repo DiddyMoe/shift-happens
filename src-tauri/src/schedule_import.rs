@@ -1691,17 +1691,15 @@ async fn prepare(
     }
 
     // Add the new people, with the skills their imported shifts need.
-    let mut full_names = HashSet::new();
-    let mut display_names = HashSet::new();
-    for (first, last, display) in sqlx::query_as::<_, (String, String, String)>(
-        "SELECT first_name,last_name,display_name FROM employees",
-    )
-    .fetch_all(&mut **tx)
-    .await?
-    {
-        full_names.insert((name_key(&first), name_key(&last)));
-        display_names.insert(name_key(&display));
-    }
+    // Only the people a name can be connected to, so the message below holds.
+    let mut full_names: HashSet<(String, String)> = staff
+        .iter()
+        .map(|e| (name_key(&e.data.first_name), name_key(&e.data.last_name)))
+        .collect();
+    let mut display_names: HashSet<String> = staff
+        .iter()
+        .map(|e| name_key(&e.data.display_name))
+        .collect();
     let mut new_rows = Vec::with_capacity(request.new_employees.len());
     for (index, person) in request.new_employees.iter().enumerate() {
         let worked: Vec<&Position> = chosen
