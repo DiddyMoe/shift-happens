@@ -625,9 +625,11 @@ and hour rules before generating.
   must retain at least one required shift. **Show only changes** filters the
   table and **Restore default** removes the exception. New drafts and week
   copies use the adjusted counts. Existing rosters retain their snapshots.
-  If a changed item's revision, its shift revision, the resolved template or
-  the holiday identity changes, generation stops for that date. Review the new
-  default, restore it and reapply any counts that still belong.
+  If a changed line, its shift, the resolved template or the holiday identity
+  changes, generation stops for that date. Review the new default, restore it
+  and reapply any counts that still belong. Edits that cannot change what a
+  count means keep the exception: a shift's name, label, colour or notes, and
+  a line's label, notes or order.
 
 ---
 

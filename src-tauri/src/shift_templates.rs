@@ -318,6 +318,7 @@ pub async fn update_template(
             crate::coverage::validate_shift_change(tx, &row.id, &data).await?;
         }
         // Only presentation fields may carry a saved headcount forward.
+        row.data.name.clone_from(&data.name);
         row.data.display_label.clone_from(&data.display_label);
         row.data.color_hex.clone_from(&data.color_hex);
         row.data.notes.clone_from(&data.notes);
