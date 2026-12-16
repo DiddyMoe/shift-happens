@@ -8,11 +8,39 @@
     margin: 0;
   }
 
-  /* A template's color shown as a small landscape chip, like a magnet seen
-     from afar, so it never reads as a checkbox. */
+  /* A template's color shown as a small tinted-rail chip matching the board. */
   .tpl-chip {
+    position: relative;
+    display: inline-block;
     width: 20px;
-    height: 12px;
+    height: 13px;
+    flex: 0 0 auto;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 3px;
+    background: color-mix(
+      in oklab,
+      var(--magnet-accent-dark, var(--magnet, var(--board-2))) 18%,
+      var(--board)
+    );
+    overflow: hidden;
+  }
+  :root[data-color-scheme="light"] .tpl-chip {
+    background: color-mix(
+      in oklab,
+      var(--magnet-accent-light, var(--magnet, var(--board-2))) 14%,
+      var(--board)
+    );
+  }
+  .tpl-chip-rail {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: var(--magnet-accent-dark, var(--rule-strong));
+  }
+  :root[data-color-scheme="light"] .tpl-chip-rail {
+    background: var(--magnet-accent-light, var(--rule-strong));
   }
 
   .tpl-item-name {
@@ -97,13 +125,38 @@
     gap: 7px;
   }
   .tpl-swatch-btn {
-    width: 26px;
-    height: 26px;
+    position: relative;
+    width: 30px;
+    height: 24px;
     padding: 0;
-    border: 1.5px solid var(--magnet-edge);
+    border: 1px solid var(--rule-alpha);
     border-radius: 6px;
+    background: color-mix(
+      in oklab,
+      var(--magnet-accent-dark, var(--magnet, var(--board-2))) 18%,
+      var(--board)
+    );
+    overflow: hidden;
     cursor: pointer;
     transition: transform 100ms ease;
+  }
+  :root[data-color-scheme="light"] .tpl-swatch-btn {
+    background: color-mix(
+      in oklab,
+      var(--magnet-accent-light, var(--magnet, var(--board-2))) 15%,
+      var(--board)
+    );
+  }
+  .tpl-swatch-rail {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    background: var(--magnet-accent-dark, var(--magnet, var(--rule-strong)));
+  }
+  :root[data-color-scheme="light"] .tpl-swatch-rail {
+    background: var(--magnet-accent-light, var(--magnet, var(--rule-strong)));
   }
   .tpl-swatch-btn:hover {
     transform: scale(1.08);

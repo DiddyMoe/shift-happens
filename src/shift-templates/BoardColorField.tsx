@@ -50,12 +50,14 @@ export function BoardColorField({
                 key={preset.hex}
                 type="button"
                 className={`tpl-swatch-btn${active ? " is-active" : ""}`}
-                style={{ background: preset.hex }}
+                style={magnetStyle(preset.hex)}
                 title={`${preset.name} (${preset.hex})`}
                 aria-label={`${preset.name} (${preset.hex})`}
                 aria-pressed={active}
                 onClick={() => onChange(preset.hex)}
-              />
+              >
+                <span className="tpl-swatch-rail" aria-hidden="true" />
+              </button>
             );
           })}
         </div>
@@ -94,6 +96,7 @@ export function BoardColorField({
       <div className="tpl-color-preview" aria-hidden="true">
         <span className="fine-print">Preview on the board</span>
         <div className="magnet" style={magnetStyle(color)}>
+          <span className="magnet-tab" aria-hidden="true" />
           <span className="magnet-title">
             <span>{title || "Shift preview"}</span>
           </span>

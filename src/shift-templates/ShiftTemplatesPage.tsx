@@ -23,7 +23,7 @@ import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import type { MutationOptions } from "../hooks/useRecordMutation";
 import { formatHours } from "../lib/duration";
-import { colorStyle } from "../lib/magnetColor";
+import { magnetStyle } from "../lib/magnetColor";
 import {
   archiveShiftTemplate,
   createShiftTemplate,
@@ -317,10 +317,12 @@ export function ShiftTemplates() {
                             >
                               <span className="record-title">
                                 <span
-                                  className="swatch tpl-chip"
-                                  style={colorStyle("--swatch", row.color_hex)}
+                                  className="tpl-chip"
+                                  style={magnetStyle(row.color_hex)}
                                   aria-hidden="true"
-                                />
+                                >
+                                  <span className="tpl-chip-rail" />
+                                </span>
                                 <span className="tpl-item-name">
                                   {row.display_label ?? row.name}
                                 </span>
