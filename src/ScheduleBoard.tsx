@@ -35,13 +35,13 @@ import { BoardToolbar, type BrushOption } from "./schedule/BoardToolbar";
 import {
   type AssignmentIndex,
   assignmentsInRange,
-  employeeLabel,
   batchEditApplies,
+  employeeLabel,
   isOpen,
   positionLabel,
   positionWithSlot,
-} from "./lib/board";
   weekSpanLabel,
+} from "./lib/board";
 import type { Employee } from "./lib/employees";
 import type { Assignment, Schedule } from "./lib/schedules";
 import type { Candidates } from "./lib/scheduleEditor";
@@ -60,7 +60,6 @@ const DayHandoffView = lazy(() =>
 const FairnessView = lazy(() =>
   import("./schedule/FairnessView").then((m) => ({ default: m.FairnessView })),
 );
-
 const batchActions = [
   ["lock", "Lock"],
   ["unlock", "Unlock"],
@@ -76,6 +75,7 @@ const ghostCodes = {
   unavailable: "U",
   available: "✓",
 } as const;
+
 export type { BoardView, BoardHorizon } from "./schedule/useBoardPreferences";
 export interface ReassignmentPreview {
   readonly assignment: Assignment;
