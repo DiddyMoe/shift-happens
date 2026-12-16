@@ -10,7 +10,6 @@ import {
   loadSchedulingEntries,
   listPto,
   ptoLabels,
-  updatePto,
   type AvailabilityEntry,
   type AvailabilityType,
   type Entry,
@@ -35,7 +34,7 @@ import {
   overlappingCoworkers,
 } from "./intervalPreview";
 import { EntryEditor } from "./EntryEditor";
-import { newEntry, useEntryEditor } from "./useEntryEditor";
+import { newEntry, useEntryEditor, usePtoDecision } from "./useEntryEditor";
 
 type Selection = {
   employeeId: string;
@@ -380,31 +379,13 @@ export function AvailabilityTimeline({
     open(entry, data);
   }
 
-  const [lastDenied, setLastDenied] = useState<PtoEntry | null>(null);
+  const decision = usePtoDecision(run, timelineQuery.reload);
+  const lastDenied = decision.last;
 
   function denyPto(entry: PtoEntry) {
     rememberRequest(entry);
-    const updated = { ...entryData(entry), status: "denied" as const };
-    void run(() => updatePto(entry, updated), {
-      success: `Denied PTO for ${employeeName(entry.employee_id)}.`,
-      onSuccess: (saved) => {
-        setLastDenied(saved);
-        timelineQuery.reload();
-      },
-    });
-  }
-
-  function undoDenyPto() {
-    if (!lastDenied || busy) return;
-    const restored = { ...entryData(lastDenied), status: "requested" as const };
-    void run(() => updatePto(lastDenied, restored), {
-      success: `Restored PTO request for ${employeeName(lastDenied.employee_id)}.`,
-      onSuccess: () => {
-        setLastDenied(null);
-        timelineQuery.reload();
-      },
-      onFailure: () => setLastDenied(null),
-    });
+    const name = employeeName(entry.employee_id);
+    decision.decide(entry, "denied", name, `Denied PTO for ${name}.`);
   }
 
   return (
@@ -529,11 +510,10 @@ export function AvailabilityTimeline({
       {!draft && lastDenied && (
         <div className="timeline-undo-bar" role="status">
           <span>
-            Denied PTO for{" "}
-            <strong>{employeeName(lastDenied.employee_id)}</strong> (
-            {lastDenied.start_date}
-            {lastDenied.end_date !== lastDenied.start_date
-              ? ` – ${lastDenied.end_date}`
+            Denied PTO for <strong>{lastDenied.employeeName}</strong> (
+            {lastDenied.entry.start_date}
+            {lastDenied.entry.end_date !== lastDenied.entry.start_date
+              ? ` – ${lastDenied.entry.end_date}`
               : ""}
             ).
           </span>
@@ -542,14 +522,14 @@ export function AvailabilityTimeline({
               type="button"
               className="btn btn-sm"
               disabled={busy}
-              onClick={undoDenyPto}
+              onClick={decision.undo}
             >
               Undo deny
             </button>
             <button
               type="button"
               className="btn btn-sm btn-quiet"
-              onClick={() => setLastDenied(null)}
+              onClick={decision.dismiss}
             >
               Dismiss
             </button>

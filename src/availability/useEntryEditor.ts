@@ -5,10 +5,12 @@ import {
   entryData,
   getEntry,
   saveEntry,
+  updatePto,
   type AvailabilityType,
   type Entry,
   type EntryDraft,
   type Occurrence,
+  type PtoEntry,
 } from "../lib/availabilityPto";
 
 export function newEntry(
@@ -113,4 +115,48 @@ export function useEntryEditor(refresh: () => void) {
     setConfirmation,
     archive,
   };
+}
+
+/** One-click approve or deny for a PTO request, keeping the last decision for Undo. */
+export function usePtoDecision(
+  run: ReturnType<typeof useRecordMutation>["run"],
+  refresh: () => void,
+) {
+  const [last, setLast] = useState<{
+    entry: PtoEntry;
+    employeeName: string;
+    action: "approved" | "denied";
+  } | null>(null);
+
+  function decide(
+    entry: PtoEntry,
+    action: "approved" | "denied",
+    employeeName: string,
+    success: string | null,
+  ) {
+    const updated = { ...entryData(entry), status: action };
+    void run(() => updatePto(entry, updated), {
+      success,
+      onSuccess: (saved) => {
+        setLast({ entry: saved, employeeName, action });
+        refresh();
+      },
+    });
+  }
+
+  // Callers disable Undo while busy, so it never races the decision it reverts.
+  function undo() {
+    if (!last) return;
+    const restored = { ...entryData(last.entry), status: "requested" as const };
+    void run(() => updatePto(last.entry, restored), {
+      success: `Restored PTO request for ${last.employeeName}.`,
+      onSuccess: () => {
+        setLast(null);
+        refresh();
+      },
+      onFailure: () => setLast(null),
+    });
+  }
+
+  return { last, dismiss: () => setLast(null), decide, undo };
 }
