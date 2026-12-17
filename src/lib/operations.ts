@@ -20,10 +20,12 @@ export function reportOperation<T>(
   const outcome = objectFields("data" in result ? result.data : null);
   const schedule = objectFields(outcome.schedule);
   // Still report these operations to the app shell, but leave active
-  // editors and their validation results alone.
+  // editors and their validation results alone. A restore only schedules
+  // the swap for the restart it triggers, so nothing here needs reloading.
   const changesRecords =
     !command.startsWith("export_") &&
     command !== "create_manual_backup" &&
+    command !== "apply_database_restore" &&
     !(
       command === "update_manager_setting" &&
       (record.key === "theme_preference" || record.key === "welcome_completed")
