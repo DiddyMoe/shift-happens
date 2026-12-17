@@ -122,13 +122,15 @@ export async function loadAttentionSummary(
   let backupStale = false;
   if (backupRes.status === "fulfilled") {
     const screen = backupRes.value;
-    const last = screen.last_manual_backup;
-    if (last && last.status === "success") {
-      ageDays = backupAgeDays(last.completed_at);
-      backupStale = ageDays !== null && ageDays > BACKUP_STALE_DAYS;
+    const saved = screen.last_successful_backup;
+    backupLastFailed = screen.last_manual_backup?.status === "failed";
+    if (saved) {
+      // A failed attempt still needs a retry, even after an earlier save.
+      ageDays = backupAgeDays(saved.completed_at);
+      backupStale =
+        backupLastFailed || (ageDays !== null && ageDays > BACKUP_STALE_DAYS);
     } else if (screen.history_available && schedules.length > 0) {
       backupNeverSaved = true;
-      backupLastFailed = last !== null;
       backupStale = true;
     }
   }

@@ -35,7 +35,10 @@ export interface BackupRun {
 }
 export interface BackupScreen {
   readonly default_filename: string;
+  /** The latest manual attempt, which may have failed. */
   readonly last_manual_backup: BackupRun | null;
+  /** The latest manual backup that saved a file; backup age counts from it. */
+  readonly last_successful_backup: BackupRun | null;
   readonly history_available: boolean;
 }
 /** A successful backup older than this many days is due for a fresh one. */

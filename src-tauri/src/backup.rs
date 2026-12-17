@@ -451,7 +451,7 @@ impl ClassifiedStartupBackupSource {
     }
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(Clone, Serialize, FromRow)]
 pub struct BackupRun {
     pub id: String,
     pub backup_type: String,
@@ -466,7 +466,10 @@ pub struct BackupRun {
 #[derive(Serialize)]
 pub struct BackupScreen {
     pub default_filename: String,
+    /// The latest manual attempt, which may have failed.
     pub last_manual_backup: Option<BackupRun>,
+    /// The latest manual backup that saved a file; backup age counts from it.
+    pub last_successful_backup: Option<BackupRun>,
     pub history_available: bool,
 }
 /// YYYYMMDDHHMMSS, as backup, restore and startup preservation file names are built.
@@ -483,44 +486,50 @@ pub async fn screen(
 ) -> AppResult<(BackupScreen, Vec<AppError>)> {
     let stamp = stamp(clock)?;
     let mut warnings = Vec::new();
-    let (last_manual_backup, history_available) = if let Some(pool) = pool {
-        match last_manual_backup(pool).await {
-            Ok(last) => (last, true),
+    let (last_manual_backup, last_successful_backup, history_available) = if let Some(pool) = pool {
+        match manual_history(pool).await {
+            Ok((last, last_success)) => (last, last_success, true),
             Err(_) => {
                 warnings.push(metadata_warning());
-                (None, false)
+                (None, None, false)
             }
         }
     } else {
-        (None, false)
+        (None, None, false)
     };
     Ok((
         BackupScreen {
             default_filename: format!("shift-happens-backup-{stamp}.sqlite"),
             last_manual_backup,
+            last_successful_backup,
             history_available,
         },
         warnings,
     ))
 }
-async fn last_manual_backup(pool: &SqlitePool) -> AppResult<Option<BackupRun>> {
-    let mut last = None;
-    // Stream the indexed type-filtered history and retain one parsed instant.
+/// The latest manual attempt and the latest successful one, in one pass.
+async fn manual_history(pool: &SqlitePool) -> AppResult<(Option<BackupRun>, Option<BackupRun>)> {
+    type Kept = Option<(time::OffsetDateTime, BackupRun)>;
+    fn newer(kept: &Kept, instant: time::OffsetDateTime, id: &str) -> bool {
+        kept.as_ref()
+            .is_none_or(|(old_instant, old)| (instant, id) > (*old_instant, old.id.as_str()))
+    }
+    let mut last: Kept = None;
+    let mut last_success: Kept = None;
+    // Stream the indexed type-filtered history and keep parsed instants.
     // Raw RFC 3339 text ordering is deliberately not used.
     let mut rows = sqlx::query_as::<_, BackupRun>("SELECT id, backup_type, destination_path, status, started_at, completed_at, file_size_bytes, error_message, created_at FROM backup_runs WHERE backup_type = 'manual'").fetch(pool);
     use futures_util::TryStreamExt;
     while let Some(row) = rows.try_next().await? {
         let instant = parse_metadata_instant(&row.completed_at)?;
-        if last
-            .as_ref()
-            .is_none_or(|(old_instant, old): &(time::OffsetDateTime, BackupRun)| {
-                (instant, &row.id) > (*old_instant, &old.id)
-            })
-        {
+        if row.status == "success" && newer(&last_success, instant, &row.id) {
+            last_success = Some((instant, row.clone()));
+        }
+        if newer(&last, instant, &row.id) {
             last = Some((instant, row));
         }
     }
-    Ok(last.map(|(_, row)| row))
+    Ok((last.map(|(_, row)| row), last_success.map(|(_, row)| row)))
 }
 fn metadata_warning() -> AppError {
     AppError::new(
