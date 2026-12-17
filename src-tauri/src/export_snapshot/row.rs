@@ -352,13 +352,17 @@ pub(super) async fn build_row(
         flags,
     ];
     let (detail_key, details) = if context.appendix {
+        // Extra shifts have no coverage item and all use slot 1, so key
+        // them by assignment to keep same-date extras distinct.
         let detail_key = budget.derived(
             serde_json::to_string(&(
                 &date,
                 if usable(&item_key) {
                     &item_key
-                } else {
+                } else if !item_id.is_empty() {
                     &item_id
+                } else {
+                    &assignment_id
                 },
                 slot,
             ))
