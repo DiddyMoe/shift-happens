@@ -180,7 +180,8 @@ type RestShift = Pick<
 /**
  * Rest from the end of `prior` to the start of `next` when a rest rule
  * applies and the rest is shorter than it allows; otherwise null. A shift
- * that overlaps or starts as the other ends, as in a double, owes no rest.
+ * that overlaps the other owes no rest. One that starts as the other ends
+ * has 0 minutes of rest, as in generation and validation.
  */
 export function shortRestMinutes(
   prior: RestShift,
@@ -189,7 +190,7 @@ export function shortRestMinutes(
 ): number | null {
   // Assignment timestamps are fixed-width local datetimes.
   if (
-    prior.actual_end_datetime >= next.actual_start_datetime ||
+    prior.actual_end_datetime > next.actual_start_datetime ||
     (!policy.quickTurnaroundRuleEnabled && !prior.shift_recovery_snapshot)
   )
     return null;
@@ -203,7 +204,11 @@ export function shortRestMinutes(
 /**
  * Of a stretch so far and the shift joining it, the one the next rest is
  * measured from: the later end; on equal ends, one a rest rule applies to,
- * then a generated shift.
+ * then a generated shift, then a recovery shift. Validation's stretches hold
+ * only generated shifts, and there it keeps the stretch's shift on equal
+ * ends unless only the joining one is a recovery shift. This order picks
+ * the same shift: with quick turnarounds off, a rule applies only after
+ * recovery shifts.
  */
 export function stretchEnd<T extends RestShift>(
   latest: T | undefined,
@@ -211,11 +216,11 @@ export function stretchEnd<T extends RestShift>(
   policy: SchedulingPolicy,
 ): T {
   const priority = (shift: T) =>
-    !policy.quickTurnaroundRuleEnabled && !shift.shift_recovery_snapshot
-      ? 0
-      : shift.assignment_source === "generated"
-        ? 2
-        : 1;
+    (policy.quickTurnaroundRuleEnabled || shift.shift_recovery_snapshot
+      ? 4
+      : 0) +
+    (shift.assignment_source === "generated" ? 2 : 0) +
+    (shift.shift_recovery_snapshot ? 1 : 0);
   return !latest ||
     next.actual_end_datetime > latest.actual_end_datetime ||
     (next.actual_end_datetime === latest.actual_end_datetime &&
@@ -225,25 +230,63 @@ export function stretchEnd<T extends RestShift>(
 }
 
 /**
- * Short rests in one person's shifts, measured as validation does.
- * Overlapping or back-to-back shifts are one stretch, so rest runs from the
- * latest end so far to the next start. Manual shifts are exempt from rest
- * rules, so they neither count nor hide a short gap between other shifts.
+ * Wall-clock minutes of a shift's end, when its start and end parse and it
+ * lasts from 1 minute to under a day; otherwise null. Validation measures no
+ * rest across a shift without such an interval.
  */
-export function shortRests<T extends RestShift>(
+function restIntervalEnd(shift: RestShift): number | null {
+  const start = wallClockMinutes(shift.actual_start_datetime);
+  const end = wallClockMinutes(shift.actual_end_datetime);
+  if (start === null || end === null) return null;
+  return end - start >= 1 && end - start <= 1439 ? end : null;
+}
+
+/** Ascending, with a missing value first. */
+function compareKnown(a: number | null, b: number | null): number {
+  if (a === b) return 0;
+  if (a === null) return -1;
+  if (b === null) return 1;
+  return a - b;
+}
+
+/**
+ * Short rests in one person's shifts, measured as validation does.
+ * Overlapping shifts are one stretch, so rest runs from the latest end so
+ * far to the next start; a shift that starts as the stretch ends has 0
+ * minutes of rest. Manual shifts are exempt from rest
+ * rules, so they neither count nor hide a short gap between other shifts.
+ * As in validation, a start that does not parse skips the person's rest
+ * check, and a shift without a usable interval ends the stretch: rest is
+ * never measured across it.
+ */
+function shortRests<T extends RestShift>(
   shifts: Iterable<T>,
   policy: SchedulingPolicy,
 ): { prior: T; next: T; minutes: number }[] {
-  const sorted = [...shifts]
-    .filter((a) => !a.open_shift && a.assignment_source !== "manual")
-    .sort(
-      (a, b) =>
-        a.actual_start_datetime.localeCompare(b.actual_start_datetime) ||
-        a.actual_end_datetime.localeCompare(b.actual_end_datetime),
-    );
+  const keyed = [...shifts]
+    .filter((shift) => !shift.open_shift)
+    .map((shift) => ({
+      shift,
+      start: wallClockMinutes(shift.actual_start_datetime),
+      end: restIntervalEnd(shift),
+    }));
+  if (keyed.some(({ start }) => start === null)) return [];
+  // Validation's order: start, generated before manual, then end.
+  keyed.sort(
+    (a, b) =>
+      compareKnown(a.start, b.start) ||
+      Number(a.shift.assignment_source === "manual") -
+        Number(b.shift.assignment_source === "manual") ||
+      compareKnown(a.end, b.end),
+  );
   const found: { prior: T; next: T; minutes: number }[] = [];
   let latest: T | undefined;
-  for (const next of sorted) {
+  for (const { shift: next, end } of keyed) {
+    if (end === null) {
+      latest = undefined;
+      continue;
+    }
+    if (next.assignment_source === "manual") continue;
     const minutes = latest ? shortRestMinutes(latest, next, policy) : null;
     if (latest && minutes !== null)
       found.push({ prior: latest, next, minutes });

@@ -399,11 +399,12 @@ pub(super) fn rest_warnings(
     policy: &Policy,
 ) -> AppResult<bool> {
     for indices in chronological {
-        // Overlapping or back-to-back shifts (a double shift, for example) are
-        // one stretch of work, so rest runs from the latest end so far to the
-        // next shift; a shift inside or right after that stretch has no rest
-        // before it. An untrustworthy row
-        // breaks the chain, so rest is never measured across it.
+        // Overlapping shifts are one stretch of work, so rest runs from the
+        // latest end so far to the next shift, and a shift inside that
+        // stretch has no rest before it. A shift that starts as the stretch
+        // ends has 0 minutes of rest, a short rest as in generation. An
+        // untrustworthy row breaks the chain, so rest is never measured
+        // across it.
         let mut latest: Option<usize> = None;
         for &next in indices {
             let b = &rows[next];
@@ -435,7 +436,7 @@ pub(super) fn rest_warnings(
             let (Some(ai), Some(recovery)) = (a.interval, a.recovery) else {
                 continue;
             };
-            if bi.start() <= ai.end() {
+            if bi.start() < ai.end() {
                 continue;
             }
             let Some(violation) = scheduling_rules::rest_violation(ai, bi, recovery, policy)?

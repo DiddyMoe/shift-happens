@@ -923,8 +923,10 @@ Canceled, failed and unchanged operations keep the existing history.
 - **Rest & recovery on manual shifts:** Generation strictly enforces rest and
   recovery, whereas manually assigned shifts (`assignment_source = 'manual'`)
   skip rest/recovery checks so managers can cover call-offs. Validation treats
-  overlapping or back-to-back shifts, such as a double, as one stretch of
-  work: rest runs from the stretch's latest end to the next shift.
+  overlapping shifts as one stretch of work: rest runs from the stretch's
+  latest end to the next shift. As in generation, a shift that starts as
+  another ends has 0 minutes of rest, so a generated back-to-back double is a
+  short rest.
 - **Two-step confirmation:** The first warning-bearing attempt writes nothing
   and returns exact material-fact warning IDs (SHA-256 over relevant facts,
   excluding display names/notes). Confirming submits those exact IDs and
