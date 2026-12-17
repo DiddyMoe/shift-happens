@@ -226,7 +226,7 @@ pub(super) async fn build_row(
             None => fallback_name(tx, id, index, budget, diagnostics).await?,
         }
     } else {
-        "Open Shift".to_owned()
+        "Open shift".to_owned()
     };
     if let Some(id) = assigned.as_deref() {
         context.labels.apply(id, &mut employee);
