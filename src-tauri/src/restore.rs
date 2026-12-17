@@ -25,7 +25,7 @@ use std::{
     fs, io,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -116,17 +116,20 @@ struct StagedRestore {
 #[derive(Default)]
 pub struct StagedRestores(Mutex<Option<StagedRestore>>);
 impl StagedRestores {
+    /// Each critical section is one whole-slot swap or take, so a poisoned
+    /// slot is never half-written. Poison persists until cleared; refusing it
+    /// would expire every later confirmation.
+    fn slot(&self) -> MutexGuard<'_, Option<StagedRestore>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
     fn replace(&self, next: Option<StagedRestore>) {
-        let previous = match self.0.lock() {
-            Ok(mut slot) => std::mem::replace(&mut *slot, next),
-            Err(poisoned) => std::mem::replace(&mut *poisoned.into_inner(), next),
-        };
+        let previous = std::mem::replace(&mut *self.slot(), next);
         if let Some(previous) = previous {
             remove_quietly(&previous.path);
         }
     }
     fn take(&self, id: &str) -> Option<StagedRestore> {
-        let mut slot = self.0.lock().ok()?;
+        let mut slot = self.slot();
         if slot.as_ref().is_some_and(|staged| staged.id == id) {
             slot.take()
         } else {
