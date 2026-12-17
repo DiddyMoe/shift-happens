@@ -359,6 +359,7 @@ const ROW_TEXT: &[&str] = &[
     "coverage_item_display_snapshot",
     "coverage_template_name_snapshot",
     "coverage_day_type_snapshot",
+    "position_seed_key_snapshot",
     "position_name_snapshot",
     "position_display_snapshot",
     "shift_name_snapshot",

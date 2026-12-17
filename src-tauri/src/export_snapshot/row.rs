@@ -248,6 +248,7 @@ pub(super) async fn build_row(
     let holiday_set = norm("holiday_set_snapshot")?;
     let holiday_behavior = norm("holiday_coverage_behavior_snapshot")?;
     let coverage = norm("coverage_template_name_snapshot")?;
+    let position_seed_key = norm("position_seed_key_snapshot")?;
     let position_name = norm("position_name_snapshot")?;
     let position_label = norm("position_display_snapshot")?;
     let shift_name = norm("shift_name_snapshot")?;
@@ -284,8 +285,17 @@ pub(super) async fn build_row(
         return Err(structural());
     }
     let employee = normalized(budget, diagnostics, employee, Some(index), "employee")?;
+    let built_in_code = match (position_seed_key.as_str(), position_name.as_str()) {
+        ("position_buyer", "Buyer") => Some("B"),
+        ("position_midnight_night_shift", "Midnight" | "Midnight / Night Shift") => Some("M"),
+        ("position_project", "Project") => Some("P"),
+        ("position_ortho_or", "ORTHO & OR") => Some("OR"),
+        _ => None,
+    };
     let position = budget.copy(if usable(&position_label) {
         &position_label
+    } else if let Some(code) = built_in_code {
+        code
     } else {
         &position_name
     })?;
