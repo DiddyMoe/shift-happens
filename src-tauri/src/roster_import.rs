@@ -10,12 +10,14 @@ use crate::{
     text::name_key,
     workbook::{self, Refused},
 };
-use calamine::{DataRef, Reader, Xlsx};
+use calamine::{DataRef, Reader, SheetType, SheetVisible, Xlsx};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::{collections::HashSet, io::Cursor};
 
 const MAX: usize = 1000;
+/// Excel keeps 15 significant digits, so larger numbers may not be what was typed.
+const WHOLE_LIMIT: f64 = 1e15;
 type Sheet = Vec<Vec<String>>;
 
 #[derive(Deserialize)]
@@ -28,7 +30,7 @@ pub enum Source {
 fn workbook(bytes: Vec<u8>) -> AppResult<Sheet> {
     let invalid = || {
         invalid_employee(
-            "Could not read the first sheet. Choose an unencrypted XLSX workbook or paste cells.",
+            "Could not read the first visible sheet. Choose an unencrypted XLSX workbook or paste cells.",
         )
     };
     workbook::check(&bytes).map_err(|refused| match refused {
@@ -36,7 +38,13 @@ fn workbook(bytes: Vec<u8>) -> AppResult<Sheet> {
         Refused::Unreadable => invalid(),
     })?;
     let mut book = Xlsx::new(Cursor::new(bytes)).map_err(|_| invalid())?;
-    let name = book.sheet_names().into_iter().next().ok_or_else(invalid)?;
+    // Hidden sheets often hold lookup lists, and chart sheets hold no cells.
+    let name = book
+        .sheets_metadata()
+        .iter()
+        .find(|s| s.typ == SheetType::WorkSheet && s.visible == SheetVisible::Visible)
+        .map(|s| s.name.clone())
+        .ok_or_else(invalid)?;
     let mut cells = book.worksheet_cells_reader(&name).map_err(|_| invalid())?;
     let mut rows = Sheet::new();
     while let Some(cell) = cells.next_cell_with_formula().map_err(|_| invalid())? {
@@ -46,24 +54,31 @@ fn workbook(bytes: Vec<u8>) -> AppResult<Sheet> {
                 "Paste values only. Roster formulas are not supported.",
             ));
         }
+        // Pasted cells arrive as text, so a whole number reads the same either
+        // way. Dates and decimals are stored differently from how they show.
         let value = match cell.value {
             DataRef::Empty => continue,
-            DataRef::String(s) => s,
-            DataRef::SharedString(s) => s.to_owned(),
-            _ => {
-                return Err(invalid_employee(
-                    "Use text cells for names, employment types and holiday groups.",
-                ));
+            DataRef::String(s) => Some(s),
+            DataRef::SharedString(s) => Some(s.to_owned()),
+            DataRef::Int(n) => Some(n.to_string()),
+            DataRef::Float(n) if n.fract() == 0.0 && n.abs() < WHOLE_LIMIT => {
+                Some((n as i64).to_string())
             }
+            _ => None,
         };
-        if value.trim().is_empty() {
+        if value.as_deref().is_some_and(|v| v.trim().is_empty()) {
             continue;
         }
-        if r > MAX || c >= 5 || value.len() > 1024 {
+        if r > MAX || c >= 5 || value.as_ref().is_some_and(|v| v.len() > 1024) {
             return Err(invalid_employee(
                 "Use the five template columns and up to 1,000 employees.",
             ));
         }
+        let Some(value) = value else {
+            return Err(invalid_employee(
+                "Use text or whole numbers in roster cells. Dates, decimals, TRUE/FALSE and error values can't be imported.",
+            ));
+        };
         rows.resize_with(rows.len().max(r + 1), Vec::new);
         let row = &mut rows[r];
         row.resize(row.len().max(c + 1), String::new());

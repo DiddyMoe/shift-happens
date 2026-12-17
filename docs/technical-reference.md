@@ -524,11 +524,13 @@ own dependencies inside that transaction. `Change::Saved` commits and
 `Change::Unchanged` rolls back. Schedule edits use `schedule_write.rs`
 separately to coordinate history and restore.
 
-**Import roster** reads the first sheet of an unencrypted XLSX workbook, a
-UTF-8 CSV or TSV file, or pasted spreadsheet rows. The limit is 1,000 employees
-and 2 MB. Before a workbook is read, `workbook.rs` unpacks each of its zip
-entries once, keeping nothing, and refuses one with more than 1,000 entries or
-more than 100 MB unpacked. Use plain text values with the header shown below.
+**Import roster** reads the first visible worksheet of an unencrypted XLSX
+workbook, a UTF-8 CSV or TSV file, or pasted spreadsheet rows. The limit is
+1,000 employees and 2 MB. Before a workbook is read, `workbook.rs` unpacks each
+of its zip entries once, keeping nothing, and refuses one with more than 1,000
+entries or more than 100 MB unpacked. Use text values with the header shown
+below. Whole numbers are read as text; dates, decimals and TRUE/FALSE are
+refused.
 
 ```csv
 First name,Last name,Display name,Employment type,Holiday group
