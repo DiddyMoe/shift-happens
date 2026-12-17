@@ -1,0 +1,9 @@
+# Keeps the commit-pinned actions in .github/workflows current, updating each
+# pin's version comment too. npm and Cargo are left out on purpose: some of
+# their versions are held deliberately and are upgraded by hand.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

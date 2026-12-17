@@ -7,13 +7,17 @@ on:
   push:
     tags: ["v*"]
 
+# Read-only by default; the job that publishes the release raises its own.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
     name: Build and publish
     runs-on: windows-2025
+    permissions:
+      # gh release create uploads the installer and executable.
+      contents: write
     timeout-minutes: 120
     env:
       # The toolchain the release was checked with locally, so Clippy's
@@ -31,7 +35,11 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.eol lf
 
-      - uses: actions/checkout@v7
+      # Publishing authenticates with GH_TOKEN, so later steps don't need the
+      # checkout's token.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check the tag matches the app version
         run: |
@@ -40,7 +48,7 @@ jobs:
             throw "Tag $env:GITHUB_REF_NAME does not match package.json version $version."
           }
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
