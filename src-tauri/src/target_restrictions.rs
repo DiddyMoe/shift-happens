@@ -35,8 +35,9 @@ macro_rules! restriction_sql {
             $column,
             ", id"
         );
-        const LIST: &str = concat!("SELECT * FROM ", $table, " WHERE employee_id=");
-        const LIST_ORDER: &str = concat!(" ORDER BY ", $column, ", id");
+        // Filters follow as ` AND ...` clauses.
+        const LIST: &str = concat!("SELECT * FROM ", $table, " WHERE TRUE");
+        const LIST_ORDER: &str = concat!(" ORDER BY employee_id, ", $column, ", id");
         const DUPLICATE: &str = concat!(
             "SELECT EXISTS(SELECT 1 FROM ",
             $table,
@@ -128,7 +129,9 @@ pub struct UpdateRequest<D> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListRequest {
-    pub employee_id: String,
+    /// Omitted or null lists every employee's restrictions.
+    #[serde(default)]
+    pub employee_id: Option<String>,
     #[serde(default)]
     pub filter: RecordFilter,
 }
@@ -172,9 +175,11 @@ pub(crate) async fn list_restrictions<D: Target>(
     request: ListRequest,
 ) -> AppResult<Vec<Restriction<D>>> {
     let mut tx = pool.begin().await?;
-    read_employee(&mut tx, &request.employee_id).await?;
     let mut query = QueryBuilder::<Sqlite>::new(D::LIST);
-    query.push_bind(request.employee_id);
+    if let Some(employee_id) = request.employee_id {
+        read_employee(&mut tx, &employee_id).await?;
+        query.push(" AND employee_id=").push_bind(employee_id);
+    }
     push_record_filter(&mut query, request.filter);
     let rows = query
         .push(D::LIST_ORDER)

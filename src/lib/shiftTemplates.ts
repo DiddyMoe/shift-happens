@@ -78,8 +78,9 @@ export interface TemplateRestriction
   extends TemplateRestrictionData, RecordMetadata {
   readonly employee_id: string;
 }
+/** Null lists every employee's restrictions, ordered by employee. */
 export const listTemplateRestrictions = (
-  employee_id: string,
+  employee_id: string | null,
   filter: RecordFilter,
 ) =>
   desktopInvoke<readonly TemplateRestriction[]>(

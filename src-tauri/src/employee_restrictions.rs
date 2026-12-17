@@ -109,13 +109,14 @@ pub async fn list_restrictions(
     request: ListRestrictionsRequest,
 ) -> AppResult<Vec<EmployeeRestriction>> {
     let mut tx = pool.begin().await?;
-    read_employee(&mut tx, &request.employee_id).await?;
-    let mut query =
-        QueryBuilder::<Sqlite>::new("SELECT * FROM employee_restrictions WHERE employee_id=");
-    query.push_bind(request.employee_id);
+    let mut query = QueryBuilder::<Sqlite>::new("SELECT * FROM employee_restrictions WHERE TRUE");
+    if let Some(employee_id) = request.employee_id {
+        read_employee(&mut tx, &employee_id).await?;
+        query.push(" AND employee_id=").push_bind(employee_id);
+    }
     push_record_filter(&mut query, request.filter);
     let rows = query
-        .push(" ORDER BY restriction_kind, time_of_day, weekday, start_time, end_time, id")
+        .push(" ORDER BY employee_id, restriction_kind, time_of_day, weekday, start_time, end_time, id")
         .build_query_as::<EmployeeRestriction>()
         .fetch_all(&mut *tx)
         .await?;

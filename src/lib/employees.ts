@@ -233,7 +233,11 @@ export const resetEmploymentDefaults = (preview: ResetPreview) =>
   desktopInvoke<Employee>("reset_employment_defaults", {
     request: revisionRequest(preview),
   });
-export const listRestrictions = (employeeId: string, filter: RecordFilter) =>
+/** Null lists every employee's restrictions, ordered by employee. */
+export const listRestrictions = (
+  employeeId: string | null,
+  filter: RecordFilter,
+) =>
   desktopInvoke<readonly EmployeeRestriction[]>("list_employee_restrictions", {
     request: { employee_id: employeeId, filter },
   });
