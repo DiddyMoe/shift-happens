@@ -1002,32 +1002,46 @@ async fn editable_pair(
     Ok((schedule, first, second))
 }
 
-pub(crate) async fn write_swap_assignments(
+/// What a paired write puts on each shift.
+pub(crate) enum PairTargets<'a> {
+    /// Each shift takes the other's employee, or becomes open.
+    Swap,
+    /// Each shift takes the named employee.
+    Assign { first: &'a str, second: &'a str },
+}
+
+/// Writes both shifts with one schedule revision in the caller's transaction.
+pub(crate) async fn write_pair_assignments(
     tx: &mut Transaction<'_, Sqlite>,
     clock: &dyn MetadataClock,
     ctx: PairWriteContext<'_>,
+    targets: PairTargets<'_>,
 ) -> AppResult<(Assignment, Assignment, bool)> {
     let (mut schedule, mut first, mut second) = editable_pair(tx, ctx).await?;
 
-    if first.editable.assigned_employee_id == second.editable.assigned_employee_id
-        && first.editable.open_shift == second.editable.open_shift
+    // A shift is open exactly when it has no employee, so comparing the
+    // employee IDs also compares the open flags.
+    let (first_target, second_target) = match targets {
+        PairTargets::Swap => (
+            second.editable.assigned_employee_id.clone(),
+            first.editable.assigned_employee_id.clone(),
+        ),
+        PairTargets::Assign { first, second } => (Some(first.to_owned()), Some(second.to_owned())),
+    };
+    if first.editable.assigned_employee_id == first_target
+        && second.editable.assigned_employee_id == second_target
     {
         return Ok((first, second, false));
     }
     if first.editable.locked || second.editable.locked {
         return Err(AppError::new(
             ErrorCode::AssignmentLocked,
-            "Unlock both assignments before swapping them.",
+            "Unlock both assignments before changing them.",
         ));
     }
 
-    let target_of = |id: &Option<String>| {
-        id.clone()
-            .map_or(EmployeeTarget::Open, EmployeeTarget::Assign)
-    };
-    let first_target = target_of(&second.editable.assigned_employee_id);
-    let second_target = target_of(&first.editable.assigned_employee_id);
     for (row, target) in [(&mut first, first_target), (&mut second, second_target)] {
+        let target = target.map_or(EmployeeTarget::Open, EmployeeTarget::Assign);
         employee_state(tx, target, &mut row.editable).await?;
         row.editable.assignment_source = AssignmentSource::Manual;
         row.editable.manually_edited = true;
@@ -1059,7 +1073,7 @@ pub(crate) async fn write_replay_pair(
     if first.editable.locked || second.editable.locked {
         return Err(AppError::new(
             ErrorCode::AssignmentLocked,
-            "Unlock both assignments before replaying this swap.",
+            "Unlock both assignments before replaying this change.",
         ));
     }
     first.editable = captured_first.state.clone();

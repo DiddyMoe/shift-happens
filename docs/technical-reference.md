@@ -903,6 +903,8 @@ Canceled, failed and unchanged operations keep the existing history.
   writer use `EditableTarget::changes` to distinguish unchanged values from
   edits that require an unlock. A swap checks both assignment revisions and
   advances the schedule revision once in the same transaction.
+- A domino swap uses `edit_schedule_assignment_pair` to assign two unlocked
+  shifts to two different employees the same way, with one confirmation.
 - When estimating a minimum shortfall after a swap, the replacement shift
   counts only if it falls in the same minimum period as the vacated shift.
 - **Hard blockers (cannot override):** Approved PTO, unavailable/hard blocks,
@@ -937,8 +939,8 @@ Canceled, failed and unchanged operations keep the existing history.
   and returns the existing history. Replay checks the live history head
   before the schedule revision.
 - **Undo / Redo:** Session-only in memory, up to 100 actions per schedule.
-  A swap occupies one history entry. Replay checks both saved assignments
-  and applies both changes together.
+  A swap or domino swap occupies one history entry. Replay checks both saved
+  assignments and applies both changes together.
   Cleared on restart, metadata/lifecycle changes, or live database drift.
 
 ### Finalization (`finalize_schedule`)

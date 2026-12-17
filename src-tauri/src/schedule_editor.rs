@@ -6,7 +6,7 @@ use crate::{
     metadata::{MetadataClock, check_revision},
     schedule_assignments::{
         self, Assignment, AssignmentWriteIntent, EditableAssignmentState, EditableTarget,
-        EmployeeTarget, PairWriteContext,
+        EmployeeTarget, PairTargets, PairWriteContext,
     },
     schedule_write::SCHEDULE_WRITES,
     schedules::{self, Schedule},
@@ -25,6 +25,7 @@ pub enum ActionKind {
     Lock,
     Unlock,
     Swap,
+    AssignPair,
 }
 impl ActionKind {
     pub(crate) fn is_lock(self) -> bool {
@@ -53,12 +54,7 @@ impl EditorAction {
     fn target(&self) -> AppResult<EditableTarget> {
         Ok(match self {
             Self::Assign { employee_id } => {
-                if trimmed_required_text(employee_id)? != *employee_id {
-                    return Err(AppError::new(
-                        ErrorCode::InvalidEmployee,
-                        "Choose an employee from the candidate list.",
-                    ));
-                }
+                require_employee_id(employee_id)?;
                 EditableTarget::Employee(EmployeeTarget::Assign(employee_id.clone()))
             }
             Self::Open => EditableTarget::Employee(EmployeeTarget::Open),
@@ -67,6 +63,15 @@ impl EditorAction {
             Self::Unlock => EditableTarget::Lock(false),
         })
     }
+}
+fn require_employee_id(employee_id: &str) -> AppResult<()> {
+    if trimmed_required_text(employee_id)? != employee_id {
+        return Err(AppError::new(
+            ErrorCode::InvalidEmployee,
+            "Choose an employee from the candidate list.",
+        ));
+    }
+    Ok(())
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,6 +92,24 @@ pub struct SwapRequest {
     pub expected_first_assignment_revision: i64,
     pub expected_second_assignment_revision: i64,
     pub expected_schedule_revision: i64,
+    pub acknowledged_warning_ids: Option<Vec<String>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairLeg {
+    pub assignment_id: String,
+    pub expected_assignment_revision: i64,
+    pub employee_id: String,
+}
+/// Assigns two shifts as one change, such as a domino chain: one employee
+/// takes `first` and another takes the shift the first one leaves.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairRequest {
+    pub schedule_id: String,
+    pub expected_schedule_revision: i64,
+    pub first: PairLeg,
+    pub second: PairLeg,
     pub acknowledged_warning_ids: Option<Vec<String>>,
 }
 #[derive(Deserialize)]
@@ -589,10 +612,11 @@ pub async fn swap(
             });
         }
 
-        let (after_first, after_second, changed) = schedule_assignments::write_swap_assignments(
+        let (after_first, after_second, changed) = schedule_assignments::write_pair_assignments(
             &mut tx,
             clock,
             pair_context(&schedule, &first, &second),
+            PairTargets::Swap,
         )
         .await?;
         let outcome = EditorOutcome {
@@ -610,6 +634,155 @@ pub async fn swap(
                 &first,
                 &outcome.assignment,
                 ActionKind::Swap,
+                outcome
+                    .secondary_assignment
+                    .as_ref()
+                    .map(|after| (&second, after)),
+            )
+        })
+        .await
+    }
+    match apply(pool, clock, request).await {
+        Ok(result) => result,
+        Err(error) => Err(editor_analysis::editor_error(error)).into(),
+    }
+}
+/// Both assignments are analyzed, confirmed, written and recorded as one
+/// change, so a domino chain never stops halfway and one undo reverts it.
+pub async fn edit_pair(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    request: PairRequest,
+) -> CommandResult<EditorOutcome> {
+    async fn read_leg(
+        tx: &mut Transaction<'_, Sqlite>,
+        schedule: &Schedule,
+        leg: &PairLeg,
+    ) -> AppResult<Assignment> {
+        let row = schedule_assignments::read_assignment(tx, schedule, &leg.assignment_id).await?;
+        check_revision(&row.id, row.revision, leg.expected_assignment_revision)?;
+        Ok(row)
+    }
+    async fn apply(
+        pool: &SqlitePool,
+        clock: &dyn MetadataClock,
+        request: PairRequest,
+    ) -> AppResult<CommandResult<EditorOutcome>> {
+        let PairRequest {
+            schedule_id,
+            expected_schedule_revision,
+            first: ref first_leg,
+            second: ref second_leg,
+            acknowledged_warning_ids,
+        } = request;
+        if first_leg.assignment_id == second_leg.assignment_id {
+            return Err(AppError::new(
+                ErrorCode::InvalidAssignment,
+                "Choose two different shifts.",
+            ));
+        }
+        require_employee_id(&first_leg.employee_id)?;
+        require_employee_id(&second_leg.employee_id)?;
+        // Each shift is analyzed without the other one, so one employee on
+        // both would hide any overlap between them.
+        if first_leg.employee_id == second_leg.employee_id {
+            return Err(AppError::new(
+                ErrorCode::InvalidAssignment,
+                "Choose a different employee for each shift.",
+            ));
+        }
+        let ids = acknowledgement(acknowledged_warning_ids, DIAGNOSTIC_LIMIT)?;
+        let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
+        let schedule = read_draft(&mut tx, &schedule_id, expected_schedule_revision).await?;
+        let first = read_leg(&mut tx, &schedule, first_leg).await?;
+        let second = read_leg(&mut tx, &schedule, second_leg).await?;
+        editor_history::verify_live(&mut tx, &schedule).await?;
+
+        let holds = |row: &Assignment, leg: &PairLeg| {
+            row.editable.assigned_employee_id.as_deref() == Some(leg.employee_id.as_str())
+        };
+        match (holds(&first, first_leg), holds(&second, second_leg)) {
+            (true, true) => {
+                tx.rollback().await?;
+                return Ok(response(
+                    EditorOutcome {
+                        history: editor_history::state(&schedule.id),
+                        schedule,
+                        assignment: first,
+                        secondary_assignment: Some(second),
+                        analysis: Analysis::default(),
+                        action: None,
+                        replay: None,
+                    },
+                    false,
+                ));
+            }
+            // One change belongs in its own history entry.
+            (true, false) | (false, true) => {
+                return Err(AppError::new(
+                    ErrorCode::InvalidAssignment,
+                    "One of these shifts already has that employee. Assign the other shift on its own.",
+                ));
+            }
+            (false, false) => {}
+        }
+        if first.editable.locked || second.editable.locked {
+            return Err(AppError::new(
+                ErrorCode::AssignmentLocked,
+                "Unlock both assignments before changing them.",
+            ));
+        }
+
+        let analysis = analyze_change(
+            &mut tx,
+            &schedule,
+            &first,
+            Some(first_leg.employee_id.as_str()),
+            Some((&second, Some(second_leg.employee_id.as_str()))),
+            "assign_pair".into(),
+        )
+        .await?;
+
+        if !confirmed(&analysis, &ids)? {
+            tx.rollback().await?;
+            return Ok(CommandResult::RequiresConfirmation {
+                data: EditorOutcome {
+                    history: editor_history::state(&schedule.id),
+                    schedule,
+                    assignment: first,
+                    secondary_assignment: Some(second),
+                    analysis,
+                    action: None,
+                    replay: None,
+                },
+            });
+        }
+
+        let (after_first, after_second, changed) = schedule_assignments::write_pair_assignments(
+            &mut tx,
+            clock,
+            pair_context(&schedule, &first, &second),
+            PairTargets::Assign {
+                first: &first_leg.employee_id,
+                second: &second_leg.employee_id,
+            },
+        )
+        .await?;
+        let outcome = EditorOutcome {
+            schedule,
+            assignment: after_first,
+            secondary_assignment: Some(after_second),
+            history: HistoryState::default(),
+            analysis,
+            action: None,
+            replay: None,
+        };
+        finish_write(tx, outcome, changed, |outcome| {
+            editor_history::record_after_commit(
+                &outcome.schedule,
+                &first,
+                &outcome.assignment,
+                ActionKind::AssignPair,
                 outcome
                     .secondary_assignment
                     .as_ref()
@@ -706,7 +879,7 @@ pub async fn replay(
             if row.editable.locked || second.0.editable.locked {
                 return Err(AppError::new(
                     ErrorCode::AssignmentLocked,
-                    "Unlock both assignments before replaying this swap.",
+                    "Unlock both assignments before replaying this change.",
                 ));
             }
             Some(second)

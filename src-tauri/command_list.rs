@@ -27,6 +27,8 @@ desktop_commands! {
         => crate::schedule_editor::edit [clock],
     swap_schedule_assignments(crate::schedule_editor::SwapRequest) -> crate::schedule_editor::EditorOutcome
         => crate::schedule_editor::swap [clock],
+    edit_schedule_assignment_pair(crate::schedule_editor::PairRequest) -> crate::schedule_editor::EditorOutcome
+        => crate::schedule_editor::edit_pair [clock],
     replay_schedule_assignment(crate::schedule_editor::ReplayRequest) -> crate::schedule_editor::EditorOutcome
         => crate::schedule_editor::replay [clock],
     add_schedule_shift(crate::schedule_editor::AddShiftRequest) -> crate::schedule_editor::EditorOutcome

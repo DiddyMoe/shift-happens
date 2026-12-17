@@ -58,7 +58,7 @@ export interface Candidates {
   readonly candidates: readonly Candidate[];
   readonly open: Analysis;
 }
-export type EditorActionKind = EditorAction["kind"] | "swap";
+type EditorActionKind = EditorAction["kind"] | "swap" | "assign_pair";
 export interface Head {
   readonly entry_id: string;
   readonly assignment_id: string;
@@ -92,6 +92,19 @@ export interface SwapRequest {
   readonly expected_first_assignment_revision: number;
   readonly expected_second_assignment_revision: number;
   readonly expected_schedule_revision: number;
+  readonly acknowledged_warning_ids: readonly string[] | null;
+}
+export interface PairLeg {
+  readonly assignment_id: string;
+  readonly expected_assignment_revision: number;
+  readonly employee_id: string;
+}
+/** Assigns two shifts as one change: one confirmation, one undo. */
+export interface PairRequest {
+  readonly schedule_id: string;
+  readonly expected_schedule_revision: number;
+  readonly first: PairLeg;
+  readonly second: PairLeg;
   readonly acknowledged_warning_ids: readonly string[] | null;
 }
 export interface ReplayRequest extends Omit<Head, "action" | "summary"> {
@@ -158,6 +171,8 @@ export const editAssignment = (request: ActionRequest) =>
   );
 export const swapAssignments = (request: SwapRequest) =>
   desktopInvoke<EditorOutcome>("swap_schedule_assignments", { request });
+export const assignPair = (request: PairRequest) =>
+  desktopInvoke<EditorOutcome>("edit_schedule_assignment_pair", { request });
 export const replayAssignment = (request: ReplayRequest) =>
   desktopInvoke<EditorOutcome>(
     "replay_schedule_assignment",

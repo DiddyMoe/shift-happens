@@ -271,21 +271,25 @@ pub(crate) fn expected_entry(
         )
     })
 }
-fn single_summary(kind: ActionKind, after: &Assignment) -> String {
-    let pos = after
+fn slot(row: &Assignment) -> String {
+    let pos = row
         .structure
         .position_display_snapshot
         .as_deref()
-        .unwrap_or(&after.structure.position_name_snapshot);
-    let slot = format!("{pos} ({})", after.structure.schedule_date);
+        .unwrap_or(&row.structure.position_name_snapshot);
+    format!("{pos} ({})", row.structure.schedule_date)
+}
+fn assignee(row: &Assignment) -> &str {
+    row.editable
+        .employee_display_name_snapshot
+        .as_deref()
+        .unwrap_or("employee")
+}
+fn single_summary(kind: ActionKind, after: &Assignment) -> String {
+    let slot = slot(after);
     match kind {
-        ActionKind::Assign => {
-            let who = after
-                .editable
-                .employee_display_name_snapshot
-                .as_deref()
-                .unwrap_or("employee");
-            format!("Assign {who} to {slot}")
+        ActionKind::Assign | ActionKind::AssignPair => {
+            format!("Assign {} to {slot}", assignee(after))
         }
         ActionKind::Open => format!("Mark {slot} open"),
         ActionKind::Note => format!("Update note on {slot}"),
@@ -293,6 +297,15 @@ fn single_summary(kind: ActionKind, after: &Assignment) -> String {
         ActionKind::Unlock => format!("Unlock {slot}"),
         ActionKind::Swap => format!("Swap {slot}"),
     }
+}
+fn pair_summary(after_first: &Assignment, after_second: &Assignment) -> String {
+    format!(
+        "Assign {} to {} and {} to {}",
+        assignee(after_first),
+        slot(after_first),
+        assignee(after_second),
+        slot(after_second),
+    )
 }
 fn swap_summary(before_first: &Assignment, before_second: &Assignment) -> String {
     let who_a = before_first
@@ -324,6 +337,9 @@ pub(crate) fn record_after_commit(
                 primary: Change::capture(before, after),
                 secondary: partner.map(|(before, after)| Change::capture(before, after)),
                 summary: Some(match partner {
+                    Some((_, other_after)) if matches!(kind, ActionKind::AssignPair) => {
+                        pair_summary(after, other_after)
+                    }
                     Some((other, _)) => swap_summary(before, other),
                     None => single_summary(kind, after),
                 }),

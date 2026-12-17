@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { batchEditApplies } from "../lib/board";
 import { editorFindingLabels } from "../lib/editorText";
 import { describeError } from "../lib/errors";
+import { displayLocalDate } from "../lib/localDate";
 import {
   unreachableResult,
   type AppError,
@@ -10,6 +11,7 @@ import {
 import { errorText, type Feedback } from "../lib/recordFeedback";
 import {
   addShift,
+  assignPair,
   editAssignment,
   removeShift,
   replayAssignment,
@@ -19,6 +21,7 @@ import {
   type EditorAction,
   type EditorOutcome,
   type Head,
+  type PairRequest,
   type RemovedShift,
   type ReplayRequest,
   type SwapRequest,
@@ -29,6 +32,12 @@ import type { RunOperation, IsCurrent } from "./useWorkspaceOperation";
 export type EditCommand =
   | { kind: "edit"; request: Omit<ActionRequest, "acknowledged_warning_ids"> }
   | { kind: "swap"; request: Omit<SwapRequest, "acknowledged_warning_ids"> }
+  | {
+      kind: "pair";
+      request: Omit<PairRequest, "acknowledged_warning_ids">;
+      /** Shown when the pair is saved, including after confirmation. */
+      message: string;
+    }
   | {
       kind: "replay";
       request: Omit<ReplayRequest, "acknowledged_warning_ids">;
@@ -63,6 +72,8 @@ function send(
       return editAssignment({ ...command.request, acknowledged_warning_ids });
     case "swap":
       return swapAssignments({ ...command.request, acknowledged_warning_ids });
+    case "pair":
+      return assignPair({ ...command.request, acknowledged_warning_ids });
     case "replay":
       return replayAssignment({ ...command.request, acknowledged_warning_ids });
     case "add":
@@ -103,16 +114,42 @@ export function useAssignmentEdits({
   ) {
     switch (result.status) {
       case "success":
-      case "no_change":
+      case "no_change": {
         cancelPending();
+        // After replay the entry just applied heads the opposite stack.
+        const undone =
+          command.kind === "replay" && command.request.direction === "undo";
+        const replayed = undone
+          ? result.data.history.redo
+          : result.data.history.undo;
+        const defaultMsg =
+          command.kind === "swap"
+            ? "Shifts swapped."
+            : command.kind === "pair"
+              ? command.message
+              : command.kind === "add"
+                ? "Shift added."
+                : command.kind === "replay"
+                  ? replayed?.summary
+                    ? `${undone ? "Undid" : "Redid"}: ${replayed.summary}`
+                    : undone
+                      ? "Undone."
+                      : "Redone."
+                  : result.data.history.undo?.summary
+                    ? result.data.history.undo.summary
+                    : command.request.action.kind === "lock"
+                      ? "Shift locked."
+                      : command.request.action.kind === "unlock"
+                        ? "Shift unlocked."
+                        : command.request.action.kind === "open"
+                          ? "Shift marked open."
+                          : command.request.action.kind === "assign"
+                            ? "Shift assigned."
+                            : "Saved.";
         setFeedback({
           message: [
             result.status === "success"
-              ? command.kind === "swap"
-                ? "Shifts swapped."
-                : command.kind === "add"
-                  ? "Shift added."
-                  : "Saved."
+              ? defaultMsg
               : "No changes were needed.",
             ...(result.status === "success"
               ? (result.warnings ?? []).map((w) => w.message)
@@ -123,6 +160,7 @@ export function useAssignmentEdits({
         });
         onSaved(command, result.data);
         return;
+      }
       case "canceled":
       case "requires_overwrite":
         cancelPending();
@@ -378,6 +416,8 @@ export function useAssignmentEdits({
     });
   }
 
+  // The server analyzes, confirms and saves both moves together, so the
+  // chain is never half applied and one undo reverts it.
   function applyDominoChain(
     target: Assignment,
     empAId: string,
@@ -387,82 +427,23 @@ export function useAssignmentEdits({
     empBName: string,
   ) {
     if (!schedule || target.id === shiftA.id) return;
-    void runOperation(async (isCurrent) => {
-      setFeedback(null);
-      cancelPending();
-      const step1: StepCommand = {
-        kind: "edit",
-        request: {
-          schedule_id: schedule.id,
+    void submit({
+      kind: "pair",
+      request: {
+        schedule_id: schedule.id,
+        expected_schedule_revision: schedule.revision,
+        first: {
+          assignment_id: target.id,
+          expected_assignment_revision: target.revision,
+          employee_id: empAId,
+        },
+        second: {
           assignment_id: shiftA.id,
           expected_assignment_revision: shiftA.revision,
-          expected_schedule_revision: schedule.revision,
-          action: { kind: "assign", employee_id: empBId },
+          employee_id: empBId,
         },
-      };
-      try {
-        const res1 = await send(step1, null);
-        if (!isCurrent()) {
-          if (res1.status === "success") onOutdated();
-          return;
-        }
-        if (res1.status === "requires_confirmation") {
-          setPending({ ...step1, outcome: res1.data, advance: false });
-          setFeedback({
-            message: `Step 1 (${empBName}) requires confirmation before completing the chain.`,
-            stale: false,
-            failed: false,
-          });
-          return;
-        }
-        if (res1.status !== "success" && res1.status !== "no_change") {
-          outcome(res1, step1, false);
-          return;
-        }
-        // The first step must not select its shift: the second step's result
-        // belongs to the shift that is still open.
-        onApplied(step1, res1.data);
-        const step2: StepCommand = {
-          kind: "edit",
-          request: {
-            schedule_id: schedule.id,
-            assignment_id: target.id,
-            expected_assignment_revision: target.revision,
-            expected_schedule_revision: res1.data.schedule.revision,
-            action: { kind: "assign", employee_id: empAId },
-          },
-        };
-        const res2 = await send(step2, null);
-        if (!isCurrent()) {
-          onOutdated();
-          return;
-        }
-        if (res2.status === "requires_confirmation") {
-          setPending({ ...step2, outcome: res2.data, advance: false });
-          setFeedback({
-            message: `Step 1 applied (${empBName} covered ${shiftA.schedule_date}); review warnings to assign ${empAName}.`,
-            stale: false,
-            failed: false,
-          });
-          return;
-        }
-        if (res2.status !== "success" && res2.status !== "no_change") {
-          outcome(res2, step2, false);
-          return;
-        }
-        onSaved(step2, res2.data);
-        setFeedback({
-          message: `Domino chain applied: ${empBName} covered ${shiftA.schedule_date} and ${empAName} took this shift.`,
-          stale: false,
-          failed: false,
-        });
-      } catch (e) {
-        if (isCurrent()) {
-          cancelPending();
-          onOutdated();
-          setFeedback({ message: errorText(e), stale: true, failed: true });
-        }
-      }
+      },
+      message: `Domino chain applied: ${empBName} covered ${displayLocalDate(shiftA.schedule_date)} and ${empAName} took this shift.`,
     });
   }
 

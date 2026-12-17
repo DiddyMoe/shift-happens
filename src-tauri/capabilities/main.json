@@ -29,6 +29,7 @@
     "allow-get-editor-history",
     "allow-edit-schedule-assignment",
     "allow-swap-schedule-assignments",
+    "allow-edit-schedule-assignment-pair",
     "allow-replay-schedule-assignment",
     "allow-add-schedule-shift",
     "allow-remove-schedule-shift",
