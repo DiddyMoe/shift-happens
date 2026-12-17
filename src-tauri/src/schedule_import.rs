@@ -1453,7 +1453,13 @@ fn place(
     }
     requests.sort_unstable();
     let mut time_off: Vec<TimeOff> = Vec::new();
+    // Two sheet rows connected to one person can both mark the same day.
+    // Record it once, from the first row.
+    let mut marked: BTreeSet<(usize, LocalDate)> = BTreeSet::new();
     for (employee, person, kind, date) in requests {
+        if !marked.insert((employee, date)) {
+            continue;
+        }
         let held = existing
             .get(&(inputs.employees[employee].id.clone(), date))
             .copied();
