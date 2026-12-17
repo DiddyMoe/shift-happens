@@ -251,9 +251,13 @@ impl Replacement {
                     .policy
                     .period(slot.date, employee.data.maximum_period)?;
                 let before = state.total(slot, employee.data.maximum_period)?.paid;
+                // Same pay-once delta the eligibility check used.
+                let added = state
+                    .paid(slot, self.index)?
+                    .of(employee.data.maximum_period);
                 (
                     ValidationCode::MaximumPaidMinutesExceeded.as_str(),
-                    json!({"period_start":period.start.format(),"period_end_exclusive":period.end_exclusive.format(),"maximum_paid_minutes":employee.data.maximum_paid_minutes,"before_paid_minutes":before,"after_paid_minutes":add(before,slot.slot.structure().shift_paid_minutes_snapshot)?}),
+                    json!({"period_start":period.start.format(),"period_end_exclusive":period.end_exclusive.format(),"maximum_paid_minutes":employee.data.maximum_paid_minutes,"before_paid_minutes":before,"after_paid_minutes":add(before,added)?}),
                 )
             }
             // A double shift, for example: staying on after a

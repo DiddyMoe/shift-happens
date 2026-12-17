@@ -6,6 +6,7 @@ import type { Candidates } from "../lib/scheduleEditor";
 import type { Assignment } from "../lib/schedules";
 import {
   computeCandidateRestContext,
+  paidOnce,
   prepareRestCalculation,
   workweekRange,
   type SchedulingPolicy,
@@ -64,27 +65,36 @@ function restBelowMinimum(
   );
 }
 
+// One person's paid minutes in the workweek. Time two of their shifts share
+// is paid once, as in every other hours total.
 function weekPaidMinutes(
   shifts: readonly Assignment[],
   weekKey: string,
   policy: SchedulingPolicy,
 ): number {
+  const paid = paidOnce(shifts);
   let total = 0;
   for (const s of shifts) {
     if (
       workweekRange(s.schedule_date, policy.workweekStart)?.start === weekKey
     ) {
-      total += s.shift_paid_minutes_snapshot;
+      total += paid(s);
     }
   }
   return total;
 }
 
+function heldBy(shift: Assignment, employeeId: string): Assignment {
+  return { ...shift, assigned_employee_id: employeeId, open_shift: false };
+}
+
 /**
- * Finds safe, zero-overtime 2-hop Domino Swap chains when direct assignment of
+ * Suggests 2-step domino chains without overtime when direct assignment of
  * `target` has no clean eligible candidates (or only overtime-triggering fits):
- *   Hop 1: Employee B covers an unlocked shift `shiftA` currently held by Employee A
- *   Hop 2: Employee A (now relieved of `shiftA`) cleanly takes `target`
+ *   Step 1: Employee B covers an unlocked shift `shiftA` currently held by Employee A
+ *   Step 2: Employee A (now relieved of `shiftA`) takes `target`
+ * This is only a pre-filter. Applying a chain saves both steps as one change,
+ * and the server's analysis decides what blocks or needs confirmation.
  */
 export function findDominoChains(
   target: Assignment,
@@ -136,31 +146,35 @@ export function findDominoChains(
     const aOvertime = candA.warnings.some(
       (w) => w.code === "projected_overtime",
     );
+    // The candidate read's week already pays shared time once.
     const aWeeklyBefore = Math.max(
       0,
       candA.weekly_paid_minutes - candA.added_paid_minutes,
     );
+    const targetForA = heldBy(target, candA.employee_id);
 
-    const movableShifts = shiftsA.filter((s) => {
-      if (s.id === target.id || s.locked) return false;
+    for (const shiftA of shiftsA) {
+      if (shiftA.id === target.id || shiftA.locked) continue;
       if (
-        workweekRange(s.schedule_date, policy.workweekStart)?.start !==
+        workweekRange(shiftA.schedule_date, policy.workweekStart)?.start !==
         targetWeek
       )
-        return false;
-      if (aSameDayConflict && s.schedule_date !== target.schedule_date)
-        return false;
-      const netWeekly =
-        candA.weekly_paid_minutes - s.shift_paid_minutes_snapshot;
-      if (netWeekly > otLimit) return false;
-      return true;
-    });
-
-    for (const shiftA of movableShifts) {
-      // Ensure Employee A has valid rest around `target` once `shiftA` is moved off them.
+        continue;
+      if (aSameDayConflict && shiftA.schedule_date !== target.schedule_date)
+        continue;
       const remainingA = shiftsA.filter((s) => s.id !== shiftA.id);
       if (remainingA.some((s) => s.schedule_date === target.schedule_date))
         continue;
+      // Recount A's week with `shiftA` gone and `target` added. Time
+      // `shiftA` shared with another of A's shifts stays paid.
+      const aWeeklyAfter = weekPaidMinutes(
+        [...remainingA, targetForA],
+        targetWeek,
+        policy,
+      );
+      if (aWeeklyAfter > otLimit) continue;
+
+      // Ensure Employee A has valid rest around `target` once `shiftA` is moved off them.
       const restA = computeCandidateRestContext(
         candA.employee_id,
         remainingA,
@@ -188,7 +202,11 @@ export function findDominoChains(
           continue;
 
         const bBefore = weekPaidMinutes(shiftsB, targetWeek, policy);
-        const bAfter = bBefore + shiftA.shift_paid_minutes_snapshot;
+        const bAfter = weekPaidMinutes(
+          [...shiftsB, heldBy(shiftA, empB.id)],
+          targetWeek,
+          policy,
+        );
         if (bAfter > otLimit) continue;
         if (
           empB.maximum_period === "week" &&
@@ -214,8 +232,6 @@ export function findDominoChains(
         const pairKey = `${candA.employee_id}|${bestB.emp.id}`;
         if (usedPairs.has(pairKey)) continue;
         usedPairs.add(pairKey);
-        const aWeeklyAfter =
-          candA.weekly_paid_minutes - shiftA.shift_paid_minutes_snapshot;
         chains.push({
           id: `${candA.employee_id}:${shiftA.id}:${bestB.emp.id}`,
           empAId: candA.employee_id,

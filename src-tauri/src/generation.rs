@@ -263,12 +263,16 @@ fn warning_material(code: GenerationCode, context: &Value) -> AppResult<Material
 }
 // Every unfilled slot in a dated coverage item sees the same final workloads.
 // Hash the shared facts once, then fork the digest for each slot's own context.
+// `index` names the group's first unfilled slot. The group's slots share one
+// interval and its filled slots come before it, so what it would add to a
+// person's paid minutes holds for every unfilled slot in the group.
 fn open_group_facts(
     inputs: &RuleInputs,
     workloads: &[Workload],
-    slot: &PlannedSlot,
+    index: usize,
 ) -> AppResult<MaterialFacts> {
     let code = GenerationCode::OpenShiftNoQualifyingCandidate;
+    let slot = &inputs.slots[index];
     let s = slot.slot.structure();
     let mut facts = MaterialFacts::new("generate_schedule", code.as_str());
     facts.text(
@@ -290,7 +294,9 @@ fn open_group_facts(
         let positive = e.requires_explicit_availability || weekday_availability;
         facts.text(&employee.id);
         let material = OpenEmployeeFacts {
-            candidate_paid_minutes: s.shift_paid_minutes_snapshot,
+            // Time shared with a person's own shift is paid once, as in the
+            // maximum-hours check that excluded them.
+            candidate_paid_minutes: workload.paid(slot, index)?.of(e.maximum_period),
             current_period_paid_minutes: workload.total(slot, e.maximum_period)?.paid,
             day_capability: (s.shift_category_snapshot == TimeOfDay::Day)
                 .then_some(e.can_work_day_shift),
@@ -626,11 +632,9 @@ fn select(inputs: &RuleInputs, start: LocalDate, end: LocalDate) -> AppResult<Se
                     || {
                         let facts = match &group_facts {
                             Some(facts) => facts,
-                            None => group_facts.insert(open_group_facts(
-                                inputs,
-                                &workloads,
-                                &inputs.slots[index],
-                            )?),
+                            None => {
+                                group_facts.insert(open_group_facts(inputs, &workloads, index)?)
+                            }
                         };
                         open_warning(inputs, index, &exclusions, facts.clone())
                     },
