@@ -832,10 +832,10 @@ the workbook are never opened, because they can hold private details.
   unknown. The longest run that names a code wins, so a name holding a
   separator, such as "ORTHO & OR", still matches. A code written twice in
   one cell is one shift. Codes ignore case and spaces. A code that more than
-  one position goes by matches neither, so it is listed as unknown and the
-  dialog names it for a position to be renamed. Codes come first, then the
-  fill: blue is a day off and grey is unavailable. OFF and blank cells import
-  nothing. Anything else is listed as an unknown code and imports nothing.
+  one position goes by matches neither and imports nothing. The dialog names
+  it, even as one word of a cell such as `T3 T5`, so a position can be
+  renamed. Codes come first, then the fill: blue is a day off and grey is
+  unavailable. OFF and blank cells import nothing. Anything else is listed as an unknown code and imports nothing.
 - **Matching names:** A remembered name wins, then one active employee whose
   first, display or full name equals the label. Otherwise the dialog suggests
   up to five people: first a name that matches once notes in parentheses and

@@ -675,11 +675,11 @@ fn pieces(text: &str, split: impl Fn(char) -> bool) -> Vec<(usize, usize)> {
 
 /// Reads the longest run of pieces that names a code, then the next. A
 /// piece that starts no code comes back as an error.
-fn longest<'a>(
+fn longest<'a, T>(
     text: &'a str,
     ranges: &[(usize, usize)],
-    lookup: &impl Fn(&str) -> Option<Code>,
-) -> Vec<Result<Code, &'a str>> {
+    lookup: &impl Fn(&str) -> Option<T>,
+) -> Vec<Result<T, &'a str>> {
     let mut out = Vec::new();
     let mut i = 0;
     while let Some(&(from, to)) = ranges.get(i) {
@@ -708,20 +708,7 @@ fn longest<'a>(
 /// "T1 per Jane" is reported, not read as T1. A code ending in T, such as
 /// T1T, is that position. Codes come first, then the fill colour, then OFF.
 fn classify(day: &Day, codes: &HashMap<String, usize>) -> Classified {
-    let lookup = |text: &str| {
-        let key = code_key(text);
-        let position = codes.get(&key).or_else(|| {
-            key.strip_suffix('T')
-                .filter(|k| !k.is_empty())
-                .and_then(|k| codes.get(k))
-        });
-        match (position, key.as_str()) {
-            (Some(&i), _) => Some(Code::Position(i)),
-            (None, "OFF") => Some(Code::Off),
-            (None, "PTO") => Some(Code::Pto),
-            _ => None,
-        }
-    };
+    let lookup = |text: &str| read_code(text, codes);
     let mut positions = Vec::new();
     let mut unknown = Vec::new();
     let mut pto = false;
@@ -768,6 +755,48 @@ fn classify(day: &Day, codes: &HashMap<String, usize>) -> Classified {
         positions,
         unknown,
     }
+}
+
+fn read_code(text: &str, codes: &HashMap<String, usize>) -> Option<Code> {
+    let key = code_key(text);
+    let position = codes.get(&key).or_else(|| {
+        key.strip_suffix('T')
+            .filter(|k| !k.is_empty())
+            .and_then(|k| codes.get(k))
+    });
+    match (position, key.as_str()) {
+        (Some(&i), _) => Some(Code::Position(i)),
+        (None, "OFF") => Some(Code::Off),
+        (None, "PTO") => Some(Code::Pto),
+        _ => None,
+    }
+}
+
+/// Names the shared codes in a part that `classify` could not read, so the
+/// manager is told to rename a position rather than fix the cell. Naming one
+/// places nothing. Words read as in `classify`: a part such as "T3 T5", with
+/// T3 shared, names T3 only when every other word is a code.
+fn shared_codes_in(
+    part: &str,
+    codes: &HashMap<String, usize>,
+    shared: &BTreeSet<String>,
+) -> Vec<String> {
+    let is_shared = |text: &str| {
+        let key = code_key(text);
+        shared.contains(&key) || key.strip_suffix('T').is_some_and(|k| shared.contains(k))
+    };
+    if is_shared(part) {
+        return vec![part.to_owned()];
+    }
+    let words = pieces(part, |c| c.is_whitespace() || c == '-');
+    let read = longest(part, &words, &|run: &str| match read_code(run, codes) {
+        Some(_) => Some(None),
+        None => is_shared(run).then(|| Some(run.to_uppercase())),
+    });
+    if !read.iter().all(Result::is_ok) {
+        return Vec::new();
+    }
+    read.into_iter().flatten().flatten().collect()
 }
 
 fn position_label(p: &Position) -> String {
@@ -1093,18 +1122,24 @@ pub async fn read(pool: &SqlitePool, request: ReadRequest) -> AppResult<Workbook
             matched: match_label(&person.label, &named, &links),
         })
         .collect();
-    let is_shared = |code: &String| {
-        let key = code_key(code);
-        shared.contains(&key) || key.strip_suffix('T').is_some_and(|k| shared.contains(k))
-    };
+    let mut shared_codes = BTreeSet::new();
+    let mut unknown_codes = Vec::new();
+    for part in unknown {
+        let found = shared_codes_in(&part, &codes, &shared);
+        if found.is_empty() {
+            unknown_codes.push(part);
+        } else {
+            shared_codes.extend(found);
+        }
+    }
     Ok(Workbook {
         sheets,
         sheet: parsed.sheet,
         start_date: parsed.dates[0].format(),
         end_date: parsed.dates[parsed.dates.len() - 1].format(),
         people,
-        shared_codes: unknown.iter().filter(|c| is_shared(c)).cloned().collect(),
-        unknown_codes: unknown.iter().filter(|c| !is_shared(c)).cloned().collect(),
+        shared_codes: shared_codes.into_iter().collect(),
+        unknown_codes,
         employees: staff
             .into_iter()
             .map(|e| EmployeeOut {
