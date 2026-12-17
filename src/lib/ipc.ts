@@ -287,8 +287,11 @@ export function desktopInvoke<T>(
   const origin = window.location.hash;
   // Lets a screen tell its own changes from ones begun before it opened.
   const started = performance.now();
+  // Commands are named verb_object. Writes start with one of these verbs and
+  // reads with get, list, preview, read, validate, build or upcoming. A write
+  // named with a new verb needs that verb added here.
   const mutation =
-    /^(create_|update_|archive_|delete_|reset_|set_|clear_|edit_|swap_|copy_monday_coverage|replay_|generate_|finalize_|reopen_|export_|add_schedule_shift|remove_schedule_shift|remove_import_name)/.test(
+    /^(create|update|archive|delete|reset|set|clear|edit|swap|copy|replay|generate|finalize|reopen|export|add|remove|save|stage|apply)_/.test(
       command,
     );
   if (mutation) sharedReads.clear();
