@@ -10,7 +10,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-// About loads this file on demand as its own bundled chunk.
+// The build emits this file as a hashed static asset, which About fetches
+// when the notices are opened.
 const output = join(root, "src", "generated", "third-party-notices.txt");
 const LICENSE_FILE = /^(licen[cs]e|copying|notice)/i;
 // Some published packages omit the license files their repository carries.

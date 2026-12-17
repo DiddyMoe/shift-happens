@@ -155,7 +155,8 @@ change.
   display, and the outcome is always stated in text.
 - **Third-party notices:** `npm run notices` regenerates
   `src/generated/third-party-notices.txt` from the Windows Rust dependency graph
-  and production npm packages. **About** loads it on demand. The package
+  and production npm packages. The build ships it as a separate hashed file,
+  which **About** fetches when the notices are opened. The package
   selector reads the generator's 78-character separators and shows the license
   shared by each group of packages. The full document remains available even
   if the package list cannot be extracted. For published
@@ -333,6 +334,8 @@ A new version opens the same database only while these stay the same:
   `http://ipc.localhost` custom protocol. Remote assets, inline scripts/styles,
   `eval`, frames, and network connections are blocked. DevTools are disabled in
   release builds.
+  `connect-src 'self'` lets the app fetch only its own bundled files, such as
+  the license notices.
 - **Development:** Adds only the exact `127.0.0.1:1420` Vite HTTP/WebSocket
   endpoint and inline styles for CSS hot reload.
 
