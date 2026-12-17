@@ -47,6 +47,9 @@ const SCHEDULE_EMPLOYEE_FILTER: &str = "(active_status='active' AND archived_at 
     OR id IN (SELECT assigned_employee_id FROM schedule_assignments WHERE schedule_id=?1 AND open_shift=0)";
 // Malformed active hard-rule rows must reach the authoritative shape validators;
 // a lexical range/kind filter cannot silently make them appear irrelevant.
+// Only active staff: generation never places former staff, and the editor
+// blocks them as ineligible before any rule check, so their rows could not
+// change a finding. Validation reads them for every assigned employee.
 const RESTRICTION_FILTER: &str = "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT id FROM employees WHERE active_status='active' AND archived_at IS NULL) AND (restriction_kind='time_of_day_block' OR weekday IN (SELECT value FROM json_each(?3)) OR restriction_kind IS NULL OR restriction_kind NOT IN ('time_of_day_block','recurring_day_time_block') OR weekday IS NULL OR weekday NOT IN ('sunday','monday','tuesday','wednesday','thursday','friday','saturday'))";
 pub(crate) const AVAILABILITY_FILTER: &str = "active_status='active' AND archived_at IS NULL AND employee_id IN (SELECT value FROM json_each(?3)) AND (start_date<=?2 AND end_date>=?1 OR date(start_date,'+0 days') IS NULL OR date(end_date,'+0 days') IS NULL OR date(start_date,'+0 days')<>start_date OR date(end_date,'+0 days')<>end_date OR start_date>end_date)";
 pub(crate) const PTO_FILTER: &str = "active_status='active' AND archived_at IS NULL AND (status IN ('requested','approved') OR status IS NULL OR status NOT IN ('denied','canceled')) AND employee_id IN (SELECT value FROM json_each(?3)) AND (start_date<=?2 AND end_date>=?1 OR date(start_date,'+0 days') IS NULL OR date(end_date,'+0 days') IS NULL OR date(start_date,'+0 days')<>start_date OR date(end_date,'+0 days')<>end_date OR start_date>end_date)";
