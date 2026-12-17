@@ -31,6 +31,13 @@ const SUPPLEMENTS = new Map(
       "knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-APACHE",
       "knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-MIT",
     ],
+    // Published from servo/stylo 572ecba2d1600e7c3d490586692a209faf703baa,
+    // which has no license file. Its source headers send readers to
+    // https://mozilla.org/MPL/2.0/, so this is that site's plain-text copy,
+    // from the commit that last changed it.
+    "selectors 0.38.0": [
+      "mozilla/bedrock/a15178c3c7c976c67b3641af77cae0b66093a175/media/MPL/2.0/index.txt",
+    ],
     "webview2-com 0.39.1": [
       "wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
     ],
