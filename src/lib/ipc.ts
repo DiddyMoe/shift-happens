@@ -199,7 +199,6 @@ export interface SettingView {
 
 export interface DatabaseHealth {
   readonly path: string;
-  readonly exists: boolean;
   readonly migrations: {
     readonly applied_versions: readonly number[];
     readonly embedded_versions: readonly number[];

@@ -5,7 +5,7 @@ import type { DayType } from "./positionsCoverage";
 import type { TimeOfDay } from "./employees";
 import type { CoverageBehavior, HolidaySet } from "./holidays";
 
-export type ScheduleStatus = "draft" | "final";
+type ScheduleStatus = "draft" | "final";
 export type ScheduleFilter =
   | "non_archived"
   | "draft"
@@ -233,7 +233,7 @@ export const deleteSchedule = (
     request: { id, expected_revision: expectedRevision, confirmed },
   });
 
-export interface ScheduleSummary {
+interface ScheduleSummary {
   readonly schedule: Schedule;
   readonly open_shift_count: number;
 }

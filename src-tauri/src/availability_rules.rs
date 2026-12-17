@@ -24,9 +24,6 @@ pub struct AvailabilityFacts {
     pub has_full_available_coverage: bool,
     pub has_relevant_preferred_entries: bool,
     pub has_preferred_overlap: bool,
-    // There is no recurrence column in any supported schema, so these facts are complete.
-    // Callers still consume an explicit completeness fact rather than infer it from findings.
-    pub positive_availability_incomplete: bool,
 }
 /// Allocation-free rank facts. Diagnostic material is assembled only for retained
 /// findings after selection, never for every generator candidate.
@@ -211,7 +208,6 @@ impl AvailabilityPtoIndex {
                 has_full_available_coverage: false,
                 has_relevant_preferred_entries: false,
                 has_preferred_overlap: false,
-                positive_availability_incomplete: false,
             },
             approved_pto: false,
             hard_block: false,

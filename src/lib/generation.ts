@@ -88,7 +88,7 @@ export const exclusionLabels: Readonly<Record<string, string>> = {
   recovery_not_met: "Too little recovery time after a shift",
   consecutive_workday_limit: "Would pass the consecutive workday limit",
 };
-export type JsonValue =
+type JsonValue =
   | null
   | boolean
   | number

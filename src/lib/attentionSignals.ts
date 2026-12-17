@@ -6,12 +6,12 @@ import { moveDate } from "./localDate";
 import { isActive } from "./records";
 import { listSchedules, type Schedule } from "./schedules";
 
-export interface PendingPtoItem {
+interface PendingPtoItem {
   readonly entry: PtoEntry;
   readonly employeeName: string;
 }
 
-export interface DueDraftItem {
+interface DueDraftItem {
   readonly schedule: Schedule;
   readonly deadline: string;
   readonly overdue: boolean;

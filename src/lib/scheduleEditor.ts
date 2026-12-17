@@ -6,7 +6,7 @@ export type EditorAction =
   | { readonly kind: "note"; readonly notes: string | null }
   | { readonly kind: "lock" }
   | { readonly kind: "unlock" };
-export type Direction = "undo" | "redo";
+type Direction = "undo" | "redo";
 export interface Finding {
   readonly code: string;
   readonly warning_id: string;

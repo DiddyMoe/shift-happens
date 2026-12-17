@@ -1,7 +1,7 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { desktopInvoke } from "./ipc";
 
-export interface ForeignKeyResult {
+interface ForeignKeyResult {
   readonly violation_count: number;
   readonly details: readonly {
     readonly table: string;

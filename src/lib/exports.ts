@@ -6,7 +6,7 @@ export type ExportCell =
   | { readonly kind: "text"; readonly value: string }
   | { readonly kind: "integer"; readonly value: number };
 /** Mirrors `ExportDiagnosticCode` in `export_snapshot.rs`. */
-export type ExportDiagnosticCode =
+type ExportDiagnosticCode =
   | "legacy_control_replaced"
   | "incomplete_employee_snapshot"
   | "unknown_assigned_employee";
@@ -15,7 +15,7 @@ export interface ExportDiagnostic {
   readonly row: number | null;
   readonly field: string;
 }
-export interface DetailField {
+interface DetailField {
   readonly label: string;
   readonly value: string;
 }

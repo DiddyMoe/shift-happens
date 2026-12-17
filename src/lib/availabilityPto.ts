@@ -19,7 +19,7 @@ export interface EntryData {
   active_status: ActiveStatus;
   notes: string | null;
 }
-export interface AvailabilityData extends EntryData {
+interface AvailabilityData extends EntryData {
   entry_type: AvailabilityType;
 }
 export interface PtoData extends EntryData {
@@ -128,19 +128,19 @@ export async function loadSchedulingEntries(filters: EntryRead) {
   };
 }
 
-export const getAvailability = (id: string) =>
+const getAvailability = (id: string) =>
   desktopInvoke<AvailabilityEntry>("get_availability_entry", {
     request: { id },
   });
-export const getPto = (id: string) =>
+const getPto = (id: string) =>
   desktopInvoke<PtoEntry>("get_pto_entry", { request: { id } });
-export const createAvailability = (entry: AvailabilityData) =>
+const createAvailability = (entry: AvailabilityData) =>
   desktopInvoke<AvailabilityEntry>("create_availability_entry", {
     request: { entry },
   });
-export const createPto = (entry: PtoData) =>
+const createPto = (entry: PtoData) =>
   desktopInvoke<PtoEntry>("create_pto_entry", { request: { entry } });
-export const updateAvailability = (
+const updateAvailability = (
   row: EntryMetadata,
   entry: AvailabilityData,
   following?: readonly Occurrence[],
@@ -152,11 +152,11 @@ export const updatePto = (row: EntryMetadata, entry: PtoData) =>
   desktopInvoke<PtoEntry>("update_pto_entry", {
     request: { ...revisionRequest(row), entry },
   });
-export const archiveAvailability = (row: EntryMetadata) =>
+const archiveAvailability = (row: EntryMetadata) =>
   desktopInvoke<AvailabilityEntry>("archive_availability_entry", {
     request: revisionRequest(row),
   });
-export const archivePto = (row: EntryMetadata) =>
+const archivePto = (row: EntryMetadata) =>
   desktopInvoke<PtoEntry>("archive_pto_entry", {
     request: revisionRequest(row),
   });

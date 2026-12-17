@@ -112,9 +112,7 @@ pub(crate) fn evaluate_slot(
     let requires_positive =
         e.requires_explicit_availability || (!e.can_work_weekdays && is_ordinary_weekday(&slot));
     if requires_positive && !availability.facts.has_full_available_coverage {
-        exclusions.push(if availability.facts.positive_availability_incomplete {
-            ExclusionReason::CandidateEligibilityDataIncomplete
-        } else if e.requires_explicit_availability {
+        exclusions.push(if e.requires_explicit_availability {
             ExclusionReason::ExplicitAvailabilityMissing
         } else {
             ExclusionReason::WeekdayAvailabilityMissing

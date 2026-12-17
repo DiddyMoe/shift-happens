@@ -161,7 +161,7 @@ export interface StaffWindowMetrics {
   readonly employmentType: Employee["employment_type"] | null;
 }
 
-export interface CircadianStrain {
+interface CircadianStrain {
   readonly maxConsecutiveDays: number;
   readonly maxNightStreak: number;
   readonly quickTurnaroundCount: number;
@@ -332,7 +332,7 @@ function consecutiveRuns(ordinals: Iterable<number>): number[][] {
  * night shifts, and quick turnarounds shorter than `policy.minimumRestMinutes`)
  * for one employee's shifts.
  */
-export function computeCircadianStrain(
+function computeCircadianStrain(
   shifts: readonly Assignment[],
   policy: SchedulingPolicy,
 ): CircadianStrain {

@@ -809,7 +809,6 @@ pub async fn start_development_database(
 #[derive(Serialize)]
 pub struct DatabaseHealth {
     pub path: String,
-    pub exists: bool,
     pub migrations: MigrationState,
     pub foreign_keys: bool,
     pub journal_mode: String,
@@ -854,7 +853,6 @@ pub async fn get_database_health(paths: &DatabasePaths) -> AppResult<DatabaseHea
             && synchronous == 2;
         Ok(DatabaseHealth {
             path: paths.main.to_string_lossy().into_owned(),
-            exists: true,
             migrations,
             foreign_keys: foreign_keys == 1,
             journal_mode,

@@ -14,7 +14,7 @@ import {
 import { listCoverageTemplates } from "./positionsCoverage";
 import { listShiftTemplates } from "./shiftTemplates";
 
-export type SetupState = "ok" | "warn" | "blocking";
+type SetupState = "ok" | "warn" | "blocking";
 export interface SetupItem {
   readonly key:
     "settings" | "employees" | "shift_templates" | "coverage" | "holidays";
