@@ -15,5 +15,17 @@ export default defineConfig({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   preview: { host: "127.0.0.1", port: 1421, strictPort: true },
-  build: { target: "es2022", sourcemap: false },
+  build: {
+    target: "es2022",
+    sourcemap: false,
+    rolldownOptions: {
+      // Libraries change only on upgrades; keep them out of the app's own
+      // entry chunk.
+      output: {
+        codeSplitting: {
+          groups: [{ name: "vendor", test: /[\\/]node_modules[\\/]/ }],
+        },
+      },
+    },
+  },
 });
