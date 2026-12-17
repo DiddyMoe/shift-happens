@@ -633,7 +633,7 @@ fn code_map(positions: &[Position]) -> (HashMap<String, usize>, BTreeSet<String>
 
 /// Separators that always part codes in a cell, as in "T1/T4".
 const SEPARATORS: [char; 6] = ['/', '\\', '+', ',', '&', ';'];
-/// The most cell pieces one code name can span, as in "Midnight / Night Shift".
+/// The most cell pieces one code name can span, as in "ORTHO & OR" or legacy "Midnight / Night Shift".
 const CODE_PIECES: usize = 6;
 
 /// Codes compare without case or spaces, so "ortho&or" names "ORTHO & OR".

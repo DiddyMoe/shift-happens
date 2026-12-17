@@ -11,21 +11,24 @@ type PositionSnapshot = Pick<
 >;
 /** The department schedule's codes for the built-in long position names
  * (migration 0018). Shifts made before a position had its code stored none. */
-const builtInCodes = new Map([
-  ["position_buyer", { name: "Buyer", code: "B" }],
+const builtInCodes = new Map<
+  string,
+  { names: readonly string[]; code: string }
+>([
+  ["position_buyer", { names: ["Buyer"], code: "B" }],
   [
     "position_midnight_night_shift",
-    { name: "Midnight / Night Shift", code: "M" },
+    { names: ["Midnight", "Midnight / Night Shift"], code: "M" },
   ],
-  ["position_project", { name: "Project", code: "P" }],
-  ["position_ortho_or", { name: "ORTHO & OR", code: "OR" }],
+  ["position_project", { names: ["Project"], code: "P" }],
+  ["position_ortho_or", { names: ["ORTHO & OR"], code: "OR" }],
 ]);
 export function positionLabel(a: PositionSnapshot) {
   const builtIn = builtInCodes.get(a.position_seed_key_snapshot ?? "");
   // A built-in position the manager has renamed keeps its own wording.
   return (
     a.position_display_snapshot ??
-    (builtIn?.name === a.position_name_snapshot
+    (builtIn?.names.includes(a.position_name_snapshot)
       ? builtIn.code
       : a.position_name_snapshot)
   );

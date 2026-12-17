@@ -300,11 +300,7 @@ const POSITION_SEEDS: &[(&str, &str, Option<&str>)] = &[
     ("position_t8", "T8", None),
     ("position_t12", "T12", None),
     ("position_ortho_or", "ORTHO & OR", Some("OR")),
-    (
-        "position_midnight_night_shift",
-        "Midnight / Night Shift",
-        Some("M"),
-    ),
+    ("position_midnight_night_shift", "Midnight", Some("M")),
     ("position_buyer", "Buyer", Some("B")),
     ("position_project", "Project", Some("P")),
 ];
@@ -319,7 +315,18 @@ pub async fn seed_positions(
     )
     .await?;
     for (index, (key, name, label)) in POSITION_SEEDS.iter().enumerate() {
-        if retained.contains_key(*key) {
+        if let Some(existing_id) = retained.get(*key) {
+            if *key == "position_midnight_night_shift" {
+                let mut row = read_position(tx, existing_id).await?;
+                if row.archived_at.is_none() && row.data.name == "Midnight / Night Shift" {
+                    row.data.name = (*name).to_owned();
+                    if row.data.display_label.is_none() {
+                        row.data.display_label = label.map(str::to_owned);
+                    }
+                    advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+                    write_position(tx, &row, false).await?;
+                }
+            }
             continue;
         }
         let row = Position {

@@ -415,7 +415,7 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "shift_weekday_midnight_1900_0700",
-        name: "Weekday Midnight / Night Shift",
+        name: "Weekday Midnight",
         start: "1900",
         end: "0700",
         category: TimeOfDay::Night,
@@ -463,7 +463,7 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "shift_wednesday_midnight_0015_0700",
-        name: "Wednesday Midnight / Night Shift",
+        name: "Wednesday Midnight",
         start: "0015",
         end: "0700",
         category: TimeOfDay::Night,
@@ -499,7 +499,7 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "shift_weekend_midnight_1930_0700",
-        name: "Weekend Midnight / Night Shift",
+        name: "Weekend Midnight",
         start: "1930",
         end: "0700",
         category: TimeOfDay::Night,
@@ -563,7 +563,21 @@ pub async fn seed_shift_templates(
         if calculation.unpaid_lunch_minutes != seed.lunch || calculation.paid_minutes != seed.paid {
             return Err(configuration_error());
         }
-        if retained.contains_key(seed.key) {
+        if let Some(existing_id) = retained.get(seed.key) {
+            let legacy_name = match seed.key {
+                "shift_weekday_midnight_1900_0700" => Some("Weekday Midnight / Night Shift"),
+                "shift_wednesday_midnight_0015_0700" => Some("Wednesday Midnight / Night Shift"),
+                "shift_weekend_midnight_1930_0700" => Some("Weekend Midnight / Night Shift"),
+                _ => None,
+            };
+            if let Some(legacy) = legacy_name {
+                let mut row = read_template(tx, existing_id).await?;
+                if row.archived_at.is_none() && row.data.name == legacy {
+                    row.data.name = seed.name.to_owned();
+                    advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
+                    write_template(tx, &row, false).await?;
+                }
+            }
             continue;
         }
         let row = ShiftTemplate {
