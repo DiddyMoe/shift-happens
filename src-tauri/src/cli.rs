@@ -10,15 +10,33 @@ use std::io::{self, Write};
 // Identify the operation early, but only execute it after the instance gates.
 pub(crate) fn local_cli() -> Option<fn()> {
     match std::env::args_os().nth(1)?.to_str()? {
-        "--export-schedule" => Some(|| crate::export_cli::execute(std::env::args().skip(2))),
-        "--backup-database" => Some(|| crate::backup_cli::execute(std::env::args().skip(2))),
-        "--validate-schedule" => Some(|| crate::validation::execute_cli(std::env::args().skip(2))),
-        "--generation-diagnostic" => {
-            Some(|| crate::generation_diagnostic::execute(std::env::args().skip(2)))
-        }
+        "--export-schedule" => Some(|| crate::export_cli::execute(operands())),
+        "--backup-database" => Some(|| crate::backup_cli::execute(operands())),
+        "--validate-schedule" => Some(|| crate::validation::execute_cli(operands())),
+        "--generation-diagnostic" => Some(|| crate::generation_diagnostic::execute(operands())),
         "--sqlite-engine-info" => Some(print_engine_info),
         _ => None,
     }
+}
+
+// std::env::args panics on a non-Unicode argument. Refuse one instead of
+// converting it lossily, which could name a different file.
+fn operands() -> std::vec::IntoIter<String> {
+    let Ok(operands) = std::env::args_os()
+        .skip(2)
+        .map(std::ffi::OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        let error = AppError::new(
+            ErrorCode::InvalidText,
+            "Command arguments must be valid Unicode text.",
+        );
+        if let Ok(output) = serde_json::to_string(&CommandResult::<()>::Failure { error }) {
+            let _ = writeln!(io::stderr(), "{output}");
+        }
+        std::process::exit(1);
+    };
+    operands.into_iter()
 }
 
 fn print_engine_info() {
