@@ -1,0 +1,470 @@
+@layer components {
+  /* Smooth circadian cross-fade when switching themes */
+  @media (prefers-reduced-motion: no-preference) {
+    :root {
+      transition:
+        background-color 240ms ease,
+        color 240ms ease;
+    }
+  }
+
+  /* ---------- Zero-Shift Floating Semantic Action Toast ---------- */
+  .ws-action-toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 38;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: min(520px, calc(100vw - 32px));
+    padding: 9px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--ok);
+    background: var(--board);
+    color: var(--ink);
+    box-shadow: var(--overlay-shadow);
+    font-size: 13px;
+    transition:
+      right 180ms ease,
+      opacity 160ms ease,
+      transform 160ms ease;
+  }
+  .ws-action-toast.has-dock {
+    right: calc(var(--dock-width, 390px) + 28px);
+  }
+  .ws-action-toast.is-error {
+    border-color: var(--danger);
+    background: color-mix(in oklab, var(--danger-soft) 55%, var(--board));
+  }
+  .ws-action-toast-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex: none;
+    background: var(--ok);
+  }
+  .ws-action-toast.is-error .ws-action-toast-dot {
+    background: var(--danger);
+  }
+  .ws-action-toast-msg {
+    flex: 1;
+    min-width: 0;
+    font-weight: 550;
+  }
+
+  /* ---------- #1 Undo / Redo History Split Control ---------- */
+  .ws-history-group {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 6px;
+    background: var(--board-2);
+    overflow: hidden;
+  }
+  .ws-history-btn {
+    border: 0;
+    border-radius: 0;
+    min-height: 26px;
+    padding: 2px 7px;
+  }
+  .ws-history-btn + .ws-history-btn {
+    border-left: 1px solid var(--rule-alpha);
+  }
+  /* ---------- Plain-Language 3-Zone Board Toolbar Controls ---------- */
+  .board-tb-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--rule-alpha);
+    flex: none;
+  }
+  .board-tb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border-color: var(--rule-alpha);
+    background: var(--board-2);
+    color: var(--ink-2);
+    font-weight: 550;
+  }
+  .board-tb-btn:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+    color: var(--ink);
+  }
+  .board-tb-btn[aria-pressed="true"],
+  .board-tb-btn.has-active-overlay {
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 16%, var(--board-2));
+    color: var(--ink);
+    font-weight: 650;
+  }
+  .board-view-section-title {
+    margin: 2px 0 4px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-3);
+  }
+  .board-view-check-sub {
+    display: block;
+    font-size: 11px;
+    color: var(--ink-3);
+    font-weight: 400;
+  }
+  .board-filter-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+  /* ---------- Streamlined Issues Dock Utility Row ---------- */
+  .iss-utility-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .iss-group-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .iss-group-select select {
+    width: auto;
+    min-height: 26px;
+    padding: 2px 24px 2px 8px;
+    font-size: 12px;
+  }
+  /* ---------- Sidebar Unified Lighting Indicator & Theme Modal Preset ---------- */
+  .sidebar-lighting-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--ok);
+  }
+  .theme-modal-lighting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+  }
+  .theme-modal-lighting-copy {
+    display: grid;
+    gap: 2px;
+  }
+  .ws-history-popover {
+    width: min(320px, 90vw);
+    padding: 10px;
+  }
+  /* Only when open: a display value on the class itself would override the
+     browser's hiding of a closed popover and leave it painted in the toolbar. */
+  .ws-history-popover:popover-open {
+    display: grid;
+    gap: 8px;
+  }
+  .ws-history-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .ws-history-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--board-2);
+    font-size: 12px;
+  }
+  .ws-history-item.is-next {
+    border: 1px solid var(--accent);
+    font-weight: 600;
+  }
+
+  /* ---------- #11 Instant '?' Keyboard Shortcuts HUD ---------- */
+  .shortcut-hud-dialog {
+    width: min(680px, 92vw);
+    max-height: 82dvh;
+    padding: 18px 20px;
+    gap: 12px;
+  }
+  .shortcut-hud-dialog[open] {
+    display: grid;
+  }
+  .shortcut-hud-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .shortcut-hud-search input {
+    width: 100%;
+  }
+  .shortcut-hud-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px 20px;
+    overflow-y: auto;
+  }
+  .shortcut-hud-group h3 {
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-3);
+    margin: 0 0 6px;
+  }
+  .shortcut-hud-group ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+  }
+  .shortcut-hud-group li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--rule-alpha);
+    font-size: 12.5px;
+  }
+
+  /* ---------- #32 Natural-Language Quick-Add Shift Bar ---------- */
+  .nlp-quick-box {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--rule);
+    background: var(--board-2);
+    margin-bottom: 12px;
+  }
+  .nlp-quick-input {
+    width: 100%;
+    font-weight: 550;
+  }
+
+  /* ---------- Docked Available Bench Panel ---------- */
+  .bench-dock {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+  }
+  .bench-dock-head {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--rule-alpha);
+    background: var(--board);
+    flex: none;
+  }
+  .bench-dock-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: none contain;
+    padding: 10px 12px;
+    display: grid;
+    gap: 8px;
+    align-content: start;
+  }
+  .bench-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--rule-alpha);
+    background: var(--board-2);
+    font-size: 12.5px;
+  }
+  .bench-card-main {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+
+  /* ---------- #36 Hours-Only Straight-Time vs Overtime Rebalancer ---------- */
+  .ws-hours-balance-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+    padding: 2px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--rule-strong);
+    background: var(--board-2);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ws-hours-balance-btn.has-ot {
+    border-color: color-mix(in oklab, var(--warn) 65%, transparent);
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .ws-hours-popover {
+    width: min(560px, 92vw);
+    padding: 12px;
+  }
+  .ws-hours-popover:popover-open {
+    display: grid;
+    gap: 10px;
+  }
+  .ws-hours-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 10px;
+  }
+  .ws-hours-list {
+    display: grid;
+    gap: 6px;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+  .ws-hours-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--rule-alpha);
+    background: var(--board-2);
+    font-size: 12px;
+  }
+
+  /* ---------- Quiet Shift Note Indicator (Visible on 1W & 2W) ---------- */
+  .magnet-note-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--ink-2);
+    opacity: 0.85;
+  }
+  .magnet-note-icon .icon {
+    width: 11px;
+    height: 11px;
+  }
+
+  /* ---------- Interactive Weekly Restriction Paint Grid ---------- */
+  .restr-matrix-card {
+    display: grid;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--rule);
+    background: var(--board);
+    margin-bottom: 12px;
+  }
+  .restr-matrix-grid {
+    display: grid;
+    grid-template-columns: 88px repeat(7, minmax(0, 1fr));
+    gap: 4px;
+    align-items: stretch;
+  }
+  .restr-matrix-head {
+    border: 0;
+    border-radius: 5px;
+    padding: 5px 4px;
+    background: var(--board-2);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+    text-align: center;
+  }
+  .restr-matrix-head:hover {
+    background: color-mix(in oklab, var(--accent) 18%, var(--board-2));
+  }
+  .restr-matrix-cell {
+    min-height: 34px;
+    border-radius: 6px;
+    border: 1px solid var(--rule-alpha);
+    background: var(--ok-soft);
+    color: var(--ok);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition:
+      background-color 110ms ease,
+      border-color 110ms ease;
+  }
+  .restr-matrix-cell.is-blocked {
+    background: var(--danger-soft);
+    border-color: color-mix(in oklab, var(--danger) 65%, transparent);
+    color: var(--danger);
+  }
+  .restr-capacity-track {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--board-2);
+    overflow: hidden;
+  }
+  .restr-capacity-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--ok);
+    transition: width 150ms ease;
+  }
+  .restr-capacity-fill.is-tight {
+    background: var(--danger);
+  }
+
+  /* ---------- Polished On-Duty Clock Cards ---------- */
+  .onduty-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .onduty-card {
+    display: grid;
+    gap: 3px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--rule-alpha);
+    border-left: 3.5px solid var(--magnet-accent-dark, var(--accent));
+    background: var(--board-2);
+    text-align: left;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  :root[data-color-scheme="light"] .onduty-card {
+    border-left-color: var(--magnet-accent-light, var(--accent));
+  }
+  .onduty-card.is-open {
+    border-style: dashed;
+    border-color: var(--warn);
+    background: var(--warn-soft);
+  }
+  /* Selection draws inside the card so the focus outline, offset outside it,
+     stays visible on a selected card even where both colors match. */
+  .onduty-card.is-selected {
+    box-shadow: inset 0 0 0 2px var(--highlight);
+  }
+}

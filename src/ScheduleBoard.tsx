@@ -22,6 +22,7 @@ import { useBoardRows } from "./schedule/useBoardRows";
 import { useAvailabilityOverlay } from "./schedule/useAvailabilityOverlay";
 import { Magnet } from "./schedule/Magnet";
 import { LoadError } from "./RecordControls";
+import { useAnnouncement } from "./lib/announce";
 import {
   lazy,
   Suspense,
@@ -52,6 +53,8 @@ import {
   computeStaffWindowMetrics,
   type SchedulingPolicy,
 } from "./lib/schedulingPolicy";
+import { displayLocalDate } from "./lib/localDate";
+import { formatHours } from "./lib/duration";
 import { isTypingTarget } from "./lib/dialogFocus";
 const DayHandoffView = lazy(() =>
   import("./schedule/DayHandoffView").then((m) => ({
@@ -77,7 +80,6 @@ const ghostCodes = {
   available: "✓",
 } as const;
 
-export type { BoardView, BoardHorizon } from "./schedule/useBoardPreferences";
 export interface ReassignmentPreview {
   readonly assignment: Assignment;
   readonly targetEmployeeId: string;
@@ -119,6 +121,10 @@ export function ScheduleBoard({
   onCallOff,
   onAddShiftAt,
   onRemoveShift,
+  benchOpen = false,
+  onToggleBench,
+  callOffOpen = false,
+  onOpenCallOff,
   readOnly = true,
   disabled = false,
   label,
@@ -161,6 +167,10 @@ export function ScheduleBoard({
   onCallOff?: ((employeeId: string, shiftId?: string) => void) | undefined;
   onAddShiftAt?: ((date: string, employeeId: string) => void) | undefined;
   onRemoveShift?: ((assignment: Assignment) => void) | undefined;
+  benchOpen?: boolean | undefined;
+  onToggleBench?: (() => void) | undefined;
+  callOffOpen?: boolean | undefined;
+  onOpenCallOff?: (() => void) | undefined;
   readOnly?: boolean | undefined;
   disabled?: boolean;
   label: string;
@@ -177,6 +187,7 @@ export function ScheduleBoard({
   );
   const [brushMode, setBrushMode] = useState<string | null>(null);
   const [brushNotice, setBrushNotice] = useState("");
+  const [openRowCollapsed, setOpenRowCollapsed] = useState(false);
   useLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -414,6 +425,11 @@ export function ScheduleBoard({
   }, [openByDate, visibleDateStrings]);
 
   const activeBrush = !readOnly && view === "employees" ? brushMode : null;
+  const [dragHoverRowKey, setDragHoverRowKey] = useState<string | null>(null);
+  // A drag can end on a card or outside a target without a dragleave on the
+  // last cell. Clear the row so the next drag does not start with it.
+  if (!draggingShift && dragHoverRowKey !== null) setDragHoverRowKey(null);
+
   const effectiveMultiSelected = useMemo(() => {
     if (readOnly || !multiSelectedIds.size) return [] as Assignment[];
     const list: Assignment[] = [];
@@ -423,6 +439,15 @@ export function ScheduleBoard({
     }
     return list;
   }, [readOnly, multiSelectedIds, roster]);
+
+  const effectiveMultiSelectedMinutes = useMemo(
+    () =>
+      effectiveMultiSelected.reduce(
+        (sum, s) => sum + (s.shift_paid_minutes_snapshot ?? 0),
+        0,
+      ),
+    [effectiveMultiSelected],
+  );
 
   // Stable card handlers let memo(Magnet) skip unchanged cards when the
   // hover column, menu, brush, or selection changes.
@@ -523,6 +548,37 @@ export function ScheduleBoard({
 
   const weekSpan = Math.max(1, Math.round(days.length / 7));
   const otThresholdMinutes = policy.weeklyOvertimeThresholdMinutes * weekSpan;
+
+  const dragPreviewSummary = useMemo(() => {
+    if (!draggingShift || !dragHoverRowKey || view !== "employees") return null;
+    if (dragHoverRowKey === "open") {
+      return `Release to move ${positionWithSlot(draggingShift)} to Open shifts`;
+    }
+    const emp = employeesById.get(dragHoverRowKey);
+    if (!emp) return null;
+    const metric = staffMetrics?.get(dragHoverRowKey);
+    const currentMin = metric?.visiblePaidMinutes ?? 0;
+    const addedMin = draggingShift.shift_paid_minutes_snapshot ?? 0;
+    const nextMin = currentMin + addedMin;
+    const overOt = otThresholdMinutes > 0 && nextMin > otThresholdMinutes;
+    const status = dragCandidates?.get(dragHoverRowKey);
+    const note = overOt
+      ? " · enters overtime"
+      : status === "requires_confirmation"
+        ? " · needs confirmation"
+        : status === "eligible"
+          ? " · ready"
+          : "";
+    return `${emp.display_name}: ${formatHours(currentMin)} → ${formatHours(nextMin)} (+${formatHours(addedMin)})${note}`;
+  }, [
+    draggingShift,
+    dragHoverRowKey,
+    view,
+    employeesById,
+    staffMetrics,
+    otThresholdMinutes,
+    dragCandidates,
+  ]);
 
   const isMultiWeek = horizon === "4w" || horizon === "6w";
   const showPatternOverview =
@@ -662,9 +718,32 @@ export function ScheduleBoard({
     `${view}|${tableDays[0]?.date ?? ""}|${tableDays.length}`,
     movePage,
   );
+  useAnnouncement(
+    range ? null : "This schedule’s date range could not be read.",
+    "assertive",
+  );
+  // The docks below show these modes; announcing them on entry tells a
+  // screen reader user what the next choice on the board will do.
+  useAnnouncement(
+    keyboardSwapSource
+      ? `Swap with ${
+          keyboardSwapSource.open_shift
+            ? "open shift"
+            : employeeLabel(keyboardSwapSource)
+        } (${positionWithSlot(keyboardSwapSource)} · ${displayLocalDate(
+          keyboardSwapSource.schedule_date,
+        )}). Choose the shift to swap with, or press Escape to cancel.`
+      : null,
+  );
+  useAnnouncement(
+    activeBrush
+      ? "Quick-fill on. Choose an empty day in a staff row to fill an open shift. Press Escape when done."
+      : null,
+  );
+  useAnnouncement(brushNotice || null);
   if (!range)
     return (
-      <p className="notice notice-error" role="alert">
+      <p className="notice notice-error">
         This schedule&rsquo;s date range could not be read.
       </p>
     );
@@ -685,30 +764,36 @@ export function ScheduleBoard({
       ref={boardRef}
       className={`board${density === "compact" ? " is-compact-rows" : ""}${compactTools ? " compact-tools" : ""}`}
     >
-      <BoardToolbar
-        preferences={preferences}
-        navigation={navigation}
-        filters={boardRows}
-        gridView={gridView}
-        readOnly={readOnly}
-        overlay={overlay}
-        filterInputRef={filterInputRef}
-        brushMode={activeBrush}
-        brushOptions={brushOptions}
-        onBrushChange={
-          !readOnly && view === "employees"
-            ? (next) => {
-                setBrushMode(next);
-                setBrushNotice("");
-              }
-            : undefined
-        }
-      />
+      {view !== "fairness" && (
+        <BoardToolbar
+          preferences={preferences}
+          navigation={navigation}
+          filters={boardRows}
+          gridView={gridView}
+          readOnly={readOnly}
+          overlay={overlay}
+          filterInputRef={filterInputRef}
+          brushMode={activeBrush}
+          brushOptions={brushOptions}
+          onBrushChange={
+            !readOnly && view === "employees"
+              ? (next) => {
+                  setBrushMode(next);
+                  setBrushNotice("");
+                }
+              : undefined
+          }
+          benchOpen={benchOpen}
+          onToggleBench={onToggleBench}
+          callOffOpen={callOffOpen}
+          onOpenCallOff={onOpenCallOff}
+          handoffClockMode={clockMode}
+          onHandoffClockMode={setClockMode}
+        />
+      )}
 
       {gridView && coverageNotice && (
-        <p className="board-coverage-notice" role="status">
-          {coverageNotice}
-        </p>
+        <p className="board-coverage-notice">{coverageNotice}</p>
       )}
       {showPositions && positions.error && (
         <LoadError
@@ -724,7 +809,13 @@ export function ScheduleBoard({
       )}
 
       {view === "handoff" ? (
-        <Suspense fallback={<p role="status">Loading schedule view…</p>}>
+        <Suspense
+          fallback={
+            <p className="status-line" role="status">
+              Loading schedule view…
+            </p>
+          }
+        >
           <DayHandoffView
             positionRank={positionRank}
             clockMode={clockMode}
@@ -754,13 +845,21 @@ export function ScheduleBoard({
           />
         </Suspense>
       ) : view === "fairness" && fairnessSummary ? (
-        <Suspense fallback={<p role="status">Loading schedule view…</p>}>
+        <Suspense
+          fallback={
+            <p className="status-line" role="status">
+              Loading schedule view…
+            </p>
+          }
+        >
           <FairnessView
             summary={fairnessSummary}
             startDate={startDate}
             endDate={endDate}
             totalDays={range.totalDays}
             filterText={filterText}
+            onFilterChange={setFilter}
+            filterInputRef={filterInputRef}
             matchingStaff={matchingStaff}
             onSelectStaff={({ employeeId, displayName }) => {
               const shifts = roster.byPerson.get(employeeId);
@@ -880,7 +979,7 @@ export function ScheduleBoard({
           >
             <table
               aria-label={caption}
-              className={`board-table is-horizon-${tableHorizon}${tableHorizon !== "1w" ? " is-compact" : ""}${tableIsMultiWeek ? " has-week-bands" : ""}`}
+              className={`board-table is-horizon-${tableHorizon}${tableIsMultiWeek ? " is-compact" : tableHorizon === "2w" ? " is-mid-density" : ""}${tableIsMultiWeek ? " has-week-bands" : ""}`}
             >
               <caption className="visually-hidden">{caption}</caption>
               <colgroup>
@@ -932,6 +1031,7 @@ export function ScheduleBoard({
                       ref={row.open ? openRowRef : undefined}
                       className={[
                         row.open ? "is-open-row" : "",
+                        row.open && openRowCollapsed ? "is-open-collapsed" : "",
                         moving
                           ? "is-preview-source"
                           : receiving
@@ -948,6 +1048,12 @@ export function ScheduleBoard({
                         row={row}
                         view={view}
                         openInWindow={openInWindow}
+                        openRowCollapsed={row.open ? openRowCollapsed : false}
+                        onToggleOpenRow={
+                          row.open
+                            ? () => setOpenRowCollapsed((v) => !v)
+                            : undefined
+                        }
                         affected={moving || receiving}
                         staffMetrics={staffMetrics}
                         projected={projected}
@@ -1040,13 +1146,28 @@ export function ScheduleBoard({
                                 : undefined
                             }
                             onDragOver={
-                              canDropHere ? dragOverTarget : undefined
+                              canDropHere
+                                ? (e) => {
+                                    dragOverTarget(e);
+                                    setDragHoverRowKey(row.key);
+                                  }
+                                : undefined
                             }
-                            onDragLeave={canDropHere ? leaveTarget : undefined}
+                            onDragLeave={
+                              canDropHere
+                                ? (e) => {
+                                    leaveTarget(e);
+                                    setDragHoverRowKey((key) =>
+                                      key === row.key ? null : key,
+                                    );
+                                  }
+                                : undefined
+                            }
                             onDrop={
                               canDropHere
                                 ? (e) => {
                                     e.preventDefault();
+                                    setDragHoverRowKey(null);
                                     endCardDrag();
                                     if (row.open) onQuickOpen?.(draggingShift);
                                     else
@@ -1073,68 +1194,91 @@ export function ScheduleBoard({
                                     }
                                   />
                                 )}
-                                {items.map((a) => {
-                                  const issue = issueDetails?.get(a.id);
-                                  return (
-                                    <Magnet
-                                      key={a.id}
-                                      isMoving={
-                                        moving &&
-                                        preview?.assignment.id === a.id
-                                      }
-                                      assignment={a}
-                                      horizon={tableHorizon}
-                                      dense={density === "compact"}
-                                      view={view}
-                                      selected={a.id === selectedId}
-                                      multiSelected={multiSelectedIds.has(a.id)}
-                                      callOffAffected={
-                                        callOffFocus?.affectedIds.has(a.id) ??
-                                        false
-                                      }
-                                      disabled={disabled}
-                                      draggable={canDrag}
-                                      isDragging={draggingShift?.id === a.id}
-                                      isSwapSource={
-                                        keyboardSwapSource?.id === a.id
-                                      }
-                                      issueSeverity={
-                                        isOpen(a) && issue?.openOnly
-                                          ? undefined
-                                          : issue?.severity
-                                      }
-                                      issueLabel={issue?.labels[0]}
-                                      issueMessages={issue?.messages}
-                                      fatigueHighlight={fatigueHighlights?.get(
-                                        a.id,
-                                      )}
-                                      onSelect={
-                                        onSelect ? selectCard : undefined
-                                      }
-                                      onMultiToggle={
-                                        !readOnly && !disabled && onBatchEdit
-                                          ? toggleMultiSelected
-                                          : undefined
-                                      }
-                                      onContextMenu={openShiftMenu}
-                                      onDragStart={startCardDrag}
-                                      onDragEnd={endCardDrag}
-                                      onDropOnCard={
-                                        canDrag && draggingShift && onSwapShifts
-                                          ? dropOnCard
-                                          : undefined
-                                      }
-                                      onKeyDown={handleCardKeyDown}
-                                    />
-                                  );
-                                })}
+                                {row.open && openRowCollapsed
+                                  ? items.length > 0 && (
+                                      <button
+                                        type="button"
+                                        className="open-row-summary-pill"
+                                        disabled={disabled}
+                                        title={`${items.length} open ${items.length === 1 ? "shift" : "shifts"} — click to expand open row`}
+                                        onClick={() =>
+                                          setOpenRowCollapsed(false)
+                                        }
+                                      >
+                                        {items.length} open
+                                      </button>
+                                    )
+                                  : items.map((a) => {
+                                      const issue = issueDetails?.get(a.id);
+                                      return (
+                                        <Magnet
+                                          key={a.id}
+                                          isMoving={
+                                            moving &&
+                                            preview?.assignment.id === a.id
+                                          }
+                                          assignment={a}
+                                          horizon={tableHorizon}
+                                          dense={density === "compact"}
+                                          view={view}
+                                          selected={a.id === selectedId}
+                                          multiSelected={multiSelectedIds.has(
+                                            a.id,
+                                          )}
+                                          callOffAffected={
+                                            callOffFocus?.affectedIds.has(
+                                              a.id,
+                                            ) ?? false
+                                          }
+                                          disabled={disabled}
+                                          draggable={canDrag}
+                                          isDragging={
+                                            draggingShift?.id === a.id
+                                          }
+                                          isSwapSource={
+                                            keyboardSwapSource?.id === a.id
+                                          }
+                                          issueSeverity={
+                                            isOpen(a) && issue?.openOnly
+                                              ? undefined
+                                              : issue?.severity
+                                          }
+                                          issueLabel={issue?.labels[0]}
+                                          issueMessages={issue?.messages}
+                                          fatigueHighlight={fatigueHighlights?.get(
+                                            a.id,
+                                          )}
+                                          onSelect={
+                                            onSelect ? selectCard : undefined
+                                          }
+                                          onMultiToggle={
+                                            !readOnly &&
+                                            !disabled &&
+                                            onBatchEdit
+                                              ? toggleMultiSelected
+                                              : undefined
+                                          }
+                                          onContextMenu={openShiftMenu}
+                                          onDragStart={startCardDrag}
+                                          onDragEnd={endCardDrag}
+                                          onDropOnCard={
+                                            canDrag &&
+                                            draggingShift &&
+                                            onSwapShifts
+                                              ? dropOnCard
+                                              : undefined
+                                          }
+                                          onKeyDown={handleCardKeyDown}
+                                        />
+                                      );
+                                    })}
                               </div>
                             ) : ghost ? (
                               <span
                                 className={`cell-ghost-tag is-${ghost.kind}${activeBrush && (ghost.kind === "pto-approved" || ghost.kind === "unavailable") ? " is-brush-blocked" : ""}`}
                                 title={
                                   activeBrush && ghost.kind === "pto-approved"
-                                    ? `${ghost.title} — Stamp Brush blocked by approved PTO`
+                                    ? `${ghost.title} — Quick-fill blocked by approved PTO`
                                     : ghost.title
                                 }
                                 onClick={
@@ -1143,7 +1287,7 @@ export function ScheduleBoard({
                                     ghost.kind === "unavailable")
                                     ? () =>
                                         setBrushNotice(
-                                          `Blocked: ${row.label} has ${ghost.label} on ${d.date}`,
+                                          `Blocked: ${row.label} has ${ghost.label} on ${displayLocalDate(d.date)}`,
                                         )
                                     : undefined
                                 }
@@ -1162,13 +1306,13 @@ export function ScheduleBoard({
                                 aria-haspopup={activeBrush ? undefined : "menu"}
                                 aria-label={
                                   activeBrush
-                                    ? `Stamp shift for ${row.label} on ${d.date}`
-                                    : `Assign or add shift for ${row.label} on ${d.date}`
+                                    ? `Stamp shift for ${row.label} on ${displayLocalDate(d.date)}`
+                                    : `Assign or add shift for ${row.label} on ${displayLocalDate(d.date)}`
                                 }
                                 title={
                                   activeBrush
-                                    ? `Click to stamp shift for ${row.label} on ${d.date}`
-                                    : `Click to assign or add shift for ${row.label} on ${d.date}`
+                                    ? `Click to stamp shift for ${row.label} on ${displayLocalDate(d.date)}`
+                                    : `Click to assign or add shift for ${row.label} on ${displayLocalDate(d.date)}`
                                 }
                                 onClick={(e) => {
                                   if (activeBrush) {
@@ -1230,23 +1374,27 @@ export function ScheduleBoard({
               />
             </table>
           </div>
-          {(keyboardSwapSource ||
+          {(dragPreviewSummary ||
+            keyboardSwapSource ||
             activeBrush ||
             (effectiveMultiSelected.length > 0 && onBatchEdit)) && (
             <div className="board-floating-dock-anchor">
-              {keyboardSwapSource ? (
-                <div
-                  className="board-floating-dock is-swap"
-                  role="status"
-                  aria-label="Swap mode active"
-                >
+              {dragPreviewSummary ? (
+                // Shown while dragging, so it follows the pointer silently.
+                <div className="board-floating-dock">
+                  <span className="board-floating-dock-label">
+                    {dragPreviewSummary}
+                  </span>
+                </div>
+              ) : keyboardSwapSource ? (
+                <div className="board-floating-dock is-swap">
                   <span className="board-floating-dock-label">
                     ⇄ Swap with{" "}
                     {keyboardSwapSource.open_shift
                       ? "Open shift"
                       : employeeLabel(keyboardSwapSource)}{" "}
                     ({positionWithSlot(keyboardSwapSource)} ·{" "}
-                    {keyboardSwapSource.schedule_date})
+                    {displayLocalDate(keyboardSwapSource.schedule_date)})
                   </span>
                   <span
                     className="board-floating-dock-sep"
@@ -1262,17 +1410,11 @@ export function ScheduleBoard({
                   </button>
                 </div>
               ) : activeBrush ? (
-                <div
-                  className="board-floating-dock is-brush"
-                  role="status"
-                  aria-label="Stamp brush active"
-                >
-                  <span className="board-floating-dock-label">
-                    ✦ Stamp Brush
-                  </span>
+                <div className="board-floating-dock is-brush">
+                  <span className="board-floating-dock-label">Quick-fill</span>
                   <select
                     className="board-brush-select"
-                    aria-label="Choose role to stamp"
+                    aria-label="Choose shift to quick-fill"
                     value={activeBrush}
                     onChange={(e) => {
                       setBrushMode(e.target.value);
@@ -1313,7 +1455,8 @@ export function ScheduleBoard({
                     aria-label="Batch shift actions"
                   >
                     <span className="board-batch-count">
-                      {effectiveMultiSelected.length} selected
+                      {effectiveMultiSelected.length} selected ·{" "}
+                      {formatHours(effectiveMultiSelectedMinutes)}
                     </span>
                     <span
                       className="board-floating-dock-sep"
@@ -1357,10 +1500,22 @@ export function ScheduleBoard({
             <p className="status-line">This schedule has no shifts.</p>
           ) : (
             rows.length === 0 && (
-              <p className="status-line">
-                No rows match your current filter. Clear the filter or show
-                unscheduled rows.
-              </p>
+              <div className="board-filter-empty">
+                <p className="status-line">
+                  No rows match your current filter.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setFilter("");
+                    setQuickFilter("all");
+                    setHideEmpty(false);
+                  }}
+                >
+                  Reset filters
+                </button>
+              </div>
             )
           )}
         </>

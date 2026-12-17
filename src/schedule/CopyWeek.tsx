@@ -3,6 +3,8 @@ import { slotLabel } from "../lib/board";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog } from "../RecordControls";
 import { useMemo, useState } from "react";
+import { useAnnouncement } from "../lib/announce";
+import { plural } from "../lib/text";
 import { Navigate } from "react-router";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
@@ -14,7 +16,13 @@ import {
   scheduleHref,
   type Schedule,
 } from "../lib/schedules";
-import { moveDate } from "../lib/localDate";
+import {
+  displayLocalDate,
+  localWeekday,
+  moveDate,
+  parseLocalDate,
+} from "../lib/localDate";
+import { weekdayNames } from "../lib/calendar";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 interface Decision {
@@ -36,6 +44,10 @@ interface Preview {
   extras: number;
 }
 const isException = (row: Decision) => !!row.copy_as || row.reasons.length > 0;
+function weekdayOf(date: string) {
+  const parsed = parseLocalDate(date);
+  return parsed.ok ? localWeekday(parsed.value) : null;
+}
 const labels: Readonly<Record<string, string>> = {
   ...exclusionLabels,
   source_open: "Already open",
@@ -66,6 +78,7 @@ export function CopyWeek({
   const [start, setStart] = useState(moveDate(from, 7));
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [startTouched, setStartTouched] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [exceptions, setExceptions] = useState(true);
@@ -125,13 +138,44 @@ export function CopyWeek({
       (exceptions ? preview?.rows.filter(isException) : preview?.rows) ?? [],
     [preview, exceptions],
   );
+  // The copy rejects a new week that starts on another weekday.
+  const fromWeekday = weekdayOf(from);
+  const startWeekday = weekdayOf(start);
+  const weekdayMismatch =
+    fromWeekday !== null &&
+    startWeekday !== null &&
+    fromWeekday !== startWeekday;
+  useAnnouncement(busy ? "Checking the new week…" : null);
+  useAnnouncement(error || null, "assertive");
+  // Announced once the date is left, as other field errors are.
+  useAnnouncement(
+    startTouched && weekdayMismatch
+      ? `The copied days start on a ${weekdayNames[fromWeekday]}. Start the new week on a ${weekdayNames[fromWeekday]} too.`
+      : null,
+  );
+  useAnnouncement(
+    preview
+      ? [
+          `${preview.rows.length - open} copied`,
+          `${open} left open`,
+          plural(preview.unmatched, "unmatched slot"),
+          preview.extras > 0
+            ? `${plural(preview.extras, "extra shift")} skipped`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(", ") + "."
+      : null,
+    "polite",
+    preview,
+  );
   if (createdId) return <Navigate to={scheduleHref(createdId)} />;
   const footer = source ? (
     <div className="cluster" style={{ width: "100%" }}>
       <button
         type="button"
         className={preview ? "btn" : "btn btn-primary"}
-        disabled={busy || !from || !start}
+        disabled={busy || !from || !start || weekdayMismatch}
         onClick={() => void review(false)}
       >
         {preview ? "Refresh preview" : "Preview week"}
@@ -146,11 +190,7 @@ export function CopyWeek({
           Create draft
         </button>
       )}
-      {busy && (
-        <span className="summary-line" role="status">
-          Checking the new week…
-        </span>
-      )}
+      {busy && <span className="summary-line">Checking the new week…</span>}
     </div>
   ) : undefined;
   return (
@@ -195,7 +235,9 @@ export function CopyWeek({
               New draft name
               <input
                 value={name}
-                placeholder={"Week of " + start}
+                placeholder={
+                  start ? "Week of " + displayLocalDate(start) : "New draft"
+                }
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
@@ -211,7 +253,10 @@ export function CopyWeek({
                   setStart(moveDate(e.target.value, 7));
                 }}
               />
-              Through {moveDate(from, 6) || "—"}
+              <span className="field-help">
+                Through{" "}
+                {moveDate(from, 6) ? displayLocalDate(moveDate(from, 6)) : "—"}
+              </span>
             </label>
             <label>
               New week starts
@@ -219,8 +264,14 @@ export function CopyWeek({
                 type="date"
                 value={start}
                 onChange={(e) => setStart(e.target.value)}
+                onBlur={() => setStartTouched(true)}
               />
-              Through {moveDate(start, 6) || "—"}
+              <span className="field-help">
+                Through{" "}
+                {moveDate(start, 6)
+                  ? displayLocalDate(moveDate(start, 6))
+                  : "—"}
+              </span>
             </label>
           </fieldset>
           <p className="fine-print">
@@ -228,26 +279,53 @@ export function CopyWeek({
             and requested PTO leave slots open. Check neighboring schedules
             before finalizing.
           </p>
-          {error && (
-            <p className="notice notice-error" role="alert">
-              {error}
+          {weekdayMismatch && (
+            <p className="notice notice-warn">
+              The copied days start on a{" "}
+              <strong>{weekdayNames[fromWeekday]}</strong>. Start the new week
+              on a {weekdayNames[fromWeekday]} too.
             </p>
           )}
+          {error && <p className="notice notice-error">{error}</p>}
           {preview && (
             <>
-              <div className="cluster">
-                <strong>
-                  {preview.rows.length - open} copied · {open} open ·{" "}
-                  {preview.unmatched} source slots absent from new coverage
-                  {preview.extras > 0 &&
-                    ` · ${preview.extras} extra ${preview.extras === 1 ? "shift" : "shifts"} not copied`}
-                </strong>
-                <label>
+              <div className="kpi-strip" role="group" aria-label="Copy summary">
+                <div className="kpi-tile">
+                  <span className="kpi-label">Copied</span>
+                  <strong className="kpi-value is-ok">
+                    {preview.rows.length - open}
+                  </strong>
+                </div>
+                <div className="kpi-tile">
+                  <span className="kpi-label">Left open</span>
+                  <strong className={`kpi-value${open > 0 ? " is-warn" : ""}`}>
+                    {open}
+                  </strong>
+                </div>
+                <div className="kpi-tile">
+                  <span className="kpi-label">Unmatched slots</span>
+                  <strong className="kpi-value">{preview.unmatched}</strong>
+                </div>
+                {preview.extras > 0 && (
+                  <div className="kpi-tile">
+                    <span className="kpi-label">Extra shifts skipped</span>
+                    <strong className="kpi-value">{preview.extras}</strong>
+                  </div>
+                )}
+              </div>
+              <div
+                className="cluster"
+                style={{ justifyContent: "space-between" }}
+              >
+                <span className="fine-print">
+                  {shown.length} {shown.length === 1 ? "row" : "rows"} shown
+                </span>
+                <label className="choice-line">
                   <input
                     type="checkbox"
                     checked={exceptions}
                     onChange={(e) => setExceptions(e.target.checked)}
-                  />{" "}
+                  />
                   Exceptions only
                 </label>
               </div>
@@ -264,7 +342,7 @@ export function CopyWeek({
                   rows={shown}
                   render={(r) => (
                     <>
-                      <td>{r.date}</td>
+                      <td>{displayLocalDate(r.date)}</td>
                       <td>
                         {slotLabel(r.position, r.slot_index, r.required_count)}
                       </td>

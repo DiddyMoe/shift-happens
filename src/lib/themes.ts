@@ -1,8 +1,8 @@
 export type ThemeCategory =
   | "Adaptive"
   | "Classic"
-  | "Calm Clinical & Light"
-  | "Focused Dark"
+  | "Calm clinical & light"
+  | "Focused dark"
   | "Accessibility";
 
 export interface ThemeDefinition {
@@ -43,8 +43,8 @@ export type ThemePreference = (typeof THEME_IDS)[number];
 export const THEME_CATEGORIES: readonly ThemeCategory[] = [
   "Adaptive",
   "Classic",
-  "Calm Clinical & Light",
-  "Focused Dark",
+  "Calm clinical & light",
+  "Focused dark",
   "Accessibility",
 ];
 
@@ -78,27 +78,27 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "clinical-calm",
     name: "Clinical Calm",
-    category: "Calm Clinical & Light",
+    category: "Calm clinical & light",
     description:
       "Low-glare exam-room neutral with restful clinical teal accents.",
-    badge: "Low Glare",
+    badge: "Low glare",
     swatches: ["#e4f0f0", "#f5fafa", "#14313a", "#0e7c86"],
     colorScheme: "light",
   },
   {
     id: "paper-sepia",
     name: "Warm Paper",
-    category: "Calm Clinical & Light",
+    category: "Calm clinical & light",
     description:
       "Soft book-paper cream and espresso ink for long schedule reviews.",
-    badge: "Eye Comfort",
+    badge: "Eye comfort",
     swatches: ["#ebe0ca", "#faf3e3", "#3d3122", "#c98524"],
     colorScheme: "light",
   },
   {
     id: "catppuccin-latte",
     name: "Catppuccin Latte",
-    category: "Calm Clinical & Light",
+    category: "Calm clinical & light",
     description: "Soothing pastel light palette with crisp sapphire accents.",
     swatches: ["#dce0e8", "#eff1f5", "#4c4f69", "#1e66f5"],
     colorScheme: "light",
@@ -106,7 +106,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "rose-pine-dawn",
     name: "Rosé Pine Dawn",
-    category: "Calm Clinical & Light",
+    category: "Calm clinical & light",
     description: "Warm parchment and muted plum paired with deep pine.",
     swatches: ["#f2e9e1", "#faf4ed", "#575279", "#286983"],
     colorScheme: "light",
@@ -114,7 +114,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "solarized-light",
     name: "Solarized Light",
-    category: "Calm Clinical & Light",
+    category: "Calm clinical & light",
     description: "Precision luminance ratios engineered to reduce glare.",
     swatches: ["#eee8d5", "#fdf6e3", "#073642", "#1466a3"],
     colorScheme: "light",
@@ -122,7 +122,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "everforest-light",
     name: "Everforest Light",
-    category: "Calm Clinical & Light",
+    category: "Calm clinical & light",
     description: "Warm sage-neutral canvas that keeps eyes relaxed.",
     swatches: ["#e6e2cc", "#f3efe0", "#3c474d", "#5f6e00"],
     colorScheme: "light",
@@ -130,7 +130,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "nord",
     name: "Nord Polar",
-    category: "Focused Dark",
+    category: "Focused dark",
     description: "Arctic north-blue slate with snow-white ink and frost.",
     swatches: ["#242933", "#2e3440", "#eceff4", "#88c0d0"],
     colorScheme: "dark",
@@ -138,7 +138,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "catppuccin-mocha",
     name: "Catppuccin Mocha",
-    category: "Focused Dark",
+    category: "Focused dark",
     description: "Velvety pastel dark theme with soft lavender-white ink.",
     swatches: ["#181825", "#1e1e2e", "#cdd6f4", "#89b4fa"],
     colorScheme: "dark",
@@ -146,7 +146,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "tokyo-night",
     name: "Tokyo Night",
-    category: "Focused Dark",
+    category: "Focused dark",
     description: "Deep midnight indigo with luminous blue highlights.",
     swatches: ["#16161e", "#1a1b26", "#c0caf5", "#7aa2f7"],
     colorScheme: "dark",
@@ -154,7 +154,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "gruvbox-dark",
     name: "Gruvbox Warm",
-    category: "Focused Dark",
+    category: "Focused dark",
     description: "Warm earthy charcoal with cream text and gold highlights.",
     swatches: ["#1d2021", "#282828", "#ebdbb2", "#fabd2f"],
     colorScheme: "dark",
@@ -162,7 +162,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "rose-pine",
     name: "Rosé Pine",
-    category: "Focused Dark",
+    category: "Focused dark",
     description: "Cozy twilight plum with lilac ink and foam teal.",
     swatches: ["#14121d", "#191724", "#e0def4", "#9ccfd8"],
     colorScheme: "dark",
@@ -170,7 +170,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "solarized-dark",
     name: "Solarized Dark",
-    category: "Focused Dark",
+    category: "Focused dark",
     description: "Deep marine teal crafted for dim night-shift stations.",
     swatches: ["#00212b", "#002b36", "#e6e0cc", "#5bb0ec"],
     colorScheme: "dark",
@@ -178,7 +178,7 @@ export const THEMES: readonly ThemeDefinition[] = [
   {
     id: "dracula",
     name: "Dracula",
-    category: "Focused Dark",
+    category: "Focused dark",
     description: "High-clarity dark charcoal with crisp violet and cyan.",
     swatches: ["#21222c", "#282a36", "#f8f8f2", "#bd93f9"],
     colorScheme: "dark",
@@ -207,7 +207,7 @@ export const THEMES: readonly ThemeDefinition[] = [
     category: "Accessibility",
     description:
       "Okabe-Ito blue, teal, and vermilion palette safe for all CVD types.",
-    badge: "CVD Safe · AAA",
+    badge: "CVD safe · AAA",
     swatches: ["#e6ecf2", "#fafcfe", "#0d1b2a", "#8f3700"],
     colorScheme: "light",
   },

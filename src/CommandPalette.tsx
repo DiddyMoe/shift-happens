@@ -18,11 +18,53 @@ import { readCommandResult } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
 import { listSchedules, scheduleHref, type Schedule } from "./lib/schedules";
 import { THEMES, type ThemePreference } from "./lib/themes";
+import { readPreference, writePreference } from "./lib/preferences";
+
+const RECENTS_KEY = "shifthappens.cmdk.recents";
+
+function readRecents(): string[] {
+  try {
+    const raw = readPreference(RECENTS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string").slice(0, 6)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordRecent(id: string) {
+  const prev = readRecents().filter((x) => x !== id);
+  writePreference(RECENTS_KEY, JSON.stringify([id, ...prev].slice(0, 6)));
+}
+
+function highlightMatch(text: string, query: string) {
+  const q = query.trim();
+  if (!q) return text;
+  const firstTerm = q.split(/\s+/)[0] ?? "";
+  if (!firstTerm) return text;
+  const idx = text.toLowerCase().indexOf(firstTerm.toLowerCase());
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="cmdk-hl">{text.slice(idx, idx + firstTerm.length)}</mark>
+      {text.slice(idx + firstTerm.length)}
+    </>
+  );
+}
 
 interface CommandItem {
   readonly id: string;
   readonly group:
-    "Quick actions" | "People" | "Schedules" | "Screens" | "Color themes";
+    | "Recent"
+    | "Quick actions"
+    | "People"
+    | "Schedules"
+    | "Screens"
+    | "Color themes";
   readonly label: string;
   readonly detail: string;
   readonly keywords: string;
@@ -87,6 +129,7 @@ export function CommandPalette({
     pathname === "/" ? new URLSearchParams(search).get("id") : null;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [recentIds, setRecentIds] = useState<string[]>(() => readRecents());
   const keyboardNavRef = useRef(false);
   // Earlier results stay searchable while the palette refreshes them.
   const entityQuery = useAsyncQuery(open ? "entities" : null, loadEntities);
@@ -97,6 +140,7 @@ export function CommandPalette({
     if (open) {
       setQuery("");
       setActiveIndex(0);
+      setRecentIds(readRecents());
     }
   }
 
@@ -127,7 +171,7 @@ export function CommandPalette({
       {
         id: "action-triage",
         group: "Quick actions",
-        label: "Open Morning Triage",
+        label: "Open inbox",
         detail:
           "Review pending PTO, due drafts, unpublished finals, and backup health",
         keywords: "attention inbox triage pto overdue publish backup morning",
@@ -164,7 +208,7 @@ export function CommandPalette({
       {
         id: "action-welcome",
         group: "Quick actions",
-        label: "Open Welcome Guide",
+        label: "Open welcome guide",
         detail: "Replay the interactive setup tour and checklist",
         keywords: "onboarding intro walkthrough first time",
         run: () => {
@@ -175,7 +219,7 @@ export function CommandPalette({
       {
         id: "action-help",
         group: "Quick actions",
-        label: "Open Help & Quick Reference",
+        label: "Open help & quick reference",
         detail: "How-to guides, shortcuts, and printable cheat sheet",
         keywords: "docs manual f1 shortcuts",
         shortcut: "F1",
@@ -261,16 +305,25 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
     if (!trimmed) {
-      // Show quick actions, recent schedules, and screens by default; people & themes appear on search.
-      return items.filter(
+      const byId = new Map(items.map((item) => [item.id, item]));
+      const recents: CommandItem[] = recentIds
+        .map((id) => byId.get(id))
+        .filter((item): item is CommandItem => Boolean(item))
+        .slice(0, 4)
+        .map((item) => ({ ...item, group: "Recent" as const }));
+      const recentSet = new Set(recents.map((r) => r.id));
+      // Show recent jumps, quick actions, recent schedules, and screens by default.
+      const rest = items.filter(
         (item) =>
-          item.group === "Quick actions" ||
-          item.group === "Screens" ||
-          (item.group === "Schedules" &&
-            entities.schedules
-              .slice(0, 4)
-              .some((s) => `plan-${s.id}` === item.id)),
+          !recentSet.has(item.id) &&
+          (item.group === "Quick actions" ||
+            item.group === "Screens" ||
+            (item.group === "Schedules" &&
+              entities.schedules
+                .slice(0, 4)
+                .some((s) => `plan-${s.id}` === item.id))),
       );
+      return [...recents, ...rest];
     }
     const terms = trimmed.split(/\s+/);
     const scored: { item: CommandItem; score: number }[] = [];
@@ -278,7 +331,7 @@ export function CommandPalette({
       const labelLow = item.label.toLowerCase();
       const hay = `${labelLow} ${item.detail} ${item.keywords}`.toLowerCase();
       if (!terms.every((term) => hay.includes(term))) continue;
-      let score = 0;
+      let score = recentIds.includes(item.id) ? 15 : 0;
       if (labelLow === trimmed) score += 100;
       else if (labelLow.startsWith(trimmed)) score += 60;
       else if (terms.every((term) => labelLow.includes(term))) score += 30;
@@ -286,7 +339,7 @@ export function CommandPalette({
     }
     scored.sort((a, b) => b.score - a.score);
     return scored.map((entry) => entry.item);
-  }, [items, query, entities.schedules]);
+  }, [items, query, entities.schedules, recentIds]);
 
   const safeIndex =
     filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
@@ -317,6 +370,7 @@ export function CommandPalette({
     }
     if (event.key === "Enter" && filtered[safeIndex]) {
       event.preventDefault();
+      recordRecent(filtered[safeIndex].id);
       filtered[safeIndex].run();
       return;
     }
@@ -328,7 +382,7 @@ export function CommandPalette({
       closedby="any"
       ref={dialogRef}
       className="cmdk-dialog"
-      aria-label="Quick Jump"
+      aria-label="Quick jump"
       onKeyDown={handleKeyDown}
       onCancel={(event) => {
         event.preventDefault();
@@ -343,7 +397,7 @@ export function CommandPalette({
               type="search"
               role="combobox"
               aria-label="Jump to an employee, schedule, screen, action, or theme"
-              aria-expanded="true"
+              aria-expanded={filtered.length > 0}
               aria-controls="cmdk-listbox"
               aria-activedescendant={
                 filtered[safeIndex]
@@ -369,11 +423,11 @@ export function CommandPalette({
           </div>
           <p className="visually-hidden" role="status">
             {filtered.length === 0
-              ? ""
+              ? "No matches"
               : `${filtered.length} ${filtered.length === 1 ? "match" : "matches"}`}
           </p>
           {filtered.length === 0 && (
-            <p className="cmdk-empty" role="status">
+            <p className="cmdk-empty">
               No matching staff, schedules, screens, actions, or themes.
             </p>
           )}
@@ -410,11 +464,16 @@ export function CommandPalette({
                       }
                       if (activeIndex !== index) setActiveIndex(index);
                     }}
-                    onClick={item.run}
+                    onClick={() => {
+                      recordRecent(item.id);
+                      item.run();
+                    }}
                   >
                     <div className="cmdk-item-main">
-                      <strong>{item.label}</strong>
-                      <span className="cmdk-item-detail">{item.detail}</span>
+                      <strong>{highlightMatch(item.label, query)}</strong>
+                      <span className="cmdk-item-detail">
+                        {highlightMatch(item.detail, query)}
+                      </span>
                     </div>
                     {item.shortcut && <kbd>{item.shortcut}</kbd>}
                   </button>
@@ -430,7 +489,7 @@ export function CommandPalette({
                   ? "Some staff or schedule records couldn’t load."
                   : "Type a staff name, schedule, “call off”, or theme (Nord, Clinical, Paper)"}
             </span>
-            <span>↑↓ Navigate · Enter Select</span>
+            <span>↑↓ to move · Enter to select</span>
           </footer>
         </div>
       )}

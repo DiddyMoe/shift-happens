@@ -7,18 +7,18 @@ export const CURATED_SHIFT_COLORS: readonly {
   readonly hex: string;
   readonly name: string;
 }[] = [
-  { hex: "#DBEAFE", name: "Sky Blue" },
-  { hex: "#CCFBF1", name: "Clinical Teal" },
-  { hex: "#D1FAE5", name: "Soft Mint" },
-  { hex: "#FDE68A", name: "Warm Amber" },
-  { hex: "#FED7AA", name: "Soft Peach" },
-  { hex: "#FECDD3", name: "Gentle Rose" },
-  { hex: "#EDE9FE", name: "Soft Lavender" },
+  { hex: "#DBEAFE", name: "Sky blue" },
+  { hex: "#CCFBF1", name: "Clinical teal" },
+  { hex: "#D1FAE5", name: "Soft mint" },
+  { hex: "#FDE68A", name: "Warm amber" },
+  { hex: "#FED7AA", name: "Soft peach" },
+  { hex: "#FECDD3", name: "Gentle rose" },
+  { hex: "#EDE9FE", name: "Soft lavender" },
   { hex: "#E0E7FF", name: "Periwinkle" },
-  { hex: "#F3E8FF", name: "Light Orchid" },
-  { hex: "#CFFAFE", name: "Ice Cyan" },
-  { hex: "#ECFCCB", name: "Sage Lime" },
-  { hex: "#E2E8F0", name: "Cool Slate" },
+  { hex: "#F3E8FF", name: "Light orchid" },
+  { hex: "#CFFAFE", name: "Ice cyan" },
+  { hex: "#ECFCCB", name: "Sage lime" },
+  { hex: "#E2E8F0", name: "Cool slate" },
 ];
 
 /** True for a manager-selected #RRGGBB shift color. */

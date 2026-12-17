@@ -42,3 +42,31 @@ export function previewShiftTime(
     },
   };
 }
+
+function compactClockDigits(time: string): string {
+  return time.replace(":", "").trim();
+}
+
+/** True when a shift name already includes its start and end clock (e.g. "Day 0645-1515" or "Day 06:45–15:15"). */
+export function shiftNameHasClock(
+  name: string,
+  start: string,
+  end: string,
+): boolean {
+  const sCompact = compactClockDigits(start);
+  const eCompact = compactClockDigits(end);
+  if (!sCompact || !eCompact) return false;
+  const normalized = name.replace(/[:\s]/g, "").replace(/[–—]/g, "-");
+  return normalized.includes(`${sCompact}-${eCompact}`);
+}
+
+/** Appends start–end clock only when the shift name does not already embed those hours. */
+export function formatShiftWithClock(
+  name: string,
+  start: string,
+  end: string,
+): string {
+  return shiftNameHasClock(name, start, end)
+    ? name
+    : `${name} (${start}–${end})`;
+}

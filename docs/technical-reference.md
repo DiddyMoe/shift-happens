@@ -673,7 +673,8 @@ and hour rules before generating.
 - On the timeline, arrows move between people and days. Shift with Left or Right
   selects dates for one person. Enter opens the selected kind of entry. F2
   focuses existing entries, Up and Down switch entries and Escape returns to
-  the cell.
+  the cell. Staff names share the grid's single tab stop: Left from the first
+  date reaches the name, and Enter there opens the employee.
 - New availability entries can repeat on selected weekdays in a range of up to
   370 days. Uncheck exceptions before saving. The command writes each date as
   an independent record in one transaction, so the schedule engine, backups

@@ -15,12 +15,6 @@
     flex: 0 0 auto;
     padding: 8px 16px 0;
   }
-  .cand-row-wrap {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px;
-    align-items: stretch;
-  }
   .cand-quick-assign {
     padding: 0 10px;
     border-radius: 8px;
@@ -109,23 +103,60 @@
     list-style: none;
   }
   .finding-list > li {
-    padding: 8px 10px;
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-alpha);
     border-left: 3px solid var(--rule-strong);
-    border-radius: 0 6px 6px 0;
+    border-radius: 8px;
     background: var(--board-2);
     overflow-wrap: anywhere;
   }
   .finding-list.is-blocker > li {
+    border-color: color-mix(in oklab, var(--danger) 28%, var(--rule-alpha));
     border-left-color: var(--danger);
+    background: color-mix(in oklab, var(--danger-soft) 50%, var(--board-2));
   }
   .finding-list.is-warning > li {
+    border-color: color-mix(in oklab, var(--warn) 30%, var(--rule-alpha));
     border-left-color: var(--warn);
+    background: color-mix(in oklab, var(--warn-soft) 45%, var(--board-2));
   }
   .finding-list > li.is-error {
+    border-color: color-mix(in oklab, var(--danger) 28%, var(--rule-alpha));
     border-left-color: var(--danger);
+    background: color-mix(in oklab, var(--danger-soft) 45%, var(--board-2));
   }
   .finding-list > li.is-warning-item {
+    border-color: color-mix(in oklab, var(--warn) 28%, var(--rule-alpha));
     border-left-color: var(--warn);
+    background: color-mix(in oklab, var(--warn-soft) 40%, var(--board-2));
+  }
+  .finding-item-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    line-height: 1.35;
+  }
+  .finding-tone-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    background: var(--rule-strong);
+  }
+  .finding-tone-dot.is-warning {
+    background: var(--warn);
+  }
+  .finding-tone-dot.is-blocker {
+    background: var(--danger);
+  }
+  .finding-hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--ink-2);
+    line-height: 1.45;
   }
   .finding-list > li > p {
     margin-top: 2px;
@@ -140,6 +171,18 @@
   /* Candidate cards inside AssignmentSheet: single scroll surface (no nested 240px trap) */
   .cand-search {
     margin-bottom: 10px;
+  }
+  .cand-filter-seg {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    margin-bottom: 10px;
+  }
+  .cand-filter-seg button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+    font-size: 12px;
+    white-space: nowrap;
   }
   .cand-list {
     display: grid;
@@ -335,60 +378,307 @@
     justify-content: space-between;
     gap: 6px;
   }
-  .cand-card {
-    display: grid;
-    gap: 4px;
-    width: 100%;
-    padding: 9px 11px;
-    border: 1.5px solid var(--rule);
-    border-radius: 8px;
-    background: var(--board-2);
-    color: var(--ink);
-    text-align: left;
-    cursor: pointer;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-  .cand-card:hover:not(:disabled) {
-    border-color: var(--rule-strong);
-  }
-  .cand-card-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 13.5px;
-  }
-  .cand-card-meta {
+
+  /* ---------- Candidate Scorecard, Finding Details, Swap Picker & Dialogs ---------- */
+  .sheet-mode-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px 10px;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .sheet-mode-head h3 {
+    margin: 0;
+  }
+  .sheet-locked-hint {
+    margin: 0 0 10px;
+  }
+  .cand-rest-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 7px;
+    font-size: 12.5px;
+  }
+  .cand-rest-label {
+    font-weight: 700;
+  }
+  .cand-rest-nights {
+    margin-left: auto;
     color: var(--ink-2);
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
-  .sheet-metrics {
-    display: grid;
+  .cand-rest-note {
+    margin: 4px 0 0;
+    font-size: 12px;
+  }
+  .cand-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
   }
-  .sheet-metric {
+  .cand-min-card {
+    display: grid;
+    gap: 5px;
     padding: 8px 10px;
-    border: 1px solid var(--rule);
-    border-radius: 7px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
     background: var(--board-2);
   }
-  .sheet-metric-label {
-    display: block;
-    color: var(--ink-3);
-    font-size: 11.5px;
+  .cand-min-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
   }
-  .sheet-metric-val {
-    font-family: var(--font-display);
-    font-size: 15px;
+  .cand-min-title {
     font-weight: 600;
+    color: var(--ink-2);
+  }
+  .cand-min-val {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .cand-min-val.is-ok {
+    color: var(--ok);
+  }
+  .cand-min-val.is-warn {
+    color: var(--warn);
+  }
+  .cand-min-track {
+    height: 5px;
+    border-radius: 999px;
+    background: var(--well);
+    overflow: hidden;
+  }
+  .cand-min-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  .cand-min-fill.is-ok {
+    background: var(--ok);
+  }
+  .cand-min-fill.is-warn {
+    background: var(--warn);
+  }
+  .cand-min-sub {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+  .cand-findings-heading {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+  .finding-details {
+    display: grid;
+    gap: 5px;
+  }
+  .finding-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .finding-fact-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+  }
+  .finding-fact-chip dt {
+    color: var(--ink-3);
+    font-weight: 500;
+  }
+  .finding-fact-chip dt::after {
+    content: ":";
+  }
+  .finding-fact-chip dd {
+    margin: 0;
+    color: var(--ink);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .finding-more-btn {
+    justify-self: start;
+    padding: 1px 6px;
+    margin-left: -6px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--marker);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .finding-more-btn:hover {
+    background: color-mix(in oklab, var(--marker) 12%, transparent);
+  }
+  .cand-rest-seg + .cand-rest-seg::before {
+    content: "·";
+    margin-right: 6px;
+    color: var(--ink-3);
+  }
+  /* Structured change summary inside confirmation modals */
+  .confirm-change-list {
+    display: grid;
+    gap: 6px;
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+    list-style: none;
+  }
+  .confirm-change-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    font-size: 13px;
+  }
+  .confirm-change-row + .confirm-change-row {
+    padding-top: 6px;
+    border-top: 1px solid var(--rule-alpha);
+  }
+  .confirm-change-main {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+  }
+  .confirm-change-arrow {
+    color: var(--ink-3);
+  }
+  .confirm-change-when {
+    color: var(--ink-2);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .swap-picker {
+    display: grid;
+    gap: 8px;
+  }
+  .swap-date-group {
+    display: grid;
+    gap: 6px;
+  }
+  .swap-date-group + .swap-date-group {
+    margin-top: 6px;
+  }
+  .swap-date-head {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .swap-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-left: 4px solid var(--swatch, var(--rule-strong));
+    border-radius: 8px;
+    background: var(--board-2);
+  }
+  .swap-row-main {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .swap-row-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .swap-row-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .add-shift-dialog {
+    width: min(560px, calc(100vw - 32px));
+  }
+  .add-shift-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .add-shift-head h2 {
+    margin: 0;
+  }
+  .add-shift-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin: 12px 0 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-left: 4px solid var(--swatch, var(--accent));
+    border-radius: 8px;
+    background: var(--board-2);
+  }
+  .add-shift-preview-main {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .add-shift-fields {
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  }
+  .add-shift-undo-note {
+    margin-top: 14px;
+  }
+  .lifecycle-summary {
+    display: grid;
+    gap: 4px;
+    margin: 10px 0 12px;
+  }
+  .lifecycle-summary-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .plan-details-head {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .plan-details-head h2 {
+    margin: 0;
+  }
+  .plan-details-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
   }
 
   @keyframes sheet-in {

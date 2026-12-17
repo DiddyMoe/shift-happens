@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useModalDialog } from "../hooks/useModalDialog";
 import { trapDialogFocus } from "../lib/dialogFocus";
@@ -12,6 +12,7 @@ type DialogName =
 export function ModalDialog({
   busy,
   onClose,
+  onKeyDown,
   className = "dialog",
   closedby = "any",
   portal = false,
@@ -21,6 +22,7 @@ export function ModalDialog({
 }: DialogName & {
   busy: boolean;
   onClose: () => void;
+  onKeyDown?: ((event: KeyboardEvent<HTMLDialogElement>) => void) | undefined;
   className?: string;
   closedby?: "any" | "closerequest";
   portal?: boolean;
@@ -31,12 +33,14 @@ export function ModalDialog({
   const content = (
     <dialog
       {...name}
+      tabIndex={-1}
       closedby={closedby}
       ref={dialog}
       className={className}
       onKeyDown={(event) => {
         if (isolateKeys) event.stopPropagation();
         trapDialogFocus(event);
+        onKeyDown?.(event);
       }}
       onCancel={(event) => {
         // React bubbles a nested confirmation's cancel event to its owner.

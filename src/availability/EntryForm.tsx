@@ -36,6 +36,9 @@ import { isActive } from "../lib/records";
 import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { useRevealOnMount } from "../lib/reveal";
 import { intervalPreview } from "./intervalPreview";
+import { useAnnouncement } from "../lib/announce";
+
+const EARLIER_DATE = "Switch to This date to edit an earlier entry.";
 
 const availabilityChipTone: Record<AvailabilityType, string> = {
   available: "is-ok",
@@ -128,6 +131,15 @@ export function EntryForm({
     () => previewSeries(recurring!),
   );
   const occurrences = review.currentData;
+  useAnnouncement(recurring && following ? review.error : "", "assertive");
+  useAnnouncement(recurring && following && !canExtend ? EARLIER_DATE : "");
+  const employeeNotice =
+    !invalidEmployee || archived
+      ? ""
+      : missingEmployee
+        ? "This employee is no longer listed. Choose another employee."
+        : `${employee?.display_name} is inactive or archived. Set Entry status to Inactive or choose an active employee.`;
+  useAnnouncement(employeeNotice, "assertive");
   const navigate = useNavigate();
   const [closing, setClosing] = useState(false);
   // Review & approve opens a requested entry with approval preselected.
@@ -243,7 +255,7 @@ export function EntryForm({
                 </p>
                 {review.loading && <p role="status">Checking dates…</p>}
                 {review.error && (
-                  <p role="alert">
+                  <p>
                     {review.error}{" "}
                     <button
                       type="button"
@@ -254,11 +266,7 @@ export function EntryForm({
                     </button>
                   </p>
                 )}
-                {!canExtend && (
-                  <p role="alert">
-                    Switch to This date to edit an earlier entry.
-                  </p>
-                )}
+                {!canExtend && <p>{EARLIER_DATE}</p>}
                 {occurrences && (
                   <div className="recurrence-dates" aria-label="Affected dates">
                     {occurrences.map((o) => (
@@ -280,12 +288,8 @@ export function EntryForm({
             )}
           </fieldset>
         )}
-        {invalidEmployee && !archived && (
-          <p className="notice notice-warn" role="alert">
-            {missingEmployee
-              ? "This employee is no longer listed. Choose another employee."
-              : `${employee?.display_name} is inactive or archived. Set Entry status to Inactive or choose an active employee.`}
-          </p>
+        {employeeNotice && (
+          <p className="notice notice-warn">{employeeNotice}</p>
         )}
         <fieldset className="form-section" disabled={busy || archived}>
           <legend>Details</legend>
@@ -523,7 +527,7 @@ export function EntryForm({
             onChange={(text) => setData((d) => ({ ...d, notes: text || null }))}
           />
         </fieldset>
-        <div className="form-actions">
+        <div className="form-actions avail-sticky-footer">
           {!archived && (
             <button
               type="submit"

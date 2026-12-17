@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Navigate } from "react-router";
 import { useDialogDraft } from "../hooks/useWindowDraft";
+import { useAnnouncement } from "../lib/announce";
 import { DirtySwitchDialog } from "../RecordControls";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
@@ -203,6 +204,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [createdId, setCreatedId] = useState("");
+  const [dragOver, setDragOver] = useState(false);
   const { requestClose, confirmation } = useDialogDraft(
     !!book && !createdId,
     "the schedule import",
@@ -254,8 +256,11 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       );
       setBytes(data);
       setBook(result);
-      setUnmatchedOnly(false);
       const first = startingTargets(result);
+      const hasUnmatched = result.people.some(
+        (p, i) => undecided(p, first[i] ?? {}).length > 0,
+      );
+      setUnmatchedOnly(hasUnmatched);
       setTargets(first);
       setNewPeople({});
       setPreview(null);
@@ -282,6 +287,22 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
     const open = undecided(person, own[index] ?? {});
     const days = open.length ? open : person.days.filter(importable);
     setSelected(new Set(days.map((d) => d.date)));
+  }
+
+  function skipAllUnmatched() {
+    if (!book) return;
+    const next = targets.map((t, i) => {
+      const person = book.people[i];
+      if (!person) return t;
+      const open = undecided(person, t);
+      if (open.length === 0) return t;
+      return {
+        ...t,
+        ...Object.fromEntries(open.map((d) => [d.date, SKIP])),
+      };
+    });
+    setTargets(next);
+    setSelected(new Set());
   }
 
   function clickDay(date: string, e: MouseEvent) {
@@ -426,6 +447,11 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       );
   }, [book, statuses, unmatchedOnly]);
 
+  // While names are being matched, the footer's summary line is a lasting
+  // status region that already reads progress out; announce it elsewhere.
+  useAnnouncement(book && !preview ? null : busy || null);
+  useAnnouncement(error || null, "assertive");
+
   if (createdId) return <Navigate to={scheduleHref(createdId)} />;
   const person = book?.people[current];
   const matchedCount = book ? book.people.length - waiting : 0;
@@ -493,18 +519,10 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
               Back to names
             </button>
           </div>
-          {busy && (
-            <span className="summary-line" role="status">
-              {busy}
-            </span>
-          )}
+          {busy && <span className="summary-line">{busy}</span>}
         </>
       )}
-      {!book && busy && (
-        <span className="summary-line" role="status">
-          {busy}
-        </span>
-      )}
+      {!book && busy && <span className="summary-line">{busy}</span>}
     </div>
   );
   return (
@@ -517,15 +535,26 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
     >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
       <ol className="import-step-strip" aria-label="Import steps">
-        <li className={step === 1 ? "is-current" : "is-done"}>1. File</li>
+        <li
+          className={step === 1 ? "is-current" : "is-done"}
+          aria-current={step === 1 ? "step" : undefined}
+        >
+          1. File
+        </li>
         <li
           className={
             step === 2 ? "is-current" : step > 2 ? "is-done" : undefined
           }
+          aria-current={step === 2 ? "step" : undefined}
         >
           2. Match staff
         </li>
-        <li className={step === 3 ? "is-current" : undefined}>3. Review</li>
+        <li
+          className={step === 3 ? "is-current" : undefined}
+          aria-current={step === 3 ? "step" : undefined}
+        >
+          3. Review
+        </li>
       </ol>
       {!book ? (
         <>
@@ -534,20 +563,38 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
             the top. Cell text and fill colors are read: blue cells become days
             off and grey cells become unavailable. Comments are never read.
           </p>
-          <label className="import-file">
-            Excel file
+          <div
+            className={`roster-dropzone${dragOver ? " is-dragover" : ""}`}
+            onDragEnter={() => setDragOver(true)}
+            // Moving onto a child fires dragenter there before dragleave
+            // here; only a leave that exits the zone ends the highlight.
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+                setDragOver(false);
+            }}
+            onDrop={() => setDragOver(false)}
+          >
             <input
               type="file"
+              className="roster-dropzone-input"
+              aria-label="Choose or drop an Excel schedule (.xlsx)"
               accept=".xlsx"
               disabled={!!busy}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 // Choosing the same file again after a failed read must fire change.
                 e.target.value = "";
+                setDragOver(false);
                 if (file) void load(file, null);
               }}
             />
-          </label>
+            <div className="roster-dropzone-copy" aria-hidden="true">
+              <strong>Drop an Excel schedule here, or click to browse</strong>
+              <span>
+                Accepts .xlsx workbooks up to 2 MB · Files stay on this computer
+              </span>
+            </div>
+          </div>
         </>
       ) : preview ? (
         <ReviewStep preview={preview} />
@@ -607,7 +654,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
             <div className="import-names-col">
               <div className="import-names-head">
                 <span className="display">
-                  {matchedCount} of {book.people.length} matched
+                  {matchedCount} of {book.people.length} resolved
                 </span>
                 <label className="import-unmatched-toggle">
                   <input
@@ -615,9 +662,24 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
                     checked={unmatchedOnly}
                     onChange={(e) => setUnmatchedOnly(e.target.checked)}
                   />
-                  <span>Unmatched only</span>
+                  <span>
+                    Unmatched only{waiting > 0 ? ` (${waiting})` : ""}
+                  </span>
                 </label>
               </div>
+              {waiting > 0 && (
+                <div style={{ padding: "0 0 8px" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-quiet"
+                    style={{ width: "100%" }}
+                    disabled={!!busy}
+                    onClick={skipAllUnmatched}
+                  >
+                    Skip all {waiting} unmatched &amp; continue
+                  </button>
+                </div>
+              )}
               <ul className="import-names" aria-label="Names on the sheet">
                 {visiblePeople.length === 0 ? (
                   <li className="import-names-empty">
@@ -688,11 +750,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
           </div>
         </>
       )}
-      {error && (
-        <p className="notice notice-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <p className="notice notice-error">{error}</p>}
     </ReviewDialog>
   );
 }
@@ -878,25 +936,29 @@ function Connect({
     <section className="import-connect" aria-label="Connect the selected days">
       {suggestions.length > 0 && (
         <div className="import-suggestions">
-          <span>Suggested</span>
-          {suggestions.map((s) => (
-            <button
-              key={s.employee_id}
-              type="button"
-              className="btn"
-              onClick={() => done(() => onConnect("e:" + s.employee_id))}
-            >
-              {byId.get(s.employee_id)?.display_name}
-              <small>{reasons[s.reason]}</small>
-            </button>
-          ))}
+          <span>Possible matches (click to pre-fill picker)</span>
+          {suggestions.map((s) => {
+            const key = "e:" + s.employee_id;
+            return (
+              <button
+                key={s.employee_id}
+                type="button"
+                className={`btn btn-sm${choice === key ? " btn-primary" : ""}`}
+                aria-pressed={choice === key}
+                onClick={() => setChoice(key)}
+              >
+                {byId.get(s.employee_id)?.display_name}
+                <small>{reasons[s.reason]}</small>
+              </button>
+            );
+          })}
         </div>
       )}
       <div className="cluster">
         <label>
-          Staff member{" "}
+          Manual staff link{" "}
           <select value={choice} onChange={(e) => setChoice(e.target.value)}>
-            <option value="">Choose…</option>
+            <option value="">Choose staff member…</option>
             {Object.keys(newPeople).length > 0 && (
               <optgroup label="New in this import">
                 {Object.entries(newPeople).map(([key, p]) => (
@@ -917,11 +979,11 @@ function Connect({
         </label>
         <button
           type="button"
-          className="btn"
+          className="btn btn-primary"
           disabled={!choice}
           onClick={() => done(() => onConnect(choice))}
         >
-          Connect
+          Link staff
         </button>
         <button
           type="button"
@@ -934,9 +996,10 @@ function Connect({
         <button
           type="button"
           className="btn btn-quiet"
+          title="Omit these days without creating a permanent staff link"
           onClick={() => done(() => onConnect(SKIP))}
         >
-          Skip these days
+          Skip linking (omit)
         </button>
       </div>
       {adding && (

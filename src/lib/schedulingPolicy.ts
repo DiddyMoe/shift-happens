@@ -381,7 +381,7 @@ export function computeFatigueHighlights(
           if (result.has(a.id)) continue;
           result.set(a.id, {
             kind,
-            label: kind === "night_streak" ? `☾ ${len}N` : `${len}d`,
+            label: kind === "night_streak" ? `${len}N` : `${len}d`,
             detail:
               kind === "night_streak"
                 ? `${len} consecutive night shifts`

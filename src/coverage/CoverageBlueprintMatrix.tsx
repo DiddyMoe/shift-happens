@@ -14,6 +14,7 @@ import { useRecordMutation } from "../hooks/useRecordMutation";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import { formatHours } from "../lib/duration";
 import { magnetStyle } from "../lib/magnetColor";
+import { formatShiftWithClock } from "../lib/shiftTime";
 import {
   archiveCoverageItem,
   coverageItemData,
@@ -31,6 +32,14 @@ import {
 } from "../lib/positionsCoverage";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
 import { timingFor, timings, type Timing } from "./timings";
+import { useAnnouncement } from "../lib/announce";
+
+const TEMPLATE_CHANGED =
+  "The default template changed. Close and reopen this day.";
+const POSITION_INACTIVE =
+  "This position is no longer active. Reopen the matrix to choose another.";
+const DUPLICATE_SHIFT =
+  "This shift is already scheduled at that time. Increase its headcount in the matrix or choose another shift or day timing.";
 
 function useMatrixDay(template: CoverageTemplate | undefined, version: number) {
   const query = useCommandQuery(
@@ -326,6 +335,14 @@ export function CoverageBlueprintMatrix({
           `${item.actual_start_day_offset},${item.actual_end_day_offset}` ===
             newTiming.value,
       );
+  // Declared after the effect that opens the dialog, so these are read
+  // inside it.
+  useAnnouncement(templateChanged ? TEMPLATE_CHANGED : "", "assertive");
+  useAnnouncement(
+    addModal && !addPosition ? POSITION_INACTIVE : "",
+    "assertive",
+  );
+  useAnnouncement(duplicate ? DUPLICATE_SHIFT : "");
   const { requestClose, confirmation } = useDialogDraft(
     !!addModal &&
       (newShiftId !== addModal.initialShift.id ||
@@ -447,7 +464,7 @@ export function CoverageBlueprintMatrix({
                         title="Move up"
                         onClick={() => void reorderPosition(idx, -1)}
                       >
-                        ↑
+                        ▲
                       </button>
                       <button
                         type="button"
@@ -461,7 +478,7 @@ export function CoverageBlueprintMatrix({
                         title="Move down"
                         onClick={() => void reorderPosition(idx, 1)}
                       >
-                        ↓
+                        ▼
                       </button>
                     </div>
                   </div>
@@ -483,9 +500,7 @@ export function CoverageBlueprintMatrix({
                             item.actual_start_day_offset === 1 &&
                             item.actual_end_day_offset === 1
                               ? "+1d"
-                              : item.actual_end_day_offset === 1
-                                ? "☾"
-                                : null;
+                              : null;
                           return (
                             <div
                               key={item.id}
@@ -508,11 +523,7 @@ export function CoverageBlueprintMatrix({
                                 {offsetTag && (
                                   <span
                                     className="cov-pill-offset"
-                                    title={
-                                      offsetTag === "+1d"
-                                        ? "Runs on the next calendar morning"
-                                        : "Overnight shift ending next day"
-                                    }
+                                    title="Runs on the next calendar morning"
                                   >
                                     {offsetTag}
                                   </span>
@@ -677,15 +688,10 @@ export function CoverageBlueprintMatrix({
                 <LoadError message={loadError} onRetry={refreshSources} />
               )}
               {templateChanged && (
-                <p className="notice notice-error" role="alert">
-                  The default template changed. Close and reopen this day.
-                </p>
+                <p className="notice notice-error">{TEMPLATE_CHANGED}</p>
               )}
               {!addPosition && (
-                <p className="notice notice-error" role="alert">
-                  This position is no longer active. Reopen the matrix to choose
-                  another.
-                </p>
+                <p className="notice notice-error">{POSITION_INACTIVE}</p>
               )}
               <div className="fields">
                 <label className="span-all">
@@ -703,8 +709,8 @@ export function CoverageBlueprintMatrix({
                   >
                     {activeShifts.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name} ({s.start_time}–{s.end_time},{" "}
-                        {formatHours(s.paid_minutes)})
+                        {formatShiftWithClock(s.name, s.start_time, s.end_time)}{" "}
+                        · {formatHours(s.paid_minutes)}
                       </option>
                     ))}
                   </select>
@@ -746,16 +752,13 @@ export function CoverageBlueprintMatrix({
                 </label>
               </div>
               {duplicate && (
-                <p role="status" className="notice notice-warn">
-                  This shift is already scheduled at that time. Increase its
-                  headcount in the matrix or choose another shift or day timing.
-                </p>
+                <p className="notice notice-warn">{DUPLICATE_SHIFT}</p>
               )}
             </div>
             <div className="dialog-actions">
               <button
                 type="button"
-                className="btn btn-quiet"
+                className="btn"
                 disabled={mutation.busy}
                 onClick={requestClose}
               >

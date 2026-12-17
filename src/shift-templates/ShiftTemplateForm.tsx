@@ -19,6 +19,10 @@ import {
 } from "../lib/shiftTime";
 import { BoardColorField } from "./BoardColorField";
 import { PaidTimePreview } from "./PaidTimePreview";
+import { useAnnouncement } from "../lib/announce";
+
+const NIGHT_MISMATCH =
+  "Time of day is Night, but “Count as night shift” is off.";
 
 const categories: readonly { value: TimeOfDay; label: string }[] = [
   { value: "day", label: "Day" },
@@ -58,6 +62,15 @@ export function ShiftTemplateForm({
     setNightOverride(true);
     setData((d) => ({ ...d, is_night_shift: value }));
   }
+  const nightMismatch = data.time_of_day === "night" && !data.is_night_shift;
+  // Read aloud when an edit causes it, not each time a saved template opens.
+  useAnnouncement(
+    nightMismatch &&
+      (data.time_of_day !== initial.time_of_day ||
+        data.is_night_shift !== initial.is_night_shift)
+      ? NIGHT_MISMATCH
+      : "",
+  );
   const timesValid = previewShiftTime(data.start_time, data.end_time).ok;
   const archived = row?.archived_at != null;
   const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
@@ -137,6 +150,7 @@ export function ShiftTemplateForm({
                 Start time
                 <TimeInput
                   value={data.start_time}
+                  showPresets
                   onChange={(time) => change("start_time", time ?? "")}
                 />
               </label>
@@ -145,6 +159,7 @@ export function ShiftTemplateForm({
                 <TimeInput
                   value={data.end_time}
                   start={data.start_time}
+                  showPresets
                   onChange={(time) => change("end_time", time ?? "")}
                 />
               </label>
@@ -234,11 +249,10 @@ export function ShiftTemplateForm({
             />
           </div>
         </div>
-        {data.time_of_day === "night" && !data.is_night_shift && (
-          <p className="notice notice-warn" role="status">
+        {nightMismatch && (
+          <p className="notice notice-warn">
             <span>
-              Time of day is Night, but &ldquo;Count as night shift&rdquo; is
-              off.{" "}
+              {NIGHT_MISMATCH}{" "}
               <button
                 type="button"
                 className="btn-link"
@@ -278,14 +292,6 @@ export function ShiftTemplateForm({
             disabled={busy || !timesValid}
           >
             {busy ? "Saving…" : "Save template"}
-          </button>
-          <button
-            className="btn btn-quiet"
-            type="button"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Cancel
           </button>
           {row && (
             <>

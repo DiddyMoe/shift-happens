@@ -54,29 +54,51 @@ export function localTimeMinutes(time: LocalTime): number {
   return time.hour * 60 + time.minute;
 }
 
-function fromNativeTimeInput(value: string): LocalValueResult<LocalTime> {
-  if (value.length !== 5 || !/^[0-9]{2}:[0-9]{2}$/.test(value)) {
-    return localValueError(
-      "invalid_time",
-      "Use a native time in HH:MM format.",
-    );
-  }
-  return parseLocalTime(value.slice(0, 2) + value.slice(3, 5));
-}
-
 export function toNativeTimeInput(time: LocalTime): string {
   const canonical = formatLocalTime(time);
   return canonical.slice(0, 2) + ":" + canonical.slice(2, 4);
 }
 
-/** Controlled time inputs use an empty string for a missing clock value. */
-export function nativeTime(value: string | null) {
-  if (!value) return "";
-  const parsed = parseLocalTime(value);
-  return parsed.ok ? toNativeTimeInput(parsed.value) : "";
-}
-
-export function canonicalTime(value: string) {
-  const parsed = fromNativeTimeInput(value);
-  return parsed.ok ? formatLocalTime(parsed.value) : null;
+/** Parses common 24-hour and shorthand clock inputs ("0700", "7:00", "1930",
+ * "7a", "7:30p") into canonical 4-digit "HHMM", or null when invalid. */
+export function parseFlexibleTime(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  const meridiemMatch = trimmed.match(
+    /^(\d{1,2})(?::?(\d{2}))?\s*(a|am|p|pm)$/,
+  );
+  if (meridiemMatch) {
+    let hour = Number(meridiemMatch[1]);
+    const minute = meridiemMatch[2] ? Number(meridiemMatch[2]) : 0;
+    const isPm = meridiemMatch[3]!.startsWith("p");
+    if (hour < 1 || hour > 12 || minute > 59) return null;
+    if (hour === 12) hour = isPm ? 12 : 0;
+    else if (isPm) hour += 12;
+    const parsed = LocalTime.fromParts(hour, minute);
+    return parsed.ok ? formatLocalTime(parsed.value) : null;
+  }
+  const colonMatch = trimmed.match(/^(\d{1,2}):(\d{2})$/);
+  if (colonMatch) {
+    const parsed = LocalTime.fromParts(
+      Number(colonMatch[1]),
+      Number(colonMatch[2]),
+    );
+    return parsed.ok ? formatLocalTime(parsed.value) : null;
+  }
+  if (/^\d{4}$/.test(trimmed)) {
+    const parsed = parseLocalTime(trimmed);
+    return parsed.ok ? formatLocalTime(parsed.value) : null;
+  }
+  if (/^\d{3}$/.test(trimmed)) {
+    const parsed = LocalTime.fromParts(
+      Number(trimmed.slice(0, 1)),
+      Number(trimmed.slice(1, 3)),
+    );
+    return parsed.ok ? formatLocalTime(parsed.value) : null;
+  }
+  if (/^\d{1,2}$/.test(trimmed)) {
+    const parsed = LocalTime.fromParts(Number(trimmed), 0);
+    return parsed.ok ? formatLocalTime(parsed.value) : null;
+  }
+  return null;
 }

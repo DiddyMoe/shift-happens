@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import type { CollisionPreview } from "../lib/holidays";
 import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { useAnnouncement } from "../lib/announce";
 
 /** Dates in the year that more than one active holiday falls on. */
 export function CollisionList({
@@ -16,17 +17,17 @@ export function CollisionList({
 }) {
   const count = collisions.collision_count;
   const unlisted = collisions.omitted_diagnostic_count;
+  const summary = `${count} ${count === 1 ? "date has" : "dates have"} more than one active holiday. Resolve each before generating a schedule.`;
+  useAnnouncement(count === 0 ? `No collisions in ${year}` : summary);
   return (
     <section className="hol-collision-block" aria-labelledby="collisions-title">
       <h2 id="collisions-title" className="visually-hidden">
         Holiday collisions
       </h2>
       {count === 0 ? (
-        <span className="tag tag-ok" role="status">
-          ✓ No collisions in {year}
-        </span>
+        <span className="tag tag-ok">✓ No collisions in {year}</span>
       ) : (
-        <div className="notice notice-warn" role="alert">
+        <div className="notice notice-warn">
           <p>
             <span className="display">{count}</span>{" "}
             {count === 1 ? "date has" : "dates have"} more than one active

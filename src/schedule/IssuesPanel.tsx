@@ -8,6 +8,8 @@ import { trapDialogFocus } from "../lib/dialogFocus";
 import { positionWithSlot, type AssignmentIndex } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { readCommandResult } from "../lib/ipc";
+import { useAnnouncement } from "../lib/announce";
+import { plural } from "../lib/text";
 import { getCandidates, type Candidate } from "../lib/scheduleEditor";
 import { FindingDetails } from "./FindingDetails";
 import { displayLocalDate } from "../lib/localDate";
@@ -24,6 +26,7 @@ const clock = (value: Date) =>
   `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
 
 type IssueFilterKind = "all" | "error" | "rule_warning" | "open_shift";
+type IssueGroupBy = "date" | "rule" | "staff";
 const noNames = new Map<string, string>();
 
 export interface IssueView {
@@ -158,6 +161,7 @@ export function IssuesPanel({
   onClose: () => void;
 }) {
   const employeeNames = roster?.employeeNames ?? noNames;
+  const [groupBy, setGroupBy] = useState<IssueGroupBy>("date");
   const { tab, filterKind } = view;
   const setTab = (tab: IssueView["tab"]) => onViewChange({ ...view, tab });
   function filter(
@@ -245,13 +249,39 @@ export function IssuesPanel({
 
   const groups = new Map<
     string,
-    { severity: Severity; date: string | null; findings: Finding[] }
+    {
+      key: string;
+      severity: Severity;
+      label: string;
+      isDate: boolean;
+      findings: Finding[];
+    }
   >();
   for (const finding of pages.visible) {
-    const key = `${finding.severity}/${finding.operational_date ?? ""}`;
+    let bucketKey: string;
+    let label: string;
+    let isDate = false;
+    if (groupBy === "rule") {
+      bucketKey = finding.code;
+      label = validationCodeLabel(finding.code);
+    } else if (groupBy === "staff") {
+      bucketKey = finding.employee_id ?? "__unassigned__";
+      label = finding.employee_id
+        ? (employeeNames.get(finding.employee_id) ?? "Unknown employee")
+        : "Unassigned / Open shifts";
+    } else {
+      bucketKey = finding.operational_date ?? "";
+      label = finding.operational_date
+        ? displayLocalDate(finding.operational_date)
+        : "Schedule & settings";
+      isDate = Boolean(finding.operational_date);
+    }
+    const key = `${finding.severity}/${bucketKey}`;
     const group = groups.get(key) ?? {
+      key,
       severity: finding.severity,
-      date: finding.operational_date,
+      label,
+      isDate,
       findings: [],
     };
     group.findings.push(finding);
@@ -267,6 +297,19 @@ export function IssuesPanel({
   const nonOpenWarningCount = Math.max(
     0,
     (result?.warning_count ?? 0) - openShiftCount,
+  );
+  // Each check's counts are announced once. "Checking…" is not: a check
+  // follows every edit, and the edit announces itself.
+  useAnnouncement(
+    result
+      ? `Rule check: ${plural(result.error_count, "error")}, ${plural(nonOpenWarningCount, "rule warning")}, ${plural(openShiftCount, "open shift")}.${
+          result.complete
+            ? ""
+            : " The check could not finish, so finalizing is paused until you recheck."
+        }`
+      : null,
+    "polite",
+    result,
   );
   // Shared by the compact and full summaries.
   const summaryNotices = result && (
@@ -319,7 +362,7 @@ export function IssuesPanel({
             <option value="">All staff</option>
             {employeeIds.map((id) => (
               <option key={id} value={id}>
-                {employeeNames.get(id) ?? id}
+                {employeeNames.get(id) ?? "Unknown employee"}
               </option>
             ))}
           </select>
@@ -433,7 +476,7 @@ export function IssuesPanel({
               </div>
             )}
             {status === "checking" && (
-              <p className="status-line" role="status">
+              <p className="status-line">
                 Checking the schedule against your rules…
               </p>
             )}
@@ -441,44 +484,13 @@ export function IssuesPanel({
             {tab === "findings" && result && (
               <>
                 {docked ? (
-                  <div className="iss-summary is-compact" role="status">
-                    <div className="iss-compact-bar">
-                      <span
-                        className={
-                          result.error_count > 0
-                            ? "iss-chip is-error"
-                            : "iss-chip"
-                        }
-                      >
-                        ● {result.error_count}{" "}
-                        {result.error_count === 1 ? "error" : "errors"}
-                      </span>
-                      <span
-                        className={
-                          openShiftCount > 0 ? "iss-chip is-warn" : "iss-chip"
-                        }
-                      >
-                        ○ {openShiftCount} open
-                      </span>
-                      <span
-                        className={
-                          nonOpenWarningCount > 0
-                            ? "iss-chip is-warn"
-                            : "iss-chip"
-                        }
-                      >
-                        ▲ {nonOpenWarningCount} warn
-                      </span>
-                      {checkedAt && (
-                        <span className="iss-checked-inline">
-                          {clock(checkedAt)}
-                        </span>
-                      )}
+                  summaryNotices && (
+                    <div className="iss-summary is-compact">
+                      {summaryNotices}
                     </div>
-                    {summaryNotices}
-                  </div>
+                  )
                 ) : (
-                  <div className="iss-summary" role="status">
+                  <div className="iss-summary">
                     <dl className="counts">
                       <div
                         className={
@@ -567,13 +579,37 @@ export function IssuesPanel({
                       )}
                     </div>
 
+                    <div className="iss-utility-row">
+                      <label className="iss-group-select">
+                        <span>Group</span>
+                        <select
+                          aria-label="Group issues by"
+                          value={groupBy}
+                          onChange={(e) =>
+                            setGroupBy(
+                              e.target.value as "date" | "rule" | "staff",
+                            )
+                          }
+                        >
+                          <option value="date">By date</option>
+                          <option value="rule">By rule</option>
+                          <option value="staff">By staff</option>
+                        </select>
+                      </label>
+                      {docked && checkedAt && (
+                        <span className="iss-checked-inline">
+                          Checked {clock(checkedAt)}
+                        </span>
+                      )}
+                    </div>
+
                     {docked ? (
                       <details
                         className="iss-more-filters"
                         open={code !== "" || employee !== ""}
                       >
                         <summary>
-                          Filter by type or staff
+                          Filter by rule or staff
                           {(code !== "" || employee !== "") && " •"}
                         </summary>
                         {filterFields}
@@ -613,14 +649,17 @@ export function IssuesPanel({
                       {tone === "error" ? "Blocking errors" : "Warnings"}
                     </h3>
                     {toneGroups.map((group) => (
-                      <div key={group.date ?? ""} className="iss-day">
+                      <div key={group.key} className="iss-day">
                         <h4>
-                          {group.date ? (
-                            <span className="display">
-                              {displayLocalDate(group.date)}
-                            </span>
+                          {group.isDate ? (
+                            <span className="display">{group.label}</span>
                           ) : (
-                            "Schedule & settings"
+                            <>
+                              {group.label}{" "}
+                              <span className="muted">
+                                ({group.findings.length})
+                              </span>
+                            </>
                           )}
                         </h4>
                         <ul
@@ -689,10 +728,7 @@ export function IssuesPanel({
                                     })()}
                                 </p>
                               )}
-                              <FindingDetails
-                                finding={f}
-                                employeeNames={employeeNames}
-                              />
+                              <FindingDetails finding={f} compact />
                             </li>
                           ))}
                         </ul>

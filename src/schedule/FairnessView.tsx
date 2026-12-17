@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState, type RefObject } from "react";
 import { formatHours } from "../lib/duration";
 import { employmentLabels, holidayGroupLabels } from "../lib/employees";
 import { displayLocalDate } from "../lib/localDate";
@@ -21,6 +21,8 @@ type SortColumn =
   | "holidays"
   | "pref"
   | "strain";
+
+type CohortFilter = "all" | "full_time" | "part_time" | "prn" | "outliers";
 
 // A target covers only complete periods; compare it with their hours.
 function loadMinutes(row: FairnessRow) {
@@ -56,7 +58,7 @@ function strainSummary(row: FairnessRow): {
   }
   if (row.maxNightStreak >= 3) {
     return {
-      label: `☾ ${row.maxNightStreak} nights`,
+      label: `${row.maxNightStreak} nights`,
       tone: "warn",
       detail: `${row.maxNightStreak} consecutive night shifts · max ${row.maxConsecutiveDays}d streak`,
     };
@@ -85,6 +87,16 @@ function isWeekendOutlier(
     range !== null &&
     range.max - range.min >= 2 &&
     row.weekendShifts === range.max
+  );
+}
+
+// The Outliers count and the rows that filter shows must agree.
+function isOutlier(row: FairnessRow, range: FairnessSummary["weekendRange"]) {
+  return (
+    row.overtimeMinutes > 0 ||
+    row.quickTurnarounds > 0 ||
+    Boolean(row.minimum?.under) ||
+    isWeekendOutlier(row, range)
   );
 }
 
@@ -156,6 +168,7 @@ interface DotItem {
 }
 
 function DistributionStrip({
+  label,
   items,
   maxVal,
   refVal,
@@ -165,6 +178,7 @@ function DistributionStrip({
   focusedId,
   onFocus,
 }: {
+  label: string;
   items: readonly DotItem[];
   maxVal: number;
   refVal: number | null;
@@ -181,7 +195,7 @@ function DistributionStrip({
       : null;
   return (
     <div className="fairness-strip-wrap">
-      <div className="fairness-strip-track" role="group" aria-label={refLabel}>
+      <div className="fairness-strip-track" role="group" aria-label={label}>
         <span className="fairness-strip-rail" aria-hidden="true" />
         {refPct !== null && (
           <span
@@ -191,28 +205,50 @@ function DistributionStrip({
             aria-hidden="true"
           />
         )}
-        {items.map((item, idx) => {
-          const pct = Math.max(4, Math.min(96, (item.value / safeMax) * 100));
-          const active = focusedId === item.id;
-          const jitter = idx % 2 === 0 ? -3 : 3;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`fairness-dot is-${item.tone}${active ? " is-active" : ""}`}
-              style={{
-                left: `${pct}%`,
-                top: `calc(50% + ${jitter}px)`,
-              }}
-              aria-pressed={active}
-              title={`${item.name}: ${item.display}`}
-              aria-label={`${item.name}: ${item.display}`}
-              onClick={() => onFocus(active ? null : item.id)}
-            />
-          );
-        })}
+        {(() => {
+          const buckets = new Map<number, number>();
+          const totals = new Map<number, number>();
+          for (const item of items) {
+            const bucket = Math.round(
+              Math.max(4, Math.min(96, (item.value / safeMax) * 100)) / 3,
+            );
+            totals.set(bucket, (totals.get(bucket) ?? 0) + 1);
+          }
+          return items.map((item) => {
+            const pct = Math.max(4, Math.min(96, (item.value / safeMax) * 100));
+            const bucket = Math.round(pct / 3);
+            const indexInBucket = buckets.get(bucket) ?? 0;
+            buckets.set(bucket, indexInBucket + 1);
+            const bucketTotal = totals.get(bucket) ?? 1;
+            const centered = indexInBucket - (bucketTotal - 1) / 2;
+            const spreadY =
+              bucketTotal === 1
+                ? 0
+                : Math.max(-7, Math.min(7, ((indexInBucket % 3) - 1) * 5));
+            const spreadX =
+              bucketTotal <= 1 ? 0 : Math.max(-10, Math.min(10, centered * 4));
+            const active = focusedId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`fairness-dot is-${item.tone}${active ? " is-active" : ""}`}
+                style={{
+                  left: `calc(${pct}% + ${spreadX}px)`,
+                  top: `calc(50% + ${spreadY}px)`,
+                }}
+                aria-pressed={active}
+                title={`${item.name}: ${item.display}`}
+                aria-label={`${item.name}: ${item.display}`}
+                onClick={() => onFocus(active ? null : item.id)}
+              />
+            );
+          });
+        })()}
       </div>
-      <div className="fairness-strip-axis">
+      {/* A visual legend: the group's label carries the reference value and
+          each dot names its own value. */}
+      <div className="fairness-strip-axis" aria-hidden="true">
         <span>{leftLabel}</span>
         <span>{refLabel}</span>
         <span>{rightLabel}</span>
@@ -227,6 +263,8 @@ export function FairnessView({
   endDate,
   totalDays,
   filterText,
+  onFilterChange,
+  filterInputRef,
   matchingStaff,
   onSelectStaff,
 }: {
@@ -235,6 +273,8 @@ export function FairnessView({
   endDate?: string | undefined;
   totalDays?: number | undefined;
   filterText: string;
+  onFilterChange?: ((text: string) => void) | undefined;
+  filterInputRef?: RefObject<HTMLInputElement | null> | undefined;
   matchingStaff: ReadonlySet<string> | null;
   onSelectStaff: (row: FairnessRow) => void;
 }) {
@@ -242,6 +282,29 @@ export function FairnessView({
   const [sortBy, setSortBy] = useState<SortColumn>("name");
   const [sortAsc, setSortAsc] = useState(true);
   const [focusedStaffId, setFocusedStaffId] = useState<string | null>(null);
+  const [cohort, setCohort] = useState<CohortFilter>("all");
+
+  const cohortCounts = useMemo(() => {
+    let ft = 0;
+    let pt = 0;
+    let prn = 0;
+    let outliers = 0;
+    for (const r of summary.rows) {
+      if (r.employmentType === "full_time") ft++;
+      else if (r.employmentType === "part_time") pt++;
+      else if (r.employmentType === "prn") prn++;
+      if (isOutlier(r, summary.weekendRange)) outliers++;
+    }
+    return { total: summary.rows.length, ft, pt, prn, outliers };
+  }, [summary.rows, summary.weekendRange]);
+
+  const cohortRows = useMemo(() => {
+    if (cohort === "all") return summary.rows;
+    if (cohort === "outliers") {
+      return summary.rows.filter((r) => isOutlier(r, summary.weekendRange));
+    }
+    return summary.rows.filter((r) => r.employmentType === cohort);
+  }, [summary.rows, summary.weekendRange, cohort]);
 
   function toggleSort(col: SortColumn) {
     if (sortBy === col) setSortAsc((v) => !v);
@@ -254,12 +317,12 @@ export function FairnessView({
   const rows = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     const filtered = q
-      ? summary.rows.filter(
+      ? cohortRows.filter(
           (r) =>
             matchingStaff?.has(r.employeeId) ||
             r.displayName.toLowerCase().includes(q),
         )
-      : [...summary.rows];
+      : [...cohortRows];
     filtered.sort((a, b) => {
       let cmp = 0;
       switch (sortBy) {
@@ -292,32 +355,46 @@ export function FairnessView({
       return sortAsc ? cmp : -cmp;
     });
     return filtered;
-  }, [summary.rows, filterText, matchingStaff, sortBy, sortAsc]);
+  }, [cohortRows, filterText, matchingStaff, sortBy, sortAsc]);
 
   const benchmarks = useMemo(() => {
-    const wkRows = summary.rows.filter((r) => r.weekendEligible);
+    const wkRows = cohortRows.filter((r) => r.weekendEligible);
     const avgWeekends = wkRows.length
       ? wkRows.reduce((s, r) => s + r.weekendShifts, 0) / wkRows.length
       : 0;
-    const maxWeekends = Math.max(
-      1,
-      ...summary.rows.map((r) => r.weekendShifts),
-    );
-    const nightRows = summary.rows.filter((r) => r.nightShifts > 0);
+    const maxWeekends = Math.max(1, ...cohortRows.map((r) => r.weekendShifts));
+    const nightRows = cohortRows.filter((r) => r.nightShifts > 0);
     const avgNights = nightRows.length
       ? nightRows.reduce((s, r) => s + r.nightShifts, 0) / nightRows.length
       : 0;
-    const maxNights = Math.max(1, ...summary.rows.map((r) => r.nightShifts));
+    const maxNights = Math.max(1, ...cohortRows.map((r) => r.nightShifts));
     const maxHours = Math.max(
       60,
-      ...summary.rows.map((r) =>
+      ...cohortRows.map((r) =>
         Math.max(r.paidMinutes, r.targetPaidMinutes ?? 0),
       ),
     );
-    const quickTurnTotal = summary.rows.reduce(
+    const quickTurnTotal = cohortRows.reduce(
       (sum, r) => sum + r.quickTurnarounds,
       0,
     );
+    const overtimeMinutes = cohortRows.reduce(
+      (sum, r) => sum + r.overtimeMinutes,
+      0,
+    );
+    const cohortWeekendRange = wkRows.length
+      ? {
+          min: Math.min(...wkRows.map((r) => r.weekendShifts)),
+          max: Math.max(...wkRows.map((r) => r.weekendShifts)),
+        }
+      : null;
+    const prefRows = cohortRows.filter((r) => r.preferenceMatchPct !== null);
+    const cohortPreferencePct = prefRows.length
+      ? Math.round(
+          prefRows.reduce((sum, r) => sum + r.preferenceMatchPct!, 0) /
+            prefRows.length,
+        )
+      : null;
     return {
       avgWeekends,
       maxWeekends,
@@ -325,28 +402,38 @@ export function FairnessView({
       maxNights,
       maxHours,
       quickTurnTotal,
+      overtimeMinutes,
+      cohortWeekendRange,
+      cohortPreferencePct,
     };
-  }, [summary.rows]);
+  }, [cohortRows]);
+
+  // Weekend outliers follow the selected peer group. The Outliers filter is
+  // defined against the whole team, so it keeps the team range: the rows it
+  // shows must stay flagged.
+  const outlierWeekendRange =
+    cohort === "all" || cohort === "outliers"
+      ? summary.weekendRange
+      : benchmarks.cohortWeekendRange;
 
   const weekendDots = useMemo<readonly DotItem[]>(() => {
-    const { weekendRange } = summary;
-    return summary.rows
+    return cohortRows
       .filter((r) => r.weekendEligible)
       .map((r) => ({
         id: r.employeeId,
         name: r.displayName,
         value: r.weekendShifts,
         display: `${r.weekendShifts} weekend ${r.weekendShifts === 1 ? "shift" : "shifts"}`,
-        tone: isWeekendOutlier(r, weekendRange)
+        tone: isWeekendOutlier(r, outlierWeekendRange)
           ? "danger"
           : r.weekendShifts === 0
             ? "muted"
             : "marker",
       }));
-  }, [summary]);
+  }, [cohortRows, outlierWeekendRange]);
 
   const loadDots = useMemo<readonly DotItem[]>(() => {
-    return summary.rows
+    return cohortRows
       .filter((r) => r.targetPaidMinutes && r.targetPaidMinutes > 0)
       .map((r) => {
         const paid = loadMinutes(r);
@@ -361,10 +448,10 @@ export function FairnessView({
           tone: loadTone(r),
         };
       });
-  }, [summary.rows]);
+  }, [cohortRows]);
 
   const prefDots = useMemo<readonly DotItem[]>(() => {
-    return summary.rows
+    return cohortRows
       .filter((r) => r.preferenceMatchPct !== null)
       .map((r) => ({
         id: r.employeeId,
@@ -373,7 +460,7 @@ export function FairnessView({
         display: `${r.preferenceMatchPct}% preferred shifts`,
         tone: preferenceTone(r.preferenceMatchPct!),
       }));
-  }, [summary.rows]);
+  }, [cohortRows]);
 
   const sortHeader = (
     col: SortColumn,
@@ -399,7 +486,12 @@ export function FairnessView({
         >
           <span>
             {label}
-            {sub && <small className="fairness-col-ref"> {sub}</small>}
+            {sub && (
+              <small className="fairness-col-ref" aria-hidden="true">
+                {" "}
+                {sub}
+              </small>
+            )}
           </span>
           <span aria-hidden="true" className="fairness-sort-caret">
             {active ? (sortAsc ? "↑" : "↓") : "↕"}
@@ -461,7 +553,12 @@ export function FairnessView({
     );
   };
 
-  const { weekendRange } = summary;
+  const shownWeekendRange =
+    cohort === "all" ? summary.weekendRange : benchmarks.cohortWeekendRange;
+  const prefRef =
+    cohort === "all"
+      ? summary.overallPreferencePct
+      : benchmarks.cohortPreferencePct;
   const focusedName = focusedStaffId
     ? summary.rows.find((r) => r.employeeId === focusedStaffId)?.displayName
     : null;
@@ -469,7 +566,13 @@ export function FairnessView({
   return (
     <div className="fairness-view">
       {history && (
-        <Suspense fallback={<p role="status">Loading history…</p>}>
+        <Suspense
+          fallback={
+            <p className="status-line" role="status">
+              Loading history…
+            </p>
+          }
+        >
           <FairnessHistory
             mode={history}
             initialEnd={endDate}
@@ -493,7 +596,7 @@ export function FairnessView({
               Coverage history…
             </button>
             <span className="tag fairness-scope-pill">
-              Scope: Full schedule ·{" "}
+              Scope: full schedule ·{" "}
               <span className="display">
                 {displayLocalDate(startDate)} – {displayLocalDate(endDate)}
               </span>
@@ -502,45 +605,99 @@ export function FairnessView({
                 : ""}
             </span>
           </div>
-          <span className="fine-print">
-            {focusedName ? (
-              <>
-                Highlighting <strong>{focusedName}</strong> across strips ·{" "}
-                <button
-                  type="button"
-                  className="btn-link"
-                  onClick={() => setFocusedStaffId(null)}
-                >
-                  Clear
-                </button>
-              </>
-            ) : (
-              "Click any dot to cross-highlight staff, or click a name to jump to their shifts."
+          <div className="cluster">
+            {onFilterChange && (
+              <input
+                ref={filterInputRef}
+                type="search"
+                className="board-filter-input"
+                aria-label="Filter staff"
+                placeholder="Filter staff… (/)"
+                value={filterText}
+                onChange={(e) => onFilterChange(e.target.value)}
+              />
             )}
-          </span>
+            <span className="fine-print">
+              {focusedName ? (
+                <>
+                  Highlighting <strong>{focusedName}</strong> across strips ·{" "}
+                  <button
+                    type="button"
+                    className="btn-link"
+                    onClick={() => setFocusedStaffId(null)}
+                  >
+                    Clear
+                  </button>
+                </>
+              ) : (
+                "Click a dot to cross-highlight, or a name to jump to shifts."
+              )}
+            </span>
+          </div>
         </div>
       )}
+      <div
+        className="pill-row"
+        role="group"
+        aria-label="Filter fairness by peer group"
+        style={{ marginBottom: 10 }}
+      >
+        {(
+          [
+            ["all", `All staff (${cohortCounts.total})`],
+            ["full_time", `${employmentLabels.full_time} (${cohortCounts.ft})`],
+            ["part_time", `${employmentLabels.part_time} (${cohortCounts.pt})`],
+            ["prn", `${employmentLabels.prn} (${cohortCounts.prn})`],
+            ["outliers", `Outliers (${cohortCounts.outliers})`],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className="pill"
+            aria-pressed={cohort === key}
+            onClick={() => {
+              setCohort(key);
+              setFocusedStaffId(null);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+        {cohort !== "all" && (
+          <span className="fine-print" style={{ marginLeft: 4 }}>
+            {cohort === "outliers"
+              ? "Averages use these staff. Outliers are judged against the whole team."
+              : "Averages and weekend outliers use this group."}
+          </span>
+        )}
+      </div>
+
       <div className="fairness-kpis" aria-label="Schedule fairness summary">
         <div className="fairness-kpi">
           <div className="fairness-kpi-top">
             <span className="fairness-kpi-label">Coverage &amp; OT</span>
             <strong
-              className={`fairness-kpi-value${summary.totalOvertimeMinutes > 0 ? " is-danger" : " is-ok"}`}
+              className={`fairness-kpi-value${(cohort === "all" ? summary.totalOvertimeMinutes : benchmarks.overtimeMinutes) > 0 ? " is-danger" : " is-ok"}`}
             >
               {summary.coveragePct}%
             </strong>
           </div>
           <span className="fairness-kpi-sub">
             {summary.filledSlots}/{summary.totalSlots} filled ·{" "}
-            {summary.totalOvertimeMinutes > 0
-              ? `${formatHours(summary.totalOvertimeMinutes)} OT`
-              : "0h OT"}
+            {formatHours(
+              cohort === "all"
+                ? summary.totalOvertimeMinutes
+                : benchmarks.overtimeMinutes,
+            )}{" "}
+            OT
             {benchmarks.quickTurnTotal > 0
               ? ` · ${benchmarks.quickTurnTotal} short rest`
               : ""}
           </span>
           {loadDots.length > 0 && (
             <DistributionStrip
+              label="Target load by staff member, 100% is target"
               items={loadDots}
               maxVal={125}
               refVal={100}
@@ -557,7 +714,9 @@ export function FairnessView({
           <div className="fairness-kpi-top">
             <span className="fairness-kpi-label">Weekend equity</span>
             <strong className="fairness-kpi-value">
-              {weekendRange ? `${weekendRange.min}–${weekendRange.max}` : "—"}
+              {shownWeekendRange
+                ? `${shownWeekendRange.min}–${shownWeekendRange.max}`
+                : "—"}
             </strong>
           </div>
           <span className="fairness-kpi-sub">
@@ -567,6 +726,7 @@ export function FairnessView({
           </span>
           {weekendDots.length > 0 && (
             <DistributionStrip
+              label={`Weekend shifts by staff member, average ${benchmarks.avgWeekends.toFixed(1)}`}
               items={weekendDots}
               maxVal={benchmarks.maxWeekends}
               refVal={benchmarks.avgWeekends}
@@ -583,9 +743,7 @@ export function FairnessView({
           <div className="fairness-kpi-top">
             <span className="fairness-kpi-label">Preference match</span>
             <strong className="fairness-kpi-value">
-              {summary.overallPreferencePct !== null
-                ? `${summary.overallPreferencePct}%`
-                : "—"}
+              {prefRef !== null ? `${prefRef}%` : "—"}
             </strong>
           </div>
           <span className="fairness-kpi-sub">
@@ -595,10 +753,11 @@ export function FairnessView({
           </span>
           {prefDots.length > 0 && (
             <DistributionStrip
+              label={`Preference match by staff member${prefRef !== null ? `, ${cohort === "all" ? "team" : "group"} ${prefRef}%` : ""}`}
               items={prefDots}
               maxVal={100}
-              refVal={summary.overallPreferencePct}
-              refLabel={`Team ${summary.overallPreferencePct ?? 0}% ┆`}
+              refVal={prefRef}
+              refLabel={`${cohort === "all" ? "Team" : "Group"} ${prefRef ?? 0}% ┆`}
               leftLabel="0%"
               rightLabel="100%"
               focusedId={focusedStaffId}
@@ -629,7 +788,7 @@ export function FairnessView({
           </thead>
           <tbody>
             {rows.map((row) => {
-              const weekendOutlier = isWeekendOutlier(row, weekendRange);
+              const weekendOutlier = isWeekendOutlier(row, outlierWeekendRange);
               const isFocused = focusedStaffId === row.employeeId;
               const strain = strainSummary(row);
               return (

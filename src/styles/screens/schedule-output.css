@@ -125,10 +125,10 @@
     font-weight: 600;
   }
 
-  /* Print Studio: full-height sheet viewer with pinned top & secondary control bars. */
+  /* Split-Pane Print Studio: left config rail + neutral desk-mat paper canvas. */
   .print-dialog {
-    width: min(1180px, calc(100vw - 32px));
-    height: calc(100dvh - 32px);
+    width: min(1320px, calc(100vw - 24px));
+    height: calc(100dvh - 24px);
     max-width: none;
     max-height: none;
     margin: auto;
@@ -136,7 +136,7 @@
     overflow: hidden;
     border: 1px solid var(--rule-alpha);
     border-radius: 12px;
-    background: var(--wall);
+    background: var(--well);
     box-shadow: var(--overlay-shadow);
   }
   .print-dialog[open] {
@@ -146,57 +146,142 @@
   .print-dialog::backdrop {
     background: var(--backdrop);
   }
-  .print-dialog-bar {
-    flex: none;
+  .print-studio-grid {
+    display: grid;
+    grid-template-columns: 284px minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+  }
+  .print-studio-rail {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 16px;
-    padding: 11px 20px;
-    border-bottom: 1px solid var(--rule-alpha);
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--rule);
     background: var(--board);
   }
-  .print-dialog-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 12px;
+  .print-studio-rail-head {
+    flex: none;
+    display: grid;
+    gap: 4px;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid var(--rule-alpha);
   }
-  .print-dialog-bar h2 {
+  .print-studio-rail-head h2 {
     margin: 0;
     font-size: 16.5px;
   }
-  .print-dialog-body {
+  .print-studio-rail-body {
     flex: 1;
     min-height: 0;
-    overflow: auto;
-    overscroll-behavior-x: none;
-    padding: 0 24px 28px;
+    overflow-y: auto;
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    padding: 14px 16px;
   }
-  .wall-controls {
-    position: sticky;
-    top: 0;
-    z-index: 4;
+  .print-studio-group {
     display: grid;
     gap: 6px;
-    margin: 0 -24px 18px;
-    padding: 10px 24px;
-    border-bottom: 1px solid var(--rule-alpha);
+  }
+  .print-studio-seg {
+    display: flex;
+    width: 100%;
+  }
+  .print-studio-seg button {
+    flex: 1 1 0;
+    padding-inline: 6px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .print-studio-status {
+    display: grid;
+    gap: 8px;
+    padding: 10px 11px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
     background: var(--board-2);
   }
-  .wall-controls-bar {
+  .print-studio-status-top {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 8px 16px;
+    gap: 6px;
   }
-  .wall-controls .notice {
-    margin: 2px 0 0;
+  .print-studio-status .notice {
+    margin: 0;
+    padding: 7px 9px;
+    font-size: 12px;
   }
-  .print-dialog-body > .notice,
-  .print-dialog-body > .status-line {
-    margin-top: 20px;
+  .print-studio-export-row {
+    padding-top: 6px;
+    border-top: 1px solid var(--rule-alpha);
+  }
+  .print-studio-export-row .btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .print-studio-rail-foot {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 16px;
+    border-top: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .print-studio-canvas {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--well);
+  }
+  .print-studio-stage {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 24px 24px 72px;
+  }
+  .print-studio-zoom-frame {
+    zoom: var(--preview-zoom, 1);
+    width: fit-content;
+    min-width: 100%;
+    margin: 0 auto;
+  }
+  .print-studio-stage .schedule-print-preview {
+    margin-top: 0;
+  }
+  .print-studio-dock {
+    position: absolute;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    z-index: 6;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    max-width: calc(100% - 28px);
+    padding: 6px 8px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    background: color-mix(in oklab, var(--board) 94%, transparent);
+    box-shadow: var(--overlay-shadow);
+    backdrop-filter: blur(8px);
+  }
+  @media (max-width: 860px) {
+    .print-studio-grid {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .print-studio-rail {
+      border-right: 0;
+      border-bottom: 1px solid var(--rule);
+      max-height: 44dvh;
+    }
   }
 }

@@ -144,7 +144,8 @@ export function approvedWindows(
   return approved;
 }
 
-export function overlappingCoworkers(
+/** Coworkers whose entries in `approved` overlap `entry`, by employee id. */
+export function overlappingCoworkerIds(
   entry: EntryData,
   approved: ReturnType<typeof approvedWindows>,
   editedId?: string,
@@ -171,5 +172,13 @@ export function overlappingCoworkers(
       continue;
     if (windowsOverlap(window, other.window)) others.add(other.employeeId);
   }
-  return others.size;
+  return others;
+}
+
+export function overlappingCoworkers(
+  entry: EntryData,
+  approved: ReturnType<typeof approvedWindows>,
+  editedId?: string,
+) {
+  return overlappingCoworkerIds(entry, approved, editedId).size;
 }

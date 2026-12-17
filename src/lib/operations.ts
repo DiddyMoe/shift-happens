@@ -54,8 +54,8 @@ export function reportOperation<T>(
           ? describeWarnings(result.warnings) || null
           : null,
   });
-  // Switching the current plan only updates a pointer. Keep the
-  // displayed plan's findings, especially on manually checked plans.
+  // Switching the current schedule only updates a pointer. Keep the
+  // displayed schedule's findings, especially on manually checked schedules.
   const preference =
     command === "set_current_schedule" ||
     command === "clear_current_schedule" ||

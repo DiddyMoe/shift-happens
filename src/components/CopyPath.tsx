@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { useAnnouncement } from "../lib/announce";
+
+const COPY_FAILED = "Couldn’t copy. Select the text and press Ctrl+C.";
 
 export function CopyPath({
   path,
@@ -27,6 +30,9 @@ export function CopyButton({
     const timer = window.setTimeout(() => setStatus("idle"), 2000);
     return () => window.clearTimeout(timer);
   }, [status]);
+  useAnnouncement(
+    status === "copied" ? copied : status === "failed" ? COPY_FAILED : "",
+  );
 
   async function copy() {
     try {
@@ -43,8 +49,8 @@ export function CopyButton({
         {status === "copied" ? copied : label}
       </button>
       {status === "failed" && (
-        <label role="status">
-          Couldn’t copy. Select the text and press Ctrl+C.
+        <label>
+          {COPY_FAILED}
           <textarea
             readOnly
             value={text}

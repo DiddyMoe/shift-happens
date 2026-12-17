@@ -122,11 +122,22 @@
   border-left: 3px solid #16202a;
   border-radius: 2px;
   background: #ffffff;
+  color: #16202a;
   line-height: 1.25;
+}
+.wall-grid-totals th,
+.wall-grid-totals td {
+  background: #eef1f3;
+  border-top: 2px solid #16202a;
+  font-size: 10px;
+}
+.wall-grid-totals-open {
+  font-weight: 700;
+  text-decoration: underline;
 }
 .wall-grid-shift.is-open {
   border-style: dashed;
-  background: #f7f7f7;
+  background: #ffffff;
 }
 .wall-grid-shift-pos {
   font-weight: 700;
@@ -326,13 +337,26 @@
   }
   .print-dialog::backdrop,
   .print-dialog-bar,
+  .print-studio-rail,
+  .print-studio-dock,
   .publication-controls,
   .export-controls {
     display: none;
   }
+  .print-studio-grid,
+  .print-studio-canvas {
+    display: block;
+    background: white;
+  }
+  .print-studio-stage,
   .print-dialog-body {
     padding: 0;
     overflow: visible;
+  }
+  .print-studio-zoom-frame {
+    zoom: 1 !important;
+    width: auto;
+    min-width: 0;
   }
   .schedule-print-preview {
     margin: 0;
@@ -412,19 +436,6 @@
   margin-top: 4px;
 }
 
-.wall-controls label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-.wall-controls select {
-  width: auto;
-}
-.wall-controls p {
-  margin: 0;
-}
 /* Match the printable content box on screen so measurements also work
    when the manager opens preview in a narrow window. */
 .wall-preview {
@@ -504,8 +515,5 @@
     ),
   .print-dialog[open] .wall-paper-A4 {
     page: schedule-a4;
-  }
-  .wall-controls {
-    display: none;
   }
 }

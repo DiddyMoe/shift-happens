@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ModalDialog } from "../components/ModalDialog";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import type { Employee } from "../lib/employees";
-import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { displayFriendlyDate } from "../lib/localDate";
 import { Confirmation, RecordFeedback } from "../RecordControls";
 import { EntryForm } from "./EntryForm";
 import { entryHours } from "./intervalPreview";
@@ -13,12 +13,6 @@ type EditorProps = {
   employees: readonly Employee[];
   coworkerCount?: number | undefined;
 };
-
-function formatDateSpan(start: string, end: string) {
-  if (!start && !end) return "";
-  if (start === end) return displayLocalDateWithWeekday(start);
-  return `${displayLocalDateWithWeekday(start)} – ${displayLocalDateWithWeekday(end)}`;
-}
 
 export function EntryEditor(props: EditorProps) {
   const { draft, confirmation, setConfirmation, busy, archive } = props.editor;
@@ -49,12 +43,14 @@ export function EntryEditor(props: EditorProps) {
         >
           <p>
             The entry for{" "}
-            {props.employees.find((e) => e.id === confirmation.employee_id)
-              ?.display_name ?? "this employee"}
+            <strong>
+              {props.employees.find((e) => e.id === confirmation.employee_id)
+                ?.display_name ?? "this employee"}
+            </strong>
             ,{" "}
             {confirmation.start_date === confirmation.end_date
-              ? confirmation.start_date
-              : `${confirmation.start_date} through ${confirmation.end_date}`}{" "}
+              ? displayFriendlyDate(confirmation.start_date)
+              : `${displayFriendlyDate(confirmation.start_date)} – ${displayFriendlyDate(confirmation.end_date)}`}{" "}
             ({entryHours(confirmation)}), will stop affecting schedules.
             Archiving can&rsquo;t be undone. Past schedules keep their copy.
             {draft &&
@@ -78,11 +74,6 @@ function EntryDrawer({
   if (!draft) return null;
   const noun = "entry_type" in draft.data ? "availability" : "PTO";
   const title = `${draft.row ? "Edit" : "New"} ${noun} entry`;
-  const employeeName = employees.find(
-    (e) => e.id === draft.data.employee_id,
-  )?.display_name;
-  const dateSpan = formatDateSpan(draft.data.start_date, draft.data.end_date);
-  const subtitle = [employeeName, dateSpan].filter(Boolean).join(" · ");
   return (
     <ModalDialog
       className="sheet entry-sheet"
@@ -96,7 +87,6 @@ function EntryDrawer({
             <h2>{title}</h2>
             {draft.row && <RecordStatusTag record={draft.row} />}
           </div>
-          {subtitle && <p className="entry-sheet-sub">{subtitle}</p>}
         </div>
         <button
           type="button"

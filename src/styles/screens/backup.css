@@ -11,8 +11,28 @@
 
   .bk-action {
     display: grid;
-    gap: 10px;
+    gap: 12px;
     justify-items: start;
+  }
+  .bk-last-run {
+    width: 100%;
+    display: grid;
+    gap: 8px;
+  }
+  .bk-action-row {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 18px;
+  }
+  .bk-action-row.rule-top {
+    padding-top: 12px;
+  }
+  .bk-action-row > .muted {
+    max-width: 62ch;
+    font-size: 13.5px;
   }
   .bk-action > h2 {
     margin-bottom: 0;
@@ -27,11 +47,14 @@
 
   /* Restore card carries a subtle caution border so destructive restore stands apart. */
   .bk-restore {
-    margin-top: 18px;
-    padding: 16px 18px;
-    border: 1px solid color-mix(in oklab, var(--warn) 35%, var(--rule-alpha));
-    border-radius: 10px;
-    background: var(--board);
+    border-color: color-mix(in oklab, var(--warn) 38%, var(--rule-alpha));
+  }
+  .bk-restore-ack {
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--rule);
+    background: var(--board-2);
   }
   .bk-restore-facts {
     margin-bottom: 12px;

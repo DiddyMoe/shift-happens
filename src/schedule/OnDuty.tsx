@@ -3,6 +3,8 @@ import { shortWeekdays } from "../lib/calendar";
 import { useMemo, useState } from "react";
 import { previousDate } from "../availability/intervalPreview";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { useAnnouncement } from "../lib/announce";
+import { plural } from "../lib/text";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { employeeLabel, isOpen, positionWithSlot } from "../lib/board";
 import { displayLocalDateWithWeekday } from "../lib/localDate";
@@ -22,6 +24,7 @@ import {
   loadReviewedAssignments,
 } from "../lib/validation";
 import { LoadError } from "../RecordControls";
+import { TimeInput } from "../components/RecordFields";
 
 function localClock() {
   const now = new Date();
@@ -98,6 +101,9 @@ export function OnDuty({
     () => loadPrevious(prior!, startDate),
   );
   useOtherScreenChanges(adjacent.reload);
+  useAnnouncement(
+    clockMode && first && adjacent.loading ? "Checking previous shifts…" : null,
+  );
   const extra = clockMode && first ? adjacent.currentData : null;
   // Stored workplace times are ISO civil values. An exact end belongs to the next shift.
   // Index by actual date once, so moving the cursor only visits this day's shifts.
@@ -210,13 +216,13 @@ export function OnDuty({
             <div className="cluster">
               <label className="duty-time-field">
                 <span>Jump to</span>
-                <input
-                  type="time"
-                  required
-                  value={time}
-                  onChange={(e) => {
-                    if (e.target.value)
-                      setMinute(e.target.valueAsNumber / 60000);
+                <TimeInput
+                  value={time.replace(":", "")}
+                  onChange={(hhmm) => {
+                    if (hhmm)
+                      setMinute(
+                        Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(2)),
+                      );
                   }}
                 />
               </label>
@@ -236,7 +242,7 @@ export function OnDuty({
             max={1439}
             value={minute}
             aria-label="Time of day"
-            aria-valuetext={time}
+            aria-valuetext={`${time}, ${provisional ? "provisional, " : ""}${plural(people.size, "person", "people")} on duty, ${missing} uncovered`}
             onChange={(e) => setMinute(e.target.valueAsNumber)}
           />
           <div className="duty-hours">
@@ -273,9 +279,7 @@ export function OnDuty({
               </label>
             )}
             {adjacent.loading ? (
-              <p className="status-line" role="status">
-                Checking previous shifts…
-              </p>
+              <p className="status-line">Checking previous shifts…</p>
             ) : adjacent.error ? (
               <LoadError message={adjacent.error} onRetry={adjacent.reload} />
             ) : !extra ? (
@@ -304,7 +308,9 @@ export function OnDuty({
           <p className="notice notice-warn">{coverageNotice}</p>
         )}
 
-        <div className="duty-status-bar" role="status">
+        {/* No live role: the text follows the time slider and field, and the
+            slider's value text already reads these counts. */}
+        <div className="duty-status-bar">
           <strong>
             {provisional ? "Provisional · " : ""}
             {people.size} {people.size === 1 ? "person" : "people"} on duty ·{" "}
@@ -325,7 +331,7 @@ export function OnDuty({
             No shifts at this time in the loaded schedule data.
           </p>
         )}
-        <div className="duty-list">
+        <div className="onduty-cards-grid">
           {active.map((a) => {
             const external = a.schedule_id === prior?.id;
             const overlap = (people.get(a.assigned_employee_id ?? "") ?? 0) > 1;
@@ -333,31 +339,39 @@ export function OnDuty({
               <button
                 key={a.id}
                 type="button"
-                className="duty-shift"
+                className={`onduty-card${isOpen(a) ? " is-open" : ""}${a.id === selectedId ? " is-selected" : ""}`}
                 style={magnetStyle(a.shift_color_snapshot)}
                 aria-pressed={a.id === selectedId}
                 disabled={disabled || external || !onSelect}
                 onClick={() => onSelect?.(a)}
               >
-                <span className="duty-shift-rail" aria-hidden="true" />
-                <span>
-                  <strong>{positionWithSlot(a)}</strong> ·{" "}
-                  {isOpen(a) ? "Open shift" : employeeLabel(a)}
-                </span>
-                <span className="display">{displayShiftInterval(a)}</span>
-                <span className="cluster">
-                  {a.schedule_date < date && (
-                    <span className="tag">
-                      {external ? "Previous final" : "Carry-in"}
-                    </span>
-                  )}
-                  {blocked(a) ? (
-                    <span className="tag tag-danger">Blocked</span>
-                  ) : overlap ? (
-                    <span className="tag tag-warn">Double-booked</span>
-                  ) : isOpen(a) ? (
-                    <span className="tag tag-warn">Open</span>
-                  ) : null}
+                <div
+                  className="cluster"
+                  style={{ justifyContent: "space-between" }}
+                >
+                  <span className="fine-print">
+                    <strong>{positionWithSlot(a)}</strong>
+                  </span>
+                  <span className="cluster">
+                    {a.schedule_date < date && (
+                      <span className="tag">
+                        {external ? "Previous final" : "Carry-in"}
+                      </span>
+                    )}
+                    {blocked(a) ? (
+                      <span className="tag tag-danger">Blocked</span>
+                    ) : overlap ? (
+                      <span className="tag tag-warn">Double-booked</span>
+                    ) : isOpen(a) ? (
+                      <span className="tag tag-warn">Open</span>
+                    ) : null}
+                  </span>
+                </div>
+                <strong>
+                  {isOpen(a) ? "Open shift — needs cover" : employeeLabel(a)}
+                </strong>
+                <span className="display fine-print">
+                  {displayShiftInterval(a)}
                 </span>
               </button>
             );

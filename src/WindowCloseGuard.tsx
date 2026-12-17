@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { DirtySwitchDialog } from "./RecordControls";
 import { pendingDrafts } from "./hooks/useWindowDraft";
+import { useAnnouncement } from "./lib/announce";
 
 /** One listener for the native title bar and Alt+F4. The restore command
  * restarts the process directly and never needs to bypass a form guard. */
@@ -10,6 +11,8 @@ export function WindowCloseGuard() {
   const [subject, setSubject] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The close dialog reads its own error.
+  useAnnouncement(subject ? "" : error, "assertive");
   useEffect(() => {
     if (!isTauri()) return;
     const listener = getCurrentWindow().onCloseRequested((event) => {
@@ -55,8 +58,15 @@ export function WindowCloseGuard() {
       }}
     />
   ) : error ? (
-    <p className="notice notice-error" role="alert">
-      {error}
-    </p>
+    <div className="notice notice-error window-close-error">
+      <span>{error}</span>
+      <button
+        type="button"
+        className="btn btn-sm btn-quiet"
+        onClick={() => setError("")}
+      >
+        Dismiss
+      </button>
+    </div>
   ) : null;
 }

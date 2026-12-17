@@ -284,8 +284,8 @@ export function WelcomeModal({
                   </h2>
                   <p className="welcome-lede">
                     Keep these keyboard shortcuts nearby to move quickly. You
-                    can reopen this Welcome Guide anytime from{" "}
-                    <strong>Settings → Welcome &amp; System</strong> or the
+                    can reopen this welcome guide anytime from{" "}
+                    <strong>Settings → Welcome &amp; system</strong> or the
                     sidebar footer.
                   </p>
                 </div>

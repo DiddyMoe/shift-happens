@@ -1,5 +1,10 @@
+import { useEffect, useRef } from "react";
+import { useAnnouncement } from "../lib/announce";
+
 /**
- * Sticky unsaved-changes bar for master-detail forms.
+ * Floating zero-layout-shift unsaved-changes bar for master-detail forms.
+ * Renders fixed at the bottom center of the viewport so fields never jump
+ * downward on the first keystroke, and wires Ctrl+S / Cmd+S to save.
  */
 export function DirtyBar({
   dirty,
@@ -16,14 +21,41 @@ export function DirtyBar({
   onDiscard: () => void;
   saveDisabled?: boolean;
 }) {
+  const saveRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!dirty || busy || saveDisabled) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "s"
+      ) {
+        if (document.querySelector("dialog[open]")) return;
+        // One press saves one form: skip a press another bar already took,
+        // a held key's repeats, and a bar inside a hidden tab panel (the
+        // Employees profile form stays mounted behind its other tabs).
+        if (event.defaultPrevented) return;
+        const save = saveRef.current;
+        if (!save?.checkVisibility()) return;
+        event.preventDefault();
+        if (!event.repeat) save.click();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dirty, busy, saveDisabled]);
+  useAnnouncement(dirty ? "Unsaved changes" : "");
+
   if (!dirty) return null;
   return (
-    <div className="dirty-bar" role="status" aria-live="polite">
+    <div className="dirty-bar">
       <span className="dirty-bar-label">
         <span className="dirty-dot" aria-hidden="true" />
         Unsaved changes
       </span>
-      <div className="cluster" style={{ gap: 6 }}>
+      <div className="cluster dirty-bar-actions">
         <button
           type="button"
           className="btn btn-sm btn-quiet"
@@ -33,12 +65,14 @@ export function DirtyBar({
           Discard
         </button>
         <button
+          ref={saveRef}
           type={onSave ? "button" : "submit"}
           className="btn btn-sm btn-primary"
           disabled={busy || saveDisabled}
           onClick={onSave}
         >
-          {busy ? "Saving…" : saveLabel}
+          <span>{busy ? "Saving…" : saveLabel}</span>
+          {!busy && <kbd className="dirty-bar-kbd">Ctrl+S</kbd>}
         </button>
       </div>
     </div>

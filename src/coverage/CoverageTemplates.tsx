@@ -1,9 +1,4 @@
-import {
-  type RecordFilter,
-  isActive,
-  matchesFilter,
-  statusSuffix,
-} from "../lib/records";
+import { type RecordFilter, isActive, matchesFilter } from "../lib/records";
 import { useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { DateCoverage } from "./DateCoverage";
@@ -14,6 +9,7 @@ import {
   RecordFeedback,
   RecordFilterSelect,
 } from "../RecordControls";
+import { ModalDialog } from "../components/ModalDialog";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
@@ -60,7 +56,7 @@ export function CoverageTemplates(props: Sources) {
   }
   return (
     <section className="section" aria-label="Daily coverage">
-      <header className="section-header" style={{ alignItems: "center" }}>
+      <header className="section-header pc-view-header">
         <div className="segmented" role="group" aria-label="Coverage view mode">
           <button
             type="button"
@@ -174,13 +170,15 @@ function DayCoverage({
     | { kind: "default"; row: CoverageTemplate; previous: CoverageTemplate }
     | null
   >(null);
-  // Focus moves to the template heading (or the template choice when no
-  // template is shown) once a form or dialog closes.
+  // Focus moves to the template heading once a form or dialog closes, or to
+  // the form's own heading when a save fails. The two headings are on screen
+  // together, so each needs its own ref: a shared one is cleared when the
+  // dialog closes.
   const detailHeading = useRef<HTMLHeadingElement>(null);
-  const templateSelect = useRef<HTMLSelectElement>(null);
+  const formHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const focusHeading = () =>
-    focusAfterRender(() => detailHeading.current ?? templateSelect.current);
+    focusAfterRender(() => formHeading.current ?? detailHeading.current);
   // Switching day starts the day's view fresh, as a remount would, but keeps
   // the coverage table mounted so it never blinks out between days.
   const [seenDay, setSeenDay] = useState(day);
@@ -298,7 +296,7 @@ function DayCoverage({
           `${dayLabels[day]} has no active default template.`
         )}
       </p>
-      <div className="toolbar">
+      <div className="toolbar pc-tpl-toolbar">
         <RecordFilterSelect
           label="Template status"
           value={filter}
@@ -313,32 +311,6 @@ function DayCoverage({
             })
           }
         />
-        <label className="toolbar-grow">
-          Template
-          <select
-            ref={templateSelect}
-            value={selected?.id ?? ""}
-            disabled={busy}
-            onChange={(e) => {
-              const id = e.target.value;
-              edits.change(() => {
-                setSelectedId(id);
-                setEpoch((v) => v + 1);
-                setDraft(null);
-                setFeedback(null);
-              });
-            }}
-          >
-            <option value="">Choose a template</option>
-            {visible.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-                {weekday && t.is_default ? " (default)" : ""}
-                {statusSuffix(t)}
-              </option>
-            ))}
-          </select>
-        </label>
         <div className="toolbar-end">
           <button
             type="button"
@@ -353,10 +325,45 @@ function DayCoverage({
               })
             }
           >
-            {weekday ? "Add alternative template" : "Add template"}
+            {weekday ? "+ Alternative template" : "+ Holiday template"}
           </button>
         </div>
       </div>
+      {visible.length > 0 && (
+        <div
+          className="pc-template-rail"
+          role="group"
+          aria-label={`Templates for ${dayLabels[day]}`}
+        >
+          {visible.map((t) => {
+            const isSelected = selected?.id === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className={`pc-template-pill${isSelected ? " is-active" : ""}`}
+                aria-pressed={isSelected}
+                disabled={busy}
+                onClick={() => {
+                  if (t.id === selected?.id) return;
+                  edits.change(() => {
+                    setSelectedId(t.id);
+                    setEpoch((v) => v + 1);
+                    setDraft(null);
+                    setFeedback(null);
+                  });
+                }}
+              >
+                <span className="pc-template-pill-name">{t.name}</span>
+                {weekday && t.is_default && (
+                  <span className="tag tag-current">Default</span>
+                )}
+                {!isActive(t) && <RecordStatusTag record={t} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
       <RecordFeedback
         feedback={feedback}
         busy={busy}
@@ -369,25 +376,7 @@ function DayCoverage({
         reloadLabel="Reload templates and discard edits"
       />
       <div className="rule-top">
-        {draft ? (
-          <CoverageTemplateForm
-            edits={edits}
-            key={epoch}
-            headingRef={detailHeading}
-            row={draft.row}
-            initial={draft.data}
-            busy={busy}
-            onSave={(data) => {
-              void save(data);
-            }}
-            onCancel={() =>
-              edits.change(() => {
-                setDraft(null);
-                focusHeading();
-              })
-            }
-          />
-        ) : selected ? (
+        {selected ? (
           <div>
             <div className="detail-header">
               <div>
@@ -406,20 +395,25 @@ function DayCoverage({
                 <div className="cluster">
                   <button
                     type="button"
-                    className="btn"
+                    className="btn btn-sm"
                     disabled={busy}
                     onClick={() =>
                       openDraft(selected, coverageTemplateData(selected))
                     }
                   >
-                    Edit template
+                    Edit details
                   </button>
                   {weekday && !selected.is_default && (
                     <button
                       type="button"
-                      className="btn"
+                      className="btn btn-sm"
                       disabled={
                         busy || edits.dirty || !isActive(selected) || !current
+                      }
+                      title={
+                        edits.dirty
+                          ? "Save or discard open edits first"
+                          : undefined
                       }
                       onClick={() => {
                         if (current)
@@ -435,8 +429,13 @@ function DayCoverage({
                   )}
                   <button
                     type="button"
-                    className="btn btn-danger"
+                    className="btn btn-sm btn-danger"
                     disabled={busy || edits.dirty}
+                    title={
+                      edits.dirty
+                        ? "Save or discard open edits first"
+                        : undefined
+                    }
                     onClick={() =>
                       setConfirmation({ kind: "archive", row: selected })
                     }
@@ -459,7 +458,7 @@ function DayCoverage({
             </p>
           </div>
         )}
-        {selected && !draft && (
+        {selected && (
           <CoverageItemsTable
             edits={edits}
             onSavingChange={onSavingChange}
@@ -473,6 +472,39 @@ function DayCoverage({
           />
         )}
       </div>
+      {draft && (
+        <ModalDialog
+          className="dialog"
+          aria-label={
+            draft.row ? "Edit coverage template" : "New coverage template"
+          }
+          busy={busy}
+          onClose={() =>
+            edits.change(() => {
+              setDraft(null);
+              focusHeading();
+            })
+          }
+        >
+          <CoverageTemplateForm
+            edits={edits}
+            key={epoch}
+            headingRef={formHeading}
+            row={draft.row}
+            initial={draft.data}
+            busy={busy}
+            onSave={(data) => {
+              void save(data);
+            }}
+            onCancel={() =>
+              edits.change(() => {
+                setDraft(null);
+                focusHeading();
+              })
+            }
+          />
+        </ModalDialog>
+      )}
       {confirmation && (
         <Confirmation
           title={

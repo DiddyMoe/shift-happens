@@ -6,7 +6,7 @@
     margin: auto;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 12px;
     background: var(--board);
     box-shadow: var(--overlay-shadow);
@@ -25,7 +25,7 @@
     justify-content: space-between;
     gap: 8px 16px;
     padding: 14px 20px;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-alpha);
   }
   .help-header h2 {
     font-size: 20px;
@@ -40,11 +40,36 @@
     padding: 12px 10px;
     overflow-y: auto;
     overscroll-behavior-x: none;
-    border-right: 1px solid var(--rule);
+    border-right: 1px solid var(--rule-alpha);
     background: var(--wall);
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .help-search-wrap {
+    position: relative;
+  }
+  .help-search-wrap input {
+    padding-right: 30px;
+  }
+  .help-search-clear {
+    position: absolute;
+    top: 50%;
+    right: 4px;
+    transform: translateY(-50%);
+    min-width: 24px;
+    min-height: 24px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .help-search-clear:hover {
+    background: var(--board-2);
+    color: var(--ink);
   }
   .help-nav ul {
     display: grid;
@@ -106,8 +131,14 @@
   .help-topic h4 {
     margin-top: 18px;
   }
+  .help-search-group h5 {
+    margin: 12px 0 4px;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--ink);
+  }
   .help-section .setup-checklist h4 {
-    margin-top: 18px;
+    margin-top: 0;
   }
   .help-keys {
     border-collapse: collapse;
@@ -116,7 +147,7 @@
   .help-keys th,
   .help-keys td {
     padding: 7px 16px 7px 0;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule-alpha);
     text-align: left;
     vertical-align: top;
   }
@@ -162,6 +193,67 @@
   .help-quick-reference {
     display: none;
   }
+  /* Visual Legend Specimen Grid & Collapsible Task Accordions */
+  .help-legend-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .help-legend-card {
+    display: grid;
+    gap: 6px;
+    align-content: start;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+  }
+  .help-legend-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+  }
+  .help-legend-card p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    line-height: 1.45;
+  }
+  .help-accordions {
+    display: grid;
+    gap: 8px;
+  }
+  .help-accordion {
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+    overflow: hidden;
+  }
+  .help-accordion > summary {
+    padding: 10px 13px;
+    margin: 0;
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .help-accordion[open] > summary {
+    margin-bottom: 0;
+    border-bottom: 1px solid var(--rule-alpha);
+  }
+  .help-accordion-body {
+    padding: 10px 13px 12px;
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .help-accordion-body p {
+    margin: 0;
+  }
+
   @media (max-width: 720px) {
     .help-body {
       grid-template-columns: minmax(0, 1fr);
@@ -169,7 +261,7 @@
     }
     .help-nav {
       border-right: 0;
-      border-bottom: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule-alpha);
     }
     .help-nav ul {
       display: flex;
@@ -178,6 +270,9 @@
     }
     .help-nav-item {
       width: auto;
+    }
+    .help-nav-item[aria-current="true"] {
+      box-shadow: inset 0 -2px 0 var(--highlight);
     }
   }
 }

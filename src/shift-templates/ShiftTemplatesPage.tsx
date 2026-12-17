@@ -2,7 +2,8 @@ import { type RecordFilter, isActive } from "../lib/records";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import { templateRestrictions } from "../components/restrictionTargets";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
-import { Activity, useId, useState } from "react";
+import { Activity, useId, useMemo, useState } from "react";
+import { localTimeMinutes, parseLocalTime } from "../lib/localTime";
 import { useNamedRecords } from "../hooks/useNamedRecords";
 import { useSearchParams } from "react-router";
 import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
@@ -89,6 +90,27 @@ export function ShiftTemplates() {
   const list = needsArchive ? withArchive : totalCurrent;
   const templates = needsArchive && list.stale ? null : list.data;
   const rows = useNamedRecords(templates, filter, search);
+  const coverageMetrics = useMemo(() => {
+    // Active templates running in each minute of the day. Whole minutes keep
+    // a short gap, such as 1500–1515, from reading as full coverage.
+    const covered = new Uint16Array(1440);
+    for (const row of (totalCurrent.data ?? []).filter(isActive)) {
+      const s = parseLocalTime(row.start_time);
+      const e = parseLocalTime(row.end_time);
+      if (!s.ok || !e.ok) continue;
+      const end = localTimeMinutes(e.value);
+      // Overnight shifts wrap past midnight.
+      for (let m = localTimeMinutes(s.value); m !== end; m = (m + 1) % 1440)
+        covered[m] = (covered[m] ?? 0) + 1;
+    }
+    let gapMinutes = 0;
+    let overlapMinutes = 0;
+    for (const count of covered) {
+      if (count === 0) gapMinutes++;
+      else if (count > 1) overlapMinutes++;
+    }
+    return { gapMinutes, overlapMinutes };
+  }, [totalCurrent.data]);
   const [selection, setSelection] = useState<{
     row: ShiftTemplate | null;
     data: ShiftTemplateData;
@@ -394,6 +416,8 @@ export function ShiftTemplates() {
               ) : (
                 <DepartmentShiftClock
                   templates={rows ?? []}
+                  gapMinutes={coverageMetrics.gapMinutes}
+                  overlapMinutes={coverageMetrics.overlapMinutes}
                   busy={busy}
                   onSelect={(row) => requestSwitch({ kind: "row", row })}
                 />
@@ -442,10 +466,14 @@ export function ShiftTemplates() {
 
 function DepartmentShiftClock({
   templates,
+  gapMinutes,
+  overlapMinutes,
   busy,
   onSelect,
 }: {
   templates: readonly ShiftTemplate[];
+  gapMinutes: number;
+  overlapMinutes: number;
   busy: boolean;
   onSelect: (row: ShiftTemplate) => void;
 }) {
@@ -468,7 +496,21 @@ function DepartmentShiftClock({
             and wrap past midnight. Click any bar to edit.
           </p>
         </div>
-        <span className="tag display">{active.length} active</span>
+        <div className="cluster" style={{ gap: 6 }}>
+          {gapMinutes === 0 ? (
+            <span className="tag tag-ok">✓ Full 24h coverage</span>
+          ) : (
+            <span className="tag tag-warn">
+              {formatHours(gapMinutes)} uncovered gap
+            </span>
+          )}
+          {overlapMinutes > 0 && (
+            <span className="tag tag-muted">
+              {formatHours(overlapMinutes)} handoff overlap
+            </span>
+          )}
+          <span className="tag display">{active.length} active</span>
+        </div>
       </div>
       <div className="tpl-dept-clock-card">
         <div className="tpl-dept-axis">

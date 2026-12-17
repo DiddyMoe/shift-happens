@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { NavLink } from "react-router";
 import { Popover } from "./Popover";
-import { onAppEvent, type ScheduleBadge } from "./lib/appEvents";
+import { ThemeCard } from "./components/ThemeCard";
 import type { AttentionSummary } from "./lib/attentionSignals";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import {
@@ -24,8 +24,11 @@ export function Sidebar({
   openTriage,
   attention,
   openHelp,
+  openShortcuts,
   openWelcome,
   theme,
+  circadianAuto,
+  onToggleCircadianAuto,
   selectTheme,
 }: {
   sidebarCollapsed: boolean;
@@ -34,27 +37,15 @@ export function Sidebar({
   openTriage: () => void;
   attention: AttentionSummary;
   openHelp: () => void;
+  openShortcuts: () => void;
   openWelcome: () => void;
   theme: ThemePreference;
+  circadianAuto: boolean;
+  onToggleCircadianAuto: () => void;
   selectTheme: (theme: ThemePreference) => void;
 }) {
   const themeDialog = useRef<HTMLDialogElement>(null);
   const activeThemeDef = getThemeDefinition(theme);
-  const [scheduleBadge, setScheduleBadge] = useState<ScheduleBadge>({
-    openShifts: 0,
-    errors: 0,
-  });
-  useEffect(
-    () =>
-      onAppEvent("schedule-badge", (next) =>
-        setScheduleBadge((badge) =>
-          badge.openShifts === next.openShifts && badge.errors === next.errors
-            ? badge
-            : next,
-        ),
-      ),
-    [],
-  );
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
@@ -82,8 +73,8 @@ export function Sidebar({
         type="button"
         className="sidebar-quick-jump"
         onClick={openQuickJump}
-        title="Quick Jump (Ctrl+K)"
-        aria-label="Quick Jump"
+        title="Quick jump (Ctrl+K)"
+        aria-label="Quick jump"
       >
         <SearchIcon />
         {!sidebarCollapsed && (
@@ -100,24 +91,24 @@ export function Sidebar({
         onClick={openTriage}
         title={
           attention.totalCount > 0
-            ? `${attention.totalCount} operational items need attention (Ctrl+I)`
-            : "Morning Triage — All caught up (Ctrl+I)"
+            ? `Inbox — ${attention.totalCount} workspace ${attention.totalCount === 1 ? "item" : "items"} waiting (Ctrl+I)`
+            : "Inbox — all caught up (Ctrl+I)"
         }
         aria-label={
           attention.totalCount > 0
-            ? `${attention.totalCount} need attention, open triage`
-            : "All caught up, open triage"
+            ? `Inbox, ${attention.totalCount} waiting`
+            : "Inbox, all caught up"
         }
       >
-        <AttentionIcon hasItems={attention.totalCount > 0} />
+        <InboxIcon />
         {!sidebarCollapsed && (
           <>
-            <span className="sidebar-attention-label">
-              {attention.totalCount > 0
-                ? `${attention.totalCount} need attention`
-                : "All caught up"}
-            </span>
-            <kbd>Ctrl+I</kbd>
+            <span className="sidebar-attention-label">Inbox</span>
+            {attention.totalCount > 0 ? (
+              <span className="nav-badge is-warn">{attention.totalCount}</span>
+            ) : (
+              <kbd>Ctrl+I</kbd>
+            )}
           </>
         )}
         {sidebarCollapsed && attention.totalCount > 0 && (
@@ -141,21 +132,12 @@ export function Sidebar({
                   : undefined
               }
             >
-              <NavItems
-                keys={group.keys}
-                collapsed={sidebarCollapsed}
-                scheduleBadge={scheduleBadge}
-                attention={attention}
-              />
+              <NavItems keys={group.keys} collapsed={sidebarCollapsed} />
             </ul>
           </div>
         ))}
         <ul className="nav-list nav-utility">
-          <NavItems
-            keys={utilityKeys}
-            collapsed={sidebarCollapsed}
-            attention={attention}
-          />
+          <NavItems keys={utilityKeys} collapsed={sidebarCollapsed} />
         </ul>
       </nav>
 
@@ -166,37 +148,53 @@ export function Sidebar({
             className="nav-link sidebar-dock-btn"
             onClick={() => themeDialog.current?.showModal()}
             aria-haspopup="dialog"
-            aria-label={`Choose theme, currently ${activeThemeDef.name}`}
-            title={`Theme: ${activeThemeDef.name}`}
+            aria-label={`Choose lighting and theme, currently ${circadianAuto ? "Auto shift lighting" : activeThemeDef.name}`}
+            title={`Lighting & theme: ${circadianAuto ? `Auto (${activeThemeDef.name})` : activeThemeDef.name}`}
           >
             <PaletteIcon />
             {!sidebarCollapsed && (
-              <span className="nav-label">{activeThemeDef.name}</span>
+              <span className="nav-label">
+                {circadianAuto ? "Auto lighting" : activeThemeDef.name}
+              </span>
+            )}
+            {circadianAuto && (
+              <span
+                className="sidebar-lighting-dot"
+                title="Auto shift lighting active"
+                aria-hidden="true"
+              />
             )}
           </button>
           <Popover
             label={<HelpIcon />}
             className="nav-link sidebar-dock-icon"
-            ariaLabel="Help, Welcome Guide, and About"
-            title="Help, Welcome Guide & About (F1)"
+            ariaLabel="Help, welcome guide, and about"
+            title="Help, welcome guide & about (F1)"
             panelLabel="Help and app info"
             panelClassName="menu sidebar-help-popover"
           >
             <button type="button" className="menu-item" onClick={openHelp}>
               <HelpIcon />
-              <span style={{ marginLeft: 8, flex: 1 }}>
-                Help &amp; Quick Reference
+              <span className="menu-item-label">
+                Help &amp; quick reference
               </span>
               <kbd>F1</kbd>
             </button>
+            <button type="button" className="menu-item" onClick={openShortcuts}>
+              <KeyboardIcon />
+              <span className="menu-item-label">Keyboard shortcuts</span>
+              <kbd>?</kbd>
+            </button>
             <button type="button" className="menu-item" onClick={openWelcome}>
               <WelcomeIcon />
-              <span style={{ marginLeft: 8 }}>Welcome Guide</span>
+              <span className="menu-item-label">Welcome guide</span>
             </button>
             <hr className="menu-sep" />
             <NavLink to="/about" className="menu-item">
               <NavIcon routeKey="about" />
-              <span style={{ marginLeft: 8 }}>About · v{__APP_VERSION__}</span>
+              <span className="menu-item-label">
+                {sidebarCollapsed ? `About · v${__APP_VERSION__}` : "About"}
+              </span>
             </NavLink>
           </Popover>
         </div>
@@ -212,7 +210,7 @@ export function Sidebar({
           onKeyDown={trapDialogFocus}
         >
           <div className="theme-modal-head">
-            <h2 id="theme-title">Choose a theme</h2>
+            <h2 id="theme-title">Lighting &amp; theme</h2>
             <button
               type="button"
               className="btn btn-sm"
@@ -220,6 +218,49 @@ export function Sidebar({
             >
               Done
             </button>
+          </div>
+          <div className="theme-modal-lighting">
+            <div className="theme-modal-lighting-copy">
+              <strong>Shift lighting preset</strong>
+              <span className="fine-print">
+                Auto switches by time of day (07:00 Day · 17:00 Dusk · 20:00
+                Night).
+              </span>
+            </div>
+            <div
+              className="segmented"
+              role="group"
+              aria-label="Shift lighting quick switch"
+            >
+              <button
+                type="button"
+                aria-pressed={circadianAuto}
+                onClick={onToggleCircadianAuto}
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                aria-pressed={!circadianAuto && theme === "clinical-calm"}
+                onClick={() => selectTheme("clinical-calm")}
+              >
+                Day
+              </button>
+              <button
+                type="button"
+                aria-pressed={!circadianAuto && theme === "paper-sepia"}
+                onClick={() => selectTheme("paper-sepia")}
+              >
+                Dusk
+              </button>
+              <button
+                type="button"
+                aria-pressed={!circadianAuto && theme === "dark"}
+                onClick={() => selectTheme("dark")}
+              >
+                Night
+              </button>
+            </div>
           </div>
           <div className="theme-modal-sections">
             {THEME_CATEGORIES.map((category) => {
@@ -230,24 +271,13 @@ export function Sidebar({
                   <h3 className="theme-modal-cat">{category}</h3>
                   <div className="theme-modal-grid">
                     {group.map((def) => (
-                      <button
+                      <ThemeCard
                         key={def.id}
-                        type="button"
-                        className="theme-pop-item"
-                        aria-pressed={theme === def.id}
-                        onClick={() => selectTheme(def.id)}
-                        title={def.description}
-                      >
-                        <span className="theme-bars" aria-hidden="true">
-                          {def.swatches.map((color, i) => (
-                            <span key={i} style={{ background: color }} />
-                          ))}
-                        </span>
-                        <strong>
-                          {def.name} {theme === def.id && "✓"}
-                        </strong>
-                        <small>{def.badge ?? def.description}</small>
-                      </button>
+                        theme={def}
+                        selected={theme === def.id}
+                        onSelect={selectTheme}
+                        showActive
+                      />
                     ))}
                   </div>
                 </section>
@@ -455,140 +485,69 @@ function NavIcon({ routeKey }: { routeKey: ManagerRouteKey }) {
 function NavItems({
   keys,
   collapsed,
-  scheduleBadge,
-  attention,
 }: {
   keys: readonly ManagerRouteKey[];
   collapsed: boolean;
-  scheduleBadge?: ScheduleBadge;
-  attention?: AttentionSummary;
 }) {
   return keys.map((key) => {
     const route = routeByKey[key];
-    let badgeCount = 0;
-    let badgeTone: "is-error" | "is-warn" | "is-info" = "is-warn";
-    let badgeTitle = "";
-    let showDotOnly = false;
-
-    if (route.key === "schedule" && scheduleBadge) {
-      badgeCount =
-        scheduleBadge.errors > 0
-          ? scheduleBadge.errors
-          : scheduleBadge.openShifts;
-      badgeTone = scheduleBadge.errors > 0 ? "is-error" : "is-warn";
-      badgeTitle =
-        scheduleBadge.errors > 0
-          ? `${scheduleBadge.errors} blocking ${scheduleBadge.errors === 1 ? "error" : "errors"}`
-          : scheduleBadge.openShifts > 0
-            ? `${scheduleBadge.openShifts} open ${scheduleBadge.openShifts === 1 ? "shift" : "shifts"}`
-            : "";
-    } else if (route.key === "availability_pto" && attention) {
-      badgeCount = attention.pendingPto.length;
-      badgeTone = "is-warn";
-      badgeTitle =
-        badgeCount > 0
-          ? `${badgeCount} pending PTO ${badgeCount === 1 ? "request" : "requests"}`
-          : "";
-    } else if (route.key === "schedules" && attention) {
-      const dueCount = attention.dueDrafts.length;
-      const pubCount = attention.awaitingPublication.length;
-      badgeCount = dueCount + pubCount;
-      badgeTone = dueCount > 0 ? "is-warn" : "is-info";
-      badgeTitle = [
-        dueCount > 0 ? `${dueCount} due soon` : "",
-        pubCount > 0 ? `${pubCount} awaiting publication` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-    } else if (route.key === "backup" && attention?.backupStale) {
-      showDotOnly = true;
-      badgeTone = "is-warn";
-      badgeTitle = attention.backupLastFailed
-        ? "Last backup failed"
-        : attention.backupNeverSaved
-          ? "No backup saved yet"
-          : `Last backup ${attention.backupAgeDays} days ago`;
-    }
-
     return (
       <li key={route.key}>
         <NavLink
           to={route.path}
           end
           title={collapsed ? route.label : undefined}
-          aria-label={
-            collapsed
-              ? badgeTitle
-                ? `${route.label}, ${badgeTitle}`
-                : route.label
-              : undefined
-          }
+          aria-label={collapsed ? route.label : undefined}
           className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
         >
           <NavIcon routeKey={route.key} />
           {!collapsed && <span className="nav-label">{route.label}</span>}
-          {!collapsed && badgeCount > 0 && (
-            <span className={`nav-badge ${badgeTone}`} title={badgeTitle}>
-              {badgeCount}
-            </span>
-          )}
-          {!collapsed && showDotOnly && (
-            <span
-              className={`nav-inline-dot ${badgeTone}`}
-              role="img"
-              title={badgeTitle}
-              aria-label={badgeTitle}
-            />
-          )}
-          {collapsed && (badgeCount > 0 || showDotOnly) && (
-            <span className={`nav-badge-dot ${badgeTone}`} aria-hidden="true" />
-          )}
         </NavLink>
       </li>
     );
   });
 }
 
-function AttentionIcon({ hasItems }: { hasItems: boolean }) {
+function InboxIcon() {
   return (
     <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
-      {hasItems ? (
-        <>
-          <circle
-            cx="8"
-            cy="8"
-            r="3"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.35"
-          />
-          <path
-            d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-        </>
-      ) : (
-        <>
-          <circle
-            cx="8"
-            cy="8"
-            r="6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-          />
-          <path
-            d="M5.4 8.2 7.2 10l3.5-3.8"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </>
-      )}
+      <path
+        d="M2.2 9.2 3.8 3.2h8.4l1.6 6v3.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V9.2Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M2.2 9.2h3.4l1 1.8h2.8l1-1.8h3.4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function KeyboardIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      <rect
+        x="1.6"
+        y="3.6"
+        width="12.8"
+        height="8.8"
+        rx="1.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <path
+        d="M4.2 6.5h1M7.5 6.5h1M10.8 6.5h1M5.2 9.6h5.6"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }

@@ -33,9 +33,9 @@ export type BoardMenuState =
     };
 
 /**
- * Fluent 2 style cursor-anchored context menu & empty-cell Quick-Assign popover.
- * Smart-clamps inside viewport bounds, closes on Escape or outside click, and
- * surfaces keyboard accelerators alongside direct actions.
+ * Cursor-anchored context menu for shifts, staff rows, and empty cells.
+ * Stays inside the viewport, closes on Escape, Tab, or an outside click, and
+ * shows the card shortcuts beside the matching actions.
  */
 export function BoardContextMenu({
   menu,
@@ -97,6 +97,9 @@ export function BoardContextMenu({
     el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }, [menu]);
 
+  // Keys follow the WAI-ARIA menu pattern. The listener runs first (window,
+  // capture) and stops every key it handles, so the board's single-key
+  // shortcuts ("b", "f", "/") don't fire behind the open menu.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape" || e.key === "Tab") {
@@ -105,7 +108,13 @@ export function BoardContextMenu({
         onClose();
         return;
       }
-      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+      const typeahead =
+        !e.ctrlKey && !e.altKey && !e.metaKey && /^\S$/u.test(e.key);
+      if (
+        !typeahead &&
+        !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)
+      )
+        return;
       e.preventDefault();
       e.stopPropagation();
       const items = [
@@ -114,6 +123,22 @@ export function BoardContextMenu({
         ) ?? []),
       ];
       const at = items.findIndex((item) => item === document.activeElement);
+      if (typeahead) {
+        // Next item whose label starts with the typed character, wrapping.
+        const key = e.key.toLocaleLowerCase();
+        const label = (item: HTMLButtonElement) =>
+          (item.querySelector("span")?.textContent ?? "")
+            .replace(/^[^\p{L}\p{N}]+/u, "")
+            .toLocaleLowerCase();
+        for (let step = 1; step <= items.length; step++) {
+          const item = items[(at + step) % items.length];
+          if (item && label(item).startsWith(key)) {
+            item.focus();
+            break;
+          }
+        }
+        return;
+      }
       const next =
         e.key === "Home"
           ? 0

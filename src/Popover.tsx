@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 /**
  * A button that shows a small panel of choices in the top layer. It uses the
@@ -16,6 +23,7 @@ export function Popover({
   title,
   className = "btn",
   disabled = false,
+  align = "right",
   panelLabel,
   panelClassName,
   children,
@@ -25,6 +33,8 @@ export function Popover({
   title?: string | undefined;
   className?: string | undefined;
   disabled?: boolean | undefined;
+  /** Which edge of the trigger the panel aligns to when space permits. */
+  align?: "left" | "right" | undefined;
   /** Names the panel for assistive technology. */
   panelLabel: string;
   panelClassName?: string | undefined;
@@ -33,29 +43,76 @@ export function Popover({
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const openedByPointer = useRef(false);
   const [expanded, setExpanded] = useState(false);
-  function place(measure = true) {
-    const anchor = button.current?.getBoundingClientRect();
-    const element = panel.current;
-    if (!anchor || !element) return;
-    // Read size before writing position so scrolling needs only one layout.
-    const box = measure ? element.getBoundingClientRect() : null;
-    let top = Math.round(anchor.bottom + 4);
-    const right = Math.max(8, Math.round(window.innerWidth - anchor.right));
-    if (box && top + box.height > window.innerHeight - 8) {
-      const above = anchor.top - box.height - 4;
-      // A long menu can be taller than the space on either side.
-      top =
-        above >= 8 ? above : Math.max(8, window.innerHeight - box.height - 8);
-    }
-    const alignLeft = box && window.innerWidth - right - box.width < 8;
-    element.style.top = `${Math.floor(top)}px`;
-    element.style.left = alignLeft ? "8px" : "auto";
-    element.style.right = alignLeft ? "auto" : `${right}px`;
-  }
+  const place = useCallback(
+    (measure = true) => {
+      const anchor = button.current?.getBoundingClientRect();
+      const element = panel.current;
+      if (!anchor || !element) return;
+      // Read size before writing position so scrolling needs only one layout.
+      const box = measure ? element.getBoundingClientRect() : null;
+      let top = Math.round(anchor.bottom + 4);
+      if (box && top + box.height > window.innerHeight - 8) {
+        const above = anchor.top - box.height - 4;
+        // A long menu can be taller than the space on either side.
+        top =
+          above >= 8 ? above : Math.max(8, window.innerHeight - box.height - 8);
+      }
+      element.style.top = `${Math.floor(top)}px`;
+      if (align === "left") {
+        const preferredLeft = Math.max(8, Math.round(anchor.left));
+        const maxLeft = box
+          ? Math.max(8, Math.round(window.innerWidth - box.width - 8))
+          : preferredLeft;
+        element.style.left = `${Math.min(preferredLeft, maxLeft)}px`;
+        element.style.right = "auto";
+      } else {
+        const right = Math.max(8, Math.round(window.innerWidth - anchor.right));
+        const alignLeft = box && window.innerWidth - right - box.width < 8;
+        element.style.left = alignLeft ? "8px" : "auto";
+        element.style.right = alignLeft ? "auto" : `${right}px`;
+      }
+    },
+    [align],
+  );
   function close() {
     button.current?.focus();
     if (panel.current?.matches(":popover-open")) panel.current.hidePopover();
+  }
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (
+      event.key !== "ArrowDown" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    )
+      return;
+    const target = event.target as HTMLElement | null;
+    const isTextInput =
+      target instanceof HTMLInputElement &&
+      target.type !== "checkbox" &&
+      target.type !== "radio";
+    if (isTextInput && (event.key === "Home" || event.key === "End")) return;
+    const items = Array.from(
+      panel.current?.querySelectorAll<HTMLElement>(
+        ".menu-item:not(:disabled), .plan-picker-item",
+      ) ?? [],
+    );
+    if (items.length === 0) return;
+    const idx = target ? items.indexOf(target) : -1;
+    if (isTextInput && event.key === "ArrowDown") {
+      event.preventDefault();
+      items[0]?.focus();
+      return;
+    }
+    if (isTextInput || idx < 0) return;
+    event.preventDefault();
+    if (event.key === "Home") items[0]?.focus();
+    else if (event.key === "End") items.at(-1)?.focus();
+    else if (event.key === "ArrowDown")
+      items[(idx + 1) % items.length]?.focus();
+    else items[(idx - 1 + items.length) % items.length]?.focus();
   }
   useEffect(() => {
     if (!expanded) return;
@@ -96,7 +153,7 @@ export function Popover({
       cancelAnimationFrame(frame);
       resize.disconnect();
     };
-  }, [expanded]);
+  }, [expanded, place]);
   return (
     <>
       <button
@@ -109,16 +166,21 @@ export function Popover({
         aria-expanded={expanded}
         aria-controls={id}
         popoverTarget={id}
+        onPointerDown={() => {
+          openedByPointer.current = true;
+        }}
       >
         {label}
       </button>
       <div
         ref={panel}
         id={id}
+        tabIndex={-1}
         popover="auto"
         role="group"
         aria-label={panelLabel}
         className={panelClassName ? `popover ${panelClassName}` : "popover"}
+        onKeyDown={onKeyDown}
         onClickCapture={(event) => {
           const item =
             event.target instanceof Element
@@ -139,11 +201,17 @@ export function Popover({
           setExpanded(open);
           if (open) {
             place();
-            panel.current
-              ?.querySelector<HTMLElement>(
-                "a[href], button:enabled, input:enabled:not([type=hidden]), select:enabled, textarea:enabled, summary",
-              )
-              ?.focus();
+            const byPointer = openedByPointer.current;
+            openedByPointer.current = false;
+            if (byPointer) {
+              panel.current?.focus({ preventScroll: true });
+            } else {
+              panel.current
+                ?.querySelector<HTMLElement>(
+                  "a[href], button:enabled, input:enabled:not([type=hidden]), select:enabled, textarea:enabled, summary",
+                )
+                ?.focus();
+            }
           } else if (
             !document.activeElement ||
             document.activeElement === document.body ||

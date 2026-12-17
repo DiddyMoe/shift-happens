@@ -3,12 +3,14 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { LoadError } from "../RecordControls";
+import { useAnnouncement } from "../lib/announce";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { getSettings } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
 import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import { staffLabels } from "../lib/staffLabels";
+import { textSearchKey } from "../lib/text";
 import {
   employeeLabel,
   positionLabel,
@@ -19,6 +21,7 @@ import {
 import { uncoveredMinutes } from "../lib/handoffTimeline";
 import {
   draftWorkload,
+  paidOnce,
   policyFromSettings,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
@@ -35,7 +38,7 @@ import {
   loadReviewedAssignments,
   type ValidationResult,
 } from "../lib/validation";
-import { ReviewDialog, ReviewTable } from "./ReviewDialog";
+import { ReviewDialog } from "./ReviewDialog";
 
 function useDraft(plan: Schedule | undefined, policy: SchedulingPolicy | null) {
   const query = useAsyncQuery(
@@ -79,7 +82,19 @@ function summarize(
   const minutes = uncoveredMinutes(rows, blockingAssignments(validation));
   const complete = validation.complete && !validation.truncated;
   const summary = draftWorkload(rows, policy);
+  // Time a person's overlapping shifts share is paid once, as in overtime.
+  const paid = paidOnce(rows);
+  const totalScheduledMinutes = rows.reduce(
+    (sum, r) => sum + (isOpen(r) ? 0 : paid(r)),
+    0,
+  );
   return [
+    {
+      label: "Scheduled hours",
+      display: formatHours(totalScheduledMinutes),
+      value: totalScheduledMinutes,
+      formatDelta: signedHours,
+    },
     {
       label: "Uncovered hours",
       display:
@@ -199,7 +214,11 @@ function changedRows(
 }
 
 function shift(a: Assignment | undefined, other: Assignment | undefined) {
-  if (!a) return "No slot";
+  if (!a) {
+    return (
+      <span className="diff-magnet is-missing">No slot in this draft</span>
+    );
+  }
   // Identical clocks can come from different templates. Manual assignments
   // also change how rest rules apply even when the person stays the same.
   const details: string[] = [];
@@ -282,6 +301,37 @@ function range(p: Schedule) {
   return p.start_date + "/" + p.end_date;
 }
 
+type DiffCategory = "all" | "reassigned" | "open" | "meta";
+
+function diffCategory(
+  left: Assignment | undefined,
+  right: Assignment | undefined,
+): Exclude<DiffCategory, "all"> {
+  if (!left || !right || isOpen(left) !== isOpen(right)) return "open";
+  if (left.assigned_employee_id !== right.assigned_employee_id)
+    return "reassigned";
+  return "meta";
+}
+
+function diffSearchText(
+  left: Assignment | undefined,
+  right: Assignment | undefined,
+): string {
+  const parts: string[] = [];
+  for (const item of [left, right]) {
+    if (!item) continue;
+    parts.push(
+      isOpen(item) ? "open shift" : employeeLabel(item),
+      positionWithSlot(item),
+      item.shift_name_snapshot,
+      displayLocalDateWithWeekday(item.schedule_date),
+    );
+  }
+  return textSearchKey(parts.join(" "));
+}
+
+const DIFF_PAGE_SIZE = 60;
+
 export function CompareDrafts({
   plans,
   onClose,
@@ -302,6 +352,9 @@ export function CompareDrafts({
   const options = drafts.filter((p) => (counts.get(range(p)) ?? 0) > 1);
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState("");
+  const [category, setCategory] = useState<DiffCategory>("all");
+  const [search, setSearch] = useState("");
+  const [limit, setLimit] = useState(DIFF_PAGE_SIZE);
   const a = options.find((p) => p.id === first) ?? options[0];
   const others = options.filter(
     (p) => a && range(a) === range(p) && p.id !== a.id,
@@ -326,6 +379,47 @@ export function CompareDrafts({
       labels.assignments(right.data.rows, true),
     );
   }, [left.data, right.data]);
+
+  const catCounts = useMemo(() => {
+    const c = { all: 0, reassigned: 0, open: 0, meta: 0 };
+    if (!changes) return c;
+    c.all = changes.length;
+    for (const row of changes) c[diffCategory(row.left, row.right)]++;
+    return c;
+  }, [changes]);
+
+  const filteredChanges = useMemo(() => {
+    if (!changes) return [];
+    const needle = textSearchKey(search);
+    return changes.filter((row) => {
+      if (category !== "all" && diffCategory(row.left, row.right) !== category)
+        return false;
+      if (needle && !diffSearchText(row.left, row.right).includes(needle))
+        return false;
+      return true;
+    });
+  }, [changes, category, search]);
+
+  const groupedChanges = useMemo(() => {
+    const groups: {
+      date: string;
+      rows: {
+        date: string;
+        left?: Assignment | undefined;
+        right?: Assignment | undefined;
+      }[];
+    }[] = [];
+    for (const row of filteredChanges.slice(0, limit)) {
+      const last = groups.at(-1);
+      if (last && last.date === row.date) last.rows.push(row);
+      else groups.push({ date: row.date, rows: [row] });
+    }
+    return groups;
+  }, [filteredChanges, limit]);
+
+  const checking = settings.loading || left.loading || right.loading;
+  useAnnouncement(checking ? "Checking both drafts…" : null);
+
   const choice = (
     value: Schedule,
     list: Schedule[],
@@ -348,14 +442,28 @@ export function CompareDrafts({
   return (
     <ReviewDialog title="Compare drafts" onClose={onClose}>
       {!a || !b ? (
-        <p>
-          Two active drafts with the same start and end dates are needed.
-          Generate another draft for the same dates to compare alternatives.
-        </p>
+        <div className="empty">
+          <p>
+            Two active drafts with the same start and end dates are needed.
+            Generate another draft for the same dates to compare alternatives.
+          </p>
+        </div>
       ) : (
         <>
-          <div className="review-fields">
+          <div className="diff-picker-row">
             {choice(a, options, "Draft A", setFirst)}
+            <button
+              type="button"
+              className="btn btn-sm diff-swap-btn"
+              title="Swap Draft A and Draft B"
+              aria-label="Swap Draft A and Draft B"
+              onClick={() => {
+                setFirst(b.id);
+                setSecond(a.id);
+              }}
+            >
+              ⇄
+            </button>
             {choice(b, others, "Draft B", setSecond)}
           </div>
           <p className="fine-print">
@@ -365,9 +473,7 @@ export function CompareDrafts({
           {settings.error && (
             <LoadError message={settings.error} onRetry={settings.reload} />
           )}
-          {(settings.loading || left.loading || right.loading) && (
-            <p role="status">Checking both drafts…</p>
-          )}
+          {checking && <p className="status-line">Checking both drafts…</p>}
           {left.error && (
             <LoadError message={left.error} onRetry={left.reload} />
           )}
@@ -395,12 +501,17 @@ export function CompareDrafts({
                     metricA.value !== null && metricB.value !== null
                       ? metricB.value - metricA.value
                       : null;
+                  const higherIsBetter = metricA.label === "Scheduled hours";
                   const tone =
                     delta === null || delta === 0
                       ? "is-same"
-                      : delta < 0
-                        ? "is-better"
-                        : "is-worse";
+                      : higherIsBetter
+                        ? delta > 0
+                          ? "is-better"
+                          : "is-worse"
+                        : delta < 0
+                          ? "is-better"
+                          : "is-worse";
                   return (
                     <div key={metricA.label} className="diff-kpi-card">
                       <span className="diff-kpi-label">{metricA.label}</span>
@@ -431,25 +542,105 @@ export function CompareDrafts({
                 times, including blocked slots and double bookings. Overtime
                 uses paid minutes within these dates.
               </p>
-              <h3>
-                {changes.length} changed{" "}
-                {changes.length === 1 ? "slot" : "slots"}
-              </h3>
-              {changes.length > 0 && (
-                <ReviewTable
-                  key={a.id + b.id}
-                  rows={changes}
-                  headers={["Date", "Draft A", "Draft B"]}
-                  render={(r) => (
-                    <>
-                      <td className="display">
-                        {displayLocalDateWithWeekday(r.date)}
-                      </td>
-                      <td>{shift(r.left, r.right)}</td>
-                      <td>{shift(r.right, r.left)}</td>
-                    </>
+
+              {changes.length === 0 ? (
+                <div className="empty">
+                  <p>
+                    These two drafts have identical assignments and details.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="diff-filter-bar">
+                    <div
+                      className="segmented"
+                      role="group"
+                      aria-label="Filter diff category"
+                    >
+                      {(
+                        [
+                          ["all", `All (${catCounts.all})`],
+                          [
+                            "reassigned",
+                            `Reassigned (${catCounts.reassigned})`,
+                          ],
+                          ["open", `Open / added (${catCounts.open})`],
+                          ["meta", `Details (${catCounts.meta})`],
+                        ] as const
+                      ).map(([val, label]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          aria-pressed={category === val}
+                          onClick={() => {
+                            setCategory(val);
+                            setLimit(DIFF_PAGE_SIZE);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="search"
+                      className="diff-search-input"
+                      aria-label="Filter changed slots by staff or position"
+                      placeholder="Filter by staff, position, or date…"
+                      value={search}
+                      onChange={(e) => {
+                        setSearch(e.target.value);
+                        setLimit(DIFF_PAGE_SIZE);
+                      }}
+                    />
+                  </div>
+
+                  {filteredChanges.length === 0 ? (
+                    <div className="empty">
+                      <p>No changed slots match this filter.</p>
+                    </div>
+                  ) : (
+                    <div className="diff-groups">
+                      <div className="diff-col-heads" aria-hidden="true">
+                        <span>Draft A · {a.name}</span>
+                        <span>Draft B · {b.name}</span>
+                      </div>
+                      {groupedChanges.map((group) => (
+                        <section key={group.date} className="diff-date-group">
+                          <h4 className="diff-date-heading display">
+                            {displayLocalDateWithWeekday(group.date)}
+                          </h4>
+                          <div className="diff-date-rows">
+                            {group.rows.map((r) => (
+                              // Each row has draft A's shift, or else only
+                              // draft B's; either id is unique in its draft.
+                              <div
+                                key={
+                                  r.left
+                                    ? "a:" + r.left.id
+                                    : "b:" + (r.right?.id ?? "")
+                                }
+                                className="diff-pair-row"
+                              >
+                                <div>{shift(r.left, r.right)}</div>
+                                <div>{shift(r.right, r.left)}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      ))}
+                      {filteredChanges.length > limit && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => setLimit((n) => n + DIFF_PAGE_SIZE)}
+                        >
+                          Show more changes ({limit} of {filteredChanges.length}{" "}
+                          shown)
+                        </button>
+                      )}
+                    </div>
                   )}
-                />
+                </>
               )}
             </>
           )}

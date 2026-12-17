@@ -85,8 +85,11 @@ export function useBoardInteractions({
   useEffect(() => {
     if (!keyboardSwapSource) return;
     function escape(event: KeyboardEvent) {
+      // An Escape that already closed something (the card hover details, or
+      // a brush or selection) stops there; the next one cancels the swap.
       if (
         event.key !== "Escape" ||
+        event.defaultPrevented ||
         document.querySelector("dialog[open], :popover-open")
       )
         return;

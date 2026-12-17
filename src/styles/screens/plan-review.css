@@ -221,10 +221,9 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .export-sample details {
-    max-height: 18dvh;
-    overflow: auto;
-    overscroll-behavior-x: none;
+  .export-sample .facts {
+    margin-top: 8px;
+    font-size: 12.5px;
   }
 }
 
@@ -416,5 +415,80 @@
   .diff-magnet-notes {
     font-size: 11px;
     color: var(--ink-3);
+  }
+  .diff-magnet.is-missing {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    border: 1px dashed var(--rule-strong);
+    border-left-width: 1px;
+    background: transparent;
+    color: var(--ink-3);
+    font-style: italic;
+  }
+  .diff-picker-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: end;
+    gap: 10px;
+  }
+  .diff-swap-btn {
+    min-width: 34px;
+    min-height: 34px;
+  }
+  .diff-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+  .diff-search-input {
+    width: min(260px, 100%);
+    min-height: 30px;
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+  .diff-groups {
+    display: grid;
+    gap: 14px;
+  }
+  .diff-col-heads {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0 2px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+  .diff-date-group {
+    display: grid;
+    gap: 8px;
+  }
+  .diff-date-heading {
+    margin: 0;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--rule-alpha);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+  .diff-date-rows {
+    display: grid;
+    gap: 8px;
+  }
+  .diff-pair-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: stretch;
+  }
+  @media (max-width: 640px) {
+    .diff-picker-row,
+    .diff-col-heads,
+    .diff-pair-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 }

@@ -30,11 +30,14 @@ import {
 } from "../lib/holidays";
 import { readCommandResult } from "../lib/ipc";
 import { shortMonths } from "../lib/calendar";
+import { displayLocalDate, localToday } from "../lib/localDate";
 import { CollisionList } from "./CollisionList";
 import { HolidayForm } from "./HolidayForm";
 import { HolidayList } from "./HolidayList";
 import { RotationPreview } from "./RotationPreview";
-import { holidaySets } from "./labels";
+import { useAnnouncement } from "../lib/announce";
+
+const YEAR_RANGE = "Use a whole year from 1 through 9999.";
 
 const newHoliday: HolidayData = {
   name: "",
@@ -61,6 +64,7 @@ export function Holidays() {
   );
   const year = Number(yearText);
   const validYear = Number.isInteger(year) && year >= 1 && year <= 9999;
+  useAnnouncement(validYear ? "" : YEAR_RANGE);
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [setChoice, setSetChoice] = useState<HolidaySet | "all">("all");
   const [coverageChoice, setCoverageChoice] = useState<
@@ -167,6 +171,33 @@ export function Holidays() {
       ),
     [current, filter, setChoice, coverageChoice, term],
   );
+  const yearSummary = useMemo(() => {
+    // Only holidays that fall in the chosen year count toward it; a one-time
+    // date in another year has no resolved date here.
+    const dated = (current?.holidays ?? [])
+      .filter((h) => isActive(h) && h.resolved_date !== null)
+      .sort((a, b) =>
+        (a.resolved_date ?? "").localeCompare(b.resolved_date ?? ""),
+      );
+    const setA = dated.filter((h) => h.holiday_set === "a").length;
+    const setB = dated.filter((h) => h.holiday_set === "b").length;
+    const noSet = dated.filter((h) => h.holiday_set === "none").length;
+    const customCoverage = dated.filter(
+      (h) => h.coverage_behavior === "custom",
+    ).length;
+    const today = localToday();
+    // Past years, and the current year after its last holiday, have none left.
+    const nextUpcoming =
+      dated.find((h) => (h.resolved_date ?? "") >= today) ?? null;
+    return {
+      total: dated.length,
+      setA,
+      setB,
+      noSet,
+      customCoverage,
+      nextUpcoming,
+    };
+  }, [current]);
   return (
     <section className="page" aria-labelledby="page-title">
       <DirtyPageGuard dirty={isDirty} subject="this holiday" />
@@ -235,25 +266,6 @@ export function Holidays() {
           onChange={setFilter}
         />
         <label>
-          Holiday set
-          <select
-            value={setChoice}
-            onChange={(e) =>
-              setSetChoice(
-                holidaySets.find((s) => s.value === e.target.value)?.value ??
-                  "all",
-              )
-            }
-          >
-            <option value="all">All sets</option>
-            {holidaySets.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
           Coverage
           <select
             value={coverageChoice}
@@ -306,8 +318,8 @@ export function Holidays() {
         onReload={reload}
       />
       {!validYear ? (
-        <div className="notice notice-error" role="alert">
-          <p>Use a whole year from 1 through 9999.</p>
+        <div className="notice notice-error">
+          <p>{YEAR_RANGE}</p>
         </div>
       ) : loadError ? (
         <LoadError message={loadError} onRetry={yearInfo.reload} />
@@ -324,16 +336,11 @@ export function Holidays() {
             <div className="hol-status-bar">
               <RotationPreview
                 rotation={current.rotation}
-                setACount={
-                  current.holidays.filter(
-                    (h) => isActive(h) && h.holiday_set === "a",
-                  ).length
-                }
-                setBCount={
-                  current.holidays.filter(
-                    (h) => isActive(h) && h.holiday_set === "b",
-                  ).length
-                }
+                setACount={yearSummary.setA}
+                setBCount={yearSummary.setB}
+                noneCount={yearSummary.noSet}
+                selectedSet={setChoice}
+                onSelectSet={setSetChoice}
               />
               <CollisionList
                 year={year}
@@ -391,10 +398,68 @@ export function Holidays() {
                 />
               ) : (
                 <div className="split-empty">
-                  <h2>Select a holiday</h2>
+                  <h2>{year} holiday summary</h2>
                   <p>
-                    Choose a holiday from the list to edit, or add a new one.
+                    Choose a holiday from the list or year strip to edit its
+                    date rule, rotation set, and staffing coverage.
                   </p>
+                  {yearSummary.total > 0 && (
+                    <dl className="facts hol-empty-summary">
+                      <dt>Active in {year}</dt>
+                      <dd className="display">
+                        {yearSummary.total} total (Set A: {yearSummary.setA} ·
+                        Set B: {yearSummary.setB}
+                        {yearSummary.noSet > 0
+                          ? ` · No set: ${yearSummary.noSet}`
+                          : ""}
+                        )
+                      </dd>
+                      <dt>Custom coverage</dt>
+                      <dd className="display">
+                        {yearSummary.customCoverage}{" "}
+                        {yearSummary.customCoverage === 1
+                          ? "holiday"
+                          : "holidays"}
+                      </dd>
+                      {yearSummary.nextUpcoming && (
+                        <>
+                          <dt>Next in {year}</dt>
+                          <dd>
+                            <button
+                              type="button"
+                              className="btn-link"
+                              disabled={busy || refreshing}
+                              onClick={() =>
+                                requestSwitch({
+                                  kind: "row",
+                                  row: yearSummary.nextUpcoming!,
+                                })
+                              }
+                            >
+                              {yearSummary.nextUpcoming.name}
+                            </button>
+                            {yearSummary.nextUpcoming.resolved_date && (
+                              <span className="muted">
+                                {" "}
+                                ·{" "}
+                                {displayLocalDate(
+                                  yearSummary.nextUpcoming.resolved_date,
+                                )}
+                              </span>
+                            )}
+                          </dd>
+                        </>
+                      )}
+                    </dl>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={busy}
+                    onClick={() => requestSwitch({ kind: "new" })}
+                  >
+                    Add holiday
+                  </button>
                 </div>
               )}
             </div>
@@ -403,7 +468,7 @@ export function Holidays() {
       )}
       {archive && (
         <Confirmation
-          title="Archive holiday?"
+          title={`Archive ${archive.name}?`}
           confirmLabel="Archive holiday"
           busyLabel="Archiving…"
           danger
@@ -496,6 +561,7 @@ function HolidayYearStrip({
                   type="button"
                   disabled={disabled}
                   className={`hol-month-pill${setCls}${selCls}`}
+                  aria-current={h.id === selectedId ? "true" : undefined}
                   title={`${h.name} · ${h.resolved_date}`}
                   onClick={() => onSelect(h)}
                 >

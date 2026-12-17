@@ -21,6 +21,7 @@ import {
 import { readCommandResult, unreachableResult, type AppError } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
 import { errorText } from "./lib/recordFeedback";
+import { useAnnouncement } from "./lib/announce";
 import {
   savePreservationBackup,
   type RestoreOutcome,
@@ -56,25 +57,39 @@ function FileResult({ file }: { file: BackupFile }) {
     </div>
   );
 }
-function History({ run }: { run: BackupRun }) {
-  const ageDays =
-    run.status === "success" ? backupAgeDays(run.completed_at) : null;
+function BackupFreshnessTag({ run }: { run: BackupRun }) {
+  if (run.status !== "success")
+    return <span className="tag tag-danger">Last backup failed</span>;
+  // The backend only returns runs whose completion time parses.
+  const ageDays = backupAgeDays(run.completed_at);
+  if (ageDays === null) return null;
+  if (ageDays > BACKUP_STALE_DAYS) {
+    return (
+      <span className="tag tag-warn">
+        {ageDays} days ago · Backup recommended
+      </span>
+    );
+  }
+  if (ageDays > 7) {
+    return <span className="tag">{ageDays} days ago</span>;
+  }
+  return (
+    <span className="tag tag-ok">
+      {ageDays === 0
+        ? "Backed up today"
+        : `Fresh · ${ageDays === 1 ? "1 day" : `${ageDays} days`} ago`}
+    </span>
+  );
+}
+
+function History({ run, saved }: { run: BackupRun; saved: BackupRun | null }) {
   return (
     <>
-      <div className="cluster bk-history-bar">
-        {run.destination_path && <CopyPath path={run.destination_path} />}
-        {ageDays === null ? null : ageDays > BACKUP_STALE_DAYS ? (
-          <span className="tag tag-warn">
-            {ageDays} days ago · Backup recommended
-          </span>
-        ) : ageDays > 7 ? (
-          <span className="tag">{ageDays} days ago</span>
-        ) : (
-          <span className="tag tag-ok">
-            {ageDays === 0 ? "Backed up today" : `Fresh · ${ageDays}d ago`}
-          </span>
-        )}
-      </div>
+      {run.destination_path && (
+        <div className="cluster bk-history-bar">
+          <CopyPath path={run.destination_path} />
+        </div>
+      )}
       <dl className="facts">
         <dt>Result</dt>
         <dd>
@@ -86,6 +101,14 @@ function History({ run }: { run: BackupRun }) {
         </dd>
         <dt>Completed</dt>
         <dd className="display">{formatLocalTimestamp(run.completed_at)}</dd>
+        {run.status !== "success" && (
+          <>
+            <dt>Last saved</dt>
+            <dd className="display">
+              {saved ? formatLocalTimestamp(saved.completed_at) : "Never"}
+            </dd>
+          </>
+        )}
         <dt>File</dt>
         <dd className="literal">{run.destination_path}</dd>
         {run.file_size_bytes !== null && (
@@ -96,7 +119,10 @@ function History({ run }: { run: BackupRun }) {
         )}
       </dl>
       {run.error_message && (
-        <p className="notice notice-error">{run.error_message}</p>
+        <p className="notice notice-error">
+          {/* Stored as "error_code: message"; only the message is for people. */}
+          {run.error_message.replace(/^[a-z_]+: /, "")}
+        </p>
       )}
     </>
   );
@@ -137,6 +163,12 @@ export function Backup({
     ),
     ...operationWarnings,
   ];
+  // Busy starts while the native file dialog has focus, so only the outcome
+  // is read aloud.
+  useAnnouncement(file ? "Backup saved and verified." : "", "polite", file);
+  useAnnouncement(notice);
+  useAnnouncement(failure?.message, "assertive", failure);
+  useAnnouncement(warnings.map((warning) => warning.message).join(" "));
   async function start() {
     if (!screen) return;
     const status = confirmation
@@ -182,54 +214,57 @@ export function Backup({
         <RestoreOutcomeNotice outcome={startup.restore} />
       )}
       {file && <FileResult file={file} />}
-      {screen && !file && (
-        <section className="fluent-card bk-card">
-          <div className="fluent-card-head">
-            <h2>Last backup</h2>
-          </div>
-          <div className="fluent-card-body">
-            {screen.last_manual_backup ? (
-              <History run={screen.last_manual_backup} />
-            ) : (
-              <p className="muted">
-                {screen.history_available
-                  ? "No backup has been saved yet."
-                  : "Backup history isn't available right now, but you can still save a safety copy."}
-              </p>
-            )}
-          </div>
-        </section>
-      )}
       <section className="fluent-card bk-card">
         {!preservationFilename && (
           <div className="fluent-card-head">
-            <h2>Back up now</h2>
+            <h2>Workspace backup</h2>
+            {screen && !file && screen.last_manual_backup && (
+              <BackupFreshnessTag run={screen.last_manual_backup} />
+            )}
           </div>
         )}
         <div className="fluent-card-body bk-action">
-          <p className="muted">
-            Writes all staff, rules, and schedules to one verified file on this
-            computer or network drive.
-          </p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy || loading || !screen || !!confirmation}
-            onClick={() => void start()}
-          >
-            {busy
-              ? "Backing up…"
-              : preservationFilename
-                ? "Save a safety copy…"
-                : "Back up now…"}
-          </button>
+          {screen && !file && (
+            <div className="bk-last-run">
+              {screen.last_manual_backup ? (
+                <History
+                  run={screen.last_manual_backup}
+                  saved={screen.last_successful_backup}
+                />
+              ) : (
+                <p className="muted">
+                  {screen.history_available
+                    ? "No backup has been saved yet."
+                    : "Backup history isn't available right now, but you can still save a safety copy."}
+                </p>
+              )}
+            </div>
+          )}
+          <div className={`bk-action-row${screen && !file ? " rule-top" : ""}`}>
+            <p className="muted">
+              Writes all staff, rules, and schedules to one verified file on
+              this computer or network drive.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || loading || !screen || !!confirmation}
+              onClick={() => void start()}
+            >
+              {busy
+                ? "Backing up…"
+                : preservationFilename
+                  ? "Save a safety copy…"
+                  : "Back up now…"}
+            </button>
+          </div>
           {loading && (
             <p className="status-line" role="status">
               Loading backup details…
             </p>
           )}
           {busy && (
-            <p className="status-line" role="status">
+            <p className="status-line">
               Backing up and checking the copy… Keep Shift Happens open.
             </p>
           )}
@@ -265,13 +300,9 @@ export function Backup({
           <p className="literal">{confirmation.destination_path}</p>
         </Confirmation>
       )}
-      {notice && (
-        <p className="notice notice-info" role="status">
-          {notice}
-        </p>
-      )}
+      {notice && <p className="notice notice-info">{notice}</p>}
       {failure && (
-        <div className="notice notice-error" role="alert">
+        <div className="notice notice-error">
           <p>{failure.message}</p>
           {failure.context.destination_path && (
             <p className="literal">{failure.context.destination_path}</p>
@@ -286,7 +317,7 @@ export function Backup({
         </div>
       )}
       {warnings.length > 0 && (
-        <div className="notice notice-warn" role="status">
+        <div className="notice notice-warn">
           <BackupWarnings warnings={warnings} />
         </div>
       )}
@@ -330,34 +361,43 @@ function RestoringDialog() {
   return (
     <dialog
       ref={dialog}
+      tabIndex={-1}
       className="dialog"
       aria-labelledby="restoring-title"
+      aria-describedby="restoring-detail"
       onCancel={(event) => event.preventDefault()}
     >
       <h2 id="restoring-title">Restoring…</h2>
-      <p role="status">Shift Happens will restart.</p>
+      <p id="restoring-detail">Shift Happens will restart.</p>
     </dialog>
   );
 }
 
 function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
   const file = outcome.source_name ?? "a backup";
-  if (outcome.status === "abandoned")
+  const abandoned = outcome.status === "abandoned";
+  const restored = `Restored from ${file}${
+    outcome.completed_at
+      ? ` on ${formatLocalTimestamp(outcome.completed_at)}`
+      : ""
+  }.${outcome.migrated ? " It was upgraded for this version." : ""}`;
+  useAnnouncement(
+    abandoned
+      ? `The restore from ${file} could not be applied. Your data was not changed.`
+      : restored,
+    "polite",
+    outcome,
+  );
+  if (abandoned)
     return (
-      <p className="notice notice-warn" role="status">
+      <p className="notice notice-warn">
         The restore from {file} could not be applied. Your data was not changed.
       </p>
     );
   const saved = outcome.safety_backup ?? outcome.replaced_dir;
   return (
-    <div className="notice notice-success" role="status">
-      <p>
-        Restored from {file}
-        {outcome.completed_at
-          ? ` on ${formatLocalTimestamp(outcome.completed_at)}`
-          : ""}
-        .{outcome.migrated ? " It was upgraded for this version." : ""}
-      </p>
+    <div className="notice notice-success">
+      <p>{restored}</p>
       {saved && (
         <p>
           Your previous data was saved to{" "}
@@ -386,9 +426,12 @@ export function RestoreSection({
     "idle" | "checking" | "confirm" | "restoring"
   >("idle");
   const [preview, setPreview] = useState<RestorePreview | null>(null);
+  const [restoreAck, setRestoreAck] = useState(false);
   const [failure, setFailure] = useState<AppError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const active = useRef(false);
+  useAnnouncement(failure?.message, "assertive", failure);
+  useAnnouncement(notice);
   async function choose() {
     if (active.current) return;
     active.current = true;
@@ -402,6 +445,7 @@ export function RestoreSection({
       switch (result.status) {
         case "requires_confirmation":
           setPreview(result.data);
+          setRestoreAck(false);
           setPhase("confirm");
           return;
         case "canceled":
@@ -466,27 +510,25 @@ export function RestoreSection({
         {phase === "checking" ? "Checking the backup…" : "Restore from backup…"}
       </button>
       {failure && (
-        <div className="notice notice-error" role="alert">
+        <div className="notice notice-error">
           <p>{failure.message}</p>
           {failure.context.recovery_path && (
             <p className="literal">{failure.context.recovery_path}</p>
           )}
         </div>
       )}
-      {notice && (
-        <p className="notice notice-info" role="status">
-          {notice}
-        </p>
-      )}
+      {notice && <p className="notice notice-info">{notice}</p>}
       {phase === "confirm" && preview && (
         <Confirmation
           title="Replace all current data with this backup?"
           confirmLabel="Restore and restart"
           danger
           busy={false}
+          confirmDisabled={!restoreAck}
           onConfirm={() => void confirm()}
           onCancel={() => {
             setPreview(null);
+            setRestoreAck(false);
             setPhase("idle");
           }}
         >
@@ -520,6 +562,17 @@ export function RestoreSection({
             <span className="literal">{preview.restore_backups_path}</span>{" "}
             before restoring.
           </p>
+          <label className="choice-line bk-restore-ack">
+            <input
+              type="checkbox"
+              checked={restoreAck}
+              onChange={(e) => setRestoreAck(e.target.checked)}
+            />
+            <span>
+              I understand this will replace my current workspace with{" "}
+              <strong>{preview.file_name}</strong> and restart Shift Happens.
+            </span>
+          </label>
         </Confirmation>
       )}
       {phase === "restoring" && <RestoringDialog />}
@@ -540,13 +593,18 @@ export function RestoreSection({
       <div className="bk-block bk-action">{body}</div>
     </section>
   ) : (
-    <div className="bk-block bk-action bk-restore">
-      <h2>Restore from a backup</h2>
-      <p className="muted">
-        Replaces all current data with a saved backup file. Shift Happens saves
-        a safety copy of your current data first, then restarts.
-      </p>
-      {body}
-    </div>
+    <section className="fluent-card bk-card bk-restore">
+      <div className="fluent-card-head">
+        <h2>Restore from a backup</h2>
+        <span className="tag tag-warn">Restarts app</span>
+      </div>
+      <div className="fluent-card-body bk-action">
+        <p className="muted">
+          Replaces all current data with a saved backup file. Shift Happens
+          saves a safety copy of your current data first, then restarts.
+        </p>
+        {body}
+      </div>
+    </section>
   );
 }

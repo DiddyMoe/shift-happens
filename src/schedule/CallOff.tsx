@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router";
 import { LoadError } from "../RecordControls";
+import { useAnnouncement } from "../lib/announce";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import {
   boardShiftClock,
@@ -24,6 +26,8 @@ import {
 } from "../lib/schedulingPolicy";
 import type { Assignment, Schedule } from "../lib/schedules";
 import { ReviewDialog } from "./ReviewDialog";
+
+const overtimeLabel = editorFindingLabel("projected_overtime");
 
 // The board groups shifts by operational date and position. A call-off
 // follows the actual clock, including shifts starting on the next day.
@@ -57,8 +61,9 @@ function RestChip({
     minutes !== null && minutes < 0 ? " is-danger" : short ? " is-warn" : "";
   return (
     <span className={`cand-rest-chip${tone}`}>
-      {short ? "▲ " : ""}
+      {short && <span aria-hidden="true">▲ </span>}
       {restText(minutes, side)}
+      {short && <span className="visually-hidden"> (short)</span>}
     </span>
   );
 }
@@ -145,6 +150,10 @@ export function CallOff({
     text: string;
   } | null>(null);
   const [showBlocked, setShowBlocked] = useState(false);
+  // #2 Ephemeral phone-tree "No answer / Skip" list for this call-off session
+  const [skippedIds, setSkippedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const start = fromNativeDateTimeInput(from);
   const end = fromNativeDateTimeInput(to);
@@ -251,9 +260,36 @@ export function CallOff({
     return ranked.filter(
       (r) =>
         (showBlocked || !r.blocked) &&
+        !skippedIds.has(r.c.employee_id) &&
         (!matches || matches.has(r.c.employee_id)),
     );
-  }, [ranked, search, showBlocked, findStaffIds]);
+  }, [ranked, search, showBlocked, skippedIds, findStaffIds]);
+  const skippedList = useMemo(
+    () => ranked.filter((r) => skippedIds.has(r.c.employee_id)),
+    [ranked, skippedIds],
+  );
+
+  const staleText =
+    "This assignment has changed. Review the schedule before covering the absence.";
+  const replaceable = !!target && schedule.status === "draft" && !target.locked;
+  const ranking = replaceable && (query.loading || candidateRefresh === null);
+  // Read out the results of choosing a window or shift. A window typed into
+  // the custom fields is left silent, and so is the search, so neither
+  // speaks over each keystroke.
+  useAnnouncement(staleLink ? staleText : null, "assertive");
+  useAnnouncement(
+    absent && valid && !target && activePreset !== "custom"
+      ? "No remaining shifts overlap this absence window."
+      : null,
+  );
+  useAnnouncement(ranking ? "Ranking safe-to-work replacements…" : null);
+  useAnnouncement(
+    replaceable && !ranking && candidates && !visible.length && !search.trim()
+      ? ranked.length
+        ? "All replacements are blocked."
+        : "No other employees are available."
+      : null,
+  );
 
   function reset() {
     setSelected("");
@@ -280,18 +316,18 @@ export function CallOff({
       setTo(base.actual_end_datetime.slice(0, 16));
       return;
     }
-    const dayStr = base.schedule_date;
-    setFrom(`${dayStr}T00:00`);
-    setTo(`${moveDate(dayStr, preset === "three_days" ? 2 : 0)}T23:59`);
+    // A day is the civil day the shift starts on, midnight to midnight: the
+    // window a full-day PTO entry blocks. The schedule date can be the day
+    // before (a shift that starts after midnight), so it is not used here.
+    const day = base.actual_start_datetime.slice(0, 10);
+    setFrom(`${day}T00:00`);
+    setTo(`${moveDate(day, preset === "three_days" ? 3 : 1)}T00:00`);
   }
 
   const content = (
     <div className="calloff-triage">
       {staleLink ? (
-        <p role="alert" className="notice notice-error">
-          This assignment has changed. Review the schedule before covering the
-          absence.
-        </p>
+        <p className="notice notice-error">{staleText}</p>
       ) : !absent ? (
         <p className="muted">This schedule has no assigned shifts.</p>
       ) : (
@@ -393,8 +429,8 @@ export function CallOff({
           </div>
 
           {feedback && (
+            // The workspace announces this feedback; showing it is enough.
             <p
-              role="status"
               className={
                 feedback.failed ? "notice notice-error" : "notice notice-info"
               }
@@ -408,10 +444,18 @@ export function CallOff({
               Enter valid dates and times with the end after the start.
             </p>
           ) : !target ? (
-            <p role="status" className="notice notice-success">
-              No remaining shifts overlap this absence window. Record the time
-              off in Availability &amp; PTO if needed.
-            </p>
+            <div className="notice notice-success">
+              <p>
+                No remaining shifts overlap this absence window. Close the loop
+                by logging this absence in Availability &amp; PTO.
+              </p>
+              <Link
+                className="btn btn-sm btn-primary"
+                to={`/availability-pto?employee=${encodeURIComponent(person)}`}
+              >
+                Log sick time or PTO for {absent.name} →
+              </Link>
+            </div>
           ) : (
             <>
               <div className="calloff-shift-queue">
@@ -476,7 +520,7 @@ export function CallOff({
               ) : (
                 <>
                   {query.loading || candidateRefresh === null ? (
-                    <p role="status" className="status-line">
+                    <p className="status-line">
                       Ranking safe-to-work replacements…
                     </p>
                   ) : !candidates ? (
@@ -517,7 +561,7 @@ export function CallOff({
                       </p>
 
                       {!visible.length && (
-                        <p role="status" className="muted">
+                        <p className="muted">
                           {search.trim()
                             ? "No visible replacements match this search."
                             : ranked.length
@@ -571,9 +615,17 @@ export function CallOff({
                                       {blocked
                                         ? ["Blocked", ...messages].join(" · ")
                                         : c.weekly_overtime_minutes > 0
-                                          ? `+${formatHours(Math.min(c.weekly_overtime_minutes, c.added_paid_minutes))} OT${messages.length > 1 ? ` · ${messages[0]}` : ""}`
+                                          ? // The overtime figure replaces its own warning; show the next one.
+                                            [
+                                              `+${formatHours(Math.min(c.weekly_overtime_minutes, c.added_paid_minutes))} OT`,
+                                              ...messages
+                                                .filter(
+                                                  (m) => m !== overtimeLabel,
+                                                )
+                                                .slice(0, 1),
+                                            ].join(" · ")
                                           : messages.join(" · ") ||
-                                            "Ready · 0h OT"}
+                                            `Ready · ${formatHours(0)} OT`}
                                     </span>
                                     {!blocked && (
                                       <span
@@ -608,19 +660,36 @@ export function CallOff({
                                     )}
                                   </div>
                                   {!blocked && (
-                                    <button
-                                      type="button"
-                                      className={`btn btn-sm cand-quick-assign${clean ? " btn-primary" : ""}`}
-                                      disabled={busy}
-                                      onClick={() =>
-                                        onEdit(target, {
-                                          kind: "assign",
-                                          employee_id: c.employee_id,
-                                        })
-                                      }
-                                    >
-                                      {clean ? "Assign" : "Review…"}
-                                    </button>
+                                    <div className="cluster">
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm btn-quiet"
+                                        disabled={busy}
+                                        title="Mark voicemail or declined for this call-off session"
+                                        onClick={() =>
+                                          setSkippedIds((prev) => {
+                                            const next = new Set(prev);
+                                            next.add(c.employee_id);
+                                            return next;
+                                          })
+                                        }
+                                      >
+                                        No answer
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className={`btn btn-sm cand-quick-assign${clean ? " btn-primary" : ""}`}
+                                        disabled={busy}
+                                        onClick={() =>
+                                          onEdit(target, {
+                                            kind: "assign",
+                                            employee_id: c.employee_id,
+                                          })
+                                        }
+                                      >
+                                        {clean ? "Assign" : "Review…"}
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
                               </div>
@@ -628,6 +697,39 @@ export function CallOff({
                           },
                         )}
                       </div>
+
+                      {skippedList.length > 0 && (
+                        <div
+                          className="panel-quiet"
+                          style={{ padding: "8px 10px" }}
+                        >
+                          <div
+                            className="fine-print"
+                            style={{ marginBottom: 4 }}
+                          >
+                            Tried &amp; skipped this call-off (
+                            {skippedList.length})
+                          </div>
+                          <div className="cluster">
+                            {skippedList.map((r) => (
+                              <button
+                                key={r.c.employee_id}
+                                type="button"
+                                className="btn btn-sm btn-quiet"
+                                onClick={() =>
+                                  setSkippedIds((prev) => {
+                                    const next = new Set(prev);
+                                    next.delete(r.c.employee_id);
+                                    return next;
+                                  })
+                                }
+                              >
+                                {r.name} (no answer) · Undo
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="calloff-footer-actions">
                         <button

@@ -1,4 +1,4 @@
-import { type RecordFilter } from "../lib/records";
+import { isActive, type RecordFilter } from "../lib/records";
 import type { DraftSwitch } from "../hooks/useDraftSwitch";
 import { useId, useRef, useState } from "react";
 import { RecordStatusTag } from "../components/RecordStatusTag";
@@ -28,9 +28,67 @@ import {
   RecordFeedback,
   RecordFilterSelect,
 } from "../RecordControls";
-import { weekdayLabels } from "../lib/calendar";
+import { formatHours } from "../lib/duration";
+import { mondayFirst, weekdayLabels } from "../lib/calendar";
+import type { Weekday } from "../lib/ipc";
+import type { TimeOfDay } from "../lib/employees";
 import { endsNextDay, restrictionDescription } from "./format";
 import { RestrictionForm } from "./RestrictionForm";
+
+const MATRIX_BANDS: readonly {
+  id: TimeOfDay;
+  label: string;
+  start: string;
+  end: string;
+}[] = [
+  { id: "day", label: "Day (07–15)", start: "0700", end: "1500" },
+  { id: "evening", label: "Eve (15–23)", start: "1500", end: "2300" },
+  { id: "night", label: "Night (23–07)", start: "2300", end: "0700" },
+];
+/** Times are HHMM, the only form the backend accepts and stores. */
+const WHOLE_DAY = { start: "0000", end: "2359" } as const;
+
+const SHORT_DAY: Record<Weekday, string> = {
+  monday: "Mon",
+  tuesday: "Tue",
+  wednesday: "Wed",
+  thursday: "Thu",
+  friday: "Fri",
+  saturday: "Sat",
+  sunday: "Sun",
+};
+
+function findCellRestriction(
+  list: readonly EmployeeRestriction[],
+  weekday: Weekday,
+  band: (typeof MATRIX_BANDS)[number],
+): { record: EmployeeRestriction; viaBand: boolean } | null {
+  const activeList = list.filter(
+    (r) => r.archived_at === null && r.active_status === "active",
+  );
+  const wholeBand = activeList.find(
+    (r) =>
+      r.restriction_kind === "time_of_day_block" && r.time_of_day === band.id,
+  );
+  if (wholeBand) return { record: wholeBand, viaBand: true };
+  const exactCell = activeList.find(
+    (r) =>
+      r.restriction_kind === "recurring_day_time_block" &&
+      r.weekday === weekday &&
+      r.start_time === band.start &&
+      r.end_time === band.end,
+  );
+  if (exactCell) return { record: exactCell, viaBand: false };
+  const wholeDay = activeList.find(
+    (r) =>
+      r.restriction_kind === "recurring_day_time_block" &&
+      r.weekday === weekday &&
+      r.start_time === WHOLE_DAY.start &&
+      r.end_time === WHOLE_DAY.end,
+  );
+  if (wholeDay) return { record: wholeDay, viaBand: true };
+  return null;
+}
 
 const newRestriction: RestrictionData = {
   restriction_kind: "time_of_day_block",
@@ -164,6 +222,29 @@ export function EmployeeRestrictions({
       },
     );
   }
+  function saveMany(items: readonly RestrictionData[]) {
+    void run(
+      async () => {
+        let last = await createRestriction(employee.id, items[0]!);
+        if (last.status !== "success") return last;
+        for (const item of items.slice(1)) {
+          last = await createRestriction(employee.id, item);
+          if (last.status !== "success") return last;
+        }
+        return last;
+      },
+      {
+        success: `${items.length} restrictions saved.`,
+        onSuccess: () => {
+          setDraft(null);
+          refreshTimes();
+          focusHeading(true);
+        },
+        // Days saved before the failure stay saved; show them in the list.
+        onFailure: refreshTimes,
+      },
+    );
+  }
   function confirmArchive(restriction: EmployeeRestriction) {
     void run(() => archiveRestriction(restriction), {
       success: "Restriction archived.",
@@ -177,17 +258,156 @@ export function EmployeeRestrictions({
     });
   }
 
+  const activeTimeRules = timeCounts.data ?? [];
+
+  function toggleMatrixBand(band: (typeof MATRIX_BANDS)[number]) {
+    if (busy || archived) return;
+    const existing = activeTimeRules.find(
+      (r) =>
+        r.archived_at === null &&
+        r.active_status === "active" &&
+        r.restriction_kind === "time_of_day_block" &&
+        r.time_of_day === band.id,
+    );
+    if (existing) {
+      void run(() => archiveRestriction(existing), {
+        success: `Allowed ${band.label} shifts.`,
+        onSuccess: refreshTimes,
+      });
+    } else {
+      void run(
+        () =>
+          createRestriction(employee.id, {
+            restriction_kind: "time_of_day_block",
+            time_of_day: band.id,
+            weekday: null,
+            start_time: null,
+            end_time: null,
+            active_status: "active",
+            notes: null,
+          }),
+        {
+          success: `Blocked all ${band.label} shifts.`,
+          onSuccess: refreshTimes,
+        },
+      );
+    }
+  }
+
+  function toggleMatrixCell(
+    weekday: Weekday,
+    band: (typeof MATRIX_BANDS)[number],
+  ) {
+    if (busy || archived) return;
+    const hit = findCellRestriction(activeTimeRules, weekday, band);
+    if (hit) {
+      if (hit.viaBand) {
+        void run(() => archiveRestriction(hit.record), {
+          success:
+            "Removed whole-band or full-day block so you can refine individual slots.",
+          onSuccess: refreshTimes,
+        });
+        return;
+      }
+      void run(() => archiveRestriction(hit.record), {
+        success: `Opened ${SHORT_DAY[weekday]} ${band.label}.`,
+        onSuccess: refreshTimes,
+      });
+    } else {
+      void run(
+        () =>
+          createRestriction(employee.id, {
+            restriction_kind: "recurring_day_time_block",
+            time_of_day: null,
+            weekday,
+            start_time: band.start,
+            end_time: band.end,
+            active_status: "active",
+            notes: null,
+          }),
+        {
+          success: `Blocked ${SHORT_DAY[weekday]} ${band.label}.`,
+          onSuccess: refreshTimes,
+        },
+      );
+    }
+  }
+
+  function toggleMatrixDay(weekday: Weekday) {
+    if (busy || archived) return;
+    const existingDay = activeTimeRules.find(
+      (r) =>
+        r.archived_at === null &&
+        r.active_status === "active" &&
+        r.restriction_kind === "recurring_day_time_block" &&
+        r.weekday === weekday &&
+        r.start_time === WHOLE_DAY.start &&
+        r.end_time === WHOLE_DAY.end,
+    );
+    if (existingDay) {
+      void run(() => archiveRestriction(existingDay), {
+        success: `Opened ${weekdayLabels[weekday]}.`,
+        onSuccess: refreshTimes,
+      });
+    } else {
+      void run(
+        () =>
+          createRestriction(employee.id, {
+            restriction_kind: "recurring_day_time_block",
+            time_of_day: null,
+            weekday,
+            start_time: WHOLE_DAY.start,
+            end_time: WHOLE_DAY.end,
+            active_status: "active",
+            notes: null,
+          }),
+        {
+          success: `Blocked all shifts on ${weekdayLabels[weekday]}.`,
+          onSuccess: refreshTimes,
+        },
+      );
+    }
+  }
+
+  // Schedulable capacity calculation for the live matrix meter.
+  const openDayCount = mondayFirst.filter((day) =>
+    MATRIX_BANDS.some(
+      (band) => !findCellRestriction(activeTimeRules, day, band),
+    ),
+  ).length;
+  const blockedSlotCount = mondayFirst.reduce(
+    (sum, day) =>
+      sum +
+      MATRIX_BANDS.filter((band) =>
+        Boolean(findCellRestriction(activeTimeRules, day, band)),
+      ).length,
+    0,
+  );
+  const targetWeeklyMinutes =
+    employee.minimum_period !== "none" &&
+    employee.minimum_paid_minutes !== null &&
+    employee.minimum_paid_minutes > 0
+      ? employee.minimum_paid_minutes /
+        (employee.minimum_period === "two_week" ? 2 : 1)
+      : 0;
+  const estimatedCapacityMinutes = openDayCount * 12 * 60;
+  const capacityPct = Math.min(
+    100,
+    Math.round(((21 - blockedSlotCount) / 21) * 100),
+  );
+  const capacityTight =
+    targetWeeklyMinutes > 0 && estimatedCapacityMinutes < targetWeeklyMinutes;
+
   return (
     <section aria-labelledby={titleId}>
       <h2 id={titleId} ref={heading} tabIndex={-1} className="visually-hidden">
         Restrictions for {employee.display_name}
       </h2>
       <div
-        className="pill-row"
+        className="pill-row emp-restriction-tabs"
         role="tablist"
         aria-label="Restriction categories"
         onKeyDown={onSubTabKey}
-        style={{ marginBottom: 14 }}
       >
         <button
           type="button"
@@ -227,6 +447,15 @@ export function EmployeeRestrictions({
       <div className="tab-panel" {...panelProps(`${tabsId}-${subTab}`)}>
         {subTab === "times" && (
           <>
+            {!isActive(employee) && (
+              <div className="notice notice-warn">
+                <p>
+                  This employee is inactive or archived. Time restrictions stay
+                  saved but do not affect scheduling until the employee is
+                  active.
+                </p>
+              </div>
+            )}
             <div className="toolbar">
               <RecordFilterSelect
                 label="Status"
@@ -255,6 +484,112 @@ export function EmployeeRestrictions({
               }}
               reloadLabel="Reload restrictions and discard edits"
             />
+            {timeCounts.data && !timeCounts.error && (
+              <div className="restr-matrix-card">
+                <div
+                  className="cluster"
+                  style={{
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <div>
+                    <strong style={{ fontSize: 13 }}>
+                      Weekly restriction matrix
+                    </strong>
+                    <span className="fine-print" style={{ marginLeft: 8 }}>
+                      Click any cell, day header, or shift row to block or allow
+                    </span>
+                  </div>
+                  <span
+                    className={`tag ${capacityTight ? "tag-danger" : blockedSlotCount > 0 ? "tag-warn" : "tag-ok"}`}
+                  >
+                    {openDayCount}/7 days open · {21 - blockedSlotCount}/21
+                    slots
+                  </span>
+                </div>
+                <div
+                  className="restr-capacity-track"
+                  role="meter"
+                  aria-label="Open weekly shift slots"
+                  aria-valuenow={21 - blockedSlotCount}
+                  aria-valuemin={0}
+                  aria-valuemax={21}
+                  aria-valuetext={`${21 - blockedSlotCount} of 21 open`}
+                >
+                  <div
+                    className={`restr-capacity-fill${capacityTight ? " is-tight" : ""}`}
+                    style={{ width: `${capacityPct}%` }}
+                  />
+                </div>
+                <div
+                  className="restr-matrix-grid"
+                  role="group"
+                  aria-label="Weekly shift restrictions"
+                >
+                  <div className="restr-matrix-head" aria-hidden="true" />
+                  {mondayFirst.map((day) => (
+                    <button
+                      key={day}
+                      type="button"
+                      className="restr-matrix-head"
+                      disabled={busy || archived}
+                      title={`Toggle full-day block for ${weekdayLabels[day]}`}
+                      onClick={() => toggleMatrixDay(day)}
+                    >
+                      {SHORT_DAY[day]}
+                    </button>
+                  ))}
+                  {MATRIX_BANDS.map((band) => (
+                    <div key={band.id} style={{ display: "contents" }}>
+                      <button
+                        type="button"
+                        className="restr-matrix-head"
+                        disabled={busy || archived}
+                        title={`Toggle all ${band.label} shifts`}
+                        onClick={() => toggleMatrixBand(band)}
+                      >
+                        {band.label}
+                      </button>
+                      {mondayFirst.map((day) => {
+                        const hit = findCellRestriction(
+                          activeTimeRules,
+                          day,
+                          band,
+                        );
+                        const blocked = Boolean(hit);
+                        return (
+                          <button
+                            key={`${day}-${band.id}`}
+                            type="button"
+                            className={`restr-matrix-cell${blocked ? " is-blocked" : ""}`}
+                            disabled={busy || archived}
+                            title={`${weekdayLabels[day]} ${band.label}: ${blocked ? "Blocked (click to allow)" : "Allowed (click to block)"}`}
+                            onClick={() => toggleMatrixCell(day, band)}
+                          >
+                            <span className="visually-hidden">
+                              {weekdayLabels[day]} {band.label}:{" "}
+                            </span>
+                            {blocked ? "Blocked" : "Open"}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+                {capacityTight && (
+                  <p
+                    className="notice notice-warn"
+                    style={{ marginTop: 4, marginBottom: 0 }}
+                  >
+                    <strong>Capacity warning:</strong> Only {openDayCount} open{" "}
+                    {openDayCount === 1 ? "day remains" : "days remain"} (~
+                    {formatHours(estimatedCapacityMinutes)} max), which may
+                    prevent meeting {employee.display_name}’s{" "}
+                    {formatHours(targetWeeklyMinutes)} weekly minimum.
+                  </p>
+                )}
+              </div>
+            )}
             {rows.error ? (
               <LoadError message={rows.error} onRetry={rows.reload} />
             ) : rows.data === null || rows.stale ? (
@@ -262,9 +597,9 @@ export function EmployeeRestrictions({
                 Loading restrictions…
               </p>
             ) : rows.data.length === 0 ? (
-              <p className="muted">
-                No time or shift-type restrictions match this filter.
-              </p>
+              <div className="empty">
+                <p>No time or shift-type restrictions match this filter.</p>
+              </div>
             ) : (
               <ul className="ruled-list" aria-labelledby={titleId}>
                 {rows.data.map((r) => (
@@ -320,8 +655,10 @@ export function EmployeeRestrictions({
                 key={`${draft.restriction?.id ?? "new"}:${draft.restriction?.revision ?? 0}`}
                 edits={edits}
                 initial={draft.data}
+                isNew={draft.restriction === null}
                 busy={busy}
                 onSave={save}
+                onSaveMany={saveMany}
                 onCancel={() => {
                   setDraft(null);
                   setFeedback(null);

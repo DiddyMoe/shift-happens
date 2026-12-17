@@ -50,6 +50,7 @@ import {
   type Schedule,
 } from "../lib/schedules";
 import { localDateOrdinal, parseLocalDate } from "../lib/localDate";
+import { useAnnouncement } from "../lib/announce";
 import { EmployeeSchedule } from "./EmployeeSchedule";
 import { SetScheduleSection } from "./SetScheduleSection";
 import { EmployeeForm } from "./EmployeeForm";
@@ -57,7 +58,6 @@ import { EmployeeRestrictions } from "./EmployeeRestrictions";
 import { RoleMatrix } from "./RoleMatrix";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { assignmentWord, availabilityLabel, minimumDetail } from "./format";
-import { LabelSelect } from "./LabelSelect";
 import { plural } from "../lib/text";
 
 type EmployeeTab = "profile" | "eligibility" | "restrictions" | "schedule";
@@ -66,7 +66,6 @@ type SwitchTarget =
   | { kind: "new" }
   | { kind: "close" }
   | { kind: "link"; proceed: () => void };
-const typeFilterLabels = { all: "All types", ...employmentLabels };
 
 function staffInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -168,23 +167,42 @@ function EmployeeDirectory({
   const [employmentType, setEmploymentType] = useState<EmploymentType | "all">(
     "all",
   );
+  const [facet, setFacet] = useState<"all" | "night" | "weekend" | "explicit">(
+    "all",
+  );
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"profiles" | "matrix">("profiles");
-  const list = useCommandQuery(filter, () => listEmployees(filter, null, ""));
+  // The role matrix hides the status filter and shows active staff only, so
+  // it never reads a list that can hold no active employees.
+  const listFilter: RecordFilter =
+    viewMode === "matrix" && (filter === "inactive" || filter === "archived")
+      ? "current"
+      : filter;
+  const list = useCommandQuery(listFilter, () =>
+    listEmployees(listFilter, null, ""),
+  );
   const { label } = useMemo(() => staffLabels(list.data ?? []), [list.data]);
   const findStaff = useMemo(
     () => staffSearchIndex(list.data ?? [], label),
     [list.data, label],
   );
   const visible = useMemo(() => {
-    const matches = findStaff(search);
-    return employmentType === "all"
-      ? matches
-      : matches.filter((e) => e.employment_type === employmentType);
-  }, [findStaff, search, employmentType]);
+    let matches = findStaff(search);
+    if (employmentType !== "all") {
+      matches = matches.filter((e) => e.employment_type === employmentType);
+    }
+    if (facet === "night") {
+      matches = matches.filter((e) => e.can_work_night_shift);
+    } else if (facet === "weekend") {
+      matches = matches.filter((e) => e.can_work_weekends);
+    } else if (facet === "explicit") {
+      matches = matches.filter((e) => e.requires_explicit_availability);
+    }
+    return matches;
+  }, [findStaff, search, employmentType, facet]);
   const roster = useMemo(() => {
     const counts = {
-      active: 0,
+      total: 0,
       full_time: 0,
       part_time: 0,
       prn: 0,
@@ -192,19 +210,20 @@ function EmployeeDirectory({
       weekend: 0,
       explicit: 0,
     };
-    for (const e of list.data ?? []) {
-      if (!isActive(e)) continue;
-      counts.active++;
+    const source =
+      viewMode === "matrix"
+        ? (list.data ?? []).filter(isActive)
+        : (list.data ?? []);
+    for (const e of source) {
+      counts.total++;
       counts[e.employment_type]++;
       if (e.can_work_night_shift) counts.night++;
       if (e.can_work_weekends) counts.weekend++;
       if (e.requires_explicit_availability) counts.explicit++;
     }
     return counts;
-  }, [list.data]);
-  // The summary counts active staff, which these filters leave out.
-  const showRoster =
-    !list.stale && filter !== "inactive" && filter !== "archived";
+  }, [list.data, viewMode]);
+  const showRoster = !list.stale && roster.total > 0;
   // A save that finishes after you left and came back shows in the list.
   useOtherScreenChanges(() => {
     list.reload();
@@ -217,6 +236,11 @@ function EmployeeDirectory({
   } | null>(null);
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState(0);
+  const importedNotice =
+    imported > 0
+      ? `Imported ${imported} ${imported === 1 ? "employee" : "employees"}. Review eligibility and hours before generating.`
+      : "";
+  useAnnouncement(importedNotice);
   const [formDirty, setFormDirty] = useState(false);
   const [localSwitch, setPendingSwitch] = useState<SwitchTarget | null>(null);
   const saveActionRef = useRef<(() => boolean) | null>(null);
@@ -567,10 +591,9 @@ function EmployeeDirectory({
           }}
         />
       )}
-      {imported > 0 && (
-        <div className="notice notice-success" role="status">
-          Imported {imported} {imported === 1 ? "employee" : "employees"}.
-          Review eligibility and hours before generating.{" "}
+      {importedNotice && (
+        <div className="notice notice-success">
+          {importedNotice}{" "}
           <button
             type="button"
             className="btn btn-sm"
@@ -590,22 +613,19 @@ function EmployeeDirectory({
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
-        <RecordFilterSelect
-          label="Status"
-          value={filter}
-          onChange={(next) => {
-            setDeepLinkedId(null);
-            setFilter(next);
-          }}
-        />
-        <LabelSelect
-          label="Employment type"
-          labels={typeFilterLabels}
-          value={employmentType}
-          onChange={setEmploymentType}
-        />
-        {(filter !== "current" ||
+        {viewMode === "profiles" && (
+          <RecordFilterSelect
+            label="Status"
+            value={filter}
+            onChange={(next) => {
+              setDeepLinkedId(null);
+              setFilter(next);
+            }}
+          />
+        )}
+        {((viewMode === "profiles" && filter !== "current") ||
           employmentType !== "all" ||
+          facet !== "all" ||
           search.trim() !== "") && (
           <button
             type="button"
@@ -614,6 +634,7 @@ function EmployeeDirectory({
               setDeepLinkedId(null);
               setFilter("current");
               setEmploymentType("all");
+              setFacet("all");
               setSearch("");
             }}
           >
@@ -621,6 +642,92 @@ function EmployeeDirectory({
           </button>
         )}
       </div>
+      {showRoster && (
+        <div
+          className="pill-row"
+          role="group"
+          aria-label="Filter employees by type and capability"
+          style={{ marginBottom: 12 }}
+        >
+          <button
+            type="button"
+            className="pill"
+            aria-pressed={employmentType === "all" && facet === "all"}
+            onClick={() => {
+              setEmploymentType("all");
+              setFacet("all");
+            }}
+          >
+            {viewMode === "matrix" ? "All active" : "All"} ({roster.total})
+          </button>
+          <button
+            type="button"
+            className="pill"
+            aria-pressed={employmentType === "full_time"}
+            onClick={() =>
+              setEmploymentType((cur) =>
+                cur === "full_time" ? "all" : "full_time",
+              )
+            }
+          >
+            {employmentLabels.full_time} ({roster.full_time})
+          </button>
+          <button
+            type="button"
+            className="pill"
+            aria-pressed={employmentType === "part_time"}
+            onClick={() =>
+              setEmploymentType((cur) =>
+                cur === "part_time" ? "all" : "part_time",
+              )
+            }
+          >
+            {employmentLabels.part_time} ({roster.part_time})
+          </button>
+          <button
+            type="button"
+            className="pill"
+            aria-pressed={employmentType === "prn"}
+            onClick={() =>
+              setEmploymentType((cur) => (cur === "prn" ? "all" : "prn"))
+            }
+          >
+            {employmentLabels.prn} ({roster.prn})
+          </button>
+          <button
+            type="button"
+            className="pill"
+            aria-pressed={facet === "night"}
+            onClick={() =>
+              setFacet((cur) => (cur === "night" ? "all" : "night"))
+            }
+          >
+            Night-eligible ({roster.night})
+          </button>
+          <button
+            type="button"
+            className="pill"
+            aria-pressed={facet === "weekend"}
+            onClick={() =>
+              setFacet((cur) => (cur === "weekend" ? "all" : "weekend"))
+            }
+          >
+            Weekends ({roster.weekend})
+          </button>
+          {roster.explicit > 0 && (
+            <button
+              type="button"
+              className="pill"
+              aria-pressed={facet === "explicit"}
+              onClick={() =>
+                setFacet((cur) => (cur === "explicit" ? "all" : "explicit"))
+              }
+            >
+              Explicit avail. ({roster.explicit})
+            </button>
+          )}
+        </div>
+      )}
       <RecordFeedback
         feedback={feedback}
         busy={busy}
@@ -633,6 +740,8 @@ function EmployeeDirectory({
           employees={visible}
           label={label}
           onSelectEmployee={(emp) => {
+            // Keep the chosen employee in the profile list it returns to.
+            setFilter(listFilter);
             setViewMode("profiles");
             choose(emp);
           }}
@@ -701,14 +810,6 @@ function EmployeeDirectory({
                             </span>
                             {selected && dirty && <UnsavedIndicator />}
                             <RecordStatusTag record={employee} />
-                            {employee.holiday_group !== "none" && (
-                              <span className="emp-list-group">
-                                Grp {employee.holiday_group}
-                              </span>
-                            )}
-                          </span>
-                          <span className="record-meta">
-                            {employmentLabels[employee.employment_type]}{" "}
                             {schedule && minutes && (
                               <span
                                 className="tag employee-hours"
@@ -716,7 +817,12 @@ function EmployeeDirectory({
                               >
                                 {formatHours(minutes[employee.id] ?? 0)}
                               </span>
-                            )}{" "}
+                            )}
+                          </span>
+                          <span className="record-meta">
+                            {employmentLabels[employee.employment_type]}
+                            {employee.holiday_group !== "none" &&
+                              ` · Group ${employee.holiday_group.toUpperCase()}`}{" "}
                             · <MinimumPhrase rule={employee} />
                             {caps && (
                               <span className="emp-list-caps"> · {caps}</span>
@@ -768,7 +874,8 @@ function EmployeeDirectory({
                             </span>
                             {selection.employee.holiday_group !== "none" && (
                               <span className="tag">
-                                Group {selection.employee.holiday_group}
+                                Group{" "}
+                                {selection.employee.holiday_group.toUpperCase()}
                               </span>
                             )}
                             <RecordStatusTag record={selection.employee} />
@@ -1040,7 +1147,7 @@ function EmployeeDirectory({
                   <h2>Department roster summary</h2>
                   <p className="muted">
                     Select a staff member from the list to edit their profile,
-                    or open the department Role Matrix to audit capabilities and
+                    or open the department role matrix to audit capabilities and
                     position restrictions in bulk.
                   </p>
                 </div>
@@ -1049,9 +1156,15 @@ function EmployeeDirectory({
                     {showRoster && (
                       <div className="emp-kpi-grid">
                         <div className="emp-kpi-card">
-                          <span className="emp-kpi-label">Active roster</span>
+                          <span className="emp-kpi-label">
+                            {filter === "inactive"
+                              ? "Inactive staff"
+                              : filter === "archived"
+                                ? "Archived staff"
+                                : "Roster total"}
+                          </span>
                           <strong className="emp-kpi-val display">
-                            {roster.active}
+                            {roster.total}
                           </strong>
                           <span className="fine-print">
                             {roster.full_time} FT · {roster.part_time} PT ·{" "}
@@ -1086,7 +1199,7 @@ function EmployeeDirectory({
                         className="btn btn-primary"
                         onClick={() => setViewMode("matrix")}
                       >
-                        Open Role Matrix →
+                        Open role matrix →
                       </button>
                       {visible[0] && (
                         <button

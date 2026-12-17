@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useAnnouncement } from "../lib/announce";
 import { formatHours } from "../lib/duration";
 import { formatLocalDate } from "../lib/localDate";
 import { parseLocalDateTime } from "../lib/localDateTime";
@@ -64,6 +65,12 @@ export function IntervalPreview({
     JSON.stringify([shiftId, date, startOffset, endOffset]),
     () => previewCoverageInterval(shiftId, date, startOffset, endOffset),
   );
+  const summary =
+    preview.error || preview.loading || !preview.data
+      ? ""
+      : describe(preview.data);
+  useAnnouncement(preview.error, "assertive");
+  useAnnouncement(summary);
   return (
     <div className="panel-quiet pc-preview">
       <div className="toolbar">
@@ -81,7 +88,7 @@ export function IntervalPreview({
         </label>
       </div>
       {preview.error ? (
-        <div className="notice notice-error" role="alert">
+        <div className="notice notice-error">
           <p>{preview.error}</p>
         </div>
       ) : preview.loading || !preview.data ? (
@@ -90,7 +97,7 @@ export function IntervalPreview({
         </p>
       ) : (
         <div className="pc-interval-visual">
-          <p role="status">{describe(preview.data)}</p>
+          <p>{summary}</p>
           <IntervalBar preview={preview.data} />
         </div>
       )}
@@ -98,7 +105,17 @@ export function IntervalPreview({
   );
 }
 
-const dayPercent = (minutes: number) => `${(minutes / 1440) * 100}%`;
+const DAY_MINUTES = 1440;
+/** Shortest segment drawn, so a brief interval stays visible. */
+const MIN_SEGMENT = 15;
+const dayPercent = (minutes: number) => `${(minutes / DAY_MINUTES) * 100}%`;
+
+/** Places a segment on a 24-hour track and keeps all of it on the track. */
+function daySegment(startMinute: number, minutes: number) {
+  const width = Math.min(Math.max(minutes, MIN_SEGMENT), DAY_MINUTES);
+  const left = Math.min(Math.max(startMinute, 0), DAY_MINUTES - width);
+  return { left: dayPercent(left), width: dayPercent(width) };
+}
 
 function IntervalBar({ preview }: { preview: CoverageIntervalPreview }) {
   const start = parseLocalDateTime(preview.actual_start);
@@ -109,11 +126,13 @@ function IntervalBar({ preview }: { preview: CoverageIntervalPreview }) {
   const startDate = formatLocalDate(start.value.date);
   const endDate = formatLocalDate(end.value.date);
   const sameDay = startDate === endDate;
+  // An end at midnight closes the first day, so it draws no second day.
+  const oneDay = sameDay || eMin === 0;
   const startLabel = `${dayLabels[preview.actual_start_weekday].slice(0, 3)} ${startDate}`;
   const endLabel = `${dayLabels[preview.actual_end_weekday].slice(0, 3)} ${endDate}`;
   return (
     <div
-      className={`pc-interval-days${sameDay ? " is-single" : ""}`}
+      className={`pc-interval-days${oneDay ? " is-single" : ""}`}
       aria-hidden="true"
     >
       <div className="pc-interval-day">
@@ -121,26 +140,29 @@ function IntervalBar({ preview }: { preview: CoverageIntervalPreview }) {
         <span className="pc-interval-track">
           <span
             className="pc-interval-seg"
-            style={{
-              left: dayPercent(sMin),
-              width: dayPercent(
-                sameDay ? Math.max(15, eMin - sMin) : 1440 - sMin,
-              ),
-            }}
+            style={daySegment(sMin, sameDay ? eMin - sMin : DAY_MINUTES - sMin)}
           />
         </span>
+        <span className="pc-interval-axis">
+          <span>00</span>
+          <span>06</span>
+          <span>12</span>
+          <span>18</span>
+          <span>24</span>
+        </span>
       </div>
-      {!sameDay && (
+      {!oneDay && (
         <div className="pc-interval-day">
           <span className="pc-interval-day-label">{endLabel} (+1d)</span>
           <span className="pc-interval-track">
-            <span
-              className="pc-interval-seg"
-              style={{
-                left: "0%",
-                width: dayPercent(Math.max(15, eMin)),
-              }}
-            />
+            <span className="pc-interval-seg" style={daySegment(0, eMin)} />
+          </span>
+          <span className="pc-interval-axis">
+            <span>00</span>
+            <span>06</span>
+            <span>12</span>
+            <span>18</span>
+            <span>24</span>
           </span>
         </div>
       )}

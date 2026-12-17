@@ -90,39 +90,8 @@ export function CoverageItemForm({
           </h3>
         </div>
       </div>
-      <fieldset className="form-section" disabled={busy || archived}>
-        <legend>Coverage item</legend>
+      <fieldset className="emp-plain-fieldset" disabled={busy || archived}>
         <div className="fields">
-          <div>
-            <label>
-              Template
-              <select
-                required
-                aria-describedby={templateHelp}
-                value={data.coverage_template_id}
-                onChange={(e) =>
-                  setData((d) => ({
-                    ...d,
-                    coverage_template_id: e.target.value,
-                  }))
-                }
-              >
-                {listed(
-                  templates,
-                  initial.coverage_template_id,
-                  data.coverage_template_id,
-                ).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}, {dayLabels[t.day_type]}
-                    {statusSuffix(t)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="field-help" id={templateHelp}>
-              Moving an item can&rsquo;t leave a default template empty.
-            </p>
-          </div>
           <label>
             Position
             <select
@@ -190,8 +159,6 @@ export function CoverageItemForm({
               }}
             >
               {timings.map((t) => {
-                // Show an incompatible saved offset on an inactive record
-                // until the manager explicitly changes the timing or shift.
                 const valid = validTiming(t);
                 if (!valid && t.value !== timingValue) return null;
                 return (
@@ -203,25 +170,84 @@ export function CoverageItemForm({
               })}
             </select>
           </label>
-          <label>
-            Required count
-            <input
-              type="number"
-              required
-              min="1"
-              max="100"
-              step="1"
-              value={
-                Number.isFinite(data.required_count) ? data.required_count : ""
-              }
-              onChange={(e) =>
-                setData((d) => ({
-                  ...d,
-                  required_count: e.target.valueAsNumber,
-                }))
-              }
-            />
-          </label>
+          <div className="field-group">
+            <span className="field-label">Required staff</span>
+            <div className="pc-stepper-input">
+              <button
+                type="button"
+                className="btn btn-sm pc-step-btn"
+                disabled={
+                  busy ||
+                  archived ||
+                  !Number.isFinite(data.required_count) ||
+                  data.required_count <= 1
+                }
+                aria-label="Decrease required staff"
+                onClick={() =>
+                  setData((d) => ({
+                    ...d,
+                    required_count: Math.max(1, d.required_count - 1),
+                  }))
+                }
+              >
+                −
+              </button>
+              <input
+                type="number"
+                aria-label="Required staff"
+                required
+                min="1"
+                max="100"
+                step="1"
+                value={
+                  Number.isFinite(data.required_count)
+                    ? data.required_count
+                    : ""
+                }
+                onChange={(e) =>
+                  setData((d) => ({
+                    ...d,
+                    required_count: e.target.valueAsNumber,
+                  }))
+                }
+              />
+              <button
+                type="button"
+                className="btn btn-sm pc-step-btn"
+                disabled={
+                  busy ||
+                  archived ||
+                  (Number.isFinite(data.required_count) &&
+                    data.required_count >= 100)
+                }
+                aria-label="Increase required staff"
+                onClick={() =>
+                  setData((d) => ({
+                    ...d,
+                    required_count: Math.min(
+                      100,
+                      (Number.isFinite(d.required_count)
+                        ? d.required_count
+                        : 0) + 1,
+                    ),
+                  }))
+                }
+              >
+                +
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <IntervalPreview
+          shiftId={data.shift_template_id}
+          startOffset={data.actual_start_day_offset}
+          endOffset={data.actual_end_day_offset}
+          dayType={chosenTemplate?.day_type ?? template.day_type}
+          busy={busy}
+        />
+
+        <div className="fields rule-top">
           <SortOrderField
             value={data.sort_order}
             onChange={(sort_order) => setData((d) => ({ ...d, sort_order }))}
@@ -239,14 +265,43 @@ export function CoverageItemForm({
             }
           />
         </div>
+
+        {row && (
+          <details className="pc-item-move">
+            <summary>Move to a different template</summary>
+            <div className="pc-item-move-body">
+              <label>
+                Template
+                <select
+                  required
+                  aria-describedby={templateHelp}
+                  value={data.coverage_template_id}
+                  onChange={(e) =>
+                    setData((d) => ({
+                      ...d,
+                      coverage_template_id: e.target.value,
+                    }))
+                  }
+                >
+                  {listed(
+                    templates,
+                    initial.coverage_template_id,
+                    data.coverage_template_id,
+                  ).map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}, {dayLabels[t.day_type]}
+                      {statusSuffix(t)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="field-help" id={templateHelp}>
+                Moving an item can&rsquo;t leave a default template empty.
+              </p>
+            </div>
+          </details>
+        )}
       </fieldset>
-      <IntervalPreview
-        shiftId={data.shift_template_id}
-        startOffset={data.actual_start_day_offset}
-        endOffset={data.actual_end_day_offset}
-        dayType={chosenTemplate?.day_type ?? template.day_type}
-        busy={busy}
-      />
       <div className="form-actions">
         {!archived && (
           <button type="submit" className="btn btn-primary" disabled={busy}>

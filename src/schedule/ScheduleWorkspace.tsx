@@ -10,6 +10,7 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { pendingDrafts } from "../hooks/useWindowDraft";
 import type { GenerationResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
+import { useAnnouncement } from "../lib/announce";
 import type { Feedback } from "../lib/recordFeedback";
 import {
   getScheduleDashboard,
@@ -188,6 +189,9 @@ export function ScheduleWorkspace() {
     (generated?.id === resolvedId ? generated : null);
   const isCurrent =
     current?.kind === "current" && current.schedule.id === resolvedId;
+  useAnnouncement(
+    !resolvedId && loading && !loaded && !error ? "Loading schedules…" : null,
+  );
   return (
     <section
       className="page page-workspace"
@@ -275,9 +279,7 @@ export function ScheduleWorkspace() {
             )}
           </header>
           {loading && !loaded && !error && (
-            <p className="status-line" role="status">
-              Loading schedules…
-            </p>
+            <p className="status-line">Loading schedules…</p>
           )}
           {loaded && (
             <>
@@ -308,7 +310,13 @@ export function ScheduleWorkspace() {
         />
       )}
       {generating && (
-        <Suspense fallback={<p role="status">Loading schedule generator…</p>}>
+        <Suspense
+          fallback={
+            <p className="status-line" role="status">
+              Loading schedule generator…
+            </p>
+          }
+        >
           <GenerateDialog
             hasUnsavedNotes={hasUnsavedNotes}
             onCreated={created}

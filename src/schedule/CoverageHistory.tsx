@@ -1,12 +1,17 @@
-import { weekdayNames } from "../lib/calendar";
+import { shortWeekdays, weekdayNames } from "../lib/calendar";
 import { Activity, useMemo, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useLocalToday } from "../hooks/useLocalToday";
 import { desktopInvoke } from "../lib/ipc";
-import { localWeekday, parseLocalDate } from "../lib/localDate";
+import {
+  displayLocalDate,
+  localWeekday,
+  parseLocalDate,
+} from "../lib/localDate";
 
 import type { Schedule } from "../lib/schedules";
 import { HowItWorks, LoadError } from "../RecordControls";
+import { useAnnouncement } from "../lib/announce";
 import { Publication } from "./Publication";
 
 interface PositionDay {
@@ -21,11 +26,56 @@ interface Report {
   days: PositionDay[];
   publications: Record<string, string>;
 }
+/**
+ * One label per position: its name on the latest date. Position names need
+ * not be unique, so positions that share one are numbered in the order they
+ * first appear.
+ */
+function positionLabels(
+  rows: readonly {
+    positionId: string;
+    name: string;
+    first: string;
+    latest: string;
+  }[],
+) {
+  const positions = new Map<
+    string,
+    { name: string; first: string; latest: string }
+  >();
+  for (const row of rows) {
+    const seen = positions.get(row.positionId);
+    if (!seen) {
+      const { name, first, latest } = row;
+      positions.set(row.positionId, { name, first, latest });
+      continue;
+    }
+    if (row.latest > seen.latest) {
+      seen.latest = row.latest;
+      seen.name = row.name;
+    }
+    if (row.first < seen.first) seen.first = row.first;
+  }
+  const byName = new Map<string, [string, string][]>();
+  for (const [id, { name, first }] of positions)
+    byName.set(name, [...(byName.get(name) ?? []), [id, first]]);
+  const labels = new Map<string, string>();
+  for (const [name, ids] of byName) {
+    ids.sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
+    ids.forEach(([id], index) =>
+      labels.set(id, ids.length > 1 ? `${name} (${index + 1})` : name),
+    );
+  }
+  return labels;
+}
+
 function summarize(days: PositionDay[]) {
   const groups = new Map<
     string,
     {
+      positionId: string;
       name: string;
+      first: string;
       latest: string;
       weekday: number;
       dates: number;
@@ -44,7 +94,9 @@ function summarize(days: PositionDay[]) {
     const weekday = localWeekday(date.value);
     const key = weekday + ":" + day.position_id;
     const row = groups.get(key) ?? {
+      positionId: day.position_id,
       name: day.position,
+      first: day.date,
       latest: day.date,
       weekday,
       dates: 0,
@@ -57,6 +109,7 @@ function summarize(days: PositionDay[]) {
       row.latest = day.date;
       row.name = day.position;
     }
+    if (day.date < row.first) row.first = day.date;
     row.dates++;
     if (day.open_slots) row.gaps.push(day.date);
     row.slots += day.slots;
@@ -67,13 +120,16 @@ function summarize(days: PositionDay[]) {
     edited += day.edited;
     groups.set(key, row);
   }
-  const rows = [...groups.values()].sort(
-    (a, b) =>
-      b.gaps.length - a.gaps.length ||
-      b.open - a.open ||
-      a.name.localeCompare(b.name) ||
-      a.weekday - b.weekday,
-  );
+  const labels = positionLabels([...groups.values()]);
+  const rows = [...groups.values()]
+    .map((row) => ({ ...row, name: labels.get(row.positionId) ?? row.name }))
+    .sort(
+      (a, b) =>
+        b.gaps.length - a.gaps.length ||
+        b.open - a.open ||
+        a.name.localeCompare(b.name) ||
+        a.weekday - b.weekday,
+    );
   return { slots, open, edited, rows };
 }
 
@@ -104,31 +160,72 @@ export function CoverageHistory({
     250,
   );
   const [gapsOnly, setGapsOnly] = useState(false);
+  const [selectedPosition, setSelectedPosition] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<"gaps" | "publications">("gaps");
   const summary = useMemo(
     () => (report.data ? summarize(report.data.days) : null),
     [report.data],
   );
+  const heatmap = useMemo(() => {
+    if (!summary) return [];
+    const byPos = new Map<
+      string,
+      {
+        name: string;
+        weekdays: Map<number, { open: number; slots: number; gapDays: number }>;
+      }
+    >();
+    for (const r of summary.rows) {
+      let pos = byPos.get(r.positionId);
+      if (!pos) {
+        pos = { name: r.name, weekdays: new Map() };
+        byPos.set(r.positionId, pos);
+      }
+      const prev = pos.weekdays.get(r.weekday) ?? {
+        open: 0,
+        slots: 0,
+        gapDays: 0,
+      };
+      pos.weekdays.set(r.weekday, {
+        open: prev.open + r.open,
+        slots: prev.slots + r.slots,
+        gapDays: prev.gapDays + r.gaps.length,
+      });
+    }
+    return [...byPos.entries()]
+      .map(([id, pos]) => ({ id, ...pos }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [summary]);
+  // Publication rows read their saved dates once, on mount, so they wait for
+  // the report that matches these schedules rather than show an older one.
+  const waiting = report.loading || report.stale || !report.data;
+  useAnnouncement(!report.error && waiting ? "Loading coverage…" : null);
+  useAnnouncement(
+    !report.error && !waiting && !summary
+      ? "A shift has an invalid operational date."
+      : null,
+    "assertive",
+  );
   if (report.error)
     return <LoadError message={report.error} onRetry={report.reload} />;
-  if (report.loading || report.stale || !report.data)
-    return (
-      <p className="status-line" role="status">
-        Loading coverage…
-      </p>
-    );
+  if (waiting) return <p className="status-line">Loading coverage…</p>;
   if (!summary)
     return (
-      <p className="notice notice-error" role="alert">
+      <p className="notice notice-error">
         A shift has an invalid operational date.
       </p>
     );
   const repeated = summary.rows.filter((r) => r.gaps.length >= 2);
+  // Round down so any open slot keeps the rate below 100%.
   const fillRate =
     summary.slots > 0
-      ? Math.round(((summary.slots - summary.open) / summary.slots) * 100)
+      ? Math.floor(((summary.slots - summary.open) / summary.slots) * 100)
       : 100;
-  const rows = gapsOnly ? repeated : summary.rows;
+  const baseRows = gapsOnly ? repeated : summary.rows;
+  const rows = selectedPosition
+    ? baseRows.filter((r) => r.positionId === selectedPosition)
+    : baseRows;
+  const selectedName = heatmap.find((p) => p.id === selectedPosition)?.name;
   return (
     <>
       <div className="kpi-strip">
@@ -191,6 +288,85 @@ export function CoverageHistory({
 
       {/* Hidden, not unmounted, so open publication edits survive a tab switch. */}
       <Activity mode={subTab === "gaps" ? "visible" : "hidden"}>
+        {heatmap.length > 0 && (
+          <div style={{ marginBottom: 14 }}>
+            <div
+              className="cluster"
+              style={{ justifyContent: "space-between", marginBottom: 6 }}
+            >
+              <strong style={{ fontSize: 13 }}>
+                Chronic gap heatmap (position × weekday)
+              </strong>
+              {selectedName && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  onClick={() => setSelectedPosition(null)}
+                >
+                  Showing {selectedName} · Clear ×
+                </button>
+              )}
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Position</th>
+                    {shortWeekdays.map((d) => (
+                      <th key={d} scope="col" className="num">
+                        {d}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {heatmap.map(({ id, name: pos, weekdays: wk }) => (
+                    <tr key={id}>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn-link"
+                          aria-pressed={selectedPosition === id}
+                          onClick={() =>
+                            setSelectedPosition((cur) =>
+                              cur === id ? null : id,
+                            )
+                          }
+                        >
+                          <strong>{pos}</strong>
+                        </button>
+                      </td>
+                      {shortWeekdays.map((_, wd) => {
+                        const cell = wk.get(wd);
+                        const tone = !cell
+                          ? ""
+                          : cell.gapDays >= 2
+                            ? "tag-danger"
+                            : cell.open > 0
+                              ? "tag-warn"
+                              : "tag-ok";
+                        return (
+                          <td key={wd} className="num">
+                            {cell ? (
+                              <span
+                                className={`tag ${tone} display`}
+                                title={`${pos} on ${weekdayNames[wd]}: ${cell.open} open across ${cell.gapDays} dates (${cell.slots} total slots)`}
+                              >
+                                {cell.open > 0 ? `${cell.open} open` : "✓"}
+                              </span>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         {rows.length ? (
           <div className="review-results">
             <div className="table-wrap">
@@ -213,7 +389,7 @@ export function CoverageHistory({
                 </thead>
                 <tbody>
                   {rows.map((r) => (
-                    <tr key={`${r.weekday}:${r.name}`}>
+                    <tr key={`${r.weekday}:${r.positionId}`}>
                       <td>
                         <strong>{r.name}</strong>
                       </td>
@@ -228,7 +404,12 @@ export function CoverageHistory({
                                 {r.gaps.length} of {r.dates}
                               </span>
                             </summary>
-                            <div>{[...r.gaps].sort().join(", ")}</div>
+                            <div>
+                              {[...r.gaps]
+                                .sort()
+                                .map((d) => displayLocalDate(d))
+                                .join(", ")}
+                            </div>
                           </details>
                         ) : (
                           <span className="tag tag-ok display">

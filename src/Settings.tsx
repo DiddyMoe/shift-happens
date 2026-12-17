@@ -35,6 +35,7 @@ import {
   type ShiftCardStyle,
 } from "./lib/theme";
 import { THEME_CATEGORIES, THEMES } from "./lib/themes";
+import { useAnnouncement } from "./lib/announce";
 import { panelProps, tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import {
   Confirmation,
@@ -47,12 +48,12 @@ import {
 const labels: Record<SettingView["key"], string> = {
   workweek_start_weekday: "Workweek starts on",
   two_week_period_anchor_date: "Two-week pay period start",
-  publication_lead_days: "Publish before start (days)",
+  publication_lead_days: "Publication goal (days before schedule start)",
   max_consecutive_workdays: "Consecutive workday limit",
   quick_turnaround_rule_enabled: "Minimum rest rule",
   minimum_rest_minutes_between_shifts: "Minimum rest between shifts (hours)",
   theme_preference: "Color theme",
-  welcome_completed: "Welcome Guide completed",
+  welcome_completed: "Welcome guide completed",
   holiday_rotation_start_year: "Holiday rotation start year",
   weekly_overtime_threshold_minutes: "Weekly overtime threshold",
   local_workplace_time_policy: "Clock time policy",
@@ -185,6 +186,12 @@ function SettingForm({
   const [input, setDraft] = useState(() => draftText(setting));
   const draft = pending?.text ?? input;
   const stale = pending && pending.revision !== current.revision;
+  useAnnouncement(
+    stale
+      ? "This rule changed while you were editing. Copy your value, then cancel to see the saved rule."
+      : "",
+    "assertive",
+  );
   const [anchorChange, setAnchorChange] = useState<{
     value: SettingValue | null;
   } | null>(null);
@@ -344,6 +351,36 @@ function SettingForm({
                   step={1}
                 />
               )}
+              {current.key === "publication_lead_days" && (
+                <div
+                  className="pill-row"
+                  role="group"
+                  aria-label="Quick publication goal presets"
+                  style={{ marginTop: 6 }}
+                >
+                  {[7, 14, 21, 28].map((days) => (
+                    <button
+                      key={days}
+                      type="button"
+                      className="pill"
+                      disabled={busy}
+                      aria-pressed={draft === String(days)}
+                      onClick={() => edit(String(days))}
+                    >
+                      {days} days
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="pill"
+                    disabled={busy}
+                    aria-pressed={draft === ""}
+                    onClick={() => edit("")}
+                  >
+                    Off
+                  </button>
+                </div>
+              )}
               {current.value_type !== "boolean" && (
                 <div className="cluster" hidden={!changed && !busy}>
                   <button
@@ -383,7 +420,7 @@ function SettingForm({
           </p>
         )}
       {stale && (
-        <p role="alert" className="notice notice-warn">
+        <p className="notice notice-warn">
           This rule changed while you were editing. Copy your value, then cancel
           to see the saved rule.
         </p>
@@ -465,6 +502,9 @@ export function Settings({
   const [multiWeekLayout, setMultiWeekLayout] = useState<MultiWeekLayout>(
     rememberedMultiWeekLayout,
   );
+  const [themeFilter, setThemeFilter] = useState<
+    "all" | "light" | "dark" | "accessibility"
+  >("all");
   const tabParam = params.get("tab");
   const activeTab = SETTINGS_TABS.find((tab) => tab === tabParam) ?? "rules";
 
@@ -530,6 +570,14 @@ export function Settings({
         : null;
     return { turnaroundExample, maxDaysNum, wkName, periodDay };
   })();
+  const periodWarning = rulePreview?.periodDay
+    ? `The two-week pay period starts on a ${rulePreview.periodDay}, but workweeks start on ${rulePreview.wkName}. A pay period is normally two whole workweeks, so two-week limits and weekly overtime will not line up. Your payroll office can confirm both.`
+    : "";
+  // Read aloud when an edit brings the warning up, not on every visit.
+  const periodEdited =
+    drafts.has("two_week_period_anchor_date") ||
+    drafts.has("workweek_start_weekday");
+  useAnnouncement(periodEdited ? periodWarning : "");
 
   return (
     <section className="page" aria-labelledby="page-title">
@@ -564,7 +612,7 @@ export function Settings({
           {...tabProps(activeTab === "appearance", `${tabsId}-appearance`)}
           onClick={() => setTab("appearance")}
         >
-          Appearance &amp; Themes ({THEMES.length})
+          Appearance &amp; themes ({THEMES.length})
         </button>
         <button
           type="button"
@@ -572,78 +620,78 @@ export function Settings({
           {...tabProps(activeTab === "welcome", `${tabsId}-welcome`)}
           onClick={() => setTab("welcome")}
         >
-          Welcome &amp; System
+          Welcome &amp; system
         </button>
       </div>
 
       <div className="tab-panel" {...panelProps(`${tabsId}-${activeTab}`)}>
         {activeTab === "appearance" && (
           <div className="set-themes">
-            <section className="panel" style={{ marginBottom: 18 }}>
-              <div className="set-themes-intro" style={{ marginBottom: 14 }}>
-                <div>
-                  <h2 style={{ fontSize: 16, marginBottom: 4 }}>
-                    Board shift card style
-                  </h2>
-                  <p className="field-help" style={{ margin: 0 }}>
-                    Choose calm tinted cards with a crisp color accent bar
-                    (recommended for low eye strain in dark &amp; clinical
-                    themes) or classic solid-fill magnets.
-                  </p>
-                </div>
-                <div
-                  className="segmented"
-                  role="group"
-                  aria-label="Board shift card style"
-                >
-                  {cardStyles.map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={cardStyle === value}
-                      onClick={() => {
-                        setCardStyle(value);
-                        applyShiftCardStyle(value);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+            <section className="fluent-card set-board-display-card">
+              <div className="fluent-card-head">
+                <h2>Board display</h2>
+                <span className="tag tag-ok">Saves automatically</span>
               </div>
-              <div
-                className="set-themes-intro rule-top"
-                style={{ marginTop: 14, paddingTop: 14, marginBottom: 0 }}
-              >
-                <div>
-                  <h2 style={{ fontSize: 16, marginBottom: 4 }}>
-                    Multi-week board layout (4W &amp; 6W)
-                  </h2>
-                  <p className="field-help" style={{ margin: 0 }}>
-                    Keep the compact spreadsheet-style code grid (all 28 or 42
-                    days side by side), or switch to Pattern overview or
-                    Focus+Context (4W/6W heatmap strip above a full-detail week
-                    lens). Also available under Display on the Schedule board.
-                  </p>
+              <div className="fluent-card-body set-board-rows">
+                <div className="set-themes-intro">
+                  <div className="set-board-copy">
+                    <h3>Shift card style</h3>
+                    <p className="field-help">
+                      Choose calm tinted cards with a crisp color accent bar
+                      (recommended for low eye strain in dark &amp; clinical
+                      themes) or classic solid-fill magnets.
+                    </p>
+                  </div>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label="Board shift card style"
+                  >
+                    {cardStyles.map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={cardStyle === value}
+                        onClick={() => {
+                          setCardStyle(value);
+                          applyShiftCardStyle(value);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div
-                  className="segmented"
-                  role="group"
-                  aria-label="Multi-week board layout"
-                >
-                  {multiWeekLayouts.map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={multiWeekLayout === value}
-                      onClick={() => {
-                        setMultiWeekLayout(value);
-                        applyMultiWeekLayout(value);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                <div className="set-themes-intro rule-top set-board-row-sep">
+                  <div className="set-board-copy">
+                    <h3>Multi-week board layout (4W &amp; 6W)</h3>
+                    <p className="field-help">
+                      Keep the compact spreadsheet-style code grid (all 28 or 42
+                      days side by side), or switch to Pattern overview or
+                      Focus+Context (4W/6W heatmap strip above a full-detail
+                      week lens). Also available under View on the Schedule
+                      board.
+                    </p>
+                  </div>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label="Multi-week board layout"
+                  >
+                    {multiWeekLayouts.map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={multiWeekLayout === value}
+                        onClick={() => {
+                          setMultiWeekLayout(value);
+                          applyMultiWeekLayout(value);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </section>
@@ -654,11 +702,52 @@ export function Settings({
                 every screen. Shift cards automatically keep WCAG AA text
                 contrast on every theme.
               </p>
-              <span className="tag tag-ok">Saves automatically</span>
+              <div
+                className="pill-row"
+                role="group"
+                aria-label="Filter themes by tone"
+              >
+                {(
+                  [
+                    ["all", `All (${THEMES.length})`],
+                    ["light", "Light"],
+                    ["dark", "Dark"],
+                    ["accessibility", "Accessibility"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="pill"
+                    aria-pressed={themeFilter === value}
+                    onClick={() => setThemeFilter(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {THEME_CATEGORIES.map((category) => {
-              const group = THEMES.filter((item) => item.category === category);
+              const group = THEMES.filter((item) => {
+                if (item.category !== category) return false;
+                if (themeFilter === "light") {
+                  return (
+                    item.colorScheme === "light" ||
+                    item.colorScheme === "system"
+                  );
+                }
+                if (themeFilter === "dark") {
+                  return (
+                    item.colorScheme === "dark" || item.colorScheme === "system"
+                  );
+                }
+                if (themeFilter === "accessibility") {
+                  return item.category === "Accessibility";
+                }
+                return true;
+              });
+              if (group.length === 0) return null;
               return (
                 <section key={category} className="set-theme-group">
                   <h2>{category}</h2>
@@ -724,14 +813,9 @@ export function Settings({
                           ))}
                         </div>
                         {group.title === "Workweek and payroll" &&
-                          rulePreview?.periodDay && (
-                            <p className="notice notice-warn" role="status">
-                              The two-week pay period starts on a{" "}
-                              {rulePreview.periodDay}, but workweeks start on{" "}
-                              {rulePreview.wkName}. A pay period is normally two
-                              whole workweeks, so two-week limits and weekly
-                              overtime will not line up. Your payroll office can
-                              confirm both.
+                          periodWarning && (
+                            <p className="notice notice-warn">
+                              {periodWarning}
                             </p>
                           )}
                         {group.title === "Rest and consecutive-day rules" &&
@@ -763,7 +847,7 @@ export function Settings({
             <section className="panel set-welcome-card">
               <div className="set-welcome-head">
                 <div>
-                  <h2>Welcome Guide</h2>
+                  <h2>Welcome guide</h2>
                   <p className="field-help">
                     Replay the interactive tour, review your live setup
                     checklist, or pick a starter theme anytime. The guide
@@ -775,7 +859,7 @@ export function Settings({
                   className="btn btn-primary"
                   onClick={onOpenWelcome}
                 >
-                  Open Welcome Guide
+                  Open welcome guide
                 </button>
               </div>
               <label className="set-welcome-toggle">
@@ -785,7 +869,7 @@ export function Settings({
                   onChange={(e) => onToggleWelcomeOnStartup(e.target.checked)}
                 />
                 <span>
-                  Show the Welcome Guide automatically next time Shift Happens
+                  Show the welcome guide automatically next time Shift Happens
                   opens
                 </span>
               </label>

@@ -8,8 +8,9 @@ import { useRecordMutation } from "../hooks/useRecordMutation";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { desktopInvoke } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
-import { moveDate, parseLocalDate } from "../lib/localDate";
+import { displayLocalDate, moveDate, parseLocalDate } from "../lib/localDate";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
+import { useAnnouncement } from "../lib/announce";
 
 interface Day {
   date: string;
@@ -81,8 +82,8 @@ export function DateCoverage({
         }),
       {
         success: Object.keys(changes).length
-          ? "Coverage saved for " + date + "."
-          : "Default restored for " + date + ".",
+          ? "Coverage saved for " + displayLocalDate(date) + "."
+          : "Default restored for " + displayLocalDate(date) + ".",
         onSuccess: () => {
           refocus.current = true;
           query.reload();
@@ -104,27 +105,34 @@ export function DateCoverage({
             onChange={(e) => choose(e.target.value)}
           />
         </label>
-        <div className="cluster">
+        <div className="cluster" style={{ gap: 4 }}>
           <button
-            className="btn"
+            type="button"
+            className="btn btn-sm"
+            aria-label="Previous day"
+            title="Previous day"
             disabled={!previous || mutation.busy}
             onClick={() => choose(previous)}
           >
-            Previous day
+            ‹
           </button>
           <button
-            className="btn"
-            disabled={!next || mutation.busy}
-            onClick={() => choose(next)}
-          >
-            Next day
-          </button>
-          <button
-            className="btn"
+            type="button"
+            className="btn btn-sm"
             disabled={date === today || mutation.busy}
             onClick={() => choose(today)}
           >
             Today
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-label="Next day"
+            title="Next day"
+            disabled={!next || mutation.busy}
+            onClick={() => choose(next)}
+          >
+            ›
           </button>
         </div>
         {!!query.data?.saved_dates.length && (
@@ -139,7 +147,9 @@ export function DateCoverage({
                 Choose a date
               </option>
               {query.data.saved_dates.map((value) => (
-                <option key={value}>{value}</option>
+                <option key={value} value={value}>
+                  {displayLocalDate(value)}
+                </option>
               ))}
             </select>
           </label>
@@ -178,6 +188,8 @@ export function DateCoverage({
     </div>
   );
 }
+
+const NO_SHIFTS = "Keep at least one required shift on this date.";
 
 function DayEditor({
   day,
@@ -231,11 +243,32 @@ function DayEditor({
     clearFeedback();
     setValues((old) => old.map((v, i) => (i === index ? value : v)));
   }
+  function adjustAll(delta: number) {
+    clearFeedback();
+    setValues((old) =>
+      old.map((v) => {
+        // Number("") is 0, so a cleared field would silently become 0 or 1.
+        // Leave blank and invalid entries for the person to fix.
+        if (!/^\d{1,3}$/.test(v)) return v;
+        return String(Math.max(0, Math.min(100, Number(v) + delta)));
+      }),
+    );
+  }
+  function resetAllToBase() {
+    clearFeedback();
+    setValues(day.lines.map((line) => String(line.base_count)));
+  }
   function discard() {
     setValues(initial);
     clearFeedback();
   }
   const count = Object.keys(changes).length;
+  const staleNotice = stale
+    ? `The shift, template or holiday changed. The table previews coverage after clearing ${outdated} outdated ${outdated === 1 ? "count" : "counts"}.${missing > 0 ? ` ${missing} ${missing === 1 ? "shift is" : "shifts are"} no longer on this template.` : ""} Review these changes before generating a draft.`
+    : "";
+  const noShifts = valid && !total && day.lines.length > 0;
+  useAnnouncement(staleNotice, "assertive");
+  useAnnouncement(noShifts ? NO_SHIFTS : "");
   return (
     <section
       className={`stack${refreshing ? " is-refreshing" : ""}`}
@@ -247,7 +280,7 @@ function DayEditor({
         <DirtyBar
           dirty={edits.dirty}
           busy={busy}
-          saveLabel={`Save for ${day.date}`}
+          saveLabel={`Save for ${displayLocalDate(day.date)}`}
           saveDisabled={!valid || !total}
           onSave={() => save(changes)}
           onDiscard={discard}
@@ -268,31 +301,52 @@ function DayEditor({
         recurring templates stay unchanged. Enter 0 to omit a shift on this
         date.
       </p>
-      {stale && (
-        <p className="notice notice-warn" role="alert">
-          The shift, template or holiday changed. The table previews coverage
-          after clearing {outdated} outdated{" "}
-          {outdated === 1 ? "count" : "counts"}.
-          {missing > 0 &&
-            ` ${missing} ${missing === 1 ? "shift is" : "shifts are"} no longer on this template.`}{" "}
-          Review these changes before generating a draft.
-        </p>
-      )}
-      <div className="cluster">
-        <strong aria-live="polite">
-          {valid
-            ? `${total} required ${total === 1 ? "shift" : "shifts"} · ${formatHours(minutes)} paid`
-            : "Enter whole numbers from 0 to 100."}
-        </strong>
-        {!stale && (
-          <label className="choice-line">
-            <input
-              type="checkbox"
-              checked={changesOnly}
-              onChange={(e) => setChangesOnly(e.target.checked)}
-            />
-            Show only changes ({count})
-          </label>
+      {stale && <p className="notice notice-warn">{staleNotice}</p>}
+      <div className="cluster" style={{ justifyContent: "space-between" }}>
+        <div className="cluster">
+          <strong aria-live="polite">
+            {valid
+              ? `${total} required ${total === 1 ? "shift" : "shifts"} · ${formatHours(minutes)} paid`
+              : "Enter whole numbers from 0 to 100."}
+          </strong>
+          {!stale && (
+            <label className="choice-line">
+              <input
+                type="checkbox"
+                checked={changesOnly}
+                onChange={(e) => setChangesOnly(e.target.checked)}
+              />
+              Show only changes ({count})
+            </label>
+          )}
+        </div>
+        {!stale && day.lines.length > 0 && (
+          <div className="cluster" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => adjustAll(1)}
+            >
+              +1 all
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => adjustAll(-1)}
+            >
+              −1 all
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              disabled={busy || count === 0}
+              onClick={resetAllToBase}
+            >
+              Reset defaults
+            </button>
+          </div>
         )}
       </div>
       {day.lines.length === 0 ? (
@@ -305,7 +359,7 @@ function DayEditor({
                 <th scope="col">Position</th>
                 <th scope="col">Shift</th>
                 <th scope="col">Default</th>
-                <th scope="col">{day.date}</th>
+                <th scope="col">{displayLocalDate(day.date)}</th>
                 <th scope="col">{stale ? "Previously saved" : "Change"}</th>
               </tr>
             </thead>
@@ -327,7 +381,7 @@ function DayEditor({
                           {line.start_offset
                             ? " · +1d start"
                             : line.end_offset
-                              ? " · ☾ overnight"
+                              ? " · overnight"
                               : ""}
                         </div>
                       </div>
@@ -341,7 +395,7 @@ function DayEditor({
                           disabled={
                             busy || stale || (parsed !== null && parsed <= 0)
                           }
-                          aria-label={`Decrease ${line.position} ${line.shift} count on ${day.date}`}
+                          aria-label={`Decrease ${line.position} ${line.shift} count on ${displayLocalDate(day.date)}`}
                           onClick={() =>
                             edit(
                               i,
@@ -361,13 +415,7 @@ function DayEditor({
                           max={100}
                           step={1}
                           required
-                          aria-label={
-                            line.position +
-                            " " +
-                            line.shift +
-                            " required staff on " +
-                            day.date
-                          }
+                          aria-label={`${line.position} ${line.shift} required staff on ${displayLocalDate(day.date)}`}
                           disabled={busy || stale}
                           value={values[i]}
                           onFocus={() => setEditing(i)}
@@ -380,7 +428,7 @@ function DayEditor({
                           disabled={
                             busy || stale || (parsed !== null && parsed >= 100)
                           }
-                          aria-label={`Increase ${line.position} ${line.shift} count on ${day.date}`}
+                          aria-label={`Increase ${line.position} ${line.shift} count on ${displayLocalDate(day.date)}`}
                           onClick={() =>
                             edit(
                               i,
@@ -433,11 +481,7 @@ function DayEditor({
           )}
         </div>
       )}
-      {valid && !total && day.lines.length > 0 && (
-        <p className="notice notice-error" role="alert">
-          Keep at least one required shift on this date.
-        </p>
-      )}
+      {noShifts && <p className="notice notice-error">{NO_SHIFTS}</p>}
       <div className="cluster">
         {stale ? (
           count > 0 && (
@@ -455,7 +499,7 @@ function DayEditor({
             disabled={busy || !edits.dirty || !valid || !total}
             onClick={() => save(changes)}
           >
-            Save for {day.date}
+            Save for {displayLocalDate(day.date)}
           </button>
         )}
         {edits.dirty && (
@@ -492,15 +536,16 @@ function DayEditor({
         >
           {confirm === "outdated" ? (
             <p>
-              Use the preview for {day.date}? This clears {outdated} outdated
+              Use the preview for {displayLocalDate(day.date)}? This clears{" "}
+              {outdated} outdated
               {outdated === 1 ? " count" : " counts"} and keeps {count}{" "}
               unchanged
               {count === 1 ? " exception" : " exceptions"}.
             </p>
           ) : (
             <p>
-              Clear all saved changes and pending edits for {day.date} and use{" "}
-              {day.template} again?
+              Clear all saved changes and pending edits for{" "}
+              {displayLocalDate(day.date)} and use {day.template} again?
             </p>
           )}
         </Confirmation>

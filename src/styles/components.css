@@ -244,10 +244,6 @@
     flex: 2 1 220px;
     max-width: 360px;
   }
-  .toolbar > label.wide {
-    flex: 3 1 320px;
-    max-width: 600px;
-  }
   .toolbar-end {
     display: flex;
     flex-wrap: wrap;
@@ -484,6 +480,11 @@
     background: var(--danger-soft);
     color: var(--danger);
   }
+  .tag-info {
+    border-color: color-mix(in oklab, var(--marker) 40%, transparent);
+    background: var(--info-soft);
+    color: var(--marker);
+  }
 
   /* ---------- Notices (feedback) ---------- */
   .notice {
@@ -704,7 +705,36 @@
   }
   .dialog h2 {
     margin-bottom: 12px;
-    font-size: 20px;
+    font-size: 19px;
+    letter-spacing: -0.01em;
+  }
+  .dialog-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .dialog-head h2 {
+    margin: 0;
+  }
+  .dialog-tone-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 auto;
+    border-radius: 8px;
+  }
+  .dialog-tone-icon.is-warning {
+    background: var(--warn-soft);
+    color: var(--warn);
+    border: 1px solid color-mix(in oklab, var(--warn) 35%, transparent);
+  }
+  .dialog-tone-icon.is-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border: 1px solid color-mix(in oklab, var(--danger) 35%, transparent);
   }
   .dialog p + p {
     margin-top: 10px;
@@ -718,10 +748,10 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
-    margin: 24px -24px -24px;
-    padding: 14px 24px 20px;
+    margin: 22px -24px -24px;
+    padding: 13px 24px 18px;
     border-top: 1px solid var(--rule-alpha);
-    background: var(--board);
+    background: color-mix(in oklab, var(--board-2) 55%, var(--board));
   }
 
   /* ---------- Small pieces ---------- */
@@ -844,6 +874,38 @@
     margin-bottom: 18px;
     border-bottom: 1px solid var(--rule-alpha);
   }
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px 10px;
+    margin-bottom: -1px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      color 120ms ease,
+      border-color 120ms ease;
+  }
+  .tab:hover {
+    color: var(--ink);
+  }
+  .tab[aria-selected="true"],
+  .tab.is-active {
+    border-bottom-color: var(--highlight);
+    color: var(--ink);
+  }
+  /* Names the selected tab's content for screen readers without adding a box
+     to the layout. */
+  .tab-panel {
+    display: contents;
+  }
+
   /* ---------- Shared Fluent cards, switches & KPI strips ---------- */
   .fluent-card {
     border: 1px solid var(--rule-alpha);
@@ -972,36 +1034,100 @@
   .kpi-tile.is-danger .kpi-value {
     color: var(--danger);
   }
-  .tab {
-    display: inline-flex;
-    align-items: center;
+
+  /* ---------- Shared modern form primitives ---------- */
+  .field-group {
+    display: grid;
     gap: 6px;
-    padding: 8px 14px 10px;
-    margin-bottom: -1px;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
+    align-content: start;
+    min-width: 0;
+  }
+  .field-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .field-label-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .field-count {
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+  }
+  .field-count.is-error {
+    color: var(--danger);
+  }
+  .field-error {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--danger);
+    line-height: 1.4;
+  }
+  input[aria-invalid="true"],
+  textarea[aria-invalid="true"],
+  select[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+  .segmented-fill {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    width: 100%;
+    min-height: 34px;
+  }
+  .segmented-fill > button {
+    min-height: 28px;
+  }
+  .filter-segmented {
+    display: grid;
+    gap: 5px;
+    align-content: start;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .filter-segmented .segmented {
+    flex-wrap: wrap;
+  }
+  .time-input-wrap {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+  }
+  .time-input-field {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .time-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .time-preset {
+    min-height: 24px;
+    min-width: 44px;
+    padding: 2px 7px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 5px;
+    background: var(--board-2);
     color: var(--ink-2);
-    font: inherit;
-    font-size: 13.5px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
     font-weight: 600;
     cursor: pointer;
-    transition:
-      color 120ms ease,
-      border-color 120ms ease;
   }
-  .tab:hover {
+  .time-preset:hover {
+    border-color: var(--rule-strong);
     color: var(--ink);
   }
-  .tab[aria-selected="true"],
-  .tab.is-active {
-    border-bottom-color: var(--highlight);
+  .time-preset.is-active {
+    border-color: var(--accent);
+    background: var(--info-soft);
     color: var(--ink);
-  }
-  /* Names the selected tab's content for screen readers without adding a box
-     to the layout. */
-  .tab-panel {
-    display: contents;
   }
 
   /* ---------- Theme Swatch Cards (Settings & Welcome) ---------- */

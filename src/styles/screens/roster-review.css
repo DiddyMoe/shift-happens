@@ -5,7 +5,7 @@
     margin-block: 12px;
     padding: 14px;
     background: var(--board-2);
-    border: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     font-size: 13px;
     overflow-wrap: anywhere;
@@ -13,17 +13,55 @@
   .roster-review > h3 {
     margin: 0;
   }
+  .boundary-kpi-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .boundary-alert-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+  }
+  .boundary-alert-list > li {
+    margin: 0;
+  }
+  .boundary-details {
+    padding: 8px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board);
+  }
   .boundary-runs {
-    margin-top: 8px;
-    max-height: 30dvh;
-    overflow-y: auto;
-    overscroll-behavior-x: none;
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
   }
-  .boundary-runs .tag {
-    margin-left: 6px;
+  .boundary-run-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding: 7px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 7px;
+    background: var(--board-2);
+    margin: 0;
   }
-  .roster-review li + li {
+  .boundary-run-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .boundary-ot-wrap {
     margin-top: 8px;
+  }
+  .boundary-ot-table {
+    font-size: 12.5px;
   }
   .roster-review summary {
     cursor: pointer;
@@ -184,7 +222,7 @@
   .import-step-strip li.is-current {
     border-color: var(--highlight);
     background: var(--highlight-soft);
-    color: var(--highlight);
+    color: var(--highlight-ink);
   }
   .import-step-strip li.is-done {
     border-color: color-mix(in oklab, var(--ok) 45%, var(--rule));
@@ -297,5 +335,13 @@
   }
   .import-scroll select {
     min-width: 136px;
+  }
+  .roster-inline-label {
+    margin-top: 6px;
+    font-size: 12px;
+  }
+  .roster-row-seg button {
+    white-space: nowrap;
+    font-size: 12px;
   }
 }

@@ -86,10 +86,14 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
-  /* The main region receives programmatic focus after navigation; it is a
-     landmark target, not a control, so it does not draw a ring. */
+  /* Programmatic focus on landmarks, dialogs, and headings moves keyboard and
+     screen-reader context without drawing a control focus ring. */
   main:focus,
-  main:focus-visible {
+  main:focus-visible,
+  dialog:focus,
+  dialog:focus-visible,
+  :is(h1, h2, h3, section, aside, [popover])[tabindex="-1"]:focus,
+  :is(h1, h2, h3, section, aside, [popover])[tabindex="-1"]:focus-visible {
     outline: none;
   }
 
@@ -200,14 +204,30 @@
     clear: left;
   }
 
+  /* The padding gives the hover tint room; the negative margin keeps the
+     text aligned with its section, so the cap adds back the 12px. */
   summary {
+    width: fit-content;
+    max-width: calc(100% + 12px);
+    padding: 2px 6px;
+    margin: -2px -6px;
+    border-radius: 5px;
     cursor: pointer;
     color: var(--ink-2);
     font-size: 13px;
     font-weight: 600;
+    user-select: none;
+    transition:
+      color 110ms ease,
+      background-color 110ms ease;
   }
   summary:hover {
     color: var(--ink);
+    background: color-mix(in oklab, var(--rule) 42%, transparent);
+  }
+  summary:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
   }
   details[open] > summary {
     margin-bottom: 8px;

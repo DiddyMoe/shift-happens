@@ -1,3 +1,4 @@
+import { displayLocalDate } from "../lib/localDate";
 import { displayShiftInterval } from "../lib/localDateTime";
 import { useMemo, useState } from "react";
 import { useLocalToday } from "../hooks/useLocalToday";
@@ -9,6 +10,22 @@ import type { Schedule } from "../lib/schedules";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
 import { DirtySwitchDialog, LoadError } from "../RecordControls";
 import { ModalDialog } from "../components/ModalDialog";
+import { useAnnouncement } from "../lib/announce";
+import { CopyButton } from "../components/CopyPath";
+import { readPreference, writePreference } from "../lib/preferences";
+
+function readNotifiedSet(key: string): Set<string> {
+  try {
+    const raw = readPreference(key);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((x): x is string => typeof x === "string"))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
 
 interface ShiftChange {
   assignment_id: string;
@@ -196,6 +213,10 @@ export function RosterChanges({
 }) {
   const today = useLocalToday();
   const [busy, setBusy] = useState(false);
+  const notifiedKey = `shifthappens.notified.${source}.${schedule.id}.${schedule.revision}`;
+  const [notified, setNotified] = useState<Set<string>>(() =>
+    readNotifiedSet(notifiedKey),
+  );
   const dateEdit = useDraftSwitch();
   const close = () => dateEdit.change(onClose);
   const published = source === "published";
@@ -216,11 +237,43 @@ export function RosterChanges({
     [data, revision],
   );
   const ready = !!report;
+  const staffGroups = report?.groups.filter((g) => g.id !== null) ?? [];
+  const notifiedCount = staffGroups.filter(
+    (g) => g.id !== null && notified.has(g.id),
+  ).length;
+
+  // Keep the preference write out of the state updater, which must stay pure.
+  function toggleNotified(id: string) {
+    const next = new Set(notified);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    writePreference(notifiedKey, JSON.stringify([...next]));
+    setNotified(next);
+  }
+
+  function staffMessage(group: {
+    label: string;
+    removed: ShiftChange[];
+    added: ShiftChange[];
+  }) {
+    return [
+      `Hi ${group.label} — schedule update for ${schedule.name}:`,
+      ...group.removed.map(
+        (r) => `  Removed: ${displayShiftInterval(r)} (${r.position})`,
+      ),
+      ...group.added.map(
+        (a) => `  Added: ${displayShiftInterval(a)} (${a.position})`,
+      ),
+      "Please reply to confirm you received this update.",
+    ].join("\n");
+  }
+
   const baseline = published ? "publication" : "last final";
   const canRecord =
     published && schedule.status === "final" && !schedule.archived_at;
   const compactRecordOnly =
     Boolean(onRecorded) && !revision && !result.loading && !result.error;
+  useAnnouncement(result.loading ? "Comparing assignments…" : null);
   return (
     <ModalDialog
       portal
@@ -286,7 +339,7 @@ export function RosterChanges({
           </section>
         )}
         {result.loading ? (
-          <p role="status">Comparing assignments…</p>
+          <p>Comparing assignments…</p>
         ) : result.error ? (
           <LoadError message={result.error} onRetry={result.reload} />
         ) : !report ? (
@@ -320,6 +373,16 @@ export function RosterChanges({
                   <span className="kpi-label">Open slots filled</span>
                   <span className="kpi-value">{report.filled}</span>
                 </div>
+                {staffGroups.length > 0 && (
+                  <div
+                    className={`kpi-tile${notifiedCount === staffGroups.length ? " is-ok" : ""}`}
+                  >
+                    <span className="kpi-label">Staff notified</span>
+                    <span className="kpi-value">
+                      {notifiedCount}/{staffGroups.length}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
             <article className="schedule-print-preview">
@@ -328,8 +391,11 @@ export function RosterChanges({
                   {schedule.name} · Changes since {baseline}
                 </h2>
                 <p>
-                  {schedule.start_date} – {schedule.end_date} ·{" "}
-                  {published && <>Published {data?.published_on} · </>}
+                  {displayLocalDate(schedule.start_date)} –{" "}
+                  {displayLocalDate(schedule.end_date)} ·{" "}
+                  {published && data?.published_on && (
+                    <>Published {displayLocalDate(data.published_on)} · </>
+                  )}
                   {report.changed} changed{" "}
                   {report.changed === 1 ? "slot" : "slots"}
                 </p>
@@ -369,21 +435,64 @@ export function RosterChanges({
                         <th scope="col">Staff</th>
                         <th scope="col">Removed since {baseline}</th>
                         <th scope="col">Added to current roster</th>
+                        <th scope="col" className="export-controls">
+                          Dispatch
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {report.groups.map((g) => (
-                        <tr key={g.id ?? "open"}>
-                          <th scope="row">
-                            {g.previousLabel && g.previousLabel !== g.label && (
-                              <>{g.previousLabel} → </>
-                            )}
-                            {g.label}
-                          </th>
-                          <td>{shifts(g.removed, "removed")}</td>
-                          <td>{shifts(g.added, "added")}</td>
-                        </tr>
-                      ))}
+                      {report.groups.map((g) => {
+                        const key = g.id ?? "open";
+                        const isNotified = g.id !== null && notified.has(g.id);
+                        return (
+                          <tr
+                            key={key}
+                            style={isNotified ? { opacity: 0.72 } : undefined}
+                          >
+                            <th scope="row">
+                              {g.previousLabel &&
+                                g.previousLabel !== g.label && (
+                                  <>{g.previousLabel} → </>
+                                )}
+                              {g.label}
+                            </th>
+                            <td>{shifts(g.removed, "removed")}</td>
+                            <td>{shifts(g.added, "added")}</td>
+                            <td className="export-controls">
+                              {/* Messages and notices go to staff, not to the open shifts row. */}
+                              {g.id !== null && (
+                                <div
+                                  className="cluster"
+                                  style={{ gap: 6, flexWrap: "nowrap" }}
+                                >
+                                  <CopyButton
+                                    text={staffMessage(g)}
+                                    label="Copy message"
+                                    copied="Message copied"
+                                  />
+                                  <label
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: 4,
+                                      fontSize: 12,
+                                      cursor: "pointer",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={isNotified}
+                                      onChange={() => toggleNotified(g.id!)}
+                                    />
+                                    Notified
+                                  </label>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

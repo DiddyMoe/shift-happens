@@ -397,6 +397,8 @@ export function BoardRowHeader({
   row,
   view,
   openInWindow,
+  openRowCollapsed = false,
+  onToggleOpenRow,
   affected,
   staffMetrics,
   projected,
@@ -407,6 +409,8 @@ export function BoardRowHeader({
   row: ReturnType<typeof useBoardRows>["rows"][number];
   view: BoardView;
   openInWindow: number;
+  openRowCollapsed?: boolean | undefined;
+  onToggleOpenRow?: (() => void) | undefined;
   affected: boolean;
   staffMetrics: ReadonlyMap<string, StaffWindowMetrics> | null;
   projected: ReadonlyMap<string, StaffWindowMetrics> | null;
@@ -442,7 +446,7 @@ export function BoardRowHeader({
         : highNights
           ? {
               tone: "is-warn",
-              text: `☾${metrics.maxNightStreak}d`,
+              text: `${metrics.maxNightStreak}N`,
               title: `${metrics.maxNightStreak} consecutive night shifts in view`,
             }
           : {
@@ -496,10 +500,26 @@ export function BoardRowHeader({
             </span>
           )}
           {row.open ? (
-            <span className="board-row-meta">
-              {openInWindow} open in view
-              {openInWindow > 0 && " · Pinned"}
-            </span>
+            <div className="open-row-head-controls">
+              <span className="board-row-meta">
+                {openInWindow} open in view
+              </span>
+              {onToggleOpenRow && (
+                <button
+                  type="button"
+                  className="open-row-toggle-btn"
+                  aria-expanded={!openRowCollapsed}
+                  title={
+                    openRowCollapsed
+                      ? "Expand pinned open shifts row"
+                      : "Collapse pinned open shifts row to save space"
+                  }
+                  onClick={onToggleOpenRow}
+                >
+                  {openRowCollapsed ? "Expand ▸" : "Collapse ▾"}
+                </button>
+              )}
+            </div>
           ) : metrics ? (
             <>
               <StaffBulletBar
@@ -637,10 +657,6 @@ export function BoardLegend({
             ▲
           </span>
           <span>Warning</span>
-        </span>
-        <span className="board-legend-chip">
-          <span aria-hidden="true">☾</span>
-          <span>Night</span>
         </span>
         <span className="board-legend-chip">
           <span className="board-legend-open" aria-hidden="true" />

@@ -72,6 +72,9 @@
     background: var(--info-soft);
     font-variant-numeric: tabular-nums;
   }
+  .record-title .employee-hours {
+    margin-left: auto;
+  }
   .employee-schedule {
     display: grid;
     gap: 18px;
@@ -221,15 +224,18 @@
     display: grid;
     gap: 8px;
   }
+  /* The legend is the fieldset's first child so it names the week group;
+     a rendered legend sits outside the grid, so it carries its own gap. */
   .set-schedule-week-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
-  }
-  .set-schedule-week-head legend {
+    width: 100%;
     padding: 0;
-    margin: 0;
+    margin: 0 0 8px;
+  }
+  .set-schedule-week-label {
     font-size: 12px;
     font-weight: 700;
     text-transform: uppercase;
@@ -456,17 +462,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .emp-list-group {
-    padding: 0 5px;
-    border-radius: 4px;
-    background: var(--board);
-    border: 1px solid var(--rule-alpha);
-    color: var(--ink-2);
-    font-size: 10.5px;
-    font-weight: 700;
-    line-height: 16px;
-    flex: none;
   }
   .emp-list-caps {
     color: var(--ink-2);
@@ -738,8 +733,17 @@
   .role-matrix-table thead th.rm-pos-col {
     min-width: 68px;
     max-width: 120px;
+  }
+  .rm-pos-label {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rm-thin-tag {
+    margin-top: 2px;
+    font-size: 10px;
+    line-height: 15px;
+    padding: 0 4px;
   }
   .role-matrix-table .rm-group-end {
     border-right: 2px solid var(--rule-strong);
@@ -847,7 +851,171 @@
     z-index: 4;
     background: var(--board-2);
   }
+  /* Pinned totals cover a ring drawn outside them, so draw it inside. */
+  .role-matrix-table tfoot :is(th, td):focus-visible {
+    outline-offset: -2px;
+  }
   .rm-foot-count.is-low {
     color: var(--warn);
+  }
+
+  /* ---------- Employee Form Fluent Cards, Rules & Weekend Strip ---------- */
+  .emp-cards-stack {
+    display: grid;
+    gap: 14px;
+  }
+  .emp-cards-stack[hidden] {
+    display: none;
+  }
+  .emp-plain-fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  .emp-rule-stack {
+    display: grid;
+    gap: 10px;
+  }
+  .emp-rule-card {
+    display: grid;
+    gap: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .emp-rule-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+  .emp-rule-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--rule-alpha);
+  }
+  .emp-switch-row {
+    padding: 4px 2px;
+  }
+  .emp-switch-row .field-help {
+    margin-top: 2px;
+  }
+  .emp-toggle-group {
+    display: grid;
+    gap: 6px;
+  }
+  .emp-toggle-group-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .emp-pref-row {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule-alpha);
+  }
+  .emp-weekend-box {
+    display: grid;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .emp-weekend-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 16px;
+  }
+  .emp-weekend-date {
+    flex: 0 1 210px;
+  }
+  .emp-weekend-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+    gap: 6px;
+  }
+  .emp-weekend-pill {
+    display: grid;
+    gap: 2px;
+    padding: 7px 6px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--well);
+    color: var(--ink);
+    text-align: center;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease;
+  }
+  .emp-weekend-pill:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+  }
+  .emp-weekend-pill.is-work {
+    border-color: var(--accent);
+    background: var(--info-soft);
+  }
+  .emp-weekend-pill.is-off {
+    background: transparent;
+  }
+  .emp-weekend-pill-date {
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .emp-weekend-pill-state {
+    font-family: var(--font-display);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+  }
+  .emp-weekend-pill.is-work .emp-weekend-pill-state {
+    color: var(--marker);
+  }
+
+  /* ---------- Restrictions Hub & 24h Blocked Clock ---------- */
+  .emp-restriction-tabs {
+    margin-bottom: 14px;
+  }
+  .emp-block-clock {
+    display: grid;
+    gap: 4px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board);
+  }
+  .emp-block-clock-track {
+    position: relative;
+    height: 16px;
+    border-radius: 5px;
+    background: var(--well);
+    border: 1px solid var(--rule-alpha);
+    overflow: hidden;
+  }
+  .emp-block-clock-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: var(--danger);
+    opacity: 0.75;
+  }
+  .emp-block-clock-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--ink-3);
   }
 }

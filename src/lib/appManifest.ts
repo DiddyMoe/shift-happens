@@ -77,7 +77,7 @@ export const managerRoutes = [
     label: "Settings",
     group: "utility",
     detail:
-      "Color themes, workweek and pay-period rules, rest limits, and Welcome Guide",
+      "Color themes, workweek and pay-period rules, rest limits, and welcome guide",
   },
   {
     path: "/about",
@@ -128,30 +128,30 @@ export const welcomeTourAreas: readonly {
 }[] = [
   {
     id: "schedule",
-    title: "Schedule & Board",
+    title: "Schedule & board",
     routeKeys: ["schedule", "schedules"],
     summary:
       "Generate a monthly or custom draft, view shifts by staff or position, jump between weeks, review rule issues, and finalize when you are ready to print or export.",
   },
   {
     id: "people",
-    title: "Employees & Availability",
+    title: "Employees & availability",
     routeKeys: ["employees", "availability_pto"],
     summary:
       "Keep staff profiles, hour limits, rotations, and every restriction organized in clear tabs, alongside employee availability and time-off requests.",
   },
   {
     id: "setup",
-    title: "Shifts, Coverage & Holidays",
+    title: "Shifts, coverage & holidays",
     routeKeys: ["shift_templates", "positions_coverage", "holidays"],
     summary:
       "Customize shift hours, board colors, daily staffing targets, and alternating holiday sets. Ready-to-use defaults are already pre-loaded for you.",
   },
   {
     id: "settings",
-    title: "Themes, Rules & Backups",
+    title: "Themes, rules & backups",
     routeKeys: ["settings", "backup"],
-    summary: `Choose from ${THEMES.length} accessible color themes, configure workweek and rest rules, reopen this Welcome Guide anytime, and save verified local backups.`,
+    summary: `Choose from ${THEMES.length} accessible color themes, configure workweek and rest rules, reopen this welcome guide anytime, and save verified local backups.`,
   },
 ];
 
@@ -337,7 +337,7 @@ export const howTo = [
     title: "Print or export",
     text: [
       "The wall grid offers Letter or A4 landscape. Choose Larger text or Fit week to one sheet. Check wrapped names and the estimated print pages. Very long weeks continue on another sheet.",
-      "Print opens a paper preview where you can choose a monochrome-safe Breakroom Wall Grid (by staff), a compact summary table, or the full shift detail log. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
+      "Print opens a paper preview where you can choose a monochrome-safe breakroom wall grid (by staff), a compact summary table, or the full shift detail log. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
       "Staff copy excludes notes and internal IDs. Choose Manager detail for internal records. Check the preview before sharing. Use Excel for names outside the PDF font’s supported Latin scripts.",
     ],
   },
@@ -363,60 +363,126 @@ export const howTo = [
     ],
   },
   {
-    title: "Customize appearance & Welcome Guide",
+    title: "Customize appearance & welcome guide",
     text: [
-      `Shift Happens includes ${THEMES.length} color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from Settings → Appearance & Themes or the quick Theme button in the sidebar footer.`,
-      "To revisit the first-time walkthrough or check your setup progress, open Settings → Welcome & System and select Open Welcome Guide.",
+      `Shift Happens includes ${THEMES.length} color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from Settings → Appearance & themes or the lighting and theme button in the sidebar footer.`,
+      "To revisit the first-time walkthrough or check your setup progress, open Settings → Welcome & system and select Open welcome guide.",
     ],
   },
 ] as const;
 
-export const shortcuts = [
-  { keys: "Ctrl+K", action: "Open Quick Jump (screens, actions, and themes)" },
+/** The one shortcut list: Help, the Welcome guide (first six) and the "?"
+ * overlay all show it, so a shortcut is described in one place. */
+export const shortcutCategories = [
+  "Navigation",
+  "Board editing",
+  "Selection and swaps",
+  "Views and tools",
+] as const;
+
+export const shortcuts: readonly {
+  readonly keys: string;
+  readonly action: string;
+  readonly category: (typeof shortcutCategories)[number];
+}[] = [
+  {
+    keys: "Ctrl+K",
+    action: "Open quick jump (screens, actions, and themes)",
+    category: "Navigation",
+  },
   {
     keys: "Ctrl+I",
-    action:
-      "Open Morning Triage (pending PTO, due drafts, publication & backup)",
+    action: "Open the Inbox (pending PTO, due drafts, publication & backup)",
+    category: "Navigation",
   },
-  { keys: "Ctrl+B", action: "Collapse or expand the navigation sidebar" },
-  { keys: "/", action: "Focus the staff or position filter on Schedule" },
-  { keys: "F1", action: "Open Help and Quick Reference" },
-  { keys: "Ctrl+Z", action: "Undo the last shift edit or swap (Schedule)" },
+  {
+    keys: "Ctrl+B",
+    action: "Collapse or expand the navigation sidebar",
+    category: "Navigation",
+  },
+  {
+    keys: "/",
+    action: "Focus the staff or position filter on Schedule",
+    category: "Navigation",
+  },
+  {
+    keys: "F1",
+    action: "Open help and quick reference",
+    category: "Navigation",
+  },
+  {
+    keys: "Ctrl+Z",
+    action: "Undo the last shift edit or swap (Schedule)",
+    category: "Board editing",
+  },
   {
     keys: "Ctrl+Y or Ctrl+Shift+Z",
     action: "Redo a shift edit or swap (Schedule)",
+    category: "Board editing",
   },
-  { keys: "Ctrl+P", action: "Open Print preview for the active schedule" },
+  {
+    keys: "?",
+    action: "Show these keyboard shortcuts",
+    category: "Navigation",
+  },
+  {
+    keys: "Ctrl+P",
+    action: "Open Print preview for the active schedule",
+    category: "Views and tools",
+  },
+  {
+    keys: "F",
+    action: "Show or hide the free staff panel (Schedule)",
+    category: "Views and tools",
+  },
   {
     keys: "Arrow keys",
     action:
       "Left and right step through shifts and daily coverage. Up and down stay on one day.",
+    category: "Views and tools",
   },
-  { keys: "Home / End", action: "Jump to the first or last board control" },
+  {
+    keys: "Home / End",
+    action: "Jump to the first or last board control",
+    category: "Views and tools",
+  },
   {
     keys: "PgUp / PgDn",
     action: "Change periods while focused on the schedule grid",
+    category: "Views and tools",
   },
   {
     keys: "R / S / L / O",
-    action: "On a focused shift: Reassign, Swap, Lock/Unlock, or Mark Open",
+    action: "On a focused shift: Reassign, Swap, Lock/Unlock, or Mark open",
+    category: "Board editing",
   },
   {
     keys: "B",
-    action: "Toggle Quick-Fill Stamp Brush on the staff schedule board",
+    action: "Turn quick-fill mode on or off on the staff schedule board",
+    category: "Board editing",
   },
   {
     keys: "Ctrl/Shift+Click",
-    action: "Multi-select shifts for batch Lock, Unlock, or Mark Open",
+    action: "Multi-select shifts for batch Lock, Unlock, or Mark open",
+    category: "Selection and swaps",
   },
-  { keys: "Escape", action: "Close the open dialog, drawer, or cancel swap" },
+  {
+    keys: "Escape",
+    action: "Close the open dialog, drawer, or cancel swap",
+    category: "Selection and swaps",
+  },
   {
     keys: "Tab / Shift+Tab",
     action:
       "Move between controls or enter and leave the board at the last focused shift",
+    category: "Navigation",
   },
-  { keys: "Alt+Left / Alt+Right", action: "Navigate back or forward" },
-] as const;
+  {
+    keys: "Alt+Left / Alt+Right",
+    action: "Navigate back or forward",
+    category: "Navigation",
+  },
+];
 
 export const privacy = [
   {
@@ -441,7 +507,7 @@ export const limitations = [
   "Designed for one department manager on one Windows computer, with no employee self-service, cloud sync, or automatic updates.",
   "Hour totals, minimums, maximums, and overtime reflect only the open schedule, not shifts worked elsewhere. Period minimums are enforced in full only when the schedule covers the entire period.",
   "Automatic generation and rule enforcement use the active schedule. Finalize also offers a separate advisory review of overlaps, rest and weekly overtime across selected adjacent final rosters.",
-  "Shift Happens is an administrative planning aid and supplements—rather than replaces—your hospital's official scheduling, timekeeping, and payroll systems.",
+  "Shift Happens is an administrative scheduling aid and supplements—rather than replaces—your hospital's official scheduling, timekeeping, and payroll systems.",
 ] as const;
 
 /** Shared scheduling-notes compliance reminder used across forms. */

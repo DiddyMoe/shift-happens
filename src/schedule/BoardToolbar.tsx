@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { MenuChevron, Popover } from "../Popover";
+import { displayLocalDate } from "../lib/localDate";
 import type { useBoardNavigation } from "./useBoardNavigation";
 import type { useBoardPreferences } from "./useBoardPreferences";
 import type { useBoardRows } from "./useBoardRows";
@@ -62,7 +63,9 @@ function PeriodControls({ navigation, preferences, gridView }: PeriodProps) {
         </select>
       ) : (
         <p className="week-label" aria-live="polite">
-          {first} to {last}
+          {first && last
+            ? `${displayLocalDate(first)} – ${displayLocalDate(last)}`
+            : first}
         </p>
       )}
       <button
@@ -131,6 +134,44 @@ interface ToolbarProps extends PeriodProps {
   brushMode?: string | null | undefined;
   brushOptions?: readonly BrushOption[] | undefined;
   onBrushChange?: ((next: string | null) => void) | undefined;
+  benchOpen?: boolean | undefined;
+  onToggleBench?: (() => void) | undefined;
+  callOffOpen?: boolean | undefined;
+  onOpenCallOff?: (() => void) | undefined;
+  handoffClockMode?: boolean | undefined;
+  onHandoffClockMode?: ((clock: boolean) => void) | undefined;
+}
+
+function QuickFillIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M9.2 1.8 3.6 8.8h4.1l-.9 5.4 5.6-7H8.3l.9-5.4Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function PanelRightIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
+      <rect
+        x="1.8"
+        y="2.5"
+        width="12.4"
+        height="11"
+        rx="1.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <path d="M10.2 2.5v11" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  );
 }
 
 export function BoardToolbar({
@@ -144,6 +185,12 @@ export function BoardToolbar({
   brushMode = null,
   brushOptions = [],
   onBrushChange,
+  benchOpen = false,
+  onToggleBench,
+  callOffOpen = false,
+  onOpenCallOff,
+  handoffClockMode = false,
+  onHandoffClockMode,
 }: ToolbarProps) {
   const {
     view,
@@ -172,31 +219,11 @@ export function BoardToolbar({
   const hasBoardFilters =
     filterText.trim() !== "" || quickFilter !== "all" || hideEmpty;
   const isMultiWeek = horizon === "4w" || horizon === "6w";
-
-  const keyGuide = (
-    <>
-      <strong>Board shortcuts</strong>
-      <p>
-        <kbd>Tab</kbd> or <kbd>Shift+Tab</kbd> enters or leaves the board.
-      </p>
-      <p>
-        <kbd>←</kbd> <kbd>→</kbd> move through shifts and daily coverage in
-        reading order. <kbd>↑</kbd> <kbd>↓</kbd> stay on the same day.
-      </p>
-      <p>
-        <kbd>Home</kbd> / <kbd>End</kbd> jump to the first or last control.{" "}
-        <kbd>PgUp</kbd> / <kbd>PgDn</kbd> change periods.
-      </p>
-      <p>
-        <kbd>Enter</kbd> opens a shift.
-        {!readOnly &&
-          " R reassigns, S starts or completes a swap, L toggles the lock, O marks a shift open, B toggles the quick-fill brush, and Ctrl/Shift+Click multi-selects shifts for batch actions. Right-click a shift or staff row for quick actions. Escape cancels."}
-      </p>
-      <p>
-        <kbd>F1</kbd> opens Help.
-      </p>
-    </>
-  );
+  const activeViewOverlays =
+    (view === "employees" && fatigueLens ? 1 : 0) +
+    (view === "employees" && showOverlay ? 1 : 0);
+  const hasViewCustomization =
+    activeViewOverlays > 0 || hideEmpty || density === "compact" || showLegend;
 
   return (
     <div className="board-toolbar">
@@ -211,6 +238,30 @@ export function BoardToolbar({
       </div>
 
       <div className="board-controls">
+        {view === "handoff" && onHandoffClockMode && (
+          <div
+            className="segmented handoff-mode"
+            role="group"
+            aria-label="Handoff view mode"
+          >
+            <button
+              type="button"
+              aria-pressed={!handoffClockMode}
+              onClick={() => onHandoffClockMode(false)}
+            >
+              24h timeline &amp; scrubber
+            </button>
+            <button
+              type="button"
+              aria-pressed={handoffClockMode}
+              onClick={() => onHandoffClockMode(true)}
+            >
+              Cross-schedule clock
+            </button>
+          </div>
+        )}
+
+        {/* Zone 1: Search & actual shift filters */}
         {view !== "handoff" && (
           <input
             ref={filterInputRef}
@@ -228,186 +279,29 @@ export function BoardToolbar({
             onChange={(e) => setFilter(e.target.value)}
           />
         )}
-        {view === "employees" && !readOnly && onBrushChange && (
-          <button
-            type="button"
-            className="pill"
-            aria-pressed={brushMode !== null}
-            onClick={() =>
-              onBrushChange(
-                brushMode !== null ? null : (brushOptions[0]?.key ?? "__any__"),
-              )
-            }
-            title="Toggle Quick-Fill Stamp Brush (B) — click empty staff cells to fill matching open shifts or add shifts"
-          >
-            Brush
-          </button>
-        )}
-        {view === "employees" && (
-          <button
-            type="button"
-            className="pill"
-            aria-pressed={fatigueLens}
-            onClick={() => setFatigueLens(!fatigueLens)}
-            title="Highlight quick turnarounds, night streaks, and consecutive-day stretches on the board"
-          >
-            Fatigue
-          </button>
-        )}
-        {view === "employees" && (
-          <button
-            type="button"
-            className="pill"
-            aria-pressed={showOverlay}
-            aria-busy={overlay.loading}
-            onClick={() => setShowOverlay(!showOverlay)}
-            title="Show approved/requested PTO and availability overlays on empty cells"
-          >
-            Availability
-          </button>
-        )}
         {gridView && (
-          <Popover
-            label={
-              <>
-                Display{hideEmpty || quickFilter !== "all" ? " •" : ""}
-                <MenuChevron />
-              </>
-            }
-            ariaLabel="Board display options"
-            className="btn btn-sm btn-quiet"
-            panelLabel="Board display options"
-            panelClassName="board-view-menu"
+          <div
+            className="segmented board-shift-filter"
+            role="group"
+            aria-label="Filter visible shifts"
           >
-            <div className="board-view-style-row">
-              <span className="board-view-style-label">Show shifts</span>
-              <div
-                className="segmented"
-                role="group"
-                aria-label="Filter visible shifts"
-                data-popover-keep-open="true"
+            {(
+              [
+                ["all", "All"],
+                ["open", "Open"],
+                ["issues", "Flagged"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={quickFilter === val}
+                onClick={() => setQuickFilter(val)}
               >
-                {(
-                  [
-                    ["all", "All"],
-                    ["open", "Open"],
-                    ["issues", "Flagged"],
-                  ] as const
-                ).map(([val, label]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    aria-pressed={quickFilter === val}
-                    onClick={() => setQuickFilter(val)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <hr className="menu-sep" />
-            <label className="board-view-check">
-              <input
-                type="checkbox"
-                checked={hideEmpty}
-                onChange={(e) => setHideEmpty(e.target.checked)}
-              />
-              <span>Hide unscheduled rows</span>
-            </label>
-            <label className="board-view-check">
-              <input
-                type="checkbox"
-                checked={density === "compact"}
-                onChange={(e) =>
-                  setDensity(e.target.checked ? "compact" : "comfortable")
-                }
-              />
-              <span>Compact rows</span>
-            </label>
-            <label className="board-view-check">
-              <input
-                type="checkbox"
-                checked={showLegend}
-                onChange={(e) => setShowLegend(e.target.checked)}
-              />
-              <span>Show board legend &amp; shortcuts</span>
-            </label>
-            <hr className="menu-sep" />
-            <div className="board-view-style-row">
-              <span className="board-view-style-label">Shift cards</span>
-              <div
-                className="segmented"
-                role="group"
-                aria-label="Shift card style"
-                data-popover-keep-open="true"
-              >
-                <button
-                  type="button"
-                  aria-pressed={cardStyle === "tinted"}
-                  onClick={() => setCardStyle("tinted")}
-                >
-                  Tinted
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={cardStyle === "solid"}
-                  onClick={() => setCardStyle("solid")}
-                >
-                  Solid
-                </button>
-              </div>
-            </div>
-            <div
-              className={`board-view-style-row${!isMultiWeek ? " is-inactive-row" : ""}`}
-            >
-              <span
-                className="board-view-style-label"
-                title={
-                  isMultiWeek
-                    ? "Applies immediately to 4W and 6W views"
-                    : "Applies when viewing 4W or 6W"
-                }
-              >
-                4W / 6W view
-                {!isMultiWeek && (
-                  <span className="board-view-hint"> (4W/6W)</span>
-                )}
-              </span>
-              <div
-                className="segmented"
-                role="group"
-                aria-label="Multi-week board layout"
-                data-popover-keep-open="true"
-              >
-                <button
-                  type="button"
-                  aria-pressed={multiWeekLayout === "grid"}
-                  onClick={() => setMultiWeekLayout("grid")}
-                >
-                  Code grid
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={multiWeekLayout === "overview"}
-                  onClick={() => setMultiWeekLayout("overview")}
-                >
-                  Pattern
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={multiWeekLayout === "focus"}
-                  onClick={() => setMultiWeekLayout("focus")}
-                >
-                  Focus
-                </button>
-              </div>
-            </div>
-            <hr className="menu-sep" />
-            <details className="board-key-guide">
-              <summary>Keyboard shortcuts</summary>
-              {keyGuide}
-            </details>
-          </Popover>
+                {label}
+              </button>
+            ))}
+          </div>
         )}
         {hasBoardFilters && gridView && (
           <button
@@ -421,6 +315,216 @@ export function BoardToolbar({
           >
             Reset
           </button>
+        )}
+
+        {/* Zone 2: Plain-language editing actions (separated from filters) */}
+        {((view === "employees" && !readOnly && onBrushChange) ||
+          onOpenCallOff) && (
+          <>
+            <span className="board-tb-sep" aria-hidden="true" />
+            {view === "employees" && !readOnly && onBrushChange && (
+              <button
+                type="button"
+                className="btn btn-sm board-tb-btn"
+                aria-pressed={brushMode !== null}
+                onClick={() =>
+                  onBrushChange(
+                    brushMode !== null
+                      ? null
+                      : (brushOptions[0]?.key ?? "__any__"),
+                  )
+                }
+                title="Quick-fill mode (B) — click empty staff cells to assign open shifts fast"
+              >
+                <QuickFillIcon />
+                <span>Quick-fill</span>
+              </button>
+            )}
+            {onOpenCallOff && (
+              <button
+                type="button"
+                className="btn btn-sm board-tb-btn"
+                aria-pressed={callOffOpen}
+                onClick={onOpenCallOff}
+                title="Find compliant replacements for an absent staff member"
+              >
+                Cover call-off
+              </button>
+            )}
+          </>
+        )}
+
+        {/* Zone 3: Calm View overlays/display menu & Free staff side-panel toggle */}
+        {(gridView || (view === "employees" && onToggleBench)) && (
+          <>
+            <span className="board-tb-sep" aria-hidden="true" />
+            {gridView && (
+              <Popover
+                label={
+                  <>
+                    <span>
+                      View
+                      {activeViewOverlays > 0
+                        ? ` · ${activeViewOverlays} on`
+                        : hasViewCustomization
+                          ? " •"
+                          : ""}
+                    </span>
+                    <MenuChevron />
+                  </>
+                }
+                ariaLabel="Board view and overlay options"
+                className={`btn btn-sm board-tb-btn${activeViewOverlays > 0 ? " has-active-overlay" : ""}`}
+                panelLabel="Board view and overlays"
+                panelClassName="board-view-menu"
+              >
+                {view === "employees" && (
+                  <>
+                    <p className="board-view-section-title">Board overlays</p>
+                    <label className="board-view-check">
+                      <input
+                        type="checkbox"
+                        checked={fatigueLens}
+                        onChange={(e) => setFatigueLens(e.target.checked)}
+                      />
+                      <span>
+                        <strong>Highlight fatigue risks</strong>
+                        <span className="board-view-check-sub">
+                          Short rest turnarounds and long work streaks
+                        </span>
+                      </span>
+                    </label>
+                    <label
+                      className="board-view-check"
+                      aria-busy={overlay.loading}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={showOverlay}
+                        onChange={(e) => setShowOverlay(e.target.checked)}
+                      />
+                      <span>
+                        <strong>Show PTO &amp; availability</strong>
+                        <span className="board-view-check-sub">
+                          Approved/requested time off on empty cells
+                        </span>
+                      </span>
+                    </label>
+                    <hr className="menu-sep" />
+                  </>
+                )}
+                <p className="board-view-section-title">Layout &amp; cards</p>
+                <label className="board-view-check">
+                  <input
+                    type="checkbox"
+                    checked={hideEmpty}
+                    onChange={(e) => setHideEmpty(e.target.checked)}
+                  />
+                  <span>Hide unscheduled rows</span>
+                </label>
+                <label className="board-view-check">
+                  <input
+                    type="checkbox"
+                    checked={density === "compact"}
+                    onChange={(e) =>
+                      setDensity(e.target.checked ? "compact" : "comfortable")
+                    }
+                  />
+                  <span>Compact rows</span>
+                </label>
+                <label className="board-view-check">
+                  <input
+                    type="checkbox"
+                    checked={showLegend}
+                    onChange={(e) => setShowLegend(e.target.checked)}
+                  />
+                  <span>Show board legend</span>
+                </label>
+                <hr className="menu-sep" />
+                <div className="board-view-style-row">
+                  <span className="board-view-style-label">Shift cards</span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label="Shift card style"
+                    data-popover-keep-open="true"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={cardStyle === "tinted"}
+                      onClick={() => setCardStyle("tinted")}
+                    >
+                      Tinted
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={cardStyle === "solid"}
+                      onClick={() => setCardStyle("solid")}
+                    >
+                      Solid
+                    </button>
+                  </div>
+                </div>
+                <div
+                  className={`board-view-style-row${!isMultiWeek ? " is-inactive-row" : ""}`}
+                >
+                  <span
+                    className="board-view-style-label"
+                    title={
+                      isMultiWeek
+                        ? "Applies immediately to 4W and 6W views"
+                        : "Applies when viewing 4W or 6W"
+                    }
+                  >
+                    Multi-week layout
+                    {!isMultiWeek && (
+                      <span className="board-view-hint"> (4W/6W)</span>
+                    )}
+                  </span>
+                  <div
+                    className="segmented"
+                    role="group"
+                    aria-label="Multi-week board layout"
+                    data-popover-keep-open="true"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={multiWeekLayout === "grid"}
+                      onClick={() => setMultiWeekLayout("grid")}
+                    >
+                      Code grid
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={multiWeekLayout === "overview"}
+                      onClick={() => setMultiWeekLayout("overview")}
+                    >
+                      Pattern
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={multiWeekLayout === "focus"}
+                      onClick={() => setMultiWeekLayout("focus")}
+                    >
+                      Focus
+                    </button>
+                  </div>
+                </div>
+              </Popover>
+            )}
+            {view === "employees" && onToggleBench && (
+              <button
+                type="button"
+                className="btn btn-sm board-tb-btn"
+                aria-pressed={benchOpen}
+                onClick={onToggleBench}
+                title="Open the Free staff panel to see unscheduled staff for any day (F)"
+              >
+                <PanelRightIcon />
+                <span>Free staff</span>
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

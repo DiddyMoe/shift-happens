@@ -1,6 +1,7 @@
 import { Confirmation } from "../RecordControls";
 import { readCommandResult, type CommandResult } from "../lib/ipc";
 import { displayLocalDate } from "../lib/localDate";
+import { plural } from "../lib/text";
 import {
   errorText,
   mutationFeedback,
@@ -15,11 +16,19 @@ import {
   type ScheduleDeletion,
 } from "../lib/schedules";
 import { PlanDetailsDialog } from "./PlanDetailsDialog";
+import { PlanTags } from "./PlanTags";
 import type { RunOperation } from "./useWorkspaceOperation";
 
 export type Lifecycle =
   | { kind: "archive" | "reopen" | "details"; schedule: Schedule }
   | { kind: "delete"; schedule: Schedule; preview: ScheduleDeletion };
+
+/** "The draft and all 12 shifts" / "The draft and its 1 shift" / "The draft". */
+function deletionSubject(shiftCount: number) {
+  if (shiftCount === 0) return "The draft";
+  if (shiftCount === 1) return "The draft and its 1 shift";
+  return `The draft and all ${plural(shiftCount, "shift")}`;
+}
 
 // Always submit the revision captured when the manager opened the dialog.
 export function PlanLifecycleDialog({
@@ -115,32 +124,61 @@ export function PlanLifecycleDialog({
     });
   }
 
+  const schedule = lifecycle.schedule;
+  const identityCard = (extra?: string) => (
+    <div className="panel-quiet lifecycle-summary">
+      <div className="lifecycle-summary-top">
+        <strong>{schedule.name}</strong>
+        <span className="cluster">
+          <PlanTags schedule={schedule} current={isCurrent} />
+        </span>
+      </div>
+      <p className="fine-print">
+        <span className="display">
+          {displayLocalDate(schedule.start_date)} –{" "}
+          {displayLocalDate(schedule.end_date)}
+        </span>
+        {extra ? ` · ${extra}` : ""}
+        {planDetail ? ` · ${planDetail}` : ""}
+      </p>
+    </div>
+  );
+
   return (
     <>
       {lifecycle.kind === "reopen" && (
         <Confirmation
-          title="Reopen this final schedule?"
+          title={`Reopen ${schedule.name}?`}
+          tone="warning"
           busy={busy}
           onConfirm={() => void confirmLifecycle()}
           onCancel={onClose}
           confirmLabel="Reopen as draft"
           busyLabel="Reopening…"
         >
+          {identityCard()}
           <p>
-            {lifecycle.schedule.name} will become an editable draft. Undo and
-            redo start empty.
+            This final schedule will become an editable draft, and undo/redo
+            history will start empty.
           </p>
-          {planDetail && <p>{planDetail}</p>}
-          <p>
-            Reopening resets the publication date. You can still compare changes
-            with the last roster staff received until you record a new
-            publication.
-          </p>
+          <div className="notice notice-warn">
+            <p>
+              <strong>Amendment workflow:</strong> Reopening creates an editable
+              draft while preserving the last published roster as your diff
+              baseline.
+            </p>
+            <p>
+              After making your edits, open{" "}
+              <strong>Changes since publication</strong> to copy targeted shift
+              updates for only the affected staff, then re-finalize and record
+              the new publication date.
+            </p>
+          </div>
         </Confirmation>
       )}
       {lifecycle.kind === "archive" && (
         <Confirmation
-          title={`Archive ${lifecycle.schedule.name}?`}
+          title={`Archive ${schedule.name}?`}
           busy={busy}
           danger
           onConfirm={() => {
@@ -154,27 +192,23 @@ export function PlanLifecycleDialog({
           confirmLabel="Archive schedule"
           busyLabel="Archiving…"
         >
+          {identityCard()}
           <p>
-            <strong>{lifecycle.schedule.name}</strong>,{" "}
-            <span className="display">
-              {displayLocalDate(lifecycle.schedule.start_date)} to{" "}
-              {displayLocalDate(lifecycle.schedule.end_date)}
-            </span>
-            {planDetail && " · " + planDetail}
+            The schedule and its shifts stay available, read-only, under{" "}
+            <strong>Archived</strong> in All schedules.
           </p>
-          <p>
-            The schedule and all its shifts stay available, read-only, under
-            Archived in All schedules. Archiving cannot be undone.
-            {isCurrent && " It also stops being the current schedule."}
-          </p>
-          {hasDraftNotes && (
-            <p>Archiving will discard your unsaved shift notes.</p>
-          )}
+          <div className="notice notice-error">
+            <p>
+              Archiving cannot be undone.
+              {isCurrent && " It also stops being the current schedule."}
+              {hasDraftNotes && " Unsaved shift notes will be discarded."}
+            </p>
+          </div>
         </Confirmation>
       )}
       {lifecycle.kind === "delete" && (
         <Confirmation
-          title="Delete draft schedule?"
+          title={`Delete ${lifecycle.preview.name}?`}
           busy={busy}
           danger
           onConfirm={() => void confirmLifecycle()}
@@ -182,21 +216,17 @@ export function PlanLifecycleDialog({
           confirmLabel="Delete draft"
           busyLabel="Deleting…"
         >
-          <p>
-            “{lifecycle.preview.name}” and its{" "}
-            {lifecycle.preview.assignment_count}{" "}
-            {lifecycle.preview.assignment_count === 1 ? "shift" : "shifts"} will
-            be permanently deleted. This can’t be undone.
-          </p>
-          {planDetail && <p>{planDetail}</p>}
-          {hasDraftNotes && (
-            <p>Deleting this draft will discard your unsaved shift notes.</p>
-          )}
-          {lifecycle.preview.is_current && (
+          {identityCard(plural(lifecycle.preview.assignment_count, "shift"))}
+          <div className="notice notice-error">
             <p>
-              It’s your current schedule; the current selection will be cleared.
+              <strong>Permanent deletion:</strong>{" "}
+              {deletionSubject(lifecycle.preview.assignment_count)} will be
+              removed and cannot be recovered.
+              {hasDraftNotes && " Unsaved shift notes will be discarded."}
+              {lifecycle.preview.is_current &&
+                " Your current schedule selection will also be cleared."}
             </p>
-          )}
+          </div>
         </Confirmation>
       )}
       {lifecycle.kind === "details" && (

@@ -13,6 +13,7 @@ import type { Employee } from "../lib/employees";
 import { isActive } from "../lib/records";
 import { scheduleHref } from "../lib/schedules";
 import { LoadError } from "../RecordControls";
+import { useAnnouncement } from "../lib/announce";
 import {
   approvedWindows,
   entryHours,
@@ -38,16 +39,19 @@ export function ImpactPreview({
     const active = new Set(employees.filter(isActive).map((e) => e.id));
     return approvedWindows(approved.currentData, (id) => active.has(id));
   }, [employees, approved.currentData]);
+  const shifts = impact.visible ? query.currentData?.shifts : undefined;
+  const count = shifts
+    ? (impact.coworkerCount ??
+      (windows && overlappingCoworkers(data, windows, editedId)))
+    : null;
+  useAnnouncement(shifts ? impactSummary(shifts, count, !!approved.error) : "");
   if (!impact.visible) return null;
   if (query.error)
     return <LoadError message={query.error} onRetry={query.reload} />;
   if (!query.currentData)
     return <p role="status">Checking shifts and possible replacements…</p>;
-  const count =
-    impact.coworkerCount ??
-    (windows && overlappingCoworkers(data, windows, editedId));
   return (
-    <section className="roster-review" aria-live="polite">
+    <section className="roster-review">
       <div className="impact-overlap-row">
         {approved.error ? (
           <LoadError message={approved.error} onRetry={approved.reload} />
@@ -72,6 +76,23 @@ export function ImpactPreview({
       />
     </section>
   );
+}
+
+/** One spoken line for the review below; waits for the PTO overlap count. */
+function impactSummary(
+  shifts: NonNullable<ReturnType<typeof useImpact>["query"]["data"]>["shifts"],
+  coworkers: number | null,
+  overlapFailed: boolean,
+) {
+  if (coworkers === null && !overlapFailed) return "";
+  const overlap =
+    coworkers === null
+      ? ""
+      : coworkers === 0
+        ? "No coworker PTO overlap. "
+        : `${coworkers} ${coworkers === 1 ? "coworker" : "coworkers"} on overlapping approved PTO. `;
+  const withoutCover = shifts.filter((a) => a.replacements?.count === 0).length;
+  return `${overlap}${shifts.length} affected ${shifts.length === 1 ? "shift" : "shifts"}${withoutCover > 0 ? `, ${withoutCover} with no replacement` : ""}.`;
 }
 
 // Notes and approval status do not change the replacement review.
@@ -165,30 +186,12 @@ const AffectedShifts = memo(function AffectedShifts({
                         No eligible replacement
                       </strong>
                     ) : (
-                      <details className="impact-replacements">
-                        <summary>
-                          {a.replacements.count} possible{" "}
-                          {a.replacements.count === 1
-                            ? "replacement"
-                            : "replacements"}
-                        </summary>
-                        <ul>
-                          {a.replacements.preview.map((option) => (
-                            <li key={option.employee_id}>
-                              {names.get(option.employee_id) ?? "Employee"}
-                              {option.review && " · Review rules"}
-                              {option.shared && " · Shared"}
-                            </li>
-                          ))}
-                        </ul>
-                        {a.replacements.count >
-                          a.replacements.preview.length && (
-                          <small>
-                            Showing {a.replacements.preview.length}. Open the
-                            shift for the full list.
-                          </small>
-                        )}
-                      </details>
+                      <span className="tag tag-ok">
+                        {a.replacements.count} possible{" "}
+                        {a.replacements.count === 1
+                          ? "replacement"
+                          : "replacements"}
+                      </span>
                     )}
                     {!!a.replacements?.shared && (
                       <span className="tag tag-warn">
@@ -196,6 +199,31 @@ const AffectedShifts = memo(function AffectedShifts({
                       </span>
                     )}
                   </div>
+                  {!a.locked && a.replacements && a.replacements.count > 0 && (
+                    <details className="impact-replacements">
+                      <summary>
+                        View{" "}
+                        {a.replacements.count === 1
+                          ? "replacement"
+                          : "replacements"}
+                      </summary>
+                      <ul>
+                        {a.replacements.preview.map((option) => (
+                          <li key={option.employee_id}>
+                            {names.get(option.employee_id) ?? "Employee"}
+                            {option.review && " · Review rules"}
+                            {option.shared && " · Shared"}
+                          </li>
+                        ))}
+                      </ul>
+                      {a.replacements.count > a.replacements.preview.length && (
+                        <small>
+                          Showing {a.replacements.preview.length}. Open the
+                          shift for the full list.
+                        </small>
+                      )}
+                    </details>
+                  )}
                 </li>
               );
             })}
@@ -207,6 +235,8 @@ const AffectedShifts = memo(function AffectedShifts({
   );
 });
 
+const RANGE_LIMIT = "Choose a range of up to 370 days.";
+
 export function Recurrence({
   series,
   data,
@@ -214,9 +244,16 @@ export function Recurrence({
   series: ReturnType<typeof useRecurrence>;
   data: EntryDraft;
 }) {
-  if (!("entry_type" in data)) return null;
   const { active, days, matches, skip, selected, setRepeat, setDays, setSkip } =
     series;
+  const repeating = "entry_type" in data && active;
+  useAnnouncement(repeating && !matches ? RANGE_LIMIT : "");
+  useAnnouncement(
+    repeating && matches
+      ? `${selected?.length} ${selected?.length === 1 ? "date" : "dates"} · ${entryHours(data)}`
+      : "",
+  );
+  if (!("entry_type" in data)) return null;
   return (
     <>
       <label className="choice-line">
@@ -278,10 +315,10 @@ export function Recurrence({
             </div>
           </div>
           {!matches ? (
-            <p role="alert">Choose a range of up to 370 days.</p>
+            <p>{RANGE_LIMIT}</p>
           ) : (
             <>
-              <strong role="status">
+              <strong>
                 {selected?.length} {selected?.length === 1 ? "date" : "dates"} ·{" "}
                 {entryHours(data)}
               </strong>
@@ -289,11 +326,17 @@ export function Recurrence({
                 Uncheck exceptions. You can edit one saved date or change it and
                 the following dates together.
               </p>
-              <RecurrenceDates
-                matches={matches}
-                skip={skip}
-                setSkip={setSkip}
-              />
+              <details className="recurrence-dates-disclosure">
+                <summary>
+                  Exclude specific dates
+                  {skip.size > 0 ? ` (${skip.size} skipped)` : ""}
+                </summary>
+                <RecurrenceDates
+                  matches={matches}
+                  skip={skip}
+                  setSkip={setSkip}
+                />
+              </details>
             </>
           )}
         </div>

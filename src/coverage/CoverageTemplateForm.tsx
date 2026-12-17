@@ -30,7 +30,6 @@ export function CoverageTemplateForm({
   const [data, setData] = useGuardedDraft(initial, edits);
   return (
     <form
-      className="panel"
       onSubmit={(e) => {
         e.preventDefault();
         onSave(data);
@@ -49,8 +48,7 @@ export function CoverageTemplateForm({
           )}
         </div>
       </div>
-      <fieldset className="form-section" disabled={busy}>
-        <legend>Template details</legend>
+      <fieldset className="emp-plain-fieldset" disabled={busy}>
         <div className="fields">
           <RecordNameField
             value={data.name}
@@ -82,17 +80,17 @@ export function CoverageTemplateForm({
           />
         </div>
       </fieldset>
-      <div className="form-actions">
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? "Saving…" : "Save template"}
-        </button>
+      <div className="dialog-actions">
         <button
           type="button"
-          className="btn btn-quiet"
+          className="btn"
           disabled={busy}
           onClick={onCancel}
         >
           Cancel
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? "Saving…" : "Save template"}
         </button>
       </div>
     </form>

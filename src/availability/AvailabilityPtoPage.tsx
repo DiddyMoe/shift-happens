@@ -7,6 +7,12 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import type { AvailabilityType, EntryFilters } from "../lib/availabilityPto";
 import { employmentLabels, listEmployees } from "../lib/employees";
+import {
+  calendarMonthRange,
+  currentLocalCalendarMonth,
+  localToday,
+  moveDate,
+} from "../lib/localDate";
 import { isActive } from "../lib/records";
 import { LoadError, RecordFilterSelect } from "../RecordControls";
 import {
@@ -14,6 +20,9 @@ import {
   type TimelineDays,
 } from "./AvailabilityTimeline";
 import { EntryPanel } from "./EntryPanel";
+import { useAnnouncement } from "../lib/announce";
+
+const RANGE_ERROR = "“From” date must be on or before “To” date.";
 
 export function AvailabilityPto() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -77,6 +86,7 @@ export function AvailabilityPto() {
     filters.start_date !== null &&
     filters.end_date !== null &&
     filters.start_date > filters.end_date;
+  useAnnouncement(dateRangeInvalid ? RANGE_ERROR : "");
 
   const allSelected = filters.employee_id === null;
 
@@ -146,7 +156,6 @@ export function AvailabilityPto() {
               setHorizon={setHorizon}
               newType={newType}
               setNewType={setNewType}
-              newKind={newKind}
               setNewKind={setNewKind}
               employees={visibleStaff}
               allEmployees={list}
@@ -211,12 +220,79 @@ export function AvailabilityPto() {
                   value={filters.filter}
                   onChange={(filter) => setFilters((f) => ({ ...f, filter }))}
                 />
+                <div
+                  className="pill-row avail-date-presets"
+                  role="group"
+                  aria-label="Quick date filters"
+                >
+                  <button
+                    type="button"
+                    className="pill"
+                    aria-pressed={
+                      filters.start_date === localToday() &&
+                      filters.end_date === null
+                    }
+                    onClick={() =>
+                      setFilters((f) => ({
+                        ...f,
+                        start_date: localToday(),
+                        end_date: null,
+                      }))
+                    }
+                  >
+                    Upcoming
+                  </button>
+                  <button
+                    type="button"
+                    className="pill"
+                    onClick={() => {
+                      const range = calendarMonthRange(
+                        currentLocalCalendarMonth(),
+                      );
+                      if (range.ok) {
+                        setFilters((f) => ({
+                          ...f,
+                          start_date: range.value.start_date,
+                          end_date: range.value.end_date,
+                        }));
+                      }
+                    }}
+                  >
+                    This month
+                  </button>
+                  <button
+                    type="button"
+                    className="pill"
+                    onClick={() => {
+                      const today = localToday();
+                      setFilters((f) => ({
+                        ...f,
+                        start_date: today,
+                        end_date: moveDate(today, 30) || null,
+                      }));
+                    }}
+                  >
+                    Next 30 days
+                  </button>
+                  {(filters.start_date || filters.end_date) && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-quiet"
+                      onClick={() =>
+                        setFilters((f) => ({
+                          ...f,
+                          start_date: null,
+                          end_date: null,
+                        }))
+                      }
+                    >
+                      All dates
+                    </button>
+                  )}
+                </div>
               </div>
               {dateRangeInvalid && (
-                <p className="notice notice-warn" role="alert">
-                  &ldquo;From&rdquo; date must be on or before &ldquo;To&rdquo;
-                  date.
-                </p>
+                <p className="notice notice-warn">{RANGE_ERROR}</p>
               )}
 
               <div className="split">

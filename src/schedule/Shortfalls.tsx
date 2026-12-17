@@ -47,14 +47,16 @@ export function Shortfalls({
   onOpenAssignment: (focus: string, id: string, employeeId: string) => void;
   returnFocus: string | null;
 }) {
-  const [, initialPeriod, initialOffset] = returnFocus?.split(":") ?? [];
+  const [, initialPeriod, initialOffset, returnEmployee] =
+    returnFocus?.split(":") ?? [];
   const [selection, setSelection] = useState({
     period: initialPeriod,
     offset: Number(initialOffset) || 0,
   });
   const [pageHistory, setPageHistory] = useState<number[]>([]);
+  // Expand the returning employee so a match past the first three can take focus.
   const [expandedStaff, setExpandedStaff] = useState<ReadonlySet<string>>(
-    () => new Set(),
+    () => new Set(returnEmployee ? [returnEmployee] : []),
   );
   const { periods, keys, key, group, people, openings, locked } =
     useMemo(() => {

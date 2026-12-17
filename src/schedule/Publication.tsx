@@ -1,8 +1,13 @@
 import { useState } from "react";
 import { Confirmation } from "../RecordControls";
 import { useWindowDraft } from "../hooks/useWindowDraft";
+import { useAnnouncement } from "../lib/announce";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
-import { localDateOrdinal, parseLocalDate } from "../lib/localDate";
+import {
+  displayLocalDate,
+  localDateOrdinal,
+  parseLocalDate,
+} from "../lib/localDate";
 import { errorText } from "../lib/recordFeedback";
 import { planLabel, type Schedule } from "../lib/schedules";
 
@@ -42,12 +47,21 @@ export function Publication({
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState("");
+  const [dateTouched, setDateTouched] = useState(false);
   const label = planLabel(plan) + (detail ? " · " + detail : "");
   const dirty = incomplete || draft !== (saved ?? "");
   const invalid = incomplete || (draft !== "" && !parseLocalDate(draft).ok);
   const clearing = !invalid && !draft && !!saved;
   const disabled = busy || !dirty || invalid || draft > today;
   useWindowDraft(dirty, "publication date for " + label);
+  const dateError = invalid
+    ? "Enter a complete date or clear all the date fields."
+    : draft > today && !plan.archived_at
+      ? "Choose today or an earlier publication date."
+      : "";
+  // Shown while typing, read once the field has been left.
+  useAnnouncement(dateTouched ? dateError : "");
+  useAnnouncement(error || null, "assertive");
   function editDate(value: string, partial = false) {
     setIncomplete(partial);
     setDraft(value);
@@ -97,13 +111,14 @@ export function Publication({
       <div>
         <strong>{plan.name}</strong>
         <div className="fine-print">
-          {plan.start_date} – {plan.end_date}
+          {displayLocalDate(plan.start_date)} –{" "}
+          {displayLocalDate(plan.end_date)}
           {plan.archived_at && " · Archived"}
           {detail && " · " + detail}
         </div>
       </div>
       {plan.archived_at ? (
-        <span>{saved ?? "—"}</span>
+        <span>{saved ? displayLocalDate(saved) : "—"}</span>
       ) : (
         <div className="cluster">
           <input
@@ -113,6 +128,7 @@ export function Publication({
             min="0001-01-01"
             value={draft}
             onChange={(e) => editInput(e.currentTarget)}
+            onBlur={() => setDateTouched(true)}
             onKeyUp={(e) => {
               // Erasing the final segment can change validity without
               // changing the empty string exposed by the date control.
@@ -143,16 +159,7 @@ export function Publication({
       <span role="status" className={saved ? "tag tag-ok" : "tag"}>
         {leadTime(plan.start_date, saved)}
       </span>
-      {invalid && (
-        <p className="notice notice-error" role="alert">
-          Enter a complete date or clear all the date fields.
-        </p>
-      )}
-      {!invalid && draft > today && !plan.archived_at && (
-        <p className="notice notice-error" role="alert">
-          Choose today or an earlier publication date.
-        </p>
-      )}
+      {dateError && <p className="notice notice-error">{dateError}</p>}
       {clearing && (
         <p className="notice notice-warn">
           Clearing this publication also removes its saved staff comparison.
@@ -171,16 +178,13 @@ export function Publication({
           }}
         >
           <p>
-            This removes the publication date ({saved}) and the saved staff
+            This removes the publication date (
+            {saved ? displayLocalDate(saved) : "—"}) and the saved staff
             comparison for {label}. The schedule itself will be kept.
           </p>
         </Confirmation>
       )}
-      {error && (
-        <p className="notice notice-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <p className="notice notice-error">{error}</p>}
     </form>
   );
 }

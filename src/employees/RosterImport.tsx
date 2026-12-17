@@ -2,6 +2,7 @@ import { useDialogDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog } from "../RecordControls";
 import {
   memo,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import { formatFileSize } from "../lib/fileDetails";
 import { staffNameKey } from "../lib/staffLabels";
 import { nameError } from "../lib/text";
 import { errorText } from "../lib/recordFeedback";
+import { useAnnouncement } from "../lib/announce";
 
 const headers = [
   "First name",
@@ -130,13 +132,14 @@ const ImportRow = memo(function ImportRow({
   setChoices: Dispatch<SetStateAction<Record<number, Decision>>>;
   setLabels: Dispatch<SetStateAction<Record<number, string>>>;
 }) {
+  useAnnouncement(conflict);
   return (
     <tr>
       <th scope="row">{r.row}</th>
       <td>
         {r.cells[0]} {r.cells[1]}
         {r.duplicate && decision === "add" ? (
-          <label>
+          <label className="roster-inline-label">
             Display name
             <input
               aria-label={`Display name for row ${r.row}`}
@@ -151,9 +154,7 @@ const ImportRow = memo(function ImportRow({
               }}
             />
             {conflict && (
-              <small id={"name-conflict-" + r.row} role="alert">
-                {conflict}
-              </small>
+              <small id={"name-conflict-" + r.row}>{conflict}</small>
             )}
           </label>
         ) : (
@@ -175,23 +176,34 @@ const ImportRow = memo(function ImportRow({
       </td>
       <td>
         {r.error ? (
-          "Skipped"
+          <span className="muted">Skipped</span>
         ) : (
-          <select
-            disabled={busy}
+          <div
+            className="segmented roster-row-seg"
+            role="group"
             aria-label={`Action for row ${r.row}`}
-            value={decision}
-            onChange={(e) => {
-              const value = e.target.value as Decision;
-              setChoices((current) => ({ ...current, [r.row]: value }));
-            }}
           >
-            {r.duplicate && <option value="">Choose…</option>}
-            <option value="skip">Skip</option>
-            <option value="add">
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={decision === "add"}
+              onClick={() =>
+                setChoices((current) => ({ ...current, [r.row]: "add" }))
+              }
+            >
               {r.duplicate ? "Add separately" : "Add"}
-            </option>
-          </select>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={decision === "skip"}
+              onClick={() =>
+                setChoices((current) => ({ ...current, [r.row]: "skip" }))
+              }
+            >
+              Skip
+            </button>
+          </div>
         )}
       </td>
     </tr>
@@ -227,6 +239,8 @@ export function RosterImport({
   const [choices, setChoices] = useState<Record<number, Decision>>({});
   const [labels, setLabels] = useState<Record<number, string>>({});
   const previousPreview = useRef("");
+  const dropLabelId = useId();
+  const dropHelpId = useId();
   const decision = (r: Row): Decision =>
     choices[r.row] ?? (r.error ? "skip" : r.duplicate ? "" : "add");
   const selected = rows?.filter((r) => decision(r) === "add") ?? [];
@@ -272,6 +286,16 @@ export function RosterImport({
   }
   const canImport =
     selected.length > 0 && !undecided && conflicts.size === 0 && !busy;
+  const summary = rows
+    ? `${selected.length} to add · ${skippedRows.length} skipped · ${invalidRows.length} invalid${conflicts.size > 0 ? " · Resolve display name errors to continue" : ""}${undecided ? " · Decide each name match to continue" : ""}`
+    : "";
+  const overLimit =
+    review && projected > review.scheduling_limit
+      ? `This selection would bring active staff to ${projected.toLocaleString()}. Schedule generation requires ${review.scheduling_limit.toLocaleString()} or fewer. Skip rows or deactivate profiles before generating a schedule.`
+      : "";
+  useAnnouncement(summary);
+  useAnnouncement(overLimit, "assertive");
+  useAnnouncement(error, "assertive");
   function resolveAllMatches(choice: Decision) {
     setChoices((current) => {
       const next = { ...current };
@@ -465,25 +489,13 @@ export function RosterImport({
               </tbody>
             </table>
           </div>
-          <p className="summary-line" role="status">
-            {selected.length} to add · {skippedRows.length} skipped ·{" "}
-            {invalidRows.length} invalid
-            {conflicts.size > 0 && " · Resolve display name errors to continue"}
-            {undecided ? " · Decide each name match to continue" : ""}
-          </p>
-          {review && projected > review.scheduling_limit && (
-            <p className="notice notice-warn" role="alert">
-              This selection would bring active staff to{" "}
-              {projected.toLocaleString()}. Schedule generation requires{" "}
-              {review.scheduling_limit.toLocaleString()} or fewer. Skip rows or
-              deactivate profiles before generating a schedule.
-            </p>
-          )}
+          <p className="summary-line">{summary}</p>
+          {overLimit && <p className="notice notice-warn">{overLimit}</p>}
         </>
       ) : (
         <>
           <p className="field-help" style={{ margin: 0 }}>
-            Import an XLSX workbook (first sheet), UTF-8 CSV (comma or
+            Import an XLSX workbook (first visible sheet), UTF-8 CSV (comma or
             semicolon) or TSV, or paste cells including the header. Up to 1,000
             employees and 2 MB. Files stay on this computer.
           </p>
@@ -534,13 +546,18 @@ export function RosterImport({
               <div
                 className={`roster-dropzone${dragOver ? " is-dragover" : ""}`}
                 onDragEnter={() => setDragOver(true)}
-                onDragLeave={() => setDragOver(false)}
+                onDragLeave={(e) => {
+                  // Moving onto the zone's own text also fires dragleave.
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+                    setDragOver(false);
+                }}
                 onDrop={() => setDragOver(false)}
               >
                 <input
                   type="file"
                   className="roster-dropzone-input"
-                  aria-label="Choose or drop roster file (.xlsx, .csv, .tsv)"
+                  aria-labelledby={dropLabelId}
+                  aria-describedby={dropHelpId}
                   disabled={busy}
                   accept=".xlsx,.csv,.tsv"
                   onChange={(e) => {
@@ -550,8 +567,12 @@ export function RosterImport({
                   }}
                 />
                 <div className="roster-dropzone-copy" aria-hidden="true">
-                  <strong>Drop a spreadsheet here, or click to browse</strong>
-                  <span>Accepts .xlsx, .csv, or .tsv up to 2 MB</span>
+                  <strong id={dropLabelId}>
+                    Drop a spreadsheet here, or click to browse
+                  </strong>
+                  <span id={dropHelpId}>
+                    Accepts .xlsx, .csv, or .tsv up to 2 MB
+                  </span>
                 </div>
               </div>
               <label>
@@ -568,11 +589,7 @@ export function RosterImport({
           )}
         </>
       )}
-      {error && (
-        <p className="notice notice-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <p className="notice notice-error">{error}</p>}
       <div className="dialog-actions">
         <button
           type="button"

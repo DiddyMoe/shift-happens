@@ -3,8 +3,10 @@ import type { Employee } from "../lib/employees";
 
 interface Cursor {
   employee: string;
-  date: string;
-  anchor: string;
+  /** The focused date, or null on the staff name at the start of the row. */
+  date: string | null;
+  /** Where a Shift-selected range starts; null with the date. */
+  anchor: string | null;
 }
 
 export function useTimelineKeys(
@@ -18,8 +20,9 @@ export function useTimelineKeys(
   if (
     cursor &&
     (!staff.some((e) => e.id === cursor.employee) ||
-      !days.some((d) => d.date === cursor.date) ||
-      !days.some((d) => d.date === cursor.anchor))
+      (cursor.date !== null &&
+        (!days.some((d) => d.date === cursor.date) ||
+          !days.some((d) => d.date === cursor.anchor))))
   )
     setCursor(null);
   const active = cursor ?? {
@@ -38,18 +41,22 @@ export function useTimelineKeys(
           hoverDate: active.date,
         }
       : null;
-  const select = useCallback((employee: string, date: string) => {
+  const select = useCallback((employee: string, date: string | null) => {
     setCursor({ employee, date, anchor: date });
   }, []);
   function navigate(e: KeyboardEvent<HTMLTableSectionElement>) {
     if (e.altKey || e.metaKey || !(e.target instanceof Element)) return;
-    const cell = e.target.closest("td");
+    const cell = e.target.closest("td, th");
     const rowElement = cell?.parentElement;
-    if (!cell || !(rowElement instanceof HTMLTableRowElement)) return;
+    if (
+      !(cell instanceof HTMLTableCellElement) ||
+      !(rowElement instanceof HTMLTableRowElement)
+    )
+      return;
     const r = rowElement.sectionRowIndex;
-    const c = cell.cellIndex - 1; // Staff name occupies the first column.
-    if (c < 0) return;
-    if (e.target !== cell) {
+    // Dates start at column 0; the staff name before them is column -1.
+    const c = cell.cellIndex - 1;
+    if (c >= 0 && e.target !== cell) {
       if (e.key === "Escape" || e.key === "F2") {
         e.preventDefault();
         cell.focus();
@@ -65,8 +72,8 @@ export function useTimelineKeys(
       return;
     }
     const employee = staff[r]?.id,
-      date = days[c]?.date;
-    if (!employee || !date) return;
+      date = c < 0 ? null : days[c]?.date;
+    if (!employee || date === undefined) return;
     let row = r,
       col = c;
     switch (e.key) {
@@ -91,14 +98,18 @@ export function useTimelineKeys(
         if (e.ctrlKey) row = staff.length - 1;
         break;
       case "Escape":
+        if (date === null) return;
         e.preventDefault();
         select(employee, date);
         return;
       case "F2":
+        if (date === null) return;
         e.preventDefault();
         cell.querySelector("button")?.focus();
         return;
       case "Enter":
+        // On the staff name, Enter follows its link.
+        if (date === null) return;
         e.preventDefault();
         if (!e.repeat)
           create(
@@ -114,19 +125,34 @@ export function useTimelineKeys(
         return;
     }
     e.preventDefault();
-    const next = days[col]?.date,
+    const next = col === -1 ? null : days[col]?.date,
       person = staff[row]?.id;
-    if (!next || !person) return;
-    const extend = e.shiftKey && row === r;
+    // Shift selects dates, so it never moves onto the staff name.
+    if (
+      next === undefined ||
+      !person ||
+      (next === null && e.shiftKey && date !== null)
+    )
+      return;
+    const extend = e.shiftKey && row === r && date !== null && next !== null;
     const anchor =
       extend && active.employee === employee && active.date === date
         ? (active.anchor ?? date)
         : next;
-    // Explicit scrolling respects the timeline's scroll padding for the
-    // sticky staff column and date headers, even on a partially visible cell.
-    const target = e.currentTarget.rows[row]?.cells[col + 1];
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const rowElementAt = e.currentTarget.rows[row];
+    if (next === null) {
+      rowElementAt?.querySelector("a")?.focus({ preventScroll: true });
+      // The name stays pinned at the left. Scrolling its row, which is wider
+      // than the view, only changes the vertical position.
+      rowElementAt?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else {
+      // Explicit scrolling respects the timeline's scroll padding for the
+      // sticky staff column and date headers, even on a partially visible
+      // cell.
+      const target = rowElementAt?.cells[col + 1];
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     setCursor({ employee: person, date: next, anchor });
   }
   return { active, range, navigate, select };

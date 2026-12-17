@@ -13,12 +13,29 @@ import {
 } from "../lib/holidays";
 import { displayLocalDateWithWeekday } from "../lib/localDate";
 import { groupLabel } from "./labels";
+import { useAnnouncement } from "../lib/announce";
 
-const dateRules: readonly { value: DateKind; label: string }[] = [
-  { value: "fixed", label: "Same date every year" },
-  { value: "nth_weekday", label: "Weekday of the month" },
-  { value: "last_weekday", label: "Last weekday of the month" },
-  { value: "exact_date", label: "One-time date" },
+const dateRules: readonly {
+  value: DateKind;
+  label: string;
+  title: string;
+}[] = [
+  {
+    value: "fixed",
+    label: "Same date",
+    title: "Same calendar date every year",
+  },
+  {
+    value: "nth_weekday",
+    label: "Nth weekday",
+    title: "Specific weekday of the month (e.g. 4th Thursday)",
+  },
+  {
+    value: "last_weekday",
+    label: "Last weekday",
+    title: "Last weekday of the month (e.g. Memorial Day)",
+  },
+  { value: "exact_date", label: "One-time", title: "One-time exact date" },
 ];
 const occurrences = ["First", "Second", "Third", "Fourth"];
 
@@ -61,7 +78,10 @@ export function HolidayDateFields({
     () => previewHolidayDate(rule, year),
     250,
   );
+  useAnnouncement(error);
   function changeKind(kind: DateKind) {
+    // Pressing the current rule again must keep the date already entered.
+    if (kind === data.date_kind) return;
     onChange({
       ...data,
       date_kind: kind,
@@ -76,24 +96,30 @@ export function HolidayDateFields({
   }
   return (
     <>
-      <div className="fields">
-        <label>
+      <div className="hol-seg-field hol-date-rule-field">
+        <span className="hol-seg-label" id={`${helpId}-rule`}>
           Date rule
-          <select
-            value={data.date_kind}
-            aria-describedby={helpId}
-            onChange={(e) => {
-              const rule = dateRules.find((r) => r.value === e.target.value);
-              if (rule) changeKind(rule.value);
-            }}
-          >
-            {dateRules.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        </span>
+        <div
+          className="segmented"
+          role="group"
+          aria-labelledby={`${helpId}-rule`}
+          aria-describedby={helpId}
+        >
+          {dateRules.map((r) => (
+            <button
+              key={r.value}
+              type="button"
+              title={r.title}
+              aria-pressed={data.date_kind === r.value}
+              onClick={() => changeKind(r.value)}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="fields">
         {data.date_kind !== "exact_date" && (
           <label>
             Month
@@ -188,7 +214,7 @@ export function HolidayDateFields({
         aren&rsquo;t added.
       </p>
       {error ? (
-        <div className="notice notice-error" role="alert">
+        <div className="notice notice-error">
           <p>{error}</p>
         </div>
       ) : (

@@ -61,7 +61,7 @@ export function ScheduleOutputActions({
             aria-keyshortcuts="Control+P"
             onClick={() => setOpen("print")}
           >
-            <span style={{ flex: 1 }}>Print preview…</span>
+            <span className="menu-item-label">Print preview…</span>
             <kbd>Ctrl+P</kbd>
           </button>
           <button
@@ -97,7 +97,13 @@ export function ScheduleOutputActions({
           </button>
         </>
       )}
-      <Suspense fallback={<span role="status">Preparing document…</span>}>
+      <Suspense
+        fallback={
+          <span className="status-line" role="status">
+            Preparing document…
+          </span>
+        }
+      >
         {(open === "export" || open === "manager-pdf") && (
           <ExportDialog
             onReload={onReload}

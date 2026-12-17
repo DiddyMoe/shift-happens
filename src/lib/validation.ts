@@ -147,19 +147,19 @@ export const validateSchedule = (id: string) =>
 /** The assignment list is revision-bound, but validation uses a separate
  * snapshot. Recheck the selected schedule after both reads have finished. */
 export async function loadReviewedAssignments(
-  plan: Schedule,
+  schedule: Schedule,
   carryInDate?: string,
 ) {
   const [rows, validation] = await Promise.all([
-    listAssignments(plan.id, carryInDate, plan.revision).then(
+    listAssignments(schedule.id, carryInDate, schedule.revision).then(
       readCommandResult,
     ),
-    validateSchedule(plan.id).then(readCommandResult),
+    validateSchedule(schedule.id).then(readCommandResult),
   ]);
-  const latest = readCommandResult(await getSchedule(plan.id));
+  const latest = readCommandResult(await getSchedule(schedule.id));
   if (
-    latest.revision !== plan.revision ||
-    latest.status !== plan.status ||
+    latest.revision !== schedule.revision ||
+    latest.status !== schedule.status ||
     latest.archived_at
   )
     throw new Error(

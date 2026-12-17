@@ -65,31 +65,66 @@ function ShortcutTable({
   );
 }
 
+/** The tag each label wears on the schedule screens (PlanTags, PlanHeader). */
+const labelTagClass: Record<(typeof scheduleLabels)[number]["term"], string> = {
+  Draft: "tag tag-draft",
+  Final: "tag tag-final",
+  Archived: "tag tag-archived",
+  Current: "tag tag-current",
+  "Most recent": "tag",
+};
+
 function ScheduleLabels({
   items,
 }: {
   items: readonly (typeof scheduleLabels)[number][];
 }) {
   return (
-    <dl className="facts">
+    <div className="help-legend-grid">
       {items.map((item) => (
-        <div key={item.term}>
-          <dt>{item.term}</dt>
-          <dd>{item.meaning}</dd>
-        </div>
+        <article key={item.term} className="help-legend-card">
+          <div className="help-legend-top">
+            {/* A visual sample; the term is read once, from the strong. */}
+            <span className={labelTagClass[item.term]} aria-hidden="true">
+              {item.term}
+            </span>
+            <strong>{item.term}</strong>
+          </div>
+          <p>{item.meaning}</p>
+        </article>
       ))}
-    </dl>
+    </div>
   );
 }
 
 function Topics({
   items,
+  nested = false,
+  collapsible = false,
 }: {
   items: readonly { title: string; text: string | readonly string[] }[];
+  nested?: boolean;
+  collapsible?: boolean;
 }) {
+  if (collapsible) {
+    return (
+      <div className="help-accordions">
+        {items.map(({ title, text }, idx) => (
+          <details key={title} className="help-accordion" open={idx === 0}>
+            <summary>{title}</summary>
+            <div className="help-accordion-body">
+              {(typeof text === "string" ? [text] : text).map((paragraph) => (
+                <p key={paragraph}>{paragraph}</p>
+              ))}
+            </div>
+          </details>
+        ))}
+      </div>
+    );
+  }
   return items.map(({ title, text }) => (
     <section key={title} className="help-topic">
-      <h4>{title}</h4>
+      {nested ? <h5>{title}</h5> : <h4>{title}</h4>}
       {(typeof text === "string" ? [text] : text).map((paragraph) => (
         <p key={paragraph}>{paragraph}</p>
       ))}
@@ -129,22 +164,26 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
   return (
     <div className="help-body">
       <nav className="help-nav" aria-label="Help sections">
-        <input
-          type="search"
-          aria-label="Search help"
-          placeholder="Search help…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        {query && (
-          <button
-            type="button"
-            className="btn btn-sm btn-quiet"
-            onClick={() => setSearch("")}
-          >
-            Clear search
-          </button>
-        )}
+        <div className="help-search-wrap">
+          <input
+            type="search"
+            aria-label="Search help"
+            placeholder="Search help…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {query && (
+            <button
+              type="button"
+              className="help-search-clear"
+              aria-label="Clear search"
+              title="Clear search"
+              onClick={() => setSearch("")}
+            >
+              ×
+            </button>
+          )}
+        </div>
         <ul>
           {sections.map((s) => (
             <li key={s.key}>
@@ -172,9 +211,23 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
       >
         {query ? (
           <>
-            <h3 id="help-section-title">
-              Search results for &ldquo;{search}&rdquo;
-            </h3>
+            <div
+              className="cluster"
+              style={{ justifyContent: "space-between", marginBottom: 10 }}
+            >
+              <h3 id="help-section-title" style={{ margin: 0 }}>
+                Search results for &ldquo;{search}&rdquo;
+              </h3>
+              <span className="tag">
+                {matchingSetup.length +
+                  matchingMonthly.length +
+                  matchingHowTo.length +
+                  matchingLabels.length +
+                  matchingShortcuts.length +
+                  matchingPrivacy.length}{" "}
+                matches
+              </span>
+            </div>
             {[
               matchingSetup,
               matchingMonthly,
@@ -197,20 +250,30 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
                 <Steps steps={matchingMonthly} onNavigate={onNavigate} />
               </section>
             )}
-            <Topics items={matchingHowTo} />
+            {matchingHowTo.length > 0 && (
+              <section className="help-topic help-search-group">
+                <h4>How-to guides</h4>
+                <Topics items={matchingHowTo} nested />
+              </section>
+            )}
             {matchingLabels.length > 0 && (
-              <section className="help-topic">
+              <section className="help-topic help-search-group">
                 <h4>Schedule labels</h4>
                 <ScheduleLabels items={matchingLabels} />
               </section>
             )}
             {matchingShortcuts.length > 0 && (
-              <section className="help-topic">
+              <section className="help-topic help-search-group">
                 <h4>Keyboard shortcuts</h4>
                 <ShortcutTable items={matchingShortcuts} />
               </section>
             )}
-            <Topics items={matchingPrivacy} />
+            {matchingPrivacy.length > 0 && (
+              <section className="help-topic help-search-group">
+                <h4>Data &amp; privacy</h4>
+                <Topics items={matchingPrivacy} nested />
+              </section>
+            )}
           </>
         ) : (
           <>
@@ -233,7 +296,7 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
                 <Steps steps={monthlySteps} onNavigate={onNavigate} />
               </>
             )}
-            {section === "how" && <Topics items={howTo} />}
+            {section === "how" && <Topics items={howTo} collapsible />}
             {section === "labels" && (
               <>
                 <ScheduleLabels items={scheduleLabels} />

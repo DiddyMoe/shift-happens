@@ -18,7 +18,11 @@ import {
   shiftClock,
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
-import { localWeekday, parseLocalDate } from "../lib/localDate";
+import {
+  displayLocalDateWithWeekday,
+  localWeekday,
+  parseLocalDate,
+} from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import type { Assignment } from "../lib/schedules";
 import type { FatigueHighlight } from "../lib/schedulingPolicy";
@@ -277,8 +281,15 @@ export const Magnet = memo(function Magnet({
               ▲
             </span>
           )}
-          {hasNote && <NoteIcon />}
-          {assignment.locked && <LockIcon />}
+          {hasNote && (
+            <span
+              className="magnet-note-icon"
+              title={clippedNote}
+              aria-label={`Shift note: ${clippedNote}`}
+            >
+              <NoteIcon />
+            </span>
+          )}
         </span>
       </span>
       {errorCause ? (
@@ -286,15 +297,9 @@ export const Magnet = memo(function Magnet({
       ) : (
         <>
           <span className="magnet-time">
-            <span>{boardShiftClock(assignment, dense)}</span>
-            {isNight && (
-              <span
-                className="magnet-overnight"
-                title="Overnight / night shift"
-              >
-                ☾
-              </span>
-            )}
+            <span>
+              {boardShiftClock(assignment, dense || horizon === "2w")}
+            </span>
           </span>
           {/* Its own line under the time, so neither is cut short. */}
           {showCause && fatigueHighlight && (
@@ -433,7 +438,8 @@ export const Magnet = memo(function Magnet({
               <p>{assignment.position_name_snapshot}</p>
             )}
           <p className="magnet-hover-date">
-            {assignment.schedule_date} · {boardShiftClock(assignment)}
+            {displayLocalDateWithWeekday(assignment.schedule_date)} ·{" "}
+            {boardShiftClock(assignment)}
           </p>
           {assignment.locked && <p>Locked</p>}
           {issueSeverity && issueMessages && issueMessages.length > 0 && (

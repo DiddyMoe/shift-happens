@@ -183,6 +183,31 @@ function SetScheduleForm({
     }));
   }
 
+  const activeTemplates = templates.filter(isActive);
+  const canWork: Record<ShiftTemplate["time_of_day"], boolean> = {
+    day: employee.can_work_day_shift,
+    evening: employee.can_work_evening_shift,
+    night: employee.can_work_night_shift,
+  };
+  const preferredTemplate =
+    activeTemplates.find(
+      (t) =>
+        employee.preferred_time_of_day &&
+        t.time_of_day === employee.preferred_time_of_day,
+    ) ??
+    activeTemplates.find((t) => canWork[t.time_of_day]) ??
+    activeTemplates[0] ??
+    null;
+
+  function applyPreset(repeat_weeks: 1 | 2, dayIndexes: readonly number[]) {
+    if (!preferredTemplate) return;
+    const len = repeat_weeks * 7;
+    const days: (string | null)[] = Array.from({ length: len }, (_, idx) =>
+      dayIndexes.includes(idx) ? preferredTemplate.id : null,
+    );
+    setDraft({ repeat_weeks, days });
+  }
+
   const weeks = draft.repeat_weeks === 2 ? [0, 1] : [0];
   const weekStats = weeks.map((week) => {
     const slice = draft.days.slice(week * 7, week * 7 + 7);
@@ -265,7 +290,7 @@ function SetScheduleForm({
                     disabled={busy}
                     onClick={copyWeek1To2}
                   >
-                    Copy Wk 1 → Wk 2
+                    Copy week 1 to week 2
                   </button>
                   <button
                     type="button"
@@ -290,6 +315,58 @@ function SetScheduleForm({
             </div>
           )}
         </div>
+        {!readOnly && preferredTemplate && (
+          <div
+            className="pill-row"
+            role="group"
+            aria-label="Clinical rotation presets"
+            style={{ marginBottom: 8 }}
+          >
+            <span className="fine-print" style={{ alignSelf: "center" }}>
+              Quick pattern ({preferredTemplate.name}):
+            </span>
+            <button
+              type="button"
+              className="pill"
+              disabled={busy}
+              onClick={() => applyPreset(1, [1, 2, 3])}
+            >
+              Mon–Wed
+            </button>
+            <button
+              type="button"
+              className="pill"
+              disabled={busy}
+              onClick={() => applyPreset(1, [4, 5, 6])}
+            >
+              Thu–Sat
+            </button>
+            <button
+              type="button"
+              className="pill"
+              disabled={busy}
+              onClick={() => applyPreset(2, [1, 2, 5, 6, 7, 10, 11])}
+            >
+              2-2-3 over two weeks
+            </button>
+            <button
+              type="button"
+              className="pill"
+              disabled={busy}
+              onClick={() => applyPreset(1, [1, 2, 3, 4])}
+            >
+              Mon–Thu
+            </button>
+            <button
+              type="button"
+              className="pill"
+              disabled={busy}
+              onClick={() => applyPreset(1, [1, 2, 3, 4, 5])}
+            >
+              Mon–Fri
+            </button>
+          </div>
+        )}
         {draft.repeat_weeks === 2 && (
           <p className="field-help" style={{ margin: 0 }}>
             Week 1 is the week that holds the two-week pay period start in
@@ -300,16 +377,16 @@ function SetScheduleForm({
           const stats = weekStats[week]!;
           return (
             <fieldset key={week} className="set-schedule-week-block">
-              <div className="set-schedule-week-head">
-                <legend>
+              <legend className="set-schedule-week-head">
+                <span className="set-schedule-week-label">
                   {weeks.length > 1 ? `Week ${week + 1}` : "Weekly pattern"}
-                </legend>
+                </span>
                 <span className="display set-schedule-week-total">
                   {stats.count === 0
                     ? "Off"
                     : `${stats.count} ${stats.count === 1 ? "shift" : "shifts"} · ${formatHours(stats.minutes)}`}
                 </span>
-              </div>
+              </legend>
               <div className="set-schedule-strip">
                 {weekdayNames.map((name, weekday) => {
                   const day = week * 7 + weekday;

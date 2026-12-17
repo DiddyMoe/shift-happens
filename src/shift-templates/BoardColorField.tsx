@@ -51,8 +51,8 @@ export function BoardColorField({
                 type="button"
                 className={`tpl-swatch-btn${active ? " is-active" : ""}`}
                 style={magnetStyle(preset.hex)}
-                title={`${preset.name} (${preset.hex})`}
-                aria-label={`${preset.name} (${preset.hex})`}
+                title={preset.name}
+                aria-label={preset.name}
                 aria-pressed={active}
                 onClick={() => onChange(preset.hex)}
               >

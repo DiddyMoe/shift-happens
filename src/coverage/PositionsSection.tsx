@@ -1,5 +1,6 @@
-import { type RecordFilter } from "../lib/records";
+import { isActive, type RecordFilter } from "../lib/records";
 import { SortOrderField } from "./SortOrderField";
+import { useAnnouncement } from "../lib/announce";
 import { useNamedRecords } from "../hooks/useNamedRecords";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import {
@@ -28,6 +29,7 @@ import {
   createPosition,
   getPosition,
   positionData,
+  swapPositionOrder,
   updatePosition,
   type Position,
   type PositionData,
@@ -46,11 +48,15 @@ export function PositionsSection({
   formDirty,
   setFormDirty,
   refreshSources,
+  positionsPending,
 }: {
   positions: readonly Position[];
   formDirty: boolean;
   setFormDirty: (dirty: boolean) => void;
   refreshSources: () => void;
+  /** True while the list reloads after a change: its revisions are stale, so
+   * a reorder would only be rejected as a conflict. */
+  positionsPending: boolean;
 }) {
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [search, setSearch] = useState("");
@@ -161,6 +167,25 @@ export function PositionsSection({
   }
 
   const visible = useNamedRecords(positions, filter, search) ?? [];
+  const activeOrdered = positions.filter(isActive);
+  const canReorder =
+    (filter === "current" || filter === "active") && search.trim() === "";
+
+  async function movePosition(row: Position, direction: -1 | 1) {
+    const idx = activeOrdered.findIndex((p) => p.id === row.id);
+    const neighbor = activeOrdered[idx + direction];
+    if (idx < 0 || !neighbor || busy || positionsPending) return;
+    await run(
+      () =>
+        direction < 0
+          ? swapPositionOrder(neighbor, row)
+          : swapPositionOrder(row, neighbor),
+      {
+        success: `Moved ${row.display_label ?? row.name} ${direction < 0 ? "up" : "down"}.`,
+        onSuccess: refreshSources,
+      },
+    );
+  }
   return (
     <section className="section" aria-labelledby="positions-title">
       <header className="section-header">
@@ -229,8 +254,11 @@ export function PositionsSection({
             <ul className="record-list" aria-label="Positions">
               {visible.map((row) => {
                 const selected = draft?.row?.id === row.id;
+                const activeIdx = canReorder
+                  ? activeOrdered.findIndex((p) => p.id === row.id)
+                  : -1;
                 return (
-                  <li key={row.id}>
+                  <li key={row.id} className="pc-pos-li">
                     <button
                       type="button"
                       className={`record-item${selected ? " is-selected" : ""}`}
@@ -239,6 +267,9 @@ export function PositionsSection({
                       onClick={() => requestSwitch({ kind: "row", row })}
                     >
                       <span className="record-title">
+                        {activeIdx >= 0 && (
+                          <span className="pc-pos-rank">{activeIdx + 1}</span>
+                        )}
                         <span className="display">
                           {row.display_label ?? row.name}
                         </span>
@@ -249,6 +280,34 @@ export function PositionsSection({
                         <span className="record-meta">{row.name}</span>
                       )}
                     </button>
+                    {activeIdx >= 0 && activeOrdered.length > 1 && (
+                      <span className="pc-pos-arrows">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-quiet pc-order-btn"
+                          disabled={busy || positionsPending || activeIdx === 0}
+                          aria-label={`Move ${row.name} up`}
+                          title="Move up in board order"
+                          onClick={() => void movePosition(row, -1)}
+                        >
+                          ▲
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-quiet pc-order-btn"
+                          disabled={
+                            busy ||
+                            positionsPending ||
+                            activeIdx === activeOrdered.length - 1
+                          }
+                          aria-label={`Move ${row.name} down`}
+                          title="Move down in board order"
+                          onClick={() => void movePosition(row, 1)}
+                        >
+                          ▼
+                        </button>
+                      </span>
+                    )}
                   </li>
                 );
               })}
@@ -274,9 +333,41 @@ export function PositionsSection({
               }}
             />
           ) : (
-            <div className="split-empty">
-              <h3 className="pc-title">No position chosen</h3>
-              <p>Choose a position to edit, or add one.</p>
+            <div className="fluent-card pc-overview-card">
+              <div className="fluent-card-head">
+                <h3 className="pc-title">Board order overview</h3>
+                <span className="tag">{activeOrdered.length} active</span>
+              </div>
+              <div className="fluent-card-body">
+                <p className="field-help">
+                  Positions appear in this order on the schedule board and
+                  weekly coverage matrix. Choose a position on the left to edit
+                  details, or use the ▲ / ▼ arrows to reorder immediately.
+                </p>
+                {activeOrdered.length > 0 && (
+                  <ol className="pc-overview-list">
+                    {activeOrdered.map((pos, idx) => (
+                      <li key={pos.id}>
+                        <button
+                          type="button"
+                          className="pc-overview-item"
+                          onClick={() =>
+                            requestSwitch({ kind: "row", row: pos })
+                          }
+                        >
+                          <span className="pc-pos-rank">{idx + 1}</span>
+                          <strong className="display">
+                            {pos.display_label ?? pos.name}
+                          </strong>
+                          {pos.display_label && (
+                            <span className="fine-print">{pos.name}</span>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -341,6 +432,12 @@ function PositionForm({
     if (!edited) setData({ ...data, sort_order: initial.sort_order });
     setOrderConflict(edited && data.sort_order !== initial.sort_order);
   }
+  useAnnouncement(
+    orderConflict
+      ? `The weekly matrix changed the saved order to ${initial.sort_order}. Saving will use the number you entered.`
+      : "",
+    "assertive",
+  );
   const statusHelp = useId();
   const archived = row !== null && row.archived_at !== null;
   const dirty = !archived && JSON.stringify(data) !== JSON.stringify(initial);
@@ -405,7 +502,7 @@ function PositionForm({
             }}
           />
           {orderConflict && (
-            <p className="span-all notice notice-warn" role="alert">
+            <p className="span-all notice notice-warn">
               The weekly matrix changed the saved order to {initial.sort_order}.
               Saving will use the number you entered.{" "}
               <button
@@ -450,14 +547,16 @@ function PositionForm({
             {busy ? "Saving…" : "Save position"}
           </button>
         )}
-        <button
-          type="button"
-          className="btn btn-quiet"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          {archived ? "Close" : "Cancel"}
-        </button>
+        {(archived || !row) && (
+          <button
+            type="button"
+            className="btn btn-quiet"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {archived ? "Close" : "Cancel"}
+          </button>
+        )}
         {row && !archived && (
           <>
             <span className="spacer" />

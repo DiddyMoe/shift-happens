@@ -1,10 +1,11 @@
 import { type RecordFilter } from "./lib/records";
 import { pendingDrafts, useWindowDraft } from "./hooks/useWindowDraft";
 import { useBlocker } from "react-router";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ModalDialog } from "./components/ModalDialog";
 import type { Feedback } from "./lib/recordFeedback";
 import { scrollIntoViewGently } from "./lib/reveal";
+import { useAnnouncement } from "./lib/announce";
 
 export function RecordFeedback({
   feedback,
@@ -40,22 +41,23 @@ export function SaveStatusPill({
   dirty: boolean;
   feedback: Feedback | null;
 }) {
+  const saved = feedback && !feedback.failed && !feedback.stale;
+  useAnnouncement(
+    saved && !dirty ? feedback.message : null,
+    "polite",
+    feedback,
+  );
   if (dirty) {
     return (
-      <span className="tag tag-warn" role="status" aria-live="polite">
+      <span className="tag tag-warn">
         <span className="dirty-dot" aria-hidden="true" />
         Unsaved
       </span>
     );
   }
-  if (feedback && !feedback.failed && !feedback.stale) {
+  if (saved) {
     return (
-      <span
-        className="tag tag-ok"
-        role="status"
-        aria-live="polite"
-        title={feedback.message}
-      >
+      <span className="tag tag-ok" title={feedback.message}>
         ✓ {feedback.message}
       </span>
     );
@@ -120,6 +122,7 @@ export function DirtySwitchDialog({
   onCancel: () => void;
 }) {
   const titleId = useId();
+  useAnnouncement(error, "assertive");
   return (
     <ModalDialog
       isolateKeys
@@ -143,16 +146,8 @@ export function DirtySwitchDialog({
           like to do before leaving?
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="notice notice-error">{error}</p>}
       <div className="dialog-actions">
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          Keep editing
-        </button>
         <button
           type="button"
           className="btn btn-danger"
@@ -160,6 +155,15 @@ export function DirtySwitchDialog({
           onClick={onDiscard}
         >
           {closingWindow ? "Discard and close" : "Discard changes"}
+        </button>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          Keep editing
         </button>
         {onSaveAndContinue && (
           <button
@@ -190,14 +194,21 @@ function FeedbackNotice({
   reloadLabel: string;
 }) {
   const notice = useRef<HTMLDivElement>(null);
+  const [dismissed, setDismissed] = useState<Feedback | null>(null);
   useEffect(() => {
     scrollIntoViewGently(notice.current);
   }, [feedback]);
+  useAnnouncement(
+    feedback.message,
+    feedback.failed ? "assertive" : "polite",
+    feedback,
+  );
+  if (!feedback.failed && !feedback.stale && dismissed === feedback)
+    return null;
   return (
     <div
       ref={notice}
       className={`notice ${feedback.failed ? "notice-error" : "notice-success"}`}
-      role={feedback.failed ? "alert" : "status"}
     >
       <p>{feedback.message}</p>
       {feedback.stale && (
@@ -208,6 +219,16 @@ function FeedbackNotice({
           onClick={onReload}
         >
           {reloadLabel}
+        </button>
+      )}
+      {!feedback.failed && !feedback.stale && (
+        <button
+          type="button"
+          className="btn btn-sm btn-quiet"
+          aria-label="Dismiss notice"
+          onClick={() => setDismissed(feedback)}
+        >
+          ×
         </button>
       )}
     </div>
@@ -227,29 +248,51 @@ export function RecordNameField({
   value: string;
   onChange: (name: string) => void;
 }) {
+  const [touched, setTouched] = useState(false);
   const name = value.trim();
+  const count = Array.from(name).length;
+  const error = !name
+    ? "Enter a name."
+    : count > 120
+      ? "Use at most 120 characters for the name."
+      : "";
+  useAnnouncement(touched ? error : "");
   return (
     <label>
-      {label}
+      <span className="field-label-row">
+        <span>{label}</span>
+        {count >= 100 && (
+          <span
+            className={count > 120 ? "field-count is-error" : "field-count"}
+          >
+            {count}/120
+          </span>
+        )}
+      </span>
       <input
         {...inputProps}
         required
         maxLength={240}
+        aria-invalid={touched && error ? true : undefined}
         value={value}
         ref={(input) => {
-          input?.setCustomValidity(
-            !name
-              ? "Enter a name."
-              : Array.from(name).length > 120
-                ? "Use at most 120 characters for the name."
-                : "",
-          );
+          input?.setCustomValidity(error);
         }}
+        onBlur={() => setTouched(true)}
         onChange={(event) => onChange(event.target.value)}
       />
+      {touched && error && <span className="field-error">{error}</span>}
     </label>
   );
 }
+
+const FILTER_OPTIONS: readonly (readonly [RecordFilter, string, string])[] = [
+  ["current", "Current", "Active and inactive records"],
+  ["active", "Active", "Active records only"],
+  ["inactive", "Inactive", "Inactive records only"],
+  ["archived", "Archived", "Archived records only"],
+  ["all", "All", "All records including archived"],
+];
 
 export function RecordFilterSelect({
   value,
@@ -262,21 +305,27 @@ export function RecordFilterSelect({
   label: string;
   disabled?: boolean;
 }) {
+  const labelId = useId();
   return (
-    <label>
-      {label}
-      <select
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value as RecordFilter)}
-      >
-        <option value="current">Active and inactive</option>
-        <option value="active">Active</option>
-        <option value="inactive">Inactive</option>
-        <option value="archived">Archived</option>
-        <option value="all">All records</option>
-      </select>
-    </label>
+    <div className="filter-segmented">
+      <span className="field-label" id={labelId}>
+        {label}
+      </span>
+      <div className="segmented" role="group" aria-labelledby={labelId}>
+        {FILTER_OPTIONS.map(([option, text, title]) => (
+          <button
+            key={option}
+            type="button"
+            disabled={disabled}
+            title={title}
+            aria-pressed={value === option}
+            onClick={() => onChange(option)}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 export function Confirmation({
@@ -289,6 +338,7 @@ export function Confirmation({
   confirmLabel = "Confirm",
   busyLabel = "Working…",
   danger = false,
+  tone,
 }: {
   title: string;
   children: ReactNode;
@@ -302,11 +352,38 @@ export function Confirmation({
   busyLabel?: string;
   /** Styles the confirm action as destructive. */
   danger?: boolean;
+  /** Optional header tone icon ("warning" or "danger"). Defaults to "danger" when `danger` is true. */
+  tone?: "default" | "warning" | "danger";
 }) {
   const titleId = useId();
+  const effectiveTone = tone ?? (danger ? "danger" : "default");
   return (
     <ModalDialog aria-labelledby={titleId} busy={busy} onClose={onCancel}>
-      <h2 id={titleId}>{title}</h2>
+      <div className="dialog-head">
+        {effectiveTone !== "default" && (
+          <span
+            className={`dialog-tone-icon is-${effectiveTone}`}
+            aria-hidden="true"
+          >
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none">
+              <path
+                d="M9.13 3.4a1 1 0 0 1 1.74 0l6.9 12.1A1 1 0 0 1 16.9 17H3.1a1 1 0 0 1-.87-1.5l6.9-12.1Z"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M10 7.75v4"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+              />
+              <circle cx="10" cy="14.2" r="1" fill="currentColor" />
+            </svg>
+          </span>
+        )}
+        <h2 id={titleId}>{title}</h2>
+      </div>
       {children}
       <div className="dialog-actions">
         <button
@@ -338,8 +415,9 @@ export function LoadError({
   message: string;
   onRetry: () => void;
 }) {
+  useAnnouncement(message, "assertive");
   return (
-    <div className="notice notice-error" role="alert">
+    <div className="notice notice-error">
       <p>{message}</p>
       <button type="button" className="btn btn-sm" onClick={onRetry}>
         Try again

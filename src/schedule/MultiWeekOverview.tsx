@@ -24,10 +24,10 @@ import type { useBoardRows } from "./useBoardRows";
 /**
  * Semantic Zoom Pattern Overview for 4W and 6W horizons:
  * 1) Top coverage heatmap strip (4 or 6 week cards; click a week title to zoom
- *    straight into 1W, click any day tile to inspect in the Day Loupe).
+ *    straight into 1W, click any day tile to inspect it in the day details).
  * 2) Clean pattern rhythm rows (role-colored shift blocks + hatched PTO spans,
  *    no illegible micro-text).
- * 3) Interactive Day Loupe panel listing every shift on the focused day with
+ * 3) Day details panel listing every shift on the focused day with
  *    one-click inspection and zoom-to-1W.
  */
 export function MultiWeekOverview({
@@ -324,7 +324,7 @@ export function MultiWeekOverview({
                             type="button"
                             className="mw-block is-pto"
                             title={ghost.title}
-                            aria-label={`${ghost.title}, ${row.label}, ${d.date}`}
+                            aria-label={`${ghost.title}, ${row.label}, ${displayLocalDate(d.date)}`}
                             onClick={() => setSelectedDay(d.date)}
                           >
                             P
@@ -339,81 +339,86 @@ export function MultiWeekOverview({
           </table>
         </div>
 
-        {!inspectorOpen && (
-          <aside className="mw-loupe" aria-label="Selected day details">
-            <div className="mw-loupe-head">
-              <div>
-                <h3 style={{ margin: 0 }}>
-                  {activeDayObj
-                    ? `${shortWeekdays[activeDayObj.weekday]}, `
+        <aside
+          className={`mw-loupe${inspectorOpen ? " is-compact" : ""}`}
+          aria-label="Selected day details"
+        >
+          <div className="mw-loupe-head">
+            <div>
+              <h3 style={{ margin: 0 }}>
+                {activeDayObj ? `${shortWeekdays[activeDayObj.weekday]}, ` : ""}
+                {activeDay ? displayLocalDate(activeDay) : "Day details"}
+              </h3>
+              {activeCov && (
+                <p className="field-help" style={{ margin: "2px 0 0" }}>
+                  {activeCov.filled}/{activeCov.total} filled
+                  {activeCov.open > 0 ? ` · ${activeCov.open} open` : ""}
+                  {activeCov.errors > 0
+                    ? ` · ${activeCov.errors} blocker${activeCov.errors === 1 ? "" : "s"}`
                     : ""}
-                  {activeDay ? displayLocalDate(activeDay) : "Day Loupe"}
-                </h3>
-                {activeCov && (
-                  <p className="field-help" style={{ margin: "2px 0 0" }}>
-                    {activeCov.filled}/{activeCov.total} filled
-                    {activeCov.open > 0 ? ` · ${activeCov.open} open` : ""}
-                    {activeCov.errors > 0
-                      ? ` · ${activeCov.errors} blocker${activeCov.errors === 1 ? "" : "s"}`
-                      : ""}
-                  </p>
-                )}
-              </div>
-              {activeDay && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onZoomToWeek(activeDay)}
-                >
-                  Open 1W →
-                </button>
+                </p>
               )}
             </div>
-            {loupeShifts.length === 0 ? (
-              <p className="muted" style={{ fontSize: 13 }}>
-                No shifts match the current filter on this day.
-              </p>
-            ) : (
-              <ul className="mw-loupe-list">
-                {loupeShifts.map((shift) => {
-                  const open = isOpen(shift);
-                  const issue = issueDetails?.get(shift.id);
-                  const err = issue?.severity === "error";
-                  return (
-                    <li key={shift.id}>
-                      <button
-                        type="button"
-                        className={`mw-loupe-item${err ? " is-error" : open ? " is-open" : ""}`}
-                        disabled={disabled || !onSelectShift}
-                        onClick={() => onSelectShift?.(shift)}
-                      >
-                        <span style={{ minWidth: 0 }}>
-                          <strong style={{ display: "block" }}>
-                            {positionWithSlot(shift)} ·{" "}
-                            {open ? "Open shift" : employeeLabel(shift)}
-                          </strong>
-                          <span className="field-help" style={{ margin: 0 }}>
-                            {boardShiftClock(shift)}
-                            {err && issue.labels[0]
-                              ? ` · ${issue.labels[0]}`
-                              : ""}
-                          </span>
-                        </span>
-                        {err ? (
-                          <span className="tag tag-danger">!</span>
-                        ) : open ? (
-                          <span className="tag tag-warn">Fill</span>
-                        ) : issue ? (
-                          <span className="tag tag-warn">▲</span>
-                        ) : null}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+            {activeDay && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onZoomToWeek(activeDay)}
+              >
+                Open 1W →
+              </button>
             )}
-          </aside>
-        )}
+          </div>
+          {loupeShifts.length === 0 ? (
+            <p className="muted" style={{ fontSize: 13 }}>
+              No shifts match the current filter on this day.
+            </p>
+          ) : (
+            <ul className="mw-loupe-list">
+              {loupeShifts.map((shift) => {
+                const open = isOpen(shift);
+                const issue = issueDetails?.get(shift.id);
+                const err = issue?.severity === "error";
+                return (
+                  <li key={shift.id}>
+                    <button
+                      type="button"
+                      className={`mw-loupe-item${err ? " is-error" : open ? " is-open" : ""}`}
+                      disabled={disabled || !onSelectShift}
+                      onClick={() => onSelectShift?.(shift)}
+                    >
+                      <span style={{ minWidth: 0 }}>
+                        <strong style={{ display: "block" }}>
+                          {positionWithSlot(shift)} ·{" "}
+                          {open ? "Open shift" : employeeLabel(shift)}
+                        </strong>
+                        <span className="field-help" style={{ margin: 0 }}>
+                          {boardShiftClock(shift)}
+                          {err && issue.labels[0]
+                            ? ` · ${issue.labels[0]}`
+                            : ""}
+                        </span>
+                      </span>
+                      {err ? (
+                        <span className="tag tag-danger">
+                          <span aria-hidden="true">!</span>
+                          <span className="visually-hidden">Error</span>
+                        </span>
+                      ) : open ? (
+                        <span className="tag tag-warn">Fill</span>
+                      ) : issue ? (
+                        <span className="tag tag-warn">
+                          <span aria-hidden="true">▲</span>
+                          <span className="visually-hidden">Warning</span>
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </aside>
       </div>
     </div>
   );

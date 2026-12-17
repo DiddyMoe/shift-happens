@@ -102,26 +102,29 @@
     /* Give sticky headers and totals a vertical scrollport. Keep keyboard
        focus clear of both and of the pinned position column. */
     max-height: clamp(24rem, 100dvh - 22rem, 76dvh);
-    scroll-padding: 60px 6px 62px 218px;
+    scroll-padding: 60px 6px 62px 152px;
     overflow: auto;
     overscroll-behavior-x: none;
     border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board);
   }
+  /* Day columns share the width left by the position and total columns, as
+     on the schedule board. The minimum keeps a day column wide enough for a
+     card's stepper; narrower windows scroll instead of overlapping cards. */
   .cov-matrix-table {
     width: 100%;
-    min-width: 1080px;
+    min-width: 828px;
     border-collapse: separate;
     border-spacing: 0;
     table-layout: fixed;
     font-size: 12.5px;
   }
   .cov-matrix-table col.cov-pos-col {
-    width: 204px;
+    width: 140px;
   }
   .cov-matrix-table col.cov-total-col {
-    width: 82px;
+    width: 72px;
   }
   .cov-matrix-table thead th {
     position: sticky;
@@ -160,7 +163,7 @@
     position: sticky;
     left: 0;
     z-index: 2;
-    padding: 8px 10px;
+    padding: 8px;
     border-right: 1px solid var(--rule-alpha);
     border-bottom: 1px solid var(--rule-alpha);
     background: var(--board);
@@ -172,6 +175,10 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: 6px;
+  }
+  .cov-pos-cell > div:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .cov-pos-name {
     display: block;
@@ -185,6 +192,7 @@
   }
   .cov-reorder {
     display: inline-flex;
+    flex-direction: column;
     gap: 4px;
     flex-shrink: 0;
   }
@@ -195,7 +203,7 @@
     font-size: 12.5px;
   }
   .cov-matrix-table tbody td {
-    padding: 5px;
+    padding: 4px;
     border-right: 1px solid var(--rule-alpha);
     border-bottom: 1px solid var(--rule-alpha);
     vertical-align: top;
@@ -220,17 +228,24 @@
   .cov-matrix-table .is-weekend {
     background: var(--weekend-calm);
   }
+  /* Sticky cells cover scrolled shifts, so the calm tint sits on a solid fill. */
+  .cov-matrix-table thead th.is-weekend {
+    background:
+      linear-gradient(var(--weekend-calm), var(--weekend-calm)), var(--board-2);
+  }
   .cov-cell-items {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 5px;
   }
   .cov-shift-pill {
     --card-accent: var(--magnet-accent-dark, var(--marker));
     display: grid;
     gap: 3px;
-    padding: 5px 6px;
+    min-width: 0;
+    padding: 5px;
     border: 1px solid var(--rule-alpha);
-    border-left: 3.5px solid var(--card-accent);
+    border-left: 3px solid var(--card-accent);
     border-radius: 6px;
     background: color-mix(in oklab, var(--card-accent) 11%, var(--board-2));
     color: var(--ink);
@@ -240,34 +255,48 @@
   }
   .cov-pill-info {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 4px;
     font-size: 12px;
     font-weight: 650;
+    line-height: 1.25;
   }
+  /* A name wraps to a second line in a narrow column, then truncates; the
+     full name and times stay in its tooltip. */
   .cov-pill-name {
+    display: -webkit-box;
+    min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
   .cov-pill-clock {
+    min-width: 0;
     font-family: var(--font-display);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
     color: var(--ink-2);
     line-height: 1.2;
+    overflow-wrap: anywhere;
   }
   .cov-pill-offset {
     font-size: 11px;
     color: var(--ink-2);
     flex-shrink: 0;
   }
+  /* No gap: space-between spaces the parts, so the narrowest day column
+     still fits two buttons and a two-digit count. */
   .cov-stepper {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+  }
+  .cov-stepper .cov-step-btn {
+    flex: none;
+    width: 24px;
+    height: 24px;
   }
   .cov-step-btn {
     width: 26px;
@@ -346,6 +375,10 @@
     border-right: 0;
     text-align: right;
   }
+  /* Narrow day columns wrap after the dot, never between a number and its unit. */
+  .cov-matrix-table tfoot td .muted {
+    white-space: nowrap;
+  }
   .cov-matrix-table tfoot th {
     left: 0;
     z-index: 4;
@@ -361,10 +394,18 @@
     gap: 5px;
   }
   .date-stepper .date-headcount {
-    width: 64px;
-    min-height: 32px;
+    width: 56px;
+    height: 26px;
+    min-height: 26px;
+    padding: 0 4px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+    appearance: textfield;
+  }
+  .date-stepper .date-headcount::-webkit-inner-spin-button,
+  .date-stepper .date-headcount::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
   }
   .date-empty-changes {
     padding: 12px 14px;
@@ -413,5 +454,165 @@
     bottom: 1px;
     border-radius: 3px;
     background: var(--accent);
+  }
+  .pc-interval-axis {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--font-display);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+  }
+
+  /* ---------- Positions reorder & overview + Templates rail & steppers ---------- */
+  .pc-view-header {
+    align-items: center;
+  }
+  .pc-pos-li {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .pc-pos-li > .record-item {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .pc-pos-rank {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 5px;
+    background: var(--well);
+    border: 1px solid var(--rule-alpha);
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .pc-pos-arrows {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+    padding-right: 4px;
+  }
+  .pc-order-btn {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+  .pc-overview-card {
+    max-width: 560px;
+  }
+  .pc-overview-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .pc-overview-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .pc-overview-item:hover {
+    border-color: var(--rule-strong);
+  }
+  .pc-tpl-toolbar {
+    margin-bottom: 10px;
+  }
+  .pc-template-rail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .pc-template-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 34px;
+    padding: 5px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board-2);
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+  .pc-template-pill:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+    color: var(--ink);
+  }
+  .pc-template-pill.is-active {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+    color: var(--ink);
+    box-shadow: inset 3px 0 0 var(--highlight);
+  }
+  .pc-template-pill-name {
+    overflow-wrap: anywhere;
+  }
+  .pc-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+  .pc-stepper .pc-required {
+    min-width: 24px;
+    text-align: center;
+  }
+  .pc-stepper-input {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .pc-stepper-input input {
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .pc-step-btn {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .pc-item-move {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule-alpha);
+  }
+  .pc-item-move summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-2);
+  }
+  .pc-item-move-body {
+    display: grid;
+    gap: 6px;
+    margin-top: 10px;
+    max-width: 420px;
   }
 }

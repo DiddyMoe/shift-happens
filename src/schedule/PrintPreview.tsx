@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { shortWeekdays, weekdayOffset } from "../lib/calendar";
 import {
   addLocalDays,
@@ -30,7 +30,6 @@ interface WallShift {
   isOpen: boolean;
   position: string;
   time: string;
-  overnight: boolean;
 }
 
 interface WallRow {
@@ -40,21 +39,37 @@ interface WallRow {
   byDate: Map<string, WallShift[]>;
 }
 
+export type WallPaper = "Letter" | "A4";
+export type WallSize = "standard" | "large" | "fit";
+
+export interface WallPreviewMeta {
+  readonly pages: number;
+  readonly cramped: number;
+  readonly spill: number;
+  readonly sparse: boolean;
+  readonly weekCount: number;
+}
+
 function WallGridPreview({
   snapshot,
   weekStart,
+  paper,
+  size,
+  previewZoom = 1,
+  onMetaChange,
 }: {
   snapshot: ExportSnapshot;
   weekStart: Weekday;
+  paper: WallPaper;
+  size: WallSize;
+  previewZoom?: number | undefined;
+  onMetaChange?: ((meta: WallPreviewMeta) => void) | undefined;
 }) {
-  const [paper, setPaper] = useState<"Letter" | "A4">("Letter");
-  const [size, setSize] = useState<"standard" | "large" | "fit">("standard");
   const root = useRef<HTMLElement>(null);
-  const [estimate, setEstimate] = useState<{
-    pages: number;
-    cramped: number;
-    spill: number;
-  } | null>(null);
+  const metaCallback = useRef(onMetaChange);
+  useLayoutEffect(() => {
+    metaCallback.current = onMetaChange;
+  });
   const { weeks, sparse } = useMemo(() => {
     const start = parseLocalDate(snapshot.start_date);
     const end = parseLocalDate(snapshot.end_date);
@@ -98,7 +113,7 @@ function WallGridPreview({
       };
     }[] = [];
     for (const row of snapshot.rows) {
-      const date = column(row, "Schedule Date");
+      const date = column(row, "Schedule date");
       const staff = weekByDate.get(date);
       if (!staff) continue;
       const isOpen = column(row, "State") === "Open";
@@ -114,8 +129,8 @@ function WallGridPreview({
         totalMinutes: 0,
         byDate: new Map<string, WallShift[]>(),
       };
-      const from = column(row, "Actual Start");
-      const to = column(row, "Actual End");
+      const from = column(row, "Actual start");
+      const to = column(row, "Actual end");
       const startsTomorrow = from.slice(0, 10) > date;
       const items = person.byDate.get(date) ?? [];
       items.push({
@@ -123,7 +138,6 @@ function WallGridPreview({
         isOpen,
         position: column(row, "Position"),
         time: `${startsTomorrow ? "+1d " : ""}${from.slice(11, 16)}–${to.slice(11, 16)}`,
-        overnight: to.slice(0, 10) > from.slice(0, 10),
       });
       person.byDate.set(date, items);
       paidRows.push({
@@ -132,7 +146,7 @@ function WallGridPreview({
           assigned_employee_id: id,
           actual_start_datetime: from,
           actual_end_datetime: to,
-          shift_paid_minutes_snapshot: Number(column(row, "Paid Minutes")),
+          shift_paid_minutes_snapshot: Number(column(row, "Paid minutes")),
         },
       });
       staff.set(id, person);
@@ -197,7 +211,8 @@ function WallGridPreview({
       let pages = 0,
         spill = 0;
       const scales = sheets.map((sheet) => {
-        const height = sheet.getBoundingClientRect().height;
+        const height =
+          sheet.getBoundingClientRect().height / Math.max(0.25, previewZoom);
         // WebView2 rounds thin table and shift borders differently on paper
         // and on scaled displays. Leave room per row for the accumulated
         // difference so the legend doesn't spill onto a page of its own.
@@ -223,20 +238,30 @@ function WallGridPreview({
       sheets.forEach((sheet, i) => {
         sheet.style.zoom = String(scales[i]);
       });
-      setEstimate({ pages, cramped: cramped.size, spill });
+      metaCallback.current?.({
+        pages,
+        cramped: cramped.size,
+        spill,
+        sparse,
+        weekCount: weeks.length,
+      });
     }
     void document.fonts.ready.then(measure);
     return () => {
       canceled = true;
     };
-  }, [paper, size, weeks]);
+  }, [paper, size, weeks, sparse, previewZoom]);
 
   // Page estimates and font size changes only affect the controls and CSS.
   // Reuse the rendered cells when the roster and page legend are unchanged.
   const sheets = useMemo(() => {
     const prepared = formatLocalTimestamp(snapshot.exported_at_utc);
     return weeks.map((week) => (
-      <section key={week.index} className="wall-grid-week">
+      <section
+        key={week.index}
+        data-wall-week={week.index}
+        className="wall-grid-week"
+      >
         <header className="schedule-print-header">
           <h2>
             {snapshot.schedule_name} ·{" "}
@@ -246,8 +271,14 @@ function WallGridPreview({
           <p>
             Week {week.index + 1}
             {week.covered.length < 7 ? " (partial)" : ""} ·{" "}
-            {week.covered[0]?.date} to {week.covered.at(-1)?.date} · Prepared{" "}
-            {prepared}
+            {week.covered[0]?.date
+              ? displayLocalDate(week.covered[0].date)
+              : ""}{" "}
+            –{" "}
+            {week.covered.at(-1)?.date
+              ? displayLocalDate(week.covered.at(-1)!.date)
+              : ""}{" "}
+            · Prepared {prepared}
           </p>
         </header>
         <table className="wall-grid-table">
@@ -263,6 +294,7 @@ function WallGridPreview({
               <th scope="col">Staff</th>
               {week.days.map((d) => (
                 <th key={d.date} scope="col" className={d.weekendClass}>
+                  {/* Month and day only, to keep seven day columns narrow. */}
                   {shortWeekdays[d.weekday]} {d.date.slice(5)}
                   {!d.inRange && <div>Outside roster</div>}
                 </th>
@@ -292,7 +324,6 @@ function WallGridPreview({
                             >
                               <span className="wall-grid-shift-pos">
                                 {item.position}
-                                {item.overnight ? " ☾" : ""}
                               </span>
                               <span className="wall-grid-shift-time">
                                 {item.time}
@@ -310,9 +341,47 @@ function WallGridPreview({
               </tr>
             ))}
           </tbody>
+          <tfoot>
+            <tr className="wall-grid-totals">
+              <th scope="row">Daily totals</th>
+              {week.days.map((d) => {
+                if (!d.inRange) return <td key={d.date}>—</td>;
+                let filled = 0;
+                let open = 0;
+                for (const r of week.rows) {
+                  for (const item of r.byDate.get(d.date) ?? []) {
+                    if (item.isOpen) open++;
+                    else filled++;
+                  }
+                }
+                return (
+                  <td key={d.date} className={d.weekendClass}>
+                    <strong>{filled}</strong>
+                    {open > 0 ? (
+                      <span className="wall-grid-totals-open">
+                        {" "}
+                        · {open} open
+                      </span>
+                    ) : (
+                      " filled"
+                    )}
+                  </td>
+                );
+              })}
+              <td>
+                <strong>
+                  {formatHours(
+                    week.rows.reduce(
+                      (sum, r) => sum + (r.id === null ? 0 : r.totalMinutes),
+                      0,
+                    ),
+                  )}
+                </strong>
+              </td>
+            </tr>
+          </tfoot>
         </table>
         <div className="wall-grid-legend">
-          <span>☾ Ends the next day</span>
           <span>+1d Starts the following day</span>
           <span>Dashed box · Open shift</span>
           <span>Landscape {paper}</span>
@@ -322,95 +391,13 @@ function WallGridPreview({
   }, [weeks, snapshot, paper]);
 
   return (
-    <>
-      <div className="wall-controls export-controls">
-        <div className="wall-controls-bar">
-          <div className="cluster">
-            <div
-              className="segmented"
-              role="group"
-              aria-label="Landscape paper"
-            >
-              {(["Letter", "A4"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={paper === option}
-                  onClick={() => setPaper(option)}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
-            <div className="segmented" role="group" aria-label="Wall grid size">
-              {(
-                [
-                  ["standard", "Standard"],
-                  ["large", "Larger text"],
-                  ["fit", "Fit week"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={size === value}
-                  onClick={() => setSize(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="cluster">
-            {estimate && (
-              <span
-                role="status"
-                className={`tag ${
-                  estimate.cramped > 0 || (size === "fit" && estimate.spill > 0)
-                    ? "tag-warn"
-                    : "tag-ok"
-                } display`}
-              >
-                {estimate.pages} {estimate.pages === 1 ? "page" : "pages"} ·{" "}
-                {paper} landscape
-              </span>
-            )}
-            <span className="fine-print">Print at 100% scale</span>
-          </div>
-        </div>
-        {sparse && (
-          <p className="fine-print">
-            Large roster · Each week shows only staff scheduled that week.
-          </p>
-        )}
-        {estimate &&
-          (estimate.cramped > 0 || (size === "fit" && estimate.spill > 0)) && (
-            <div role="status" className="notice notice-warn">
-              {estimate.cramped > 0 && (
-                <span>
-                  {estimate.cramped} staff{" "}
-                  {estimate.cramped === 1 ? "name wraps" : "names wrap"} onto
-                  multiple lines. Check legibility before printing.{" "}
-                </span>
-              )}
-              {size === "fit" && estimate.spill > 0 && (
-                <span>
-                  {estimate.spill}{" "}
-                  {estimate.spill === 1 ? "week needs" : "weeks need"} extra
-                  pages at the minimum readable size.
-                </span>
-              )}
-            </div>
-          )}
-      </div>
-      <article
-        ref={root}
-        className={`schedule-print-preview wall-preview wall-paper-${paper} wall-size-${size}`}
-        aria-label="Breakroom wall grid print preview"
-      >
-        {weeks.length === 0 ? <p>No shifts in this schedule.</p> : sheets}
-      </article>
-    </>
+    <article
+      ref={root}
+      className={`schedule-print-preview wall-preview wall-paper-${paper} wall-size-${size}`}
+      aria-label="Breakroom wall grid print preview"
+    >
+      {weeks.length === 0 ? <p>No shifts in this schedule.</p> : sheets}
+    </article>
   );
 }
 
@@ -418,13 +405,30 @@ export function PrintPreview({
   snapshot,
   weekStart,
   mode,
+  paper = "Letter",
+  size = "standard",
+  previewZoom = 1,
+  onWallMetaChange,
 }: {
   snapshot: ExportSnapshot;
   mode: PrintLayoutMode;
   weekStart: Weekday;
+  paper?: WallPaper | undefined;
+  size?: WallSize | undefined;
+  previewZoom?: number | undefined;
+  onWallMetaChange?: ((meta: WallPreviewMeta) => void) | undefined;
 }) {
   if (mode === "wall_grid")
-    return <WallGridPreview snapshot={snapshot} weekStart={weekStart} />;
+    return (
+      <WallGridPreview
+        snapshot={snapshot}
+        weekStart={weekStart}
+        paper={paper}
+        size={size}
+        previewZoom={previewZoom}
+        onMetaChange={onWallMetaChange}
+      />
+    );
   const includeDetails = mode === "details";
   return (
     <article
@@ -479,7 +483,7 @@ export function PrintPreview({
           {snapshot.rows.map((row, index) => (
             <section key={row.detail_key} className="print-assignment-detail">
               <h3>
-                Shift {index + 1}: {column(row, "Schedule Date")} /{" "}
+                Shift {index + 1}: {column(row, "Schedule date")} /{" "}
                 {column(row, "Position")} / {column(row, "Shift")}
               </h3>
               <dl>

@@ -128,11 +128,33 @@ export function localWeekday(date: LocalDate): Weekday {
 }
 
 const SHORT_WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
 
 /** Display a wire-format civil value without timezone conversion. */
 export function displayLocalDate(value: string): string {
   const parsed = parseLocalDate(value);
   return parsed.ok ? formatLocalDate(parsed.value) : "Invalid local date";
+}
+
+/** Display a civil date in human-readable form without timezone conversion, e.g. "Sun, Jan 10, 2027". */
+export function displayFriendlyDate(value: string): string {
+  const parsed = parseLocalDate(value);
+  if (!parsed.ok) return "Invalid local date";
+  const { year, month, day } = parsed.value;
+  return `${SHORT_WD[localWeekday(parsed.value)]}, ${SHORT_MONTHS[month - 1]} ${day}, ${year}`;
 }
 
 /** Display a civil date prefixed by its short weekday, e.g. "Sat · 2026-07-04". */

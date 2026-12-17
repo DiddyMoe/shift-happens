@@ -179,34 +179,70 @@ export function CoverageItemsTable({
   );
   const rows = items.data;
   const refreshing = items.loading && rows !== null;
+  const activeHeadcount = useMemo(
+    () =>
+      (rows ?? []).reduce(
+        (sum, r) => sum + (isActive(r) ? r.required_count : 0),
+        0,
+      ),
+    [rows],
+  );
+  async function stepRequired(row: CoverageItem, delta: -1 | 1) {
+    const next = row.required_count + delta;
+    if (next < 1 || next > 100 || busy || edits.dirty) return;
+    await run(
+      () =>
+        updateCoverageItem(row, {
+          ...coverageItemData(row),
+          required_count: next,
+        }),
+      {
+        success: `Updated required count to ${next}.`,
+        onSuccess: saved,
+      },
+    );
+  }
   const headingId = `coverage-items-${template.id}`;
   return (
     <section className="section-gap" aria-labelledby={headingId}>
       <header className="section-header">
-        <div>
+        <div className="cluster">
           <h3 ref={heading} tabIndex={-1} id={headingId} className="pc-title">
             Coverage items
           </h3>
+          {/* Inactive and archived lists hold no active slots to count. */}
+          {rows &&
+            rows.length > 0 &&
+            filter !== "inactive" &&
+            filter !== "archived" && (
+              <span className="tag tag-info">
+                {activeHeadcount} {activeHeadcount === 1 ? "slot" : "slots"} /
+                day
+              </span>
+            )}
         </div>
         <div className="cluster">
+          <RecordFilterSelect
+            label="Item status"
+            value={filter}
+            disabled={busy}
+            onChange={setFilter}
+          />
           <button
             type="button"
             className="btn btn-primary"
             disabled={busy || !canAdd}
+            title={
+              !canAdd
+                ? "Needs an active template, position, and shift template"
+                : undefined
+            }
             onClick={add}
           >
             Add coverage item
           </button>
         </div>
       </header>
-      <div className="toolbar">
-        <RecordFilterSelect
-          label="Item status"
-          value={filter}
-          disabled={busy}
-          onChange={setFilter}
-        />
-      </div>
       <RecordFeedback
         feedback={feedback}
         busy={busy}
@@ -240,10 +276,10 @@ export function CoverageItemsTable({
           role="region"
           aria-label="Coverage items"
         >
-          <table className="data-table pc-items-table">
-            <caption>
-              {template.name}, {dayLabels[template.day_type]}
-            </caption>
+          <table
+            className="data-table pc-items-table"
+            aria-label={`${template.name}, ${dayLabels[template.day_type]}`}
+          >
             <thead>
               <tr>
                 <th scope="col">Position</th>
@@ -294,9 +330,39 @@ export function CoverageItemsTable({
                       )}
                     </td>
                     <td className="num">
-                      <span className="display pc-required">
-                        {row.required_count}
-                      </span>
+                      {!row.archived_at && isActive(row) ? (
+                        <span className="pc-stepper">
+                          <button
+                            type="button"
+                            className="btn btn-sm pc-step-btn"
+                            disabled={
+                              busy || edits.dirty || row.required_count <= 1
+                            }
+                            aria-label={`Decrease required count for ${position?.name ?? "position"} · ${shift?.name ?? "shift"}`}
+                            onClick={() => void stepRequired(row, -1)}
+                          >
+                            −
+                          </button>
+                          <span className="display pc-required">
+                            {row.required_count}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm pc-step-btn"
+                            disabled={
+                              busy || edits.dirty || row.required_count >= 100
+                            }
+                            aria-label={`Increase required count for ${position?.name ?? "position"} · ${shift?.name ?? "shift"}`}
+                            onClick={() => void stepRequired(row, 1)}
+                          >
+                            +
+                          </button>
+                        </span>
+                      ) : (
+                        <span className="display pc-required">
+                          {row.required_count}
+                        </span>
+                      )}
                     </td>
                     <td>
                       <span className="display">
@@ -325,7 +391,7 @@ export function CoverageItemsTable({
                       {!row.archived_at && (
                         <button
                           type="button"
-                          className="btn btn-sm btn-danger"
+                          className="btn btn-sm btn-quiet"
                           disabled={busy || edits.dirty}
                           onClick={() =>
                             setConfirmation({ kind: "archive", row })

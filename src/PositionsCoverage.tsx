@@ -128,6 +128,7 @@ export function PositionsCoverage() {
               setFormDirty={setPositionDirty}
               positions={positions.data}
               refreshSources={refreshSources}
+              positionsPending={positions.loading || !!positions.error}
             />
           </Activity>
         )}

@@ -30,6 +30,7 @@ import {
   type ValidationResult,
 } from "./lib/validation";
 import { plural } from "./lib/text";
+import { useAnnouncement } from "./lib/announce";
 
 const BoundaryReview = lazy(() =>
   import("./schedule/BoundaryReview").then((m) => ({
@@ -78,7 +79,12 @@ function Findings({
           const label = (
             <span>
               <strong>
-                {f.severity === "error" ? "!" : "▲"}{" "}
+                <span aria-hidden="true">
+                  {f.severity === "error" ? "!" : "▲"}{" "}
+                </span>
+                <span className="visually-hidden">
+                  {f.severity === "error" ? "Error: " : "Warning: "}
+                </span>
                 {f.code === "open_shift" ? "Open shift" : f.message}
               </strong>
               <small>
@@ -372,18 +378,39 @@ export function Finalization({
       </button>
     );
 
-  const { errors, reviewWarnings, ruleWarnings } = useMemo(() => {
+  const {
+    errors,
+    reviewWarnings,
+    ruleWarnings,
+    overtimeFindings,
+    restFindings,
+  } = useMemo(() => {
     const errors: Finding[] = [];
     const reviewWarnings: Finding[] = [];
     let ruleWarnings = 0;
+    let overtimeFindings = 0;
+    let restFindings = 0;
     for (const finding of reviewValidation?.findings ?? []) {
+      if (finding.code === "overtime_week_exceeded") overtimeFindings++;
+      if (
+        finding.code === "minimum_rest_violation" ||
+        finding.code === "recovery_rule_violation" ||
+        finding.code === "consecutive_workdays_exceeded"
+      )
+        restFindings++;
       if (finding.severity === "error") errors.push(finding);
       else {
         reviewWarnings.push(finding);
         if (finding.code !== "open_shift") ruleWarnings++;
       }
     }
-    return { errors, reviewWarnings, ruleWarnings };
+    return {
+      errors,
+      reviewWarnings,
+      ruleWarnings,
+      overtimeFindings,
+      restFindings,
+    };
   }, [reviewValidation]);
   const { rows: assignments, employeeNames } = roster;
   const openCount = review?.outcome?.open_shift_count ?? roster.openRows.length;
@@ -400,14 +427,17 @@ export function Finalization({
     onOpenAssignment(id);
   };
   const listProps = { rows: roster, names: employeeNames, jump, busy };
+  const showMessage =
+    !!message && !review && (failed || schedule.status === "final");
+  useAnnouncement(
+    showMessage ? message : null,
+    failed ? "assertive" : "polite",
+  );
   return (
     <div className="finalization-panel">
       {children(finalizeButton || null)}
-      {message && !review && (failed || schedule.status === "final") && (
-        <div
-          className={`notice ${failed ? "notice-error" : "notice-success"}`}
-          role={failed ? "alert" : "status"}
-        >
+      {showMessage && (
+        <div className={`notice ${failed ? "notice-error" : "notice-success"}`}>
           <p>
             {celebrate && schedule.status === "final" && (
               <span className="celebration-badge" aria-hidden="true">
@@ -438,17 +468,15 @@ export function Finalization({
             {planDetail && " · " + planDetail}
           </h2>
           <div className="review-split">
-            <section
-              className="review-queue"
-              tabIndex={0}
-              aria-label="Issue queue"
-            >
+            <section className="review-queue" aria-label="Issue queue">
               <div className="review-section-head">
                 <h3>Blocking ({errorCount})</h3>
-                {errorCount === 0 ? (
-                  <span className="tag tag-ok">✓ Clear</span>
-                ) : (
+                {errorCount > 0 ? (
                   <span className="tag tag-danger">Blocks lock</span>
+                ) : incomplete ? (
+                  <span className="tag">Not fully checked</span>
+                ) : (
+                  <span className="tag tag-ok">✓ Clear</span>
                 )}
               </div>
               {errors.length > 0 && (
@@ -488,10 +516,10 @@ export function Finalization({
               </Suspense>
             </section>
             <section className="review-summary">
-              <h3>Ready to share?</h3>
+              <h3>Readiness scorecard</h3>
               <div className="review-fill-meter">
                 <div className="review-fill-row">
-                  <span>Coverage filled</span>
+                  <span>1. Coverage filled</span>
                   <strong className="display">
                     {filledCount} / {assignments.length}
                     {filledPercent !== null ? ` (${filledPercent}%)` : ""}
@@ -506,21 +534,67 @@ export function Finalization({
               </div>
               <dl>
                 <div>
-                  <dt>Open shifts</dt>
-                  <dd className={openCount ? "tag tag-warn" : "tag tag-ok"}>
-                    {openCount}
+                  <dt>2. Blocking safety rules</dt>
+                  <dd
+                    className={
+                      errorCount
+                        ? "tag tag-danger"
+                        : incomplete
+                          ? "tag"
+                          : "tag tag-ok"
+                    }
+                  >
+                    {errorCount
+                      ? `${errorCount} blocking`
+                      : incomplete
+                        ? "Not fully checked"
+                        : "✓ Clear"}
                   </dd>
                 </div>
                 <div>
-                  <dt>Blocking errors</dt>
-                  <dd className={errorCount ? "tag tag-danger" : "tag tag-ok"}>
-                    {errorCount}
+                  <dt>3. Overtime warnings</dt>
+                  <dd
+                    className={
+                      overtimeFindings
+                        ? "tag tag-warn"
+                        : incomplete
+                          ? "tag"
+                          : "tag tag-ok"
+                    }
+                  >
+                    {overtimeFindings
+                      ? `${overtimeFindings} OT ${overtimeFindings === 1 ? "flag" : "flags"}`
+                      : incomplete
+                        ? "Not fully checked"
+                        : "✓ 0 OT flags"}
                   </dd>
                 </div>
                 <div>
-                  <dt>Rule warnings</dt>
-                  <dd className={ruleWarnings ? "tag tag-warn" : "tag tag-ok"}>
-                    {ruleWarnings}
+                  <dt>4. Rest &amp; streak health</dt>
+                  <dd
+                    className={
+                      restFindings
+                        ? "tag tag-warn"
+                        : incomplete
+                          ? "tag"
+                          : "tag tag-ok"
+                    }
+                  >
+                    {restFindings
+                      ? `${restFindings} rest/streak`
+                      : incomplete
+                        ? "Not fully checked"
+                        : "✓ Clear"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>5. Open &amp; advisory items</dt>
+                  <dd
+                    className={
+                      openCount || ruleWarnings ? "tag tag-warn" : "tag tag-ok"
+                    }
+                  >
+                    {openCount} open · {ruleWarnings} warn
                   </dd>
                 </div>
               </dl>

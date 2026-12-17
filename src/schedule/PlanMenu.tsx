@@ -14,7 +14,6 @@ export function PlanMenu({
   onClearCurrent,
   onDetails,
   onChanges,
-  onCallOff,
   onAddShift,
   onArchive,
   onDelete,
@@ -29,7 +28,6 @@ export function PlanMenu({
   onClearCurrent: () => void;
   onDetails: () => void;
   onChanges: (source: "final" | "published") => void;
-  onCallOff: () => void;
   onAddShift: () => void;
   onArchive: () => void;
   onDelete: () => void;
@@ -59,23 +57,31 @@ export function PlanMenu({
         </>
       }
       ariaLabel="More schedule actions"
+      className="btn btn-sm"
       panelLabel="More schedule actions"
       panelClassName="menu"
     >
-      {!archived && item("Cover a call-off…", onCallOff, { dialog: true })}
-      {draft && item("Add a shift…", onAddShift, { dialog: true })}
-      {onGenerate && (
+      {(draft || onGenerate) && (
         <>
-          {item("Generate new draft…", onGenerate, { dialog: true })}
+          <span className="menu-group-label">Create &amp; edit</span>
+          {draft && item("Add extra shift…", onAddShift, { dialog: true })}
+          {onGenerate &&
+            item("Generate new draft…", onGenerate, { dialog: true })}
           <hr className="menu-sep" />
         </>
       )}
+      <span className="menu-group-label">Schedule</span>
       {!archived &&
         (isCurrent
           ? item("Clear current", onClearCurrent)
           : item("Set as current", onSetCurrent))}
+      {draft
+        ? item("Rename and notes…", onDetails, { dialog: true })
+        : item("Schedule details…", onDetails, { dialog: true })}
       {schedule.finalized_once && (
         <>
+          <hr className="menu-sep" />
+          <span className="menu-group-label">Revision history</span>
           {item("Changes since publication…", () => onChanges("published"), {
             dialog: true,
           })}
@@ -84,12 +90,16 @@ export function PlanMenu({
           })}
         </>
       )}
-      {draft
-        ? item("Rename and notes…", onDetails, { dialog: true })
-        : item("Schedule details…", onDetails, { dialog: true })}
-      {(!archived || canDelete) && <hr className="menu-sep" />}
-      {!archived && item("Archive…", onArchive, { danger: true, dialog: true })}
-      {canDelete && item("Delete…", onDelete, { danger: true, dialog: true })}
+      {(!archived || canDelete) && (
+        <>
+          <hr className="menu-sep" />
+          <span className="menu-group-label">Lifecycle</span>
+          {!archived &&
+            item("Archive…", onArchive, { danger: true, dialog: true })}
+          {canDelete &&
+            item("Delete…", onDelete, { danger: true, dialog: true })}
+        </>
+      )}
     </Popover>
   );
 }

@@ -59,13 +59,21 @@ export function trapDialogFocus(event: KeyboardEvent<HTMLDialogElement>) {
   else dialog.focus();
 }
 
+// An empty contenteditable and "plaintext-only" are editable too.
+const FIELDS =
+  "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+
+/** Whether a key press belongs to a form field, so a one-key shortcut inside
+ * a dialog should leave it alone. */
+export function isFieldTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(FIELDS) !== null;
+}
+
 /** Whether a key press belongs to a field or an open dialog, so a one-key
- * shortcut should leave it alone. */
+ * page shortcut should leave it alone. */
 export function isTypingTarget(target: EventTarget | null): boolean {
   return (
-    target instanceof Element &&
-    target.closest(
-      "input, textarea, select, [contenteditable='true'], dialog[open]",
-    ) !== null
+    isFieldTarget(target) ||
+    (target instanceof Element && target.closest("dialog[open]") !== null)
   );
 }

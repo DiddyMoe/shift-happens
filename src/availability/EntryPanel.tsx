@@ -16,8 +16,12 @@ import {
   type PtoStatus,
 } from "../lib/availabilityPto";
 import type { Employee } from "../lib/employees";
-import { displayLocalDateWithWeekday } from "../lib/localDate";
+import {
+  displayLocalDate,
+  displayLocalDateWithWeekday,
+} from "../lib/localDate";
 import { isActive } from "../lib/records";
+import { useAnnouncement } from "../lib/announce";
 import { HowItWorks, LoadError, RecordFeedback } from "../RecordControls";
 import { EntryEditor } from "./EntryEditor";
 import { newEntry, useEntryEditor, usePtoDecision } from "./useEntryEditor";
@@ -80,6 +84,14 @@ export const EntryPanel = memo(function EntryPanel({
   const quickAction = useRecordMutation();
   const decision = usePtoDecision(quickAction.run, entries.reload);
   const lastDecision = decision.last;
+  // No success message: the Undo row says what was decided.
+  useAnnouncement(
+    lastDecision
+      ? `${lastDecision.action === "approved" ? "Approved" : "Denied"} PTO for ${lastDecision.employeeName}.`
+      : "",
+    "polite",
+    lastDecision,
+  );
   const { draft, feedback, setFeedback, setConfirmation } = editor;
   const busy = editor.busy || quickAction.busy;
   const titleId = useId();
@@ -127,6 +139,12 @@ export const EntryPanel = memo(function EntryPanel({
   const hasNext = (entries.data?.length ?? 0) > pageSize;
   const showPagination =
     rows && !entries.stale && !entries.error && (offset > 0 || hasNext);
+  const pageRange = !showPagination
+    ? ""
+    : rows.length === 1
+      ? `Entry ${offset + 1}`
+      : `Entries ${offset + 1}–${offset + rows.length}`;
+  useAnnouncement(pageRange);
   const paginationBar = showPagination ? (
     <div className="toolbar avail-pager">
       <button
@@ -137,11 +155,7 @@ export const EntryPanel = memo(function EntryPanel({
       >
         Previous
       </button>
-      <span className="display" role="status">
-        {rows.length === 1
-          ? `Entry ${offset + 1}`
-          : `Entries ${offset + 1}–${offset + rows.length}`}
-      </span>
+      <span className="display">{pageRange}</span>
       <button
         type="button"
         className="btn btn-sm"
@@ -257,13 +271,13 @@ export const EntryPanel = memo(function EntryPanel({
         />
       )}
       {lastDecision && (
-        <div className="timeline-undo-bar" role="status">
+        <div className="timeline-undo-bar">
           <span>
             {lastDecision.action === "approved" ? "Approved" : "Denied"} PTO for{" "}
             <strong>{lastDecision.employeeName}</strong> (
             {lastDecision.entry.start_date === lastDecision.entry.end_date
-              ? lastDecision.entry.start_date
-              : `${lastDecision.entry.start_date} – ${lastDecision.entry.end_date}`}
+              ? displayLocalDate(lastDecision.entry.start_date)
+              : `${displayLocalDate(lastDecision.entry.start_date)} – ${displayLocalDate(lastDecision.entry.end_date)}`}
             ).
           </span>
           <div className="cluster" style={{ gap: 6 }}>

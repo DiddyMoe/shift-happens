@@ -1,4 +1,3 @@
-import { emitAppEvent } from "../lib/appEvents";
 import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import { useWindowDraft } from "../hooks/useWindowDraft";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
@@ -20,7 +19,7 @@ import { Finalization } from "../Finalization";
 import { rememberedInspectorWidth, rememberInspectorWidth } from "../lib/theme";
 import { usePlanData } from "./usePlanData";
 import { useInspectorLayout } from "./useInspectorLayout";
-import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
+import { Confirmation, LoadError } from "../RecordControls";
 import { ScheduleBoard, type ReassignmentPreview } from "../ScheduleBoard";
 import {
   ScheduleOutputActions,
@@ -29,8 +28,10 @@ import {
 import { employeeLabel, positionWithSlot } from "../lib/board";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import type { GenerationWarning } from "../lib/generation";
-import { displayShiftInterval } from "../lib/localDateTime";
+import { displayFriendlyDate } from "../lib/localDate";
+import { shiftNameHasClock } from "../lib/shiftTime";
 import { errorText, type Feedback } from "../lib/recordFeedback";
+import { announce, useAnnouncement } from "../lib/announce";
 import {
   type EditorAction,
   type EditorOutcome,
@@ -60,9 +61,12 @@ import { PlanMenu } from "./PlanMenu";
 import {
   PlanTitle,
   HistoryActions,
+  HoursBalanceButton,
   ReviewIssuesButton,
   WorkspaceViewSwitcher,
 } from "./PlanHeader";
+import { AvailableBenchDrawer } from "./AvailableBenchDrawer";
+import { isTypingTarget } from "../lib/dialogFocus";
 import { useBoardPreferences } from "./useBoardPreferences";
 import { usePlanShortcuts } from "./usePlanShortcuts";
 import { useCurrentSelection } from "./useCurrentSelection";
@@ -87,8 +91,21 @@ const initialIssueView: IssueView = {
 // Event handlers still use the latest committed selection and revisions.
 const Board = memo(ScheduleBoard);
 
-function describeShift(shift: EditorOutcome["assignment"]) {
-  return `${positionWithSlot(shift)} · ${shift.shift_name_snapshot} (${displayShiftInterval(shift)})`;
+function shiftSummaryWhen(shift: EditorOutcome["assignment"]) {
+  const dateText = displayFriendlyDate(shift.schedule_date);
+  const start = shift.actual_start_datetime.slice(11, 16);
+  const end = shift.actual_end_datetime.slice(11, 16);
+  const sameDay =
+    shift.actual_start_datetime.slice(0, 10) ===
+    shift.actual_end_datetime.slice(0, 10);
+  if (shiftNameHasClock(shift.shift_name_snapshot, start, end) && sameDay) {
+    return dateText;
+  }
+  return `${dateText} · ${start}–${end}${sameDay ? "" : " (+1d)"}`;
+}
+
+function shiftSummarySlot(shift: EditorOutcome["assignment"]) {
+  return `${positionWithSlot(shift)} · ${shift.shift_name_snapshot}`;
 }
 
 function useBoardAction<Args extends unknown[], Result>(
@@ -193,10 +210,10 @@ export function PlanWorkspace({
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null);
 
-  // Inspector mode: null (closed), "shift" (assignment editor), or "issues".
-  const [inspectorMode, setInspectorMode] = useState<"shift" | "issues" | null>(
-    () => (linkedAssignmentId && callOff === null ? "shift" : null),
-  );
+  // Inspector mode: null (closed), "shift" (assignment editor), "issues", or "bench".
+  const [inspectorMode, setInspectorMode] = useState<
+    "shift" | "issues" | "bench" | null
+  >(() => (linkedAssignmentId && callOff === null ? "shift" : null));
   const [sheetFor, setSheetFor] = useState<string | null>(linkedAssignmentId);
   const [stepContext, setStepContext] = useState<"open" | "issue" | "shift">(
     "shift",
@@ -302,14 +319,12 @@ export function PlanWorkspace({
     }
   }
 
-  function swapLabel(shift: EditorOutcome["assignment"]) {
+  function assigneeLabel(shift: EditorOutcome["assignment"]) {
     const current = detail?.roster.get(shift.id);
-    const who = shift.open_shift
-      ? "Open shift"
-      : current && current.assigned_employee_id === shift.assigned_employee_id
-        ? employeeLabel(current)
-        : shift.employee_display_name_snapshot;
-    return who ? `${who} · ${describeShift(shift)}` : describeShift(shift);
+    if (shift.open_shift) return "Open shift";
+    if (current && current.assigned_employee_id === shift.assigned_employee_id)
+      return employeeLabel(current);
+    return shift.employee_display_name_snapshot ?? "Employee";
   }
   const rowIndex = detail?.roster.indexOf(selectedId) ?? -1;
   const row = detail?.roster.rows[rowIndex];
@@ -357,22 +372,6 @@ export function PlanWorkspace({
   );
 
   const openShifts = detail?.roster.openRows.length ?? initialOpenShifts;
-
-  // Broadcast live open-shift & error counts so the sidebar Schedule link can show a subtle badge.
-  useEffect(() => {
-    emitAppEvent("schedule-badge", {
-      openShifts: openShifts ?? 0,
-      errors: issues.result?.error_count ?? 0,
-    });
-  }, [openShifts, issues.result?.error_count]);
-
-  // A different plan can become current while this board is closed.
-  useEffect(
-    () => () => {
-      emitAppEvent("schedule-badge", { openShifts: 0, errors: 0 });
-    },
-    [],
-  );
 
   function pinSchedule() {
     if (!params.has("id")) setParams({ id: scheduleId }, { replace: true });
@@ -585,27 +584,39 @@ export function PlanWorkspace({
   // A link can request Issues before the roster has loaded. Wait for its
   // actual size before showing the manual-check prompt or opening a modal.
   const issuesOpen = inspectorMode === "issues" && detail !== null;
+  const benchOpen =
+    inspectorMode === "bench" &&
+    detail !== null &&
+    !detail.schedule.archived_at;
   const callOffOpen =
     callOff !== null && detail !== null && !detail.schedule.archived_at;
 
-  const { isDocked, dockedOpen, sheet, inspector, issuesDialog, issuesButton } =
-    useInspectorLayout({
-      shiftOpen,
-      issuesOpen,
-      callOffOpen,
-      issuesFocus,
-      candidateId,
-      returnTo,
-      canDismiss: !busy && (!shiftOpen || notes === savedNotes),
-      onDismiss: () => {
-        // Dismiss the entire dock, even if the shift was opened from Issues.
-        clearCandidate();
-        setReturnTo(null);
-        setSheetFor(null);
-        setInspectorMode(null);
-        setCallOff(null);
-      },
-    });
+  const {
+    isDocked,
+    dockedOpen,
+    sheet,
+    inspector,
+    issuesDialog,
+    benchDialog,
+    issuesButton,
+  } = useInspectorLayout({
+    shiftOpen,
+    issuesOpen,
+    benchOpen,
+    callOffOpen,
+    issuesFocus,
+    candidateId,
+    returnTo,
+    canDismiss: !busy && (!shiftOpen || notes === savedNotes),
+    onDismiss: () => {
+      // Dismiss the entire dock, even if the shift was opened from Issues.
+      clearCandidate();
+      setReturnTo(null);
+      setSheetFor(null);
+      setInspectorMode(null);
+      setCallOff(null);
+    },
+  });
 
   const plan = detail?.schedule ?? initial;
   const planDetails = useMemo(() => planChoiceDetails(schedules), [schedules]);
@@ -624,23 +635,32 @@ export function PlanWorkspace({
     replay(detail.history.redo);
   }
 
-  function selectInspectorTab(mode: "shift" | "issues") {
+  function selectInspectorTab(mode: "shift" | "issues" | "bench") {
     setCallOff(null);
     if (mode === "shift") {
       if (!row) return;
       setSheetFor(row.id);
-    } else {
+    } else if (mode === "issues") {
       clearCandidate();
       if (returnTo) {
         setIssuesFocus(returnTo);
         setReturnTo(null);
       }
       if (issues.status === "idle") void issues.run();
+    } else {
+      clearCandidate();
     }
     setInspectorMode(mode);
   }
+  const inspectorTabOrder = useMemo<readonly ("shift" | "issues" | "bench")[]>(
+    () =>
+      detail && !detail.schedule.archived_at
+        ? ["shift", "issues", "bench"]
+        : ["shift", "issues"],
+    [detail],
+  );
   const onInspectorKey = useTablistKeys(
-    ["shift", "issues"] as const,
+    inspectorTabOrder,
     inspectorMode ?? "issues",
     selectInspectorTab,
   );
@@ -768,6 +788,86 @@ export function PlanWorkspace({
     redo,
   });
 
+  const toggleBench = useCallback(() => {
+    setCallOff(null);
+    clearCandidate();
+    setInspectorMode((mode) => (mode === "bench" ? null : "bench"));
+  }, []);
+
+  const [recentLog, setRecentLog] = useState<
+    readonly { action: string; time: string }[]
+  >([]);
+  // Hover or keyboard focus holds the toast open. A removed element fires no
+  // mouseleave or blur, so release the hold whenever the toast is hidden.
+  const [toastHeld, setToastHeld] = useState(false);
+  if ((shiftOpen || !feedback) && toastHeld) setToastHeld(false);
+
+  // Record every non-error board feedback message into the session Undo history log
+  const lastLoggedRef = useRef<Feedback | null>(null);
+  useEffect(() => {
+    if (!feedback || feedback.failed || !feedback.message) return;
+    if (feedback === lastLoggedRef.current) return;
+    lastLoggedRef.current = feedback;
+    const now = new Date();
+    const time = now.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    setRecentLog((prev) =>
+      [{ action: feedback.message, time }, ...prev].slice(0, 12),
+    );
+  }, [feedback]);
+
+  // Announce each new message once. While a shift is open its sheet shows and
+  // announces the message, and the details dialog does the same for its own
+  // errors; the toast only shows it.
+  const announcedFeedback = useRef<Feedback | null>(null);
+  useEffect(() => {
+    if (!feedback || announcedFeedback.current === feedback) return;
+    announcedFeedback.current = feedback;
+    const shownElsewhere =
+      shiftOpen || (lifecycle?.kind === "details" && feedback.failed);
+    if (!shownElsewhere)
+      announce(feedback.message, feedback.failed ? "assertive" : "polite");
+  }, [feedback, shiftOpen, lifecycle]);
+
+  // #1 Auto-dismiss non-error floating action toast after 5.5s (pauses on hover or focus)
+  useEffect(() => {
+    if (!feedback || feedback.failed || toastHeld) return;
+    const timer = window.setTimeout(() => setFeedback(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [feedback, toastHeld]);
+
+  // Toggle Available Bench inspector tab with single key 'F'
+  const canOpenBench = detail !== null && !detail.schedule.archived_at;
+  useEffect(() => {
+    if (!canOpenBench) return;
+    function onKey(e: KeyboardEvent) {
+      if (
+        e.defaultPrevented ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        isTypingTarget(e.target) ||
+        document.querySelector("dialog[open], :popover-open")
+      )
+        return;
+      if (e.key.toLowerCase() === "f" && !e.shiftKey) {
+        e.preventDefault();
+        toggleBench();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canOpenBench, toggleBench]);
+
+  const scheduleDates = useMemo(() => {
+    if (!detail) return [] as string[];
+    const set = new Set<string>();
+    for (const r of detail.roster.rows) set.add(r.schedule_date);
+    return [...set].sort();
+  }, [detail]);
+
   const result = issues.result;
   function commandBar(finalizeButton: ReactNode) {
     if (!plan) return null;
@@ -799,29 +899,21 @@ export function PlanWorkspace({
           {detail && !readOnly && (
             <HistoryActions
               history={detail.history}
+              recentLog={recentLog}
               disabled={disabled}
               undo={undo}
               redo={redo}
             />
           )}
-          {detail && !detail.schedule.archived_at && (
-            <button
-              type="button"
-              className="btn btn-sm ws-calloff-btn"
+          {detail && (
+            <HoursBalanceButton
+              roster={detail.roster}
+              policy={detail.policy}
+              scheduleStart={detail.schedule.start_date}
+              scheduleEnd={detail.schedule.end_date}
               disabled={disabled}
-              aria-pressed={isDocked ? callOffOpen : undefined}
-              title="Find compliant replacements for a last-minute call-off"
-              onClick={() => {
-                if (isDocked && callOffOpen) {
-                  setFeedback(null);
-                  setCallOff(null);
-                } else {
-                  openCallOff();
-                }
-              }}
-            >
-              Call-off
-            </button>
+              onSelectShift={(shift) => openShift(shift)}
+            />
           )}
           <ReviewIssuesButton
             ref={issuesButton}
@@ -872,7 +964,6 @@ export function PlanWorkspace({
             onSetCurrent={() => selection.set(scheduleId)}
             onClearCurrent={selection.clear}
             onChanges={setShowChanges}
-            onCallOff={() => openCallOff()}
             onAddShift={() => {
               setFeedback(null);
               setAdding({});
@@ -953,6 +1044,7 @@ export function PlanWorkspace({
       onRemove={() => remove(row)}
       onReload={reload}
       closeLabel={returnTo ? "Back to issues" : "Close"}
+      hideClose={isDocked && !returnTo}
       onClose={isDocked ? closeInspector : () => sheet.current?.close()}
       generationWarnings={generationWarnings}
       onSwap={(other) => performSwap(row, other)}
@@ -974,6 +1066,29 @@ export function PlanWorkspace({
       stepNoun={effectiveStepNoun}
     />
   );
+  const benchContent = benchOpen && detail && (
+    <AvailableBenchDrawer
+      roster={detail.roster}
+      policy={detail.policy}
+      scheduleStart={detail.schedule.start_date}
+      scheduleEnd={detail.schedule.end_date}
+      dates={scheduleDates}
+      initialDate={
+        row?.schedule_date ?? scheduleDates[0] ?? detail.schedule.start_date
+      }
+      readOnly={readOnly}
+      disabled={disabled}
+      docked={isDocked}
+      onAssign={(slot, empId) =>
+        editFor(slot, { kind: "assign", employee_id: empId })
+      }
+      onInspectSlot={(slot, empId) => openShift(slot, null, empId)}
+      onClose={() =>
+        isDocked ? setInspectorMode(null) : benchDialog.current?.close()
+      }
+    />
+  );
+
   const jumpFromBoard = useBoardAction(jumpToIssue);
   const reviewedCandidates = useBoardAction(() => candidates);
   const selectFromBoard = useBoardAction((item: Assignment) => openShift(item));
@@ -1028,11 +1143,19 @@ export function PlanWorkspace({
     </Suspense>
   );
 
+  useAnnouncement(loading && !detail && !error ? "Loading schedule…" : null);
+
   return (
     <>
       {!isDocked && callOffElement}
       {showChanges && detail && (
-        <Suspense fallback={<p role="status">Loading changes…</p>}>
+        <Suspense
+          fallback={
+            <p className="status-line" role="status">
+              Loading changes…
+            </p>
+          }
+        >
           <RosterChanges
             source={showChanges}
             schedule={detail.schedule}
@@ -1084,22 +1207,71 @@ export function PlanWorkspace({
         commandBar(null)
       )}
 
-      {!shiftOpen && (
-        <RecordFeedback
-          feedback={feedback}
-          busy={busy}
-          onReload={() => {
-            reload();
-            onPlansChanged();
+      {/* #1 Zero-Shift Floating Semantic Action Toast (replaces layout-shifting top banner) */}
+      {!shiftOpen && feedback && (
+        <div
+          className={`ws-action-toast${feedback.failed ? " is-error" : ""}${dockedOpen ? " has-dock" : ""}`}
+          style={
+            dockedOpen && dockWidth !== null
+              ? ({ "--dock-width": `${dockWidth}px` } as React.CSSProperties)
+              : undefined
+          }
+          onMouseEnter={() => setToastHeld(true)}
+          // Keyboard focus holds it too, so a tabbed-to button cannot vanish.
+          onMouseLeave={(e) =>
+            setToastHeld(
+              e.currentTarget.querySelector(":focus-visible") !== null,
+            )
+          }
+          onFocus={(e) => {
+            if (e.target.matches(":focus-visible")) setToastHeld(true);
           }}
-          reloadLabel="Reload schedule"
-        />
+          onBlur={(e) => {
+            if (
+              !e.currentTarget.contains(e.relatedTarget) &&
+              !e.currentTarget.matches(":hover")
+            )
+              setToastHeld(false);
+          }}
+        >
+          <span className="ws-action-toast-dot" aria-hidden="true" />
+          <span className="ws-action-toast-msg">{feedback.message}</span>
+          {!feedback.failed && detail && !readOnly && detail.history.undo && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={disabled}
+              onClick={undo}
+            >
+              Undo <kbd>Ctrl+Z</kbd>
+            </button>
+          )}
+          {feedback.failed && feedback.stale && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={busy}
+              onClick={() => {
+                reload();
+                onPlansChanged();
+              }}
+            >
+              Reload schedule
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            aria-label="Dismiss notification"
+            onClick={() => setFeedback(null)}
+          >
+            ✕
+          </button>
+        </div>
       )}
 
       {loading && !detail && !error && (
-        <p className="status-line" role="status">
-          Loading schedule…
-        </p>
+        <p className="status-line">Loading schedule…</p>
       )}
       {error && <LoadError message={error} onRetry={reload} />}
 
@@ -1157,10 +1329,52 @@ export function PlanWorkspace({
                 }
                 onAddShiftAt={!readOnly ? addShiftFromBoard : undefined}
                 onRemoveShift={!readOnly ? removeFromBoard : undefined}
+                benchOpen={benchOpen}
+                onToggleBench={canOpenBench ? toggleBench : undefined}
+                callOffOpen={isDocked && callOffOpen}
+                onOpenCallOff={
+                  !detail.schedule.archived_at
+                    ? () => {
+                        if (isDocked && callOffOpen) {
+                          setFeedback(null);
+                          setCallOff(null);
+                        } else {
+                          openCallOff();
+                        }
+                      }
+                    : undefined
+                }
               />
             ) : (
               <div className="empty">
                 <h2>This schedule has no shifts.</h2>
+                <p className="muted">
+                  Add a shift directly or generate a fresh draft to populate
+                  this schedule.
+                </p>
+                <div className="cluster" style={{ justifyContent: "center" }}>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={disabled}
+                      onClick={() => {
+                        setFeedback(null);
+                        setAdding({});
+                      }}
+                    >
+                      Add shift…
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={disabled}
+                    onClick={onGenerate}
+                  >
+                    Generate schedule…
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1270,6 +1484,19 @@ export function PlanWorkspace({
                           ? ` (${result.findings.length})`
                           : ""}
                       </button>
+                      {canOpenBench && (
+                        <button
+                          type="button"
+                          className="tab"
+                          {...tabProps(
+                            inspectorMode === "bench",
+                            `${inspectorTabsId}-bench`,
+                          )}
+                          onClick={() => selectInspectorTab("bench")}
+                        >
+                          Free staff
+                        </button>
+                      )}
                     </div>
                     <div className="dock-header-actions">
                       {inspectorMode === "issues" && (
@@ -1301,6 +1528,7 @@ export function PlanWorkspace({
                     >
                       {shiftContent}
                       {issuesContent}
+                      {benchContent}
                     </div>
                   )}
                 </>
@@ -1326,6 +1554,19 @@ export function PlanWorkspace({
 
       {!isDocked && issuesContent}
 
+      <dialog
+        ref={benchDialog}
+        closedby={busy ? "closerequest" : "any"}
+        className="sheet"
+        aria-label="Free staff"
+        onKeyDown={trapDialogFocus}
+        onClose={() => {
+          if (!isDocked && benchOpen) setInspectorMode(null);
+        }}
+      >
+        {!isDocked && benchContent}
+      </dialog>
+
       {adding && detail && !readOnly && (
         <AddShift
           schedule={detail.schedule}
@@ -1345,36 +1586,127 @@ export function PlanWorkspace({
       {pending && (
         <Confirmation
           title="Review warnings before saving"
+          tone="warning"
           busy={busy}
           onConfirm={confirm}
           onCancel={cancelPending}
           confirmLabel="Confirm and apply"
           busyLabel="Applying…"
         >
-          <p>
-            {pending.kind === "swap"
-              ? `Swap ${swapLabel(pending.outcome.assignment)} with ${pending.outcome.secondary_assignment ? swapLabel(pending.outcome.secondary_assignment) : "second shift"}.`
-              : `${
-                  pending.kind === "add"
-                    ? `Add ${detail?.roster.employeeNames.get(pending.request.employee_id ?? "") ?? "employee"}`
-                    : pending.kind === "replay"
-                      ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} last change`
-                      : pending.request.action.kind === "assign"
-                        ? `Assign ${detail?.roster.employeeNames.get(pending.request.action.employee_id) ?? "employee"}`
-                        : pending.request.action.kind === "open"
-                          ? "Mark shift open"
-                          : `Apply ${pending.request.action.kind}`
-                } for ${describeShift(pending.outcome.assignment)}.`}
-          </p>
-          <p>
-            {pending.outcome.analysis.warnings.length
-              ? "Confirming accepts the warnings listed below and saves this change."
-              : "Those warnings no longer apply. Confirm to save the change."}
-          </p>
-          <Findings
-            findings={pending.outcome.analysis.warnings}
-            tone="warning"
-          />
+          <ul className="confirm-change-list" aria-label="Pending shift change">
+            {pending.kind === "pair" ? (
+              <>
+                <li className="confirm-change-row">
+                  <span className="confirm-change-main">
+                    <strong>
+                      {detail?.roster.employeeNames.get(
+                        pending.request.first.employee_id,
+                      ) ?? "Employee"}
+                    </strong>
+                    <span className="confirm-change-arrow" aria-hidden="true">
+                      →
+                    </span>
+                    <span>{shiftSummarySlot(pending.outcome.assignment)}</span>
+                  </span>
+                  <span className="confirm-change-when">
+                    {shiftSummaryWhen(pending.outcome.assignment)}
+                  </span>
+                </li>
+                {pending.outcome.secondary_assignment && (
+                  <li className="confirm-change-row">
+                    <span className="confirm-change-main">
+                      <strong>
+                        {detail?.roster.employeeNames.get(
+                          pending.request.second.employee_id,
+                        ) ?? "Employee"}
+                      </strong>
+                      <span className="confirm-change-arrow" aria-hidden="true">
+                        →
+                      </span>
+                      <span>
+                        {shiftSummarySlot(pending.outcome.secondary_assignment)}
+                      </span>
+                    </span>
+                    <span className="confirm-change-when">
+                      {shiftSummaryWhen(pending.outcome.secondary_assignment)}
+                    </span>
+                  </li>
+                )}
+              </>
+            ) : pending.kind === "swap" ? (
+              <>
+                <li className="confirm-change-row">
+                  <span className="confirm-change-main">
+                    <strong>
+                      {pending.outcome.secondary_assignment
+                        ? assigneeLabel(pending.outcome.secondary_assignment)
+                        : "Employee"}
+                    </strong>
+                    <span className="confirm-change-arrow" aria-hidden="true">
+                      →
+                    </span>
+                    <span>{shiftSummarySlot(pending.outcome.assignment)}</span>
+                  </span>
+                  <span className="confirm-change-when">
+                    {shiftSummaryWhen(pending.outcome.assignment)}
+                  </span>
+                </li>
+                {pending.outcome.secondary_assignment && (
+                  <li className="confirm-change-row">
+                    <span className="confirm-change-main">
+                      <strong>
+                        {assigneeLabel(pending.outcome.assignment)}
+                      </strong>
+                      <span className="confirm-change-arrow" aria-hidden="true">
+                        →
+                      </span>
+                      <span>
+                        {shiftSummarySlot(pending.outcome.secondary_assignment)}
+                      </span>
+                    </span>
+                    <span className="confirm-change-when">
+                      {shiftSummaryWhen(pending.outcome.secondary_assignment)}
+                    </span>
+                  </li>
+                )}
+              </>
+            ) : (
+              <li className="confirm-change-row">
+                <span className="confirm-change-main">
+                  <strong>
+                    {pending.kind === "add"
+                      ? `Add ${detail?.roster.employeeNames.get(pending.request.employee_id ?? "") ?? "open shift"}`
+                      : pending.kind === "replay"
+                        ? `${pending.request.direction === "undo" ? "Undo" : "Redo"} change`
+                        : pending.request.action.kind === "assign"
+                          ? (detail?.roster.employeeNames.get(
+                              pending.request.action.employee_id,
+                            ) ?? "Employee")
+                          : pending.request.action.kind === "open"
+                            ? "Mark open"
+                            : `Apply ${pending.request.action.kind}`}
+                  </strong>
+                  <span className="confirm-change-arrow" aria-hidden="true">
+                    →
+                  </span>
+                  <span>{shiftSummarySlot(pending.outcome.assignment)}</span>
+                </span>
+                <span className="confirm-change-when">
+                  {shiftSummaryWhen(pending.outcome.assignment)}
+                </span>
+              </li>
+            )}
+          </ul>
+          {pending.outcome.analysis.warnings.length > 0 ? (
+            <Findings
+              findings={pending.outcome.analysis.warnings}
+              tone="warning"
+            />
+          ) : (
+            <p className="muted">
+              Those warnings no longer apply. Confirm to save the change.
+            </p>
+          )}
           <Minimum value={pending.outcome.analysis.source_minimum} source />
         </Confirmation>
       )}

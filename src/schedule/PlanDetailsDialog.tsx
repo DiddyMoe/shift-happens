@@ -3,6 +3,7 @@ import { DirtySwitchDialog, RecordNameField } from "../RecordControls";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { useState, type SubmitEvent } from "react";
 import { ModalDialog } from "../components/ModalDialog";
+import { useAnnouncement } from "../lib/announce";
 import { NotesInput } from "../components/RecordFields";
 import { displayLocalDate } from "../lib/localDate";
 import type { Schedule } from "../lib/schedules";
@@ -41,6 +42,12 @@ export function PlanDetailsDialog({
     "details for " + schedule.name,
     onClose,
   );
+  const staleHint =
+    "Copy your edits before closing and reloading the schedule.";
+  useAnnouncement(
+    error ? (stale ? `${error} ${staleHint}` : error) : null,
+    "assertive",
+  );
   return (
     <>
       <ModalDialog
@@ -50,11 +57,22 @@ export function PlanDetailsDialog({
         busy={busy}
         onClose={requestClose}
       >
-        <h2 id="plan-details-title">
-          {editable ? "Rename and notes" : "Schedule details"}
-        </h2>
-        <form id="plan-details-form" onSubmit={submit}>
-          {editable ? (
+        <div className="plan-details-head">
+          <h2 id="plan-details-title">
+            {editable ? "Rename and notes" : "Schedule details"}
+          </h2>
+          <div className="plan-details-meta">
+            <span className="cluster">
+              <PlanTags schedule={schedule} current={isCurrent} />
+            </span>
+            <span className="display fine-print">
+              {displayLocalDate(schedule.start_date)} –{" "}
+              {displayLocalDate(schedule.end_date)}
+            </span>
+          </div>
+        </div>
+        {editable ? (
+          <form id="plan-details-form" onSubmit={submit}>
             <div className="stack">
               <RecordNameField
                 label="Schedule name"
@@ -66,7 +84,7 @@ export function PlanDetailsDialog({
                 Notes
                 <NotesInput
                   value={notes}
-                  rows={2}
+                  rows={3}
                   disabled={busy}
                   onChange={setNotes}
                 />
@@ -76,25 +94,17 @@ export function PlanDetailsDialog({
                 new draft if you need different dates.
               </p>
             </div>
-          ) : (
-            <dl className="facts">
+          </form>
+        ) : null}
+        <dl className="facts plan-details-facts">
+          {!editable && (
+            <>
               <dt>Name</dt>
               <dd>{schedule.name}</dd>
               <dt>Notes</dt>
               <dd className="prewrap">{schedule.notes || "No notes."}</dd>
-            </dl>
+            </>
           )}
-        </form>
-        <dl className="facts plan-details-facts">
-          <dt>Status</dt>
-          <dd className="cluster">
-            <PlanTags schedule={schedule} current={isCurrent} />
-          </dd>
-          <dt>Dates</dt>
-          <dd className="display">
-            {displayLocalDate(schedule.start_date)} to{" "}
-            {displayLocalDate(schedule.end_date)}
-          </dd>
           <dt>Created</dt>
           <dd>{formatLocalTimestamp(schedule.created_at)}</dd>
           <dt>Last updated</dt>
@@ -107,16 +117,14 @@ export function PlanDetailsDialog({
           )}
         </dl>
         {error && (
-          <p role="alert" className="notice notice-error">
-            {error}{" "}
-            {stale &&
-              "Copy your edits before closing and reloading the schedule."}
+          <p className="notice notice-error">
+            {error} {stale && staleHint}
           </p>
         )}
         <div className="dialog-actions">
           <button
             type="button"
-            className={editable ? "btn" : "btn btn-primary"}
+            className="btn"
             disabled={busy}
             onClick={requestClose}
           >

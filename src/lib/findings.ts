@@ -3,6 +3,8 @@ import { capitalize } from "./text";
 // and the setting revisions a rule read are left out, and durations, stored
 // as whole minutes, read in hours.
 import { formatHours } from "./duration";
+import { displayLocalDate } from "./localDate";
+import { displayLocalDateTime } from "./localDateTime";
 
 type Context = Readonly<Record<string, unknown>>;
 
@@ -19,6 +21,9 @@ const METRIC_AMOUNTS = new Set([
   "before",
 ]);
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+
 const isHidden = (key: string) =>
   key.endsWith("_id") || key.endsWith("_ids") || key === "policy_revisions";
 const isMinutes = (key: string, siblings: Context) =>
@@ -31,16 +36,24 @@ function factLabel(key: string): string {
   return capitalize(words);
 }
 
-/** One context value as text, with minute amounts shown in hours. */
+/** One context value as text, with minute amounts shown in hours and ISO dates
+ * formatted for managers. */
 function factValue(
   key: string,
   value: unknown,
   siblings: Context = {},
 ): string {
   if (value === null || value === undefined) return "None";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number" && isMinutes(key, siblings))
     return formatHours(value);
   if (value === "paid_minutes") return "paid hours";
+  if (value === "assignment_count") return "shifts";
+  if (typeof value === "string") {
+    if (ISO_DATE_RE.test(value)) return displayLocalDate(value);
+    if (ISO_DATETIME_RE.test(value)) return displayLocalDateTime(value);
+    return value;
+  }
   if (Array.isArray(value))
     return value.map((item) => factValue(key, item, siblings)).join("; ");
   if (typeof value === "object") {
@@ -49,9 +62,8 @@ function factValue(
       .map(([label, text]) => `${label}: ${text}`)
       .join(", ");
   }
-  // What is left of a JSON value is text, a number or true/false.
-  const plain = value as string | number | boolean;
-  return String(plain);
+  if (typeof value === "number") return String(value);
+  return "";
 }
 
 export function hasFacts(context: Context): boolean {

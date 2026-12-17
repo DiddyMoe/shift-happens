@@ -105,22 +105,22 @@ export function HolidayForm({
             value={data.name}
             onChange={(name) => onChange({ ...data, name })}
           />
-          <label>
-            Holiday set
-            <select
-              value={data.holiday_set}
-              onChange={(e) => {
-                const set = holidaySets.find((s) => s.value === e.target.value);
-                if (set) onChange({ ...data, holiday_set: set.value });
-              }}
-            >
+          <div className="hol-seg-field">
+            <span className="hol-seg-label">Holiday set</span>
+            <div className="segmented" role="group" aria-label="Holiday set">
               {holidaySets.map((s) => (
-                <option key={s.value} value={s.value}>
+                <button
+                  key={s.value}
+                  type="button"
+                  disabled={busy || archived}
+                  aria-pressed={data.holiday_set === s.value}
+                  onClick={() => onChange({ ...data, holiday_set: s.value })}
+                >
                   {s.label}
-                </option>
+                </button>
               ))}
-            </select>
-          </label>
+            </div>
+          </div>
           <ActiveStatusField
             value={data.active_status}
             onChange={(status) => onChange({ ...data, active_status: status })}
@@ -139,25 +139,41 @@ export function HolidayForm({
       <fieldset className="form-section" disabled={busy || archived}>
         <legend>Coverage</legend>
         <div className="fields">
-          <label>
-            Coverage
-            <select
-              value={data.coverage_behavior}
-              onChange={(e) => {
-                const choice = e.target.value === "custom";
-                onChange({
-                  ...data,
-                  coverage_behavior: choice ? "custom" : "normal",
-                  custom_coverage_template_id: choice
-                    ? (templates?.[0]?.id ?? null)
-                    : null,
-                });
-              }}
+          <div className="hol-seg-field">
+            <span className="hol-seg-label">Coverage</span>
+            <div
+              className="segmented"
+              role="group"
+              aria-label="Holiday coverage"
             >
-              <option value="normal">Normal weekday coverage</option>
-              <option value="custom">Custom holiday coverage</option>
-            </select>
-          </label>
+              {(
+                [
+                  ["normal", "Normal weekday"],
+                  ["custom", "Custom holiday"],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  disabled={busy || archived}
+                  aria-pressed={data.coverage_behavior === val}
+                  onClick={() => {
+                    // Pressing the current choice again keeps the chosen
+                    // template instead of resetting it to the first one.
+                    if (val === data.coverage_behavior) return;
+                    onChange({
+                      ...data,
+                      coverage_behavior: val,
+                      custom_coverage_template_id:
+                        val === "custom" ? (templates?.[0]?.id ?? null) : null,
+                    });
+                  }}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
           {custom && (
             <label>
               Custom coverage template

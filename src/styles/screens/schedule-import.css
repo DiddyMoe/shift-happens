@@ -5,20 +5,6 @@
   .schedule-import p {
     margin: 0;
   }
-  .import-file {
-    display: grid;
-    gap: 6px;
-    font-weight: 600;
-  }
-  .import-file input[type="file"]::file-selector-button {
-    color: var(--ink);
-    background: var(--board-2);
-    border: 1px solid var(--rule);
-    padding: 5px 10px;
-    border-radius: 6px;
-    margin-right: 12px;
-    cursor: pointer;
-  }
   .import-match {
     display: grid;
     grid-template-columns: minmax(190px, 260px) minmax(0, 1fr);

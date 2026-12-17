@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { MenuChevron, Popover } from "../Popover";
 import { displayLocalDate } from "../lib/localDate";
 import { scheduleHref, type Schedule } from "../lib/schedules";
+import { textSearchKey } from "../lib/text";
 import { PlanTags } from "./PlanTags";
 
 /** Switches the workspace to another draft or final plan. Archived plans are
@@ -26,6 +27,65 @@ export function PlanPicker({
   triggerLabel?: ReactNode;
   triggerClassName?: string;
 }) {
+  const [query, setQuery] = useState("");
+  const needle = textSearchKey(query);
+  const { drafts, finals } = useMemo(() => {
+    const matches = needle
+      ? schedules.filter((schedule) => {
+          const hay = textSearchKey(
+            [
+              schedule.name,
+              displayLocalDate(schedule.start_date),
+              displayLocalDate(schedule.end_date),
+              details.get(schedule.id) ?? "",
+            ].join(" "),
+          );
+          return hay.includes(needle);
+        })
+      : schedules;
+    return {
+      drafts: matches.filter((s) => s.status === "draft"),
+      finals: matches.filter((s) => s.status !== "draft"),
+    };
+  }, [schedules, details, needle]);
+
+  const showSearch = schedules.length >= 4;
+  const showGroupHeadings = drafts.length > 0 && finals.length > 0;
+  const renderList = (items: readonly Schedule[]) => (
+    <ul className="plan-picker-list">
+      {items.map((schedule) => (
+        <li key={schedule.id}>
+          <Link
+            className="plan-picker-item"
+            to={scheduleHref(schedule.id)}
+            aria-current={schedule.id === openId ? "true" : undefined}
+            onClick={() => {
+              setQuery("");
+              if (schedule.id !== openId) onSwitch();
+            }}
+          >
+            <span className="plan-picker-name">{schedule.name}</span>
+            <span className="plan-picker-meta">
+              <span className="display">
+                {displayLocalDate(schedule.start_date)} to{" "}
+                {displayLocalDate(schedule.end_date)}
+              </span>
+              <PlanTags
+                schedule={schedule}
+                current={schedule.id === currentId}
+              />
+            </span>
+            {details.has(schedule.id) && (
+              <span className="plan-picker-meta">
+                {details.get(schedule.id)}
+              </span>
+            )}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
     <Popover
       label={
@@ -37,61 +97,71 @@ export function PlanPicker({
         )
       }
       ariaLabel="Switch schedule"
+      align="left"
       className={triggerClassName}
       panelLabel="Schedules"
       panelClassName="menu plan-picker"
     >
       <>
-        {schedules.length === 0 && (
-          <p className="menu-note">No draft or final schedules.</p>
+        {showSearch && (
+          <div className="plan-picker-search" data-popover-keep-open="true">
+            <input
+              type="search"
+              aria-label="Filter schedules"
+              placeholder="Filter schedules…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
         )}
-        {schedules.length > 0 && (
-          <ul className="plan-picker-list">
-            {schedules.map((schedule) => (
-              <li key={schedule.id}>
-                <Link
-                  className="plan-picker-item"
-                  to={scheduleHref(schedule.id)}
-                  aria-current={schedule.id === openId ? "true" : undefined}
-                  onClick={() => {
-                    if (schedule.id !== openId) onSwitch();
-                  }}
-                >
-                  <span className="plan-picker-name">{schedule.name}</span>
-                  <span className="plan-picker-meta">
-                    <span className="display">
-                      {displayLocalDate(schedule.start_date)} to{" "}
-                      {displayLocalDate(schedule.end_date)}
-                    </span>
-                    <PlanTags
-                      schedule={schedule}
-                      current={schedule.id === currentId}
-                    />
-                  </span>
-                  {details.has(schedule.id) && (
-                    <span className="plan-picker-meta">
-                      {details.get(schedule.id)}
-                    </span>
-                  )}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        <hr className="menu-sep" />
-        {onGenerate && (
-          <button
-            type="button"
+        <div className="plan-picker-scroll">
+          {schedules.length === 0 && (
+            <p className="menu-note">No draft or final schedules.</p>
+          )}
+          {schedules.length > 0 &&
+            drafts.length === 0 &&
+            finals.length === 0 && (
+              <p className="menu-note">No schedules match "{query.trim()}".</p>
+            )}
+          {drafts.length > 0 && (
+            <>
+              {showGroupHeadings && (
+                <span className="menu-group-label">Drafts</span>
+              )}
+              {renderList(drafts)}
+            </>
+          )}
+          {finals.length > 0 && (
+            <>
+              {showGroupHeadings && (
+                <span className="menu-group-label">Final</span>
+              )}
+              {renderList(finals)}
+            </>
+          )}
+        </div>
+        <div className="plan-picker-footer">
+          {onGenerate && (
+            <button
+              type="button"
+              className="menu-item"
+              aria-haspopup="dialog"
+              onClick={() => {
+                setQuery("");
+                onGenerate();
+              }}
+            >
+              + Generate new draft…
+            </button>
+          )}
+          <Link
             className="menu-item"
-            aria-haspopup="dialog"
-            onClick={onGenerate}
+            to="/schedules"
+            onClick={() => setQuery("")}
           >
-            + Generate new draft…
-          </button>
-        )}
-        <Link className="menu-item" to="/schedules">
-          All schedules
-        </Link>
+            All schedules
+          </Link>
+        </div>
       </>
     </Popover>
   );

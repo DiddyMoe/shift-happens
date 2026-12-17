@@ -7,12 +7,17 @@ import {
   positionWithSlot,
 } from "../lib/board";
 import { handoffTimeline } from "../lib/handoffTimeline";
-import { moveDate } from "../lib/localDate";
+import {
+  displayLocalDate,
+  displayLocalDateWithWeekday,
+  moveDate,
+} from "../lib/localDate";
 import { minutesClock } from "../lib/localTime";
 import { magnetStyle } from "../lib/magnetColor";
 import { LockIcon, NoteIcon } from "./Magnet";
 import { OnDuty } from "./OnDuty";
 import type { Assignment, Schedule } from "../lib/schedules";
+import { plural } from "../lib/text";
 import type { AssignmentIssue } from "../lib/validation";
 
 const clock = (minutes: number) =>
@@ -61,28 +66,6 @@ type HandoffProps = {
 export function DayHandoffView(props: HandoffProps) {
   return (
     <div className="handoff-shell">
-      <div className="handoff-top-bar">
-        <div
-          className="segmented handoff-mode"
-          role="group"
-          aria-label="Handoff view mode"
-        >
-          <button
-            type="button"
-            aria-pressed={!props.clockMode}
-            onClick={() => props.onClockMode(false)}
-          >
-            24h Timeline &amp; Scrubber
-          </button>
-          <button
-            type="button"
-            aria-pressed={props.clockMode}
-            onClick={() => props.onClockMode(true)}
-          >
-            Cross-schedule clock…
-          </button>
-        </div>
-      </div>
       <OnDuty {...props} />
       {!props.clockMode && <OperationalDay {...props} />}
     </div>
@@ -103,6 +86,7 @@ function OperationalDay({
   onNext,
 }: HandoffProps) {
   const [scrubMinute, setScrubMinute] = useState<number | null>(null);
+  const [scrubPinned, setScrubPinned] = useState(false);
 
   const byDate = useMemo(() => {
     const groups = new Map<
@@ -168,6 +152,17 @@ function OperationalDay({
       ? segments.find((s) => s.start <= activeScrub && activeScrub < s.end)
       : undefined;
 
+  // Hovering the timeline moves the playhead, so this text is shown, not
+  // announced. The slider carries it for keyboard and screen reader users.
+  const scrubText =
+    activeScrub === null
+      ? null
+      : `At ${clock(activeScrub)} · ${
+          currentSegment
+            ? `${currentSegment.validCovered}/${currentSegment.required} on floor`
+            : "0 on floor"
+        }${currentSegment?.gap ? ` · ${currentSegment.gap.reason}` : ""}`;
+
   const firstGap = segments.find((s) => s.gap !== null);
 
   const activeAtScrub =
@@ -227,11 +222,33 @@ function OperationalDay({
     return overlaps;
   };
 
-  const presets = [
-    { label: "07:15", min: 7 * 60 + 15 },
-    { label: "14:30", min: 14 * 60 + 30 },
-    { label: "21:15", min: 21 * 60 + 15 },
-  ].filter((p) => p.min >= start && p.min < end);
+  const detected = new Set<number>();
+  for (const lane of lanes) {
+    for (const b of lane.bars) {
+      if (b.start >= start && b.start < end) detected.add(b.start);
+      if (b.end > start && b.end < end) detected.add(b.end);
+    }
+  }
+  for (const seg of segments) {
+    if (seg.gap && seg.start >= start && seg.start < end) {
+      detected.add(seg.start);
+    }
+  }
+  const sortedPresets = [...detected].sort((a, b) => a - b);
+  const presets =
+    sortedPresets.length > 0
+      ? sortedPresets.slice(0, 6).map((min) => ({
+          label: clock(min),
+          min,
+          hasGap: segments.some(
+            (seg) => seg.gap !== null && seg.start <= min && min < seg.end,
+          ),
+        }))
+      : [
+          { label: "07:00", min: 7 * 60, hasGap: false },
+          { label: "15:00", min: 15 * 60, hasGap: false },
+          { label: "19:00", min: 19 * 60, hasGap: false },
+        ].filter((p) => p.min >= start && p.min < end);
 
   const midnight = (
     <span
@@ -270,7 +287,7 @@ function OperationalDay({
               type="button"
               key={d.date}
               className="handoff-day-pill"
-              title={`${d.date} · ${assigned} of ${rows.length} slots assigned`}
+              title={`${displayLocalDate(d.date)} · ${assigned} of ${rows.length} slots assigned`}
               disabled={!d.inRange}
               aria-pressed={date === d.date}
               onClick={() => onDate(d.date)}
@@ -282,9 +299,15 @@ function OperationalDay({
                 {assigned}/{rows.length}
                 {problems > 0 && (
                   <b className={error ? "is-error" : "is-warn"}>
-                    {" "}
-                    {error ? "!" : "▲"}
-                    {problems}
+                    <span aria-hidden="true">
+                      {" "}
+                      {error ? "!" : "▲"}
+                      {problems}
+                    </span>
+                    <span className="visually-hidden">
+                      , {plural(problems, "issue")}
+                      {error ? ", with errors" : ""}
+                    </span>
                   </b>
                 )}
               </span>
@@ -298,18 +321,14 @@ function OperationalDay({
         <header className="handoff-scrubber-bar">
           <div className="handoff-scrubber-status">
             <h3 className="display">
-              {date} · {clock(start)} – {clock(end)}
+              {displayLocalDateWithWeekday(date)} · {clock(start)} –{" "}
+              {clock(end)}
             </h3>
             {activeScrub !== null ? (
               <span
                 className={`handoff-live-badge${currentSegment?.gap ? " is-gap" : " is-ok"}`}
-                role="status"
               >
-                At {clock(activeScrub)} ·{" "}
-                {currentSegment
-                  ? `${currentSegment.validCovered}/${currentSegment.required} on floor`
-                  : "0 on floor"}
-                {currentSegment?.gap ? ` · ${currentSegment.gap.reason}` : ""}
+                {scrubText}
               </span>
             ) : (
               <span className="handoff-legend-inline">
@@ -329,9 +348,7 @@ function OperationalDay({
                 activeScrub ?? Math.min(end - 15, Math.max(start, 14 * 60 + 30))
               }
               aria-label="Scrub operational day timeline"
-              aria-valuetext={
-                activeScrub !== null ? clock(activeScrub) : "Full day overview"
-              }
+              aria-valuetext={scrubText ?? "Full day overview"}
               onChange={(e) => setScrubMinute(Number(e.target.value))}
             />
             <div className="handoff-presets">
@@ -361,9 +378,12 @@ function OperationalDay({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => setScrubMinute(null)}
+                  onClick={() => {
+                    setScrubPinned(false);
+                    setScrubMinute(null);
+                  }}
                 >
-                  All hours
+                  {scrubPinned ? "Unpin · All hours" : "All hours"}
                 </button>
               )}
             </div>
@@ -371,12 +391,10 @@ function OperationalDay({
         </header>
 
         {coverageNotice && (
-          <p role="status" className="notice notice-warn">
-            {coverageNotice}
-          </p>
+          <p className="notice notice-warn">{coverageNotice}</p>
         )}
         {model.crossDayOverlap && (
-          <p role="status" className="notice notice-warn">
+          <p className="notice notice-warn">
             A staff member is double-booked across operational days. During the
             overlap, staffing counts them on the earlier day only.
           </p>
@@ -395,7 +413,40 @@ function OperationalDay({
             <div className="handoff-grid">
               <div className="handoff-line">
                 <strong>Coverage</strong>
-                <div className="handoff-plot">
+                <div
+                  className="handoff-plot"
+                  style={{ cursor: "ew-resize" }}
+                  onMouseMove={(e) => {
+                    if (scrubPinned) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width <= 0) return;
+                    const ratio = Math.max(
+                      0,
+                      Math.min(1, (e.clientX - rect.left) / rect.width),
+                    );
+                    const raw = start + ratio * (end - start);
+                    const snapped = Math.max(
+                      start,
+                      Math.min(end - 15, Math.round(raw / 15) * 15),
+                    );
+                    setScrubMinute(snapped);
+                  }}
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    if (rect.width <= 0) return;
+                    const ratio = Math.max(
+                      0,
+                      Math.min(1, (e.clientX - rect.left) / rect.width),
+                    );
+                    const raw = start + ratio * (end - start);
+                    const snapped = Math.max(
+                      start,
+                      Math.min(end - 15, Math.round(raw / 15) * 15),
+                    );
+                    setScrubMinute(snapped);
+                    setScrubPinned((p) => !p);
+                  }}
+                >
                   <svg
                     viewBox="0 0 100 100"
                     preserveAspectRatio="none"
@@ -590,12 +641,19 @@ function OperationalDay({
                               onClick={() => onSelect?.(a)}
                             >
                               <strong>
-                                {issue?.severity === "error"
-                                  ? "! "
-                                  : issue
-                                    ? "▲ "
-                                    : ""}
+                                {issue && (
+                                  <span aria-hidden="true">
+                                    {issue.severity === "error" ? "! " : "▲ "}
+                                  </span>
+                                )}
                                 {name}
+                                {issue && (
+                                  <span className="visually-hidden">
+                                    {issue.severity === "error"
+                                      ? " (error)"
+                                      : " (warning)"}
+                                  </span>
+                                )}
                                 {a.locked && <LockIcon />}
                                 {a.notes && <NoteIcon />}
                               </strong>
@@ -614,7 +672,7 @@ function OperationalDay({
 
         {/* Live On-Duty Staff Ribbon when Scrubbing */}
         {activeScrub !== null && (
-          <div className="handoff-active-ribbon" role="status">
+          <div className="handoff-active-ribbon">
             <span className="handoff-active-label">
               On floor at {clock(activeScrub)}:
             </span>

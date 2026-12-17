@@ -15,6 +15,7 @@ import { onAppEvent } from "./lib/appEvents";
 import { readPreference, writePreference } from "./lib/preferences";
 import { isTypingTarget, trapDialogFocus } from "./lib/dialogFocus";
 import { errorText } from "./lib/recordFeedback";
+import { useAnnouncement } from "./lib/announce";
 import { HelpContent, HelpQuickReference } from "./HelpContent";
 import { applyTheme, rememberTheme, rememberedTheme } from "./lib/theme";
 import {
@@ -27,6 +28,7 @@ import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { WelcomeModal } from "./WelcomeModal";
 import { CommandPalette } from "./CommandPalette";
 import { MorningTriage } from "./MorningTriage";
+import { ShortcutHud } from "./components/ShortcutHud";
 import {
   EMPTY_ATTENTION,
   loadAttentionSummary,
@@ -47,9 +49,17 @@ import {
 import type { StartupReport } from "./lib/startup";
 
 const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
+const CIRCADIAN_AUTO_KEY = "shifthappens.circadianAuto";
 // The rail folds on narrow windows, and on mid-width windows while the dock is open.
 const NARROW_QUERY = "(max-width: 960px)";
 const FOLD_WIDTH_QUERY = "(min-width:1080px) and (max-width:1380px)";
+
+function circadianThemeForNow(): ThemePreference {
+  const hour = new Date().getHours();
+  if (hour >= 7 && hour < 17) return "clinical-calm";
+  if (hour >= 17 && hour < 20) return "paper-sepia";
+  return "dark";
+}
 
 // Keep the schedule and startup recovery path immediately available.
 const AllSchedules = lazy(() =>
@@ -185,9 +195,19 @@ export function App({ startup }: { startup: StartupReport }) {
 
   const [operationNotice, setOperationNotice] = useState("");
   const [themeToast, setThemeToast] = useState("");
-  const [userCollapsed, setUserCollapsed] = useState(
-    () => readPreference(SIDEBAR_KEY) === "true",
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [circadianAuto, setCircadianAuto] = useState(
+    () => readPreference(CIRCADIAN_AUTO_KEY) === "true",
   );
+  // #26: Default Canvas-First Board Layout — when on the Schedule Board ("/")
+  // and the user has not explicitly pinned the sidebar open, collapse the rail
+  // automatically so >88% of the viewport belongs to the roster grid.
+  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(() => {
+    const saved = readPreference(SIDEBAR_KEY);
+    if (saved === "true") return true;
+    if (saved === "false") return false;
+    return null;
+  });
   const [dockOpen, setDockOpen] = useState(false);
   const [manualDockToggle, setManualDockToggle] = useState(false);
   const [narrow, setNarrow] = useState(
@@ -196,10 +216,12 @@ export function App({ startup }: { startup: StartupReport }) {
   const [foldWidth, setFoldWidth] = useState(
     () => window.matchMedia(FOLD_WIDTH_QUERY).matches,
   );
+  const boardCanvasDefault = pathname === "/" && userCollapsed === null;
   const autoFolded =
-    ((dockOpen && foldWidth) || (narrow && pathname === "/")) &&
-    !manualDockToggle;
-  const sidebarCollapsed = userCollapsed || autoFolded;
+    (((dockOpen && foldWidth) || (narrow && pathname === "/")) &&
+      !manualDockToggle) ||
+    boardCanvasDefault;
+  const sidebarCollapsed = userCollapsed === true || autoFolded;
   useEffect(() => {
     const mq = window.matchMedia(FOLD_WIDTH_QUERY);
     const compact = window.matchMedia(NARROW_QUERY);
@@ -292,7 +314,10 @@ export function App({ startup }: { startup: StartupReport }) {
             themeSetting.value?.kind === "string" &&
             isThemePreference(themeSetting.value.value)
           ) {
-            setTheme(themeSetting.value.value);
+            // Auto shift lighting owns the shown theme while it is on. Read
+            // the stored flag, not state, so a toggle during the load counts.
+            if (readPreference(CIRCADIAN_AUTO_KEY) !== "true")
+              setTheme(themeSetting.value.value);
             rememberTheme(themeSetting.value.value);
           }
         }
@@ -338,6 +363,8 @@ export function App({ startup }: { startup: StartupReport }) {
 
   const selectTheme = useCallback(
     (next: ThemePreference) => {
+      setCircadianAuto(false);
+      writePreference(CIRCADIAN_AUTO_KEY, "false");
       setTheme(next);
       applyTheme(next);
       setThemeToast("");
@@ -355,11 +382,38 @@ export function App({ startup }: { startup: StartupReport }) {
     [themeWriter],
   );
 
+  const toggleCircadianAuto = useCallback(() => {
+    const next = !circadianAuto;
+    setCircadianAuto(next);
+    writePreference(CIRCADIAN_AUTO_KEY, String(next));
+    // Turning auto off goes back to the saved theme right away.
+    const target = next ? circadianThemeForNow() : rememberedTheme();
+    setTheme(target);
+    applyTheme(target);
+    setThemeToast(
+      next
+        ? "Auto shift lighting active (07:00 Day · 17:00 Dusk · 20:00 Night)"
+        : "",
+    );
+  }, [circadianAuto]);
+
+  useEffect(() => {
+    if (!circadianAuto) return;
+    // The theme effect above applies the change.
+    const sync = () => setTheme(circadianThemeForNow());
+    sync();
+    const timer = window.setInterval(sync, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [circadianAuto]);
+
   useEffect(() => {
     if (!themeToast) return;
     const timer = window.setTimeout(() => setThemeToast(""), 2200);
     return () => window.clearTimeout(timer);
   }, [themeToast]);
+  useAnnouncement(themeToast);
+  useAnnouncement(themeError, "assertive");
+  useAnnouncement(operationNotice);
 
   const persistWelcomeCompleted = useCallback(
     (completed: boolean) => {
@@ -437,6 +491,17 @@ export function App({ startup }: { startup: StartupReport }) {
       openHelp();
       return;
     }
+    if (
+      event.key === "?" &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !isTypingTarget(event.target)
+    ) {
+      event.preventDefault();
+      setShortcutsOpen((open) => !open);
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
       const key = event.key.toLowerCase();
       if (key === "k") {
@@ -511,8 +576,11 @@ export function App({ startup }: { startup: StartupReport }) {
           openTriage={openTriage}
           attention={attention}
           openHelp={openHelp}
+          openShortcuts={() => setShortcutsOpen(true)}
           openWelcome={openWelcome}
           theme={theme}
+          circadianAuto={circadianAuto}
+          onToggleCircadianAuto={toggleCircadianAuto}
           selectTheme={selectTheme}
         />
 
@@ -525,15 +593,15 @@ export function App({ startup }: { startup: StartupReport }) {
           {(themeError || operationNotice) && (
             <div className="shell-notices">
               {themeError && (
-                <p className="notice notice-error" role="alert">
+                <p className="notice notice-error">
                   <span>
                     {themeError}{" "}
-                    <Link to="/settings?tab=appearance">Review Settings</Link>
+                    <Link to="/settings?tab=appearance">Review settings</Link>
                   </span>
                 </p>
               )}
               {operationNotice && (
-                <div className="notice notice-info" role="status">
+                <div className="notice notice-info">
                   <p>{operationNotice}</p>
                   <button
                     className="btn btn-sm"
@@ -554,7 +622,13 @@ export function App({ startup }: { startup: StartupReport }) {
                 element={
                   <Suspense
                     key={route.key}
-                    fallback={<p role="status">Loading {route.label}…</p>}
+                    fallback={
+                      <div className="page">
+                        <p className="status-line" role="status">
+                          Loading {route.label}…
+                        </p>
+                      </div>
+                    }
                   >
                     {screens[route.key]}
                   </Suspense>
@@ -570,11 +644,7 @@ export function App({ startup }: { startup: StartupReport }) {
             ))}
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
-          {themeToast && (
-            <div className="shell-toast" role="status" aria-live="polite">
-              {themeToast}
-            </div>
-          )}
+          {themeToast && <div className="shell-toast">{themeToast}</div>}
         </main>
       </div>
 
@@ -604,6 +674,8 @@ export function App({ startup }: { startup: StartupReport }) {
         onClose={() => setTriageOpen(false)}
       />
 
+      {shortcutsOpen && <ShortcutHud onClose={() => setShortcutsOpen(false)} />}
+
       <dialog
         ref={help}
         closedby="any"
@@ -615,19 +687,23 @@ export function App({ startup }: { startup: StartupReport }) {
         <header className="help-header">
           <h2 id="help-title">Help</h2>
           <div className="cluster">
-            <button type="button" className="btn" onClick={() => openWelcome()}>
-              Open Welcome Guide
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              onClick={() => openWelcome()}
+            >
+              Welcome guide
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn btn-sm"
               onClick={() => window.print()}
             >
               Print quick reference
             </button>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-sm"
               onClick={() => help.current?.close()}
             >
               Close

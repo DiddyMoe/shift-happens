@@ -4,6 +4,7 @@ import { magnetStyle } from "../lib/magnetColor";
 import { previewShiftTimeAuthoritative } from "../lib/shiftTemplates";
 import { previewShiftTime, type ShiftTimeCalculation } from "../lib/shiftTime";
 import { ClockSegments } from "./ClockSegments";
+import { useAnnouncement } from "../lib/announce";
 
 const sameCalculation = (a: ShiftTimeCalculation, b: ShiftTimeCalculation) =>
   a.elapsed_minutes === b.elapsed_minutes &&
@@ -34,12 +35,12 @@ export function PaidTimePreview({
     () => previewShiftTimeAuthoritative(start, end),
     200,
   );
+  // A time error replaces the live preview below, so read it from here.
+  useAnnouncement(local.ok ? "" : local.error.message);
   if (!local.ok)
     return (
       <div className="panel-quiet tpl-preview">
-        <p className="notice notice-error" role="alert">
-          {local.error.message}
-        </p>
+        <p className="notice notice-error">{local.error.message}</p>
       </div>
     );
   const calculation = currentData ?? local.value;
@@ -79,11 +80,7 @@ export function PaidTimePreview({
             </p>
           )}
       </div>
-      {error && (
-        <p className="notice notice-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <p className="notice notice-error">{error}</p>}
     </div>
   );
 }

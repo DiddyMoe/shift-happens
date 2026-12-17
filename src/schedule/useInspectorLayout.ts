@@ -22,6 +22,7 @@ export function useInspectorLayout({
   shiftOpen,
   issuesOpen,
   callOffOpen = false,
+  benchOpen = false,
   issuesFocus,
   candidateId,
   returnTo,
@@ -31,6 +32,7 @@ export function useInspectorLayout({
   shiftOpen: boolean;
   issuesOpen: boolean;
   callOffOpen?: boolean | undefined;
+  benchOpen?: boolean | undefined;
   issuesFocus: string | null;
   candidateId: string;
   returnTo: string | null;
@@ -38,10 +40,12 @@ export function useInspectorLayout({
   onDismiss: () => void;
 }) {
   const isDocked = useDockedViewport();
-  const dockedOpen = isDocked && (shiftOpen || issuesOpen || callOffOpen);
+  const dockedOpen =
+    isDocked && (shiftOpen || issuesOpen || callOffOpen || benchOpen);
   const sheet = useRef<HTMLDialogElement>(null);
   const inspector = useRef<HTMLElement>(null);
   const issuesDialog = useRef<HTMLDialogElement>(null);
+  const benchDialog = useRef<HTMLDialogElement>(null);
   const issuesButton = useRef<HTMLButtonElement>(null);
 
   useOutsideClick(dockedOpen && canDismiss, inspector, issuesButton, onDismiss);
@@ -61,10 +65,14 @@ export function useInspectorLayout({
   useEffect(() => {
     const sheetModal = sheet.current;
     const issuesModal = issuesDialog.current;
+    const benchModal = benchDialog.current;
     if ((isDocked || !shiftOpen) && sheetModal?.open) sheetModal.close();
     if ((isDocked || !issuesOpen) && issuesModal?.open) issuesModal.close();
+    if ((isDocked || !benchOpen) && benchModal?.open) benchModal.close();
     if (!isDocked && shiftOpen && sheetModal && !sheetModal.open)
       sheetModal.showModal();
+    if (!isDocked && benchOpen && benchModal && !benchModal.open)
+      benchModal.showModal();
     if (!issuesOpen || (!issuesFocus && (isDocked || issuesModal?.open)))
       return;
     if (!isDocked && issuesModal && !issuesModal.open) issuesModal.showModal();
@@ -75,7 +83,7 @@ export function useInspectorLayout({
         )
       : null;
     (target ?? root?.querySelector<HTMLElement>("#issues-title"))?.focus();
-  }, [isDocked, shiftOpen, issuesOpen, issuesFocus]);
+  }, [isDocked, shiftOpen, issuesOpen, benchOpen, issuesFocus]);
 
   useEffect(() => {
     if (!dockedOpen) return;
@@ -83,5 +91,13 @@ export function useInspectorLayout({
     return () => emitAppEvent("dock-state", false);
   }, [dockedOpen]);
 
-  return { isDocked, dockedOpen, sheet, inspector, issuesDialog, issuesButton };
+  return {
+    isDocked,
+    dockedOpen,
+    sheet,
+    inspector,
+    issuesDialog,
+    benchDialog,
+    issuesButton,
+  };
 }

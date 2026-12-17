@@ -98,17 +98,6 @@ export const restrictionKindLabels: Record<RestrictionKind, string> = {
   recurring_day_time_block: "Weekday and time",
 };
 
-/** A label map's keys in their declared order, for rendering select options. */
-export function labelKeys<T extends string>(labels: Record<T, string>): T[] {
-  return Object.keys(labels) as T[];
-}
-/** The key a select reported, or undefined when it isn't one of `labels`. */
-export function labelKey<T extends string>(
-  labels: Record<T, string>,
-  value: string,
-): T | undefined {
-  return labelKeys(labels).find((key) => key === value);
-}
 export function employeeData(employee: Employee): EmployeeData {
   // Explicit typed replacement: metadata never becomes editable request input.
   return {

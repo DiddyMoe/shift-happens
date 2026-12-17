@@ -19,6 +19,7 @@ import {
 } from "./lib/localDate";
 import { getSettings, readCommandResult } from "./lib/ipc";
 import { textSearchKey } from "./lib/text";
+import { useAnnouncement } from "./lib/announce";
 import {
   archiveSchedule,
   getCurrentSchedule,
@@ -113,13 +114,16 @@ function PlanPicker({
   useOtherScreenChanges(() => {
     if (tool === "compare") plans.reload();
   });
+  useAnnouncement(
+    !plans.error && (!plans.data || plans.stale) ? "Loading schedules…" : null,
+  );
   if (plans.error || !plans.data || plans.stale)
     return (
       <div className="cluster">
         {plans.error ? (
           <LoadError message={plans.error} onRetry={plans.reload} />
         ) : (
-          <p role="status">Loading schedules…</p>
+          <p>Loading schedules…</p>
         )}
         <button className="btn btn-sm" onClick={onClose}>
           Cancel
@@ -273,20 +277,12 @@ function ScheduleIndex() {
   const currentId = current?.kind === "current" ? current.schedule.id : null;
   const openCounts = loaded?.openCounts;
 
-  const runwayPlans = useMemo(
-    () =>
-      (loaded?.activeSummary ?? [])
-        .filter((s) => !s.archived_at)
-        .sort((a, b) => a.start_date.localeCompare(b.start_date))
-        .slice(-5),
-    [loaded?.activeSummary],
-  );
-
   const tabCounts = useMemo(() => {
     const active = loaded?.activeSummary;
     if (!active) return null;
     let drafts = 0;
     let finals = 0;
+    let published = 0;
     let due = 0;
     let awaiting = 0;
     for (const s of active) {
@@ -301,7 +297,8 @@ function ScheduleIndex() {
         }
       } else if (s.status === "final") {
         finals += 1;
-        if (!s.published_on) awaiting += 1;
+        if (s.published_on) published += 1;
+        else awaiting += 1;
       }
     }
     return {
@@ -310,8 +307,15 @@ function ScheduleIndex() {
       due,
       awaiting,
       final: finals,
+      published,
     };
   }, [loaded?.activeSummary, lead, through, today]);
+  useAnnouncement(
+    (loading || (filter === "due" && !settings.data && settings.loading)) &&
+      !rows?.length
+      ? "Loading schedules…"
+      : null,
+  );
 
   return (
     <section className="page" aria-labelledby="page-title">
@@ -380,7 +384,13 @@ function ScheduleIndex() {
         </div>
       </header>
       {publishing && (
-        <Suspense fallback={<p role="status">Loading publication…</p>}>
+        <Suspense
+          fallback={
+            <p className="status-line" role="status">
+              Loading publication…
+            </p>
+          }
+        >
           <RosterChanges
             source="published"
             schedule={publishing}
@@ -399,7 +409,13 @@ function ScheduleIndex() {
         </Suspense>
       )}
       {tool && (
-        <Suspense fallback={<p role="status">Loading schedule tools…</p>}>
+        <Suspense
+          fallback={
+            <p className="status-line" role="status">
+              Loading schedule tools…
+            </p>
+          }
+        >
           {tool === "import" ? (
             <ImportSchedule onClose={() => setTool(null)} />
           ) : tool === "history" || tool === "coverage" ? (
@@ -495,99 +511,82 @@ function ScheduleIndex() {
         className="tab-panel"
         {...panelProps(`${tabsId}-${activePrimaryTab}`)}
       >
-        {activePrimaryTab === "non_archived" && (
-          <div
-            className="all-subfilters"
-            role="group"
-            aria-label="Narrow active schedules"
-          >
-            <span className="all-subfilters-label">Stage</span>
-            {activeSubfilters.map((item) => {
-              const count = tabCounts ? tabCounts[item.value] : null;
-              const active = filter === item.value;
-              const badgeClass =
-                item.value === "due" && count
-                  ? "all-tab-badge is-warn"
-                  : item.value === "awaiting" && count
-                    ? "all-tab-badge is-info"
-                    : "all-tab-badge";
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  className="pill"
-                  aria-pressed={active}
-                  onClick={() =>
-                    setFilter(active ? "non_archived" : item.value)
-                  }
-                >
-                  <span>{item.label}</span>
-                  {count !== null && count > 0 && (
-                    <span className={badgeClass}>{count}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {activePrimaryTab === "non_archived" && runwayPlans.length > 0 && (
-          <section className="all-runway" aria-label="Schedule coverage runway">
-            <div className="all-runway-head">
-              <strong>Schedule runway</strong>
-              <span className="fine-print">
-                Chronological view of active drafts and finals
-              </span>
+        {activePrimaryTab === "non_archived" &&
+          tabCounts &&
+          tabCounts.non_archived > 0 && (
+            <div
+              className="all-kpi-strip"
+              role="group"
+              aria-label="Filter active schedules by stage"
+            >
+              <button
+                type="button"
+                className={`all-kpi-tile${filter === "draft" ? " is-active" : ""}`}
+                aria-pressed={filter === "draft"}
+                onClick={() =>
+                  setFilter(filter === "draft" ? "non_archived" : "draft")
+                }
+              >
+                <span className="all-kpi-label">Drafts in progress</span>
+                <strong className="all-kpi-value display">
+                  {tabCounts.draft}
+                </strong>
+                <span className="all-kpi-sub">Editable before finalizing</span>
+              </button>
+              <button
+                type="button"
+                className={`all-kpi-tile${tabCounts.due > 0 ? " is-warn" : ""}${filter === "due" ? " is-active" : ""}`}
+                aria-pressed={filter === "due"}
+                onClick={() =>
+                  setFilter(filter === "due" ? "non_archived" : "due")
+                }
+              >
+                <span className="all-kpi-label">Due / overdue</span>
+                <strong className="all-kpi-value display">
+                  {tabCounts.due}
+                </strong>
+                <span className="all-kpi-sub">
+                  {lead !== null
+                    ? `Goal: ${lead === 0 ? "by start day" : `${lead}d before start`}`
+                    : "Reminders off"}
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`all-kpi-tile${tabCounts.awaiting > 0 ? " is-info" : ""}${filter === "awaiting" ? " is-active" : ""}`}
+                aria-pressed={filter === "awaiting"}
+                onClick={() =>
+                  setFilter(filter === "awaiting" ? "non_archived" : "awaiting")
+                }
+              >
+                <span className="all-kpi-label">Awaiting publication</span>
+                <strong className="all-kpi-value display">
+                  {tabCounts.awaiting}
+                </strong>
+                <span className="all-kpi-sub">
+                  Finalized, not yet marked shared
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`all-kpi-tile${tabCounts.published > 0 ? " is-ok" : ""}${filter === "final" ? " is-active" : ""}`}
+                aria-pressed={filter === "final"}
+                onClick={() =>
+                  setFilter(filter === "final" ? "non_archived" : "final")
+                }
+              >
+                <span className="all-kpi-label">Published finals</span>
+                <strong className="all-kpi-value display">
+                  {tabCounts.published}
+                </strong>
+                <span className="all-kpi-sub">
+                  {tabCounts.non_archived} active{" "}
+                  {tabCounts.non_archived === 1 ? "schedule" : "schedules"}{" "}
+                  total
+                </span>
+              </button>
             </div>
-            <div className="all-runway-strip">
-              {runwayPlans.map((plan) => {
-                const isCurr = plan.id === currentId;
-                const open = openCounts?.get(plan.id);
-                const tone =
-                  plan.status === "final"
-                    ? plan.published_on
-                      ? "is-published"
-                      : "is-final"
-                    : "is-draft";
-                return (
-                  <Link
-                    key={plan.id}
-                    to={scheduleHref(plan.id)}
-                    className={`all-runway-card ${tone}${isCurr ? " is-current" : ""}`}
-                  >
-                    <div className="all-runway-top">
-                      {isCurr && (
-                        <span
-                          className="ws-status-dot"
-                          title="Current schedule"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <strong className="all-runway-name">{plan.name}</strong>
-                    </div>
-                    <span className="all-runway-dates">
-                      {displayLocalDate(plan.start_date)} –{" "}
-                      {displayLocalDate(plan.end_date)}
-                    </span>
-                    <span className="all-runway-meta">
-                      {plan.status === "final"
-                        ? plan.published_on
-                          ? "✓ Published"
-                          : "Final · Awaiting pub."
-                        : open !== undefined
-                          ? `Draft · ${open} open`
-                          : "Draft"}
-                    </span>
-                  </Link>
-                );
-              })}
-              <Link to="/?open=generate" className="all-runway-card is-add">
-                <strong>+ Generate next…</strong>
-                <span className="all-runway-meta">Start a new draft</span>
-              </Link>
-            </div>
-          </section>
-        )}
+          )}
 
         {settings.error && (
           <LoadError message={settings.error} onRetry={settings.reload} />
@@ -603,18 +602,14 @@ function ScheduleIndex() {
           <p className="field-help">
             {lead === null
               ? "Publication reminders are off."
-              : `Drafts due through ${through}, including overdue schedules that haven’t ended. Target · ${lead === 0 ? "Start day" : lead + (lead === 1 ? " day" : " days") + " before start"}.`}{" "}
+              : `Drafts due through ${displayLocalDate(through)}, including overdue schedules that haven’t ended. Target · ${lead === 0 ? "Start day" : lead + (lead === 1 ? " day" : " days") + " before start"}.`}{" "}
             <Link to="/settings?tab=rules">Publication settings</Link>
           </p>
         )}
         {error && <LoadError message={error} onRetry={reload} />}
         {(loading ||
           (filter === "due" && !settings.data && settings.loading)) &&
-          !rows?.length && (
-            <p className="status-line" role="status">
-              Loading schedules…
-            </p>
-          )}
+          !rows?.length && <p className="status-line">Loading schedules…</p>}
         {rows && rows.length === 0 && !loading && !error && (
           <div className="empty">
             <h2>No schedules found</h2>

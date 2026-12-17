@@ -1,6 +1,7 @@
 import { formatLocalTimestamp } from "../lib/fileDetails";
 import { useMemo, useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useAnnouncement } from "../lib/announce";
 import { useDraftSwitch, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { DirtySwitchDialog, HowItWorks } from "../RecordControls";
 import { desktopInvoke } from "../lib/ipc";
@@ -22,6 +23,40 @@ import {
 } from "../lib/localDate";
 import { CoverageHistory } from "./CoverageHistory";
 import { ReviewDialog } from "./ReviewDialog";
+import { readPreference, writePreference } from "../lib/preferences";
+
+const LIGHTER_LOAD_KEY = "shifthappens.lighterLoadIds";
+
+function readLighterLoadIds(): Set<string> {
+  try {
+    const raw = readPreference(LIGHTER_LOAD_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((x): x is string => typeof x === "string"))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function strainRisk(row: {
+  shifts: number;
+  nights: number;
+  weekends: number;
+  minutes: number;
+}): { label: "High risk" | "Watch" | "Steady"; cls: string } {
+  if (row.shifts === 0) return { label: "Steady", cls: "tag-muted" };
+  const nightPct = (row.nights / row.shifts) * 100;
+  const wkndPct = (row.weekends / row.shifts) * 100;
+  if (nightPct >= 60 || wkndPct >= 50 || (nightPct >= 45 && wkndPct >= 35)) {
+    return { label: "High risk", cls: "tag-danger" };
+  }
+  if (nightPct >= 35 || wkndPct >= 35) {
+    return { label: "Watch", cls: "tag-warn" };
+  }
+  return { label: "Steady", cls: "tag-ok" };
+}
 
 interface DailyWork {
   employee_id: string;
@@ -99,7 +134,8 @@ function Share({
 }
 
 function dateLabel(date: string, count: number) {
-  return count > 1 ? date + " × " + count : date;
+  const formatted = displayLocalDate(date);
+  return count > 1 ? `${formatted} × ${count}` : formatted;
 }
 
 export function FairnessHistory({
@@ -117,6 +153,8 @@ export function FairnessHistory({
   const coverage = mode === "coverage";
   const finals = plans.data ?? [];
   const handleClose = () => dates.change(onClose);
+  useAnnouncement(plans.loading ? "Finding final schedules…" : null);
+  useAnnouncement(plans.loading ? null : plans.error, "assertive");
   return (
     <ReviewDialog
       title={coverage ? "Coverage history" : "Fairness history"}
@@ -147,11 +185,9 @@ export function FairnessHistory({
         />
       )}
       {plans.loading ? (
-        <p role="status">Finding final schedules…</p>
+        <p>Finding final schedules…</p>
       ) : plans.error ? (
-        <p className="notice notice-error" role="alert">
-          {plans.error}
-        </p>
+        <p className="notice notice-error">{plans.error}</p>
       ) : !finals.length ? (
         <p>Finalize a schedule to review staffing across rosters.</p>
       ) : (
@@ -215,6 +251,19 @@ function History({
   const [peer, setPeer] = useState("all");
   const [chosen, setChosen] = useState<Set<string> | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [datesTouched, setDatesTouched] = useState(false);
+  const [lighterIds, setLighterIds] = useState<Set<string>>(() =>
+    readLighterLoadIds(),
+  );
+
+  // Keep the preference write out of the state updater, which must stay pure.
+  function toggleLighterLoad(id: string) {
+    const next = new Set(lighterIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    writePreference(LIGHTER_LOAD_KEY, JSON.stringify([...next]));
+    setLighterIds(next);
+  }
   const details = useMemo(() => planChoiceDetails(plans), [plans]);
 
   const presetDays = WINDOW_PRESETS.find((w) => w.id === preset)?.days ?? null;
@@ -407,6 +456,19 @@ function History({
   }, [rows]);
 
   const error = staff.error || work.error;
+  const duplicateText = duplicate
+    ? `Multiple final schedules cover ${displayLocalDate(duplicate)}. Deselect overlapping rosters to avoid counting work twice.`
+    : null;
+  // A date error is announced once the date is left, as other field errors
+  // are, not on each typed digit.
+  useAnnouncement(datesTouched ? rangeError : null);
+  useAnnouncement(duplicateText);
+  useAnnouncement(error, "assertive");
+  useAnnouncement(
+    ready && !coverage && !error && (staff.loading || work.loading)
+      ? "Loading daily totals…"
+      : null,
+  );
   const showSources =
     sourcesOpen ||
     Boolean(duplicate) ||
@@ -494,6 +556,7 @@ function History({
                     const val = e.target.value;
                     changeWindow(() => setCustomStart(val));
                   }}
+                  onBlur={() => setDatesTouched(true)}
                 />
               </label>
             )}
@@ -507,6 +570,7 @@ function History({
                   const value = e.target.value;
                   changeWindow(() => setEnd(value));
                 }}
+                onBlur={() => setDatesTouched(true)}
               />
             </label>
             <button
@@ -560,11 +624,7 @@ function History({
         </div>
       </div>
 
-      {rangeError && (
-        <p className="notice notice-error" role="alert">
-          {rangeError}
-        </p>
-      )}
+      {rangeError && <p className="notice notice-error">{rangeError}</p>}
 
       {!rangeError && showSources && (
         <fieldset className="review-sources" disabled={saving}>
@@ -596,19 +656,20 @@ function History({
       {!rangeError && available.length > 0 && !selected.length && (
         <p className="summary-line">Select a final roster to view history.</p>
       )}
-      {duplicate && (
-        <p className="notice notice-warn" role="alert">
-          Multiple final schedules cover {duplicate}. Deselect overlapping
-          rosters to avoid counting work twice.
-        </p>
-      )}
+      {duplicateText && <p className="notice notice-warn">{duplicateText}</p>}
       {ready && gaps.length > 0 && (
-        <details className="notice notice-warn">
-          <summary>
-            Partial history · {gaps.length} of {dates.length} days missing
-          </summary>
-          <p>{gaps.join(", ")}</p>
-        </details>
+        <div className="notice notice-warn">
+          <p>
+            <strong>Partial history:</strong> {gaps.length} of {dates.length}{" "}
+            days are not covered by a selected final roster.
+          </p>
+          <details>
+            <summary>Missing dates ({gaps.length})</summary>
+            <p className="muted">
+              {gaps.map((day) => displayLocalDate(day)).join(", ")}
+            </p>
+          </details>
+        </div>
       )}
       {ready && coverage && (
         <CoverageHistory
@@ -620,18 +681,12 @@ function History({
           onBusy={onBusy}
         />
       )}
-      {error && (
-        <p className="notice notice-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <p className="notice notice-error">{error}</p>}
       {ready &&
         !coverage &&
         !error &&
         (staff.loading || work.loading ? (
-          <p className="status-line" role="status">
-            Loading daily totals…
-          </p>
+          <p className="status-line">Loading daily totals…</p>
         ) : (
           !work.stale &&
           work.data && (
@@ -677,42 +732,63 @@ function History({
                         {sortHeader("nightShare", "Night share", true)}
                         {sortHeader("weekendShare", "Weekend share", true)}
                         {sortHeader("holidays", "Holidays", true)}
+                        <th scope="col">Strain &amp; next cycle</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map((r) => (
-                        <tr key={r.id}>
-                          <td>
-                            <strong>{r.name}</strong>
-                          </td>
-                          <td>
-                            {r.employee
-                              ? employmentLabels[r.employee.employment_type]
-                              : "Inactive"}
-                          </td>
-                          <td className="num display">
-                            {formatHours(r.minutes)}
-                          </td>
-                          <td className="num display">{r.shifts}</td>
-                          <td className="num">
-                            <Share
-                              count={r.nights}
-                              total={r.shifts}
-                              dates={r.nightDates}
-                              barTone="night"
-                            />
-                          </td>
-                          <td className="num">
-                            <Share
-                              count={r.weekends}
-                              total={r.shifts}
-                              dates={r.weekendDates}
-                              barTone="weekend"
-                            />
-                          </td>
-                          <td className="num display">{r.holidays}</td>
-                        </tr>
-                      ))}
+                      {rows.map((r) => {
+                        const risk = strainRisk(r);
+                        const protectedNext = lighterIds.has(r.id);
+                        return (
+                          <tr key={r.id}>
+                            <td>
+                              <strong>{r.name}</strong>
+                            </td>
+                            <td>
+                              {r.employee
+                                ? employmentLabels[r.employee.employment_type]
+                                : "Inactive"}
+                            </td>
+                            <td className="num display">
+                              {formatHours(r.minutes)}
+                            </td>
+                            <td className="num display">{r.shifts}</td>
+                            <td className="num">
+                              <Share
+                                count={r.nights}
+                                total={r.shifts}
+                                dates={r.nightDates}
+                                barTone="night"
+                              />
+                            </td>
+                            <td className="num">
+                              <Share
+                                count={r.weekends}
+                                total={r.shifts}
+                                dates={r.weekendDates}
+                                barTone="weekend"
+                              />
+                            </td>
+                            <td className="num display">{r.holidays}</td>
+                            <td>
+                              <div className="cluster" style={{ gap: 6 }}>
+                                <span className={`tag ${risk.cls}`}>
+                                  {risk.label}
+                                </span>
+                                <button
+                                  type="button"
+                                  className={`btn btn-sm${protectedNext ? " btn-primary" : " btn-quiet"}`}
+                                  aria-pressed={protectedNext}
+                                  title="Remember to schedule a lighter load next cycle"
+                                  onClick={() => toggleLighterLoad(r.id)}
+                                >
+                                  Lighter next cycle
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

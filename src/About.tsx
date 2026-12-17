@@ -1,10 +1,13 @@
 import { CopyButton, CopyPath } from "./components/CopyPath";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
+import { useAnnouncement } from "./lib/announce";
 import { getDatabaseHealth, type DatabaseHealth } from "./lib/ipc";
 import { limitations } from "./lib/appManifest";
 import { classificationLabels, type StartupReport } from "./lib/startup";
+import { textSearchKey } from "./lib/text";
 import { LoadError } from "./RecordControls";
+import noticesUrl from "./generated/third-party-notices.txt?url";
 
 function HealthPanel({
   health,
@@ -39,6 +42,8 @@ function HealthPanel({
       copied="Support info copied"
     />
   );
+  const checking = !error && health === null;
+  useAnnouncement(checking ? "Checking workspace health…" : null);
 
   if (error) {
     return (
@@ -49,11 +54,7 @@ function HealthPanel({
     );
   }
   if (health === null)
-    return (
-      <p className="status-line" role="status">
-        Checking workspace health…
-      </p>
-    );
+    return <p className="status-line">Checking workspace health…</p>;
 
   return (
     <>
@@ -84,8 +85,6 @@ function HealthPanel({
       <details className="set-technical">
         <summary>Technical details</summary>
         <dl className="facts">
-          <dt>File exists</dt>
-          <dd>{health.exists ? "Yes" : "No"}</dd>
           <dt>Foreign keys</dt>
           <dd>{health.foreign_keys ? "Enabled" : "Disabled"}</dd>
           <dt>Journal mode</dt>
@@ -129,75 +128,107 @@ export function About({ startup }: { startup: StartupReport }) {
           {warning.message}
         </p>
       ))}
-      <section className="set-group">
-        <h2>Shift Happens</h2>
-        <dl className="facts">
-          <dt>Version</dt>
-          <dd className="display">{__APP_VERSION__}</dd>
-          {startup.version !== __APP_VERSION__ && (
-            <>
-              <dt>Installed version</dt>
-              <dd className="display">{startup.version}</dd>
-            </>
-          )}
-          <dt>Startup status</dt>
-          <dd>
-            {startup.classification === "pending"
-              ? "Upgraded to this version"
-              : classificationLabels[startup.classification]}
-          </dd>
-          {startup.pre_migration_backup.status === "success" && (
-            <>
-              <dt>Pre-upgrade backup</dt>
-              <dd className="literal">{startup.pre_migration_backup.path}</dd>
-            </>
-          )}
-        </dl>
-      </section>
-      <section className="set-group">
-        <h2>Intended use</h2>
-        <p className="set-intended-use">
-          Shift Happens is an administrative staff-scheduling tool for one
-          department manager. It holds no patient data, offers no clinical
-          advice, and is not a medical device. Your hospital&rsquo;s official
-          scheduling, timekeeping, and payroll systems remain the system of
-          record.
-        </p>
-      </section>
-      <section className="set-group">
-        <h2>Workspace health</h2>
-        <HealthPanel
-          health={health.data}
-          error={health.error}
-          startup={startup}
-          onRetry={health.reload}
-        />
-      </section>
-      <section className="set-group">
-        <h2>Limitations</h2>
-        <ul className="bullets set-limitations">
-          {limitations.map((limit) => (
-            <li key={limit}>{limit}</li>
-          ))}
-        </ul>
-      </section>
-      <section className="set-group">
-        <h2>Open-source software</h2>
-        <p className="set-intended-use">
-          Shift Happens is built with open-source packages, each licensed under
-          its own terms.
-        </p>
-        <ThirdPartyNotices />
-      </section>
+      <div className="stack">
+        <section className="fluent-card">
+          <div className="fluent-card-head">
+            <h2>Shift Happens</h2>
+            <span className="tag">v{__APP_VERSION__}</span>
+          </div>
+          <div className="fluent-card-body">
+            <dl className="facts">
+              <dt>Version</dt>
+              <dd className="display">{__APP_VERSION__}</dd>
+              {startup.version !== __APP_VERSION__ && (
+                <>
+                  <dt>Installed version</dt>
+                  <dd className="display">{startup.version}</dd>
+                </>
+              )}
+              <dt>Startup status</dt>
+              <dd>
+                {startup.classification === "pending"
+                  ? "Upgraded to this version"
+                  : classificationLabels[startup.classification]}
+              </dd>
+              {startup.pre_migration_backup.status === "success" && (
+                <>
+                  <dt>Pre-upgrade backup</dt>
+                  <dd className="literal">
+                    {startup.pre_migration_backup.path}
+                  </dd>
+                </>
+              )}
+            </dl>
+          </div>
+        </section>
+
+        <section className="fluent-card">
+          <div className="fluent-card-head">
+            <h2>Workspace health</h2>
+          </div>
+          <div className="fluent-card-body">
+            <HealthPanel
+              health={health.data}
+              error={health.error}
+              startup={startup}
+              onRetry={health.reload}
+            />
+          </div>
+        </section>
+
+        <section className="fluent-card">
+          <div className="fluent-card-head">
+            <h2>Intended use</h2>
+          </div>
+          <div className="fluent-card-body">
+            <p className="set-intended-use">
+              Shift Happens is an administrative staff-scheduling tool for one
+              department manager. It holds no patient data, offers no clinical
+              advice, and is not a medical device. Your hospital&rsquo;s
+              official scheduling, timekeeping, and payroll systems remain the
+              system of record.
+            </p>
+          </div>
+        </section>
+
+        <section className="fluent-card">
+          <div className="fluent-card-head">
+            <h2>Limitations</h2>
+          </div>
+          <div className="fluent-card-body">
+            <ul className="bullets set-limitations">
+              {limitations.map((limit) => (
+                <li key={limit}>{limit}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        <section className="fluent-card">
+          <div className="fluent-card-head">
+            <h2>Open-source software</h2>
+          </div>
+          <div className="fluent-card-body">
+            <p className="set-intended-use">
+              Shift Happens is built with open-source packages, each licensed
+              under its own terms.
+            </p>
+            <ThirdPartyNotices />
+          </div>
+        </section>
+      </div>
     </section>
   );
 }
 
-// The generator lists packages sharing a license between two 78-character
-// rules. Keep the original document available even if its layout changes.
+// The notices ship as a separate text file, fetched only when opened, instead
+// of a script chunk the size of every license combined. The generator lists
+// packages sharing a license between two 78-character rules. Keep the original
+// document available even if its layout changes.
 async function loadNotices() {
-  const { default: text } =
-    await import("./generated/third-party-notices.txt?raw");
+  const response = await fetch(noticesUrl);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const text = await response.text();
   const parts = text.split(/^={78}\r?\n/m);
   const entries: { label: string; license: string }[] = [];
   if (parts.length % 2 === 1) {
@@ -219,11 +250,26 @@ async function loadNotices() {
 function ThirdPartyNotices() {
   const [requested, setRequested] = useState(false);
   const [selection, setSelection] = useState(0);
+  const [query, setQuery] = useState("");
   const { currentData, error, reload } = useAsyncQuery(
     requested ? "notices" : null,
     loadNotices,
   );
-  const selected = currentData?.entries[selection];
+  useAnnouncement(
+    requested && !error && !currentData ? "Loading notices…" : null,
+  );
+  const needle = textSearchKey(query);
+  const matching = useMemo(() => {
+    const entries = currentData?.entries ?? [];
+    return entries
+      .map((entry, idx) => ({ entry, idx }))
+      .filter(
+        ({ entry }) => !needle || textSearchKey(entry.label).includes(needle),
+      );
+  }, [currentData, needle]);
+  // A package the filter hides is not shown: the list then falls back to the
+  // full text, and the text below must match what the list shows.
+  const selected = matching.find(({ idx }) => idx === selection)?.entry;
   return (
     <details
       className="about-notices"
@@ -234,30 +280,48 @@ function ThirdPartyNotices() {
       <summary>Third-party notices</summary>
       {error ? (
         <LoadError
-          message="The notices could not be loaded. Try again."
+          message="The notices could not be loaded."
           onRetry={reload}
         />
       ) : !currentData ? (
-        <p className="status-line" role="status">
-          Loading notices…
-        </p>
+        <p className="status-line">Loading notices…</p>
       ) : (
         <>
           {currentData.entries.length > 0 && (
-            <label>
-              Package ({currentData.entries.length})
-              <select
-                value={selection}
-                onChange={(event) => setSelection(Number(event.target.value))}
-              >
-                {currentData.entries.map(({ label }, i) => (
-                  <option key={i} value={i}>
-                    {label}
-                  </option>
-                ))}
-                <option value={-1}>All packages (full text)</option>
-              </select>
-            </label>
+            <div className="fields about-notices-controls">
+              <label>
+                Filter packages
+                <input
+                  type="search"
+                  placeholder="Search package name…"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    const nextNeedle = textSearchKey(e.target.value);
+                    if (nextNeedle) {
+                      const firstMatch = currentData.entries.findIndex((ent) =>
+                        textSearchKey(ent.label).includes(nextNeedle),
+                      );
+                      if (firstMatch >= 0) setSelection(firstMatch);
+                    }
+                  }}
+                />
+              </label>
+              <label>
+                Package ({matching.length} of {currentData.entries.length})
+                <select
+                  value={selected ? selection : -1}
+                  onChange={(event) => setSelection(Number(event.target.value))}
+                >
+                  {matching.map(({ entry, idx }) => (
+                    <option key={idx} value={idx}>
+                      {entry.label}
+                    </option>
+                  ))}
+                  <option value={-1}>All packages (full text)</option>
+                </select>
+              </label>
+            </div>
           )}
           <pre
             key={selection}

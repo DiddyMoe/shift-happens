@@ -22,6 +22,7 @@ import {
   validationCodeLabel,
   type Finding,
 } from "../lib/validation";
+import { CopyButton } from "../components/CopyPath";
 import { LoadError } from "../RecordControls";
 import { ScheduleStatusTag } from "../schedule/PlanTags";
 
@@ -88,6 +89,14 @@ function AssignedShifts({
     }
     return tags;
   }, [checked, shifts]);
+  const handout = [
+    `${schedule.name} (${formatHours(minutes)} scheduled)`,
+    ...shifts.map(
+      (a) =>
+        `• ${displayLocalDateWithWeekday(a.schedule_date)} — ${positionWithSlot(a)} (${boardShiftClock(a)})`,
+    ),
+  ].join("\n");
+
   if (loading) return <p role="status">Loading scheduled shifts…</p>;
   return (
     <section>
@@ -95,6 +104,15 @@ function AssignedShifts({
         <h3>{schedule.name}</h3>
         <ScheduleStatusTag schedule={schedule} />
         <strong>{formatHours(minutes)} scheduled</strong>
+        {shifts.length > 0 && (
+          <span style={{ marginLeft: "auto" }}>
+            <CopyButton
+              text={handout}
+              label="Copy personal schedule"
+              copied="Copied ✓"
+            />
+          </span>
+        )}
       </header>
       {validation.error && (
         <LoadError message={validation.error} onRetry={validation.reload} />
@@ -114,7 +132,7 @@ function AssignedShifts({
               <li key={a.id}>
                 <Link to={to} className="emp-shift-link">
                   <span className="display emp-shift-date">
-                    {a.operational_day_label}, {a.schedule_date}
+                    {displayLocalDateWithWeekday(a.schedule_date)}
                   </span>
                   <span className="emp-shift-role">{positionWithSlot(a)}</span>
                   <span className="display emp-shift-clock">

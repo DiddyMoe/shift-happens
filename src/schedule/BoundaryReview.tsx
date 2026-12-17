@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { formatHours } from "../lib/duration";
 import { desktopInvoke } from "../lib/ipc";
-import { moveDate } from "../lib/localDate";
+import { displayLocalDate, moveDate } from "../lib/localDate";
 import {
   planChoiceDetails,
   planLabel,
@@ -19,6 +19,8 @@ import {
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 import { LoadError } from "../RecordControls";
+import { useAnnouncement } from "../lib/announce";
+import { plural } from "../lib/text";
 
 type RunKind = "work" | "night" | "long";
 type Edge = {
@@ -317,7 +319,23 @@ export function BoundaryReview({
   const overLimit = runs.filter(
     (r) => r.kind === "work" && r.count > policy.maxConsecutiveWorkdays,
   ).length;
+  const threshold = policy.weeklyOvertimeThresholdMinutes;
+  const isOvertime = (t: { draft: number; final: number }) =>
+    t.draft + t.final > threshold;
+  const crossWeekOtCount = Array.from(weeks.values()).reduce(
+    (sum, totals) => sum + [...totals.values()].filter(isOvertime).length,
+    0,
+  );
   const any = previous.edge || next.edge;
+  const checking = previous.query.loading || next.query.loading;
+  useAnnouncement(checking ? "Checking adjacent shifts…" : null);
+  useAnnouncement(
+    !checking && any
+      ? alerts.length
+        ? `${plural(alerts.length, "rest or overlap alert")} across the adjacent schedules.`
+        : "No rest or overlap alerts across the adjacent schedules."
+      : null,
+  );
   const knownStart =
     previous.edge && previous.selected
       ? previous.selected.start_date
@@ -326,17 +344,20 @@ export function BoundaryReview({
     next.edge && next.selected ? next.selected.end_date : schedule.end_date;
   return (
     <section className="roster-review" aria-label="Adjacent schedules">
-      <h3>Adjacent schedules</h3>
       <div className="neighbor-options">
         {previous.control}
         {next.control}
       </div>
-      <small>
+      <p className="fine-print">
         Advisory only. Counts cover this draft and loaded finals. Dates outside
         them are unknown and runs may be longer.
-        {!previous.edge && priorDate && ` Work on ${priorDate} is unknown.`}
-        {!next.edge && nextDate && ` Work on ${nextDate} is unknown.`}
-      </small>
+        {!previous.edge &&
+          priorDate &&
+          ` Work on ${displayLocalDate(priorDate)} is unknown.`}
+        {!next.edge &&
+          nextDate &&
+          ` Work on ${displayLocalDate(nextDate)} is unknown.`}
+      </p>
       {[previous, next].map(
         ({ query }, i) =>
           query.error && (
@@ -347,95 +368,166 @@ export function BoundaryReview({
             />
           ),
       )}
-      {previous.query.loading || next.query.loading ? (
-        <p role="status">Checking adjacent shifts…</p>
+      {checking ? (
+        <p className="status-line">Checking adjacent shifts…</p>
       ) : (
         any && (
           <>
+            <div className="kpi-strip boundary-kpi-strip">
+              <div
+                className={`kpi-tile ${alerts.length > 0 ? "is-warn" : "is-ok"}`}
+              >
+                <span className="kpi-label">Rest / overlap alerts</span>
+                <span className="kpi-value">{alerts.length}</span>
+              </div>
+              <div
+                className={`kpi-tile ${overLimit > 0 ? "is-warn" : "is-ok"}`}
+              >
+                <span className="kpi-label">Over-limit runs</span>
+                <span className="kpi-value">{overLimit}</span>
+              </div>
+              <div
+                className={`kpi-tile ${crossWeekOtCount > 0 ? "is-warn" : "is-ok"}`}
+              >
+                <span className="kpi-label">Cross-week OT</span>
+                <span className="kpi-value">{crossWeekOtCount}</span>
+              </div>
+            </div>
             {alerts.length ? (
-              <ul className="notice notice-warn">
-                {alerts.map((text, i) => (
-                  <li key={i}>{text}</li>
-                ))}
-              </ul>
+              <div className="notice notice-warn">
+                <ul className="boundary-alert-list">
+                  {alerts.map((text, i) => (
+                    <li key={i}>{text}</li>
+                  ))}
+                </ul>
+              </div>
             ) : (
-              <p>
+              <p className="fine-print">
                 No overlapping shifts or short rest found across the loaded
                 schedules.
               </p>
             )}
             {runs.length ? (
-              <details open={overLimit > 0 || runs.length <= 6}>
+              <details
+                className="boundary-details"
+                open={overLimit > 0 || runs.length <= 6}
+              >
                 <summary>
                   Consecutive days across rosters ({runs.length})
                   {overLimit > 0 &&
                     ` · ${overLimit} over the ${policy.maxConsecutiveWorkdays}-day limit`}
                 </summary>
-                <small>
-                  Each operational date counts once. Nights use the shift’s
-                  night flag. A long shift spans at least 12 hours including
-                  breaks.
-                </small>
+                <p className="fine-print">
+                  Each operational date counts once. Nights use the
+                  shift&rsquo;s night flag. A long shift spans at least 12 hours
+                  including breaks.
+                </p>
                 <ul className="boundary-runs">
                   {runs.map((r, i) => (
-                    <li key={i}>
-                      <strong>
-                        {r.name} · {r.count} {runLabels[r.kind]}
-                      </strong>
-                      {r.kind === "work" &&
-                        r.count > policy.maxConsecutiveWorkdays && (
-                          <span className="tag tag-warn">Over limit</span>
-                        )}
-                      <div>
-                        {r.start} – {r.end}
+                    <li key={i} className="boundary-run-row">
+                      <div className="boundary-run-main">
+                        <strong>{r.name}</strong>
+                        <span className="tag">
+                          {r.count} {runLabels[r.kind]}
+                        </span>
+                        {r.kind === "work" &&
+                          r.count > policy.maxConsecutiveWorkdays && (
+                            <span className="tag tag-warn">Over limit</span>
+                          )}
                       </div>
+                      <span className="display fine-print">
+                        {displayLocalDate(r.start)} – {displayLocalDate(r.end)}
+                      </span>
                     </li>
                   ))}
                 </ul>
               </details>
             ) : (
-              <p>No consecutive workdays cross the loaded boundaries.</p>
+              <p className="fine-print">
+                No consecutive workdays cross the loaded boundaries.
+              </p>
             )}
             {Array.from(weeks, ([date, totals]) => {
               const staff = [...totals.values()];
               const weekEnd = moveDate(date, 6);
               const partial = knownStart > date || knownEnd < weekEnd;
-              const threshold = policy.weeklyOvertimeThresholdMinutes;
-              const over = staff.filter(
-                (t) => t.draft + t.final > threshold,
-              ).length;
+              const over = staff.filter(isOvertime).length;
               return (
-                <details key={date} open={over > 0}>
+                <details
+                  key={date}
+                  className="boundary-details"
+                  open={over > 0}
+                >
                   <summary>
-                    Week of {date}
+                    Week of {displayLocalDate(date)}
                     {partial && " (partial)"} · {over} over{" "}
                     {formatHours(threshold)}
                   </summary>
                   {partial && (
-                    <p>
-                      Hours include only {knownStart > date ? knownStart : date}{" "}
-                      through {knownEnd < weekEnd ? knownEnd : weekEnd}.
+                    <p className="fine-print">
+                      Hours include only{" "}
+                      {displayLocalDate(knownStart > date ? knownStart : date)}{" "}
+                      through{" "}
+                      {displayLocalDate(
+                        knownEnd < weekEnd ? knownEnd : weekEnd,
+                      )}
+                      .
                     </p>
                   )}
                   {staff.length === 0 ? (
-                    <p>No paid shifts in the included dates.</p>
+                    <p className="fine-print">
+                      No paid shifts in the included dates.
+                    </p>
                   ) : (
-                    <ul>
-                      {staff.map((t, i) => {
-                        const total = t.draft + t.final;
-                        return (
-                          <li key={i}>
-                            {t.name} · {formatHours(t.draft)} draft +{" "}
-                            {formatHours(t.final)} final = {formatHours(total)}{" "}
-                            {total > threshold && (
-                              <strong className="tag tag-warn">
-                                {formatHours(total - threshold)} OT
-                              </strong>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
+                    <div className="table-wrap boundary-ot-wrap">
+                      <table className="data-table boundary-ot-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Staff</th>
+                            <th scope="col" className="num">
+                              Draft
+                            </th>
+                            <th scope="col" className="num">
+                              Final
+                            </th>
+                            <th scope="col" className="num">
+                              Total
+                            </th>
+                            <th scope="col">Overtime</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {staff.map((t, i) => {
+                            const total = t.draft + t.final;
+                            return (
+                              <tr key={i}>
+                                <td>
+                                  <strong>{t.name}</strong>
+                                </td>
+                                <td className="num display">
+                                  {formatHours(t.draft)}
+                                </td>
+                                <td className="num display">
+                                  {formatHours(t.final)}
+                                </td>
+                                <td className="num display">
+                                  <strong>{formatHours(total)}</strong>
+                                </td>
+                                <td>
+                                  {isOvertime(t) ? (
+                                    <span className="tag tag-warn">
+                                      +{formatHours(total - threshold)} OT
+                                    </span>
+                                  ) : (
+                                    <span className="fine-print">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </details>
               );
