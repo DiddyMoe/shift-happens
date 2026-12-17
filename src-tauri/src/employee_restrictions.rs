@@ -14,7 +14,7 @@ use crate::{
         require_not_archived,
     },
     target_restrictions as store,
-    text::normalize_optional_notes,
+    text::{normalize_optional_notes, normalize_required_text},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
@@ -75,13 +75,17 @@ impl RestrictionData {
     }
 }
 fn verify_restriction(r: &EmployeeRestriction) -> AppResult<()> {
-    if r.data.clone().normalized()? != r.data
-        || (r.archived_at.is_some() && r.data.active_status != ActiveStatus::Inactive)
-    {
-        return Err(AppError::new(
+    let investigate = || {
+        AppError::new(
             ErrorCode::ConfigurationInvalid,
             "A stored restriction requires investigation; it has not been changed.",
-        ));
+        )
+    };
+    // A stored row that fails the form rules is a data problem, not a form error.
+    if r.data.clone().normalized().map_err(|_| investigate())? != r.data
+        || (r.archived_at.is_some() && r.data.active_status != ActiveStatus::Inactive)
+    {
+        return Err(investigate());
     }
     verify_metadata(&r.created_at, &r.updated_at, &r.archived_at, r.revision)
 }
@@ -89,6 +93,7 @@ async fn read_restriction(
     tx: &mut Transaction<'_, Sqlite>,
     id: &str,
 ) -> AppResult<EmployeeRestriction> {
+    normalize_required_text(id)?;
     let restriction = sqlx::query_as::<_, EmployeeRestriction>(
         "SELECT * FROM employee_restrictions WHERE id = ?",
     )
