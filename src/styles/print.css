@@ -564,6 +564,13 @@
   .wall-preview .wall-grid-week + .wall-grid-week {
     margin-top: 24px;
   }
+  /* A full log can hold thousands of these, so lay out only the ones in view.
+     Guess the height alone: a guessed width could keep the sheet from getting
+     narrower after a zoom. */
+  .print-assignment-detail {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 1200px;
+  }
 }
 @page schedule-a4 {
   size: A4 landscape;
