@@ -23,12 +23,6 @@ mapfile -t commits <<<"$outgoing"
 # result, so the gate has its own. It sits in target/, where `cargo clean` finds it.
 export CARGO_TARGET_DIR=$repo/src-tauri/target/push-gate CARGO_INCREMENTAL=0
 
-# A commit that passed is not checked again until the checks or the tools change.
-passed=$CARGO_TARGET_DIR/passed
-mkdir -p "$passed"
-tools=$({ cat "$checks" && bash "$checks" --versions; } | sha256sum)
-tools=${tools:0:16}
-
 work=$(mktemp -d "${TMPDIR:-/tmp}/push-gate.XXXXXX")
 worktree=$work/worktree
 log=$work/gate.log
@@ -39,14 +33,31 @@ clean_up() {
 }
 trap clean_up EXIT
 
+# Freeze the check script for the run, including the version query. A later
+# edit to either script requires new evidence, even on a previously passed SHA.
+cp "$checks" "$work/checks.sh"
+passed=$CARGO_TARGET_DIR/passed
+mkdir -p "$passed"
+versions=$(bash "$work/checks.sh" --versions)
+tools=$({ sha256sum < "$0" && sha256sum < "$work/checks.sh" && printf '%s\n' "$versions"; } | sha256sum)
+tools=${tools%% *}
+stamp() { printf '%s/%s-%s' "$passed" "$1" "$tools"; }
+remaining=0
+for commit in "${commits[@]}"; do
+    if [[ ! -f $(stamp "$commit") ]]; then remaining=$((remaining + 1)); fi
+done
+printf '%d outgoing, %d cached, %d to check\n' "${#commits[@]}" "$((${#commits[@]} - remaining))" "$remaining"
+
 gate() {
     cd "$worktree" || return
     if ! cat package.json package-lock.json | cmp -s - "$work/installed"; then
         npm ci --ignore-scripts --prefer-offline --no-audit --no-fund || return
-        cat package.json package-lock.json >"$work/installed"
+        cat package.json package-lock.json >"$work/installed" || return
+        # A reinstall starts a new cache even if a later commit reverts the lockfile.
+        mktemp -d "$work/cache.XXXXXX" >"$work/current-cache" || return
     fi
-    bash "$checks" || return
-    # A check that rewrote a file did not check the commit as it stands.
+    bash "$work/checks.sh" --gate "$(<"$work/current-cache")" || return
+    # Every commit, including one with reused checks, must contain all outputs.
     local changes
     changes=$(git status --porcelain --untracked-files=all) || return
     if [[ -n $changes ]]; then
@@ -56,29 +67,46 @@ gate() {
     fi
 }
 
+# Report a moving average of the last five fresh passes. Already passed
+# commits take no part in either the estimate or the remaining count.
+durations=()
+total=0
 for i in "${!commits[@]}"; do
     commit=${commits[i]}
     printf '[%d/%d] %s\n' "$((i + 1))" "${#commits[@]}" "$(git log -1 --format='%h %s' "$commit")"
-    stamp=$passed/$commit-$tools
-    if [[ -e $stamp ]]; then
+    record=$(stamp "$commit")
+    if [[ -f $record ]]; then
         echo "  already passed"
         continue
     fi
+    start=$SECONDS
     if [[ -e $worktree ]]; then
         git -C "$worktree" checkout --quiet --force --detach "$commit"
         git -C "$worktree" clean -qffdx -e /node_modules
     else
         git worktree add --quiet --detach "$worktree" "$commit"
     fi
-    start=$SECONDS
     status=0
-    (gate) >"$log" 2>&1 </dev/null || status=$?
+    # Progress goes to the caller on fd 3. Keep command output in the log.
+    (gate) 3>&1 >"$log" 2>&1 </dev/null || status=$?
     if ((status != 0)); then
         tail -n 40 "$log"
         printf '  failed on %s after %ds. Full output: %s\n' "$commit" "$((SECONDS - start))" "$log"
         exit 1
     fi
-    touch "$stamp"
+    touch "$record"
     : >"$log"
-    printf '  passed in %ds\n' "$((SECONDS - start))"
+    elapsed=$((SECONDS - start))
+    durations+=("$elapsed")
+    total=$((total + elapsed))
+    if ((${#durations[@]} > 5)); then
+        total=$((total - durations[0]))
+        durations=("${durations[@]:1}")
+    fi
+    remaining=$((remaining - 1))
+    eta=$((total * remaining / ${#durations[@]}))
+    printf '  passed in %ds | last %d avg %ds | %d left | ETA %dh %02dm %02ds\n' \
+        "$elapsed" "${#durations[@]}" "$((total / ${#durations[@]}))" "$remaining" \
+        "$((eta / 3600))" "$((eta / 60 % 60))" "$((eta % 60))"
 done
+printf 'Passed %d outgoing commits through %s\n' "${#commits[@]}" "${commits[-1]}"

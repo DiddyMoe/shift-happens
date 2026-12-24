@@ -25,7 +25,9 @@ This repository has no Git hooks, and its one workflow, `.github/workflows/relea
 
 Where `agent-storage` is not installed, check free space as `AGENTS.md` § Disk space and temporary work describes, then run `bash .claude/skills/commit-all/scripts/checks.sh`.
 
-`checks.sh` is the only definition of the sequence: formatting, types, ESLint, Rust formatting, debug Clippy, the frontend build, release Clippy, then the third-party notices. It runs every check even after a failure and lists the failures at the end. It uses `cargo xwin` under WSL and plain `cargo clippy` on native Windows, where it needs Git Bash. `npm run rust:clippy` from WSL targets Linux and needs GTK development packages, so do not use it there.
+`checks.sh` owns the sequence. It checks formatting, ESLint, Rust formatting, debug Clippy, the frontend build including both TypeScript projects, release Clippy and third-party notices. It prints timings, continues after failures and lists failed commands at the end. The normal build already runs `npm run typecheck`. If the build fails, the script runs type checking separately so a version sync failure cannot hide compiler errors. Unrecognized package recipes retain the separate type check.
+
+The working tree gets a full run. Only `push-all` can reuse individual results in its isolated checkout. The script uses `cargo xwin` under WSL and plain `cargo clippy` on native Windows, where it needs Git Bash. `npm run rust:clippy` from WSL targets Linux and needs GTK development packages, so do not use it there.
 
 Some steps rewrite files; keep their rewrites as part of the change that caused them:
 

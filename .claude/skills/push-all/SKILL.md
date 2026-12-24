@@ -22,11 +22,21 @@ This repository has no Git hooks, so nothing checks a push except this gate. Run
 
 Where `agent-storage` is not installed, check free space as `AGENTS.md` § Disk space and temporary work describes, then run the script without it.
 
-`gate-outgoing.sh` lists the outgoing commits with `git rev-list --reverse --topo-order refs/heads/<source> --not --remotes=<remote>` and runs `.claude/skills/commit-all/scripts/checks.sh` on each, parents first, stopping at the first failure. It works in a temporary detached worktree, so uncommitted and untracked files cannot affect the result, and removes that worktree when it ends. A commit also fails when the checks change a file, because the commit should already contain that change.
+`gate-outgoing.sh` lists the outgoing commits with `git rev-list --reverse --topo-order refs/heads/<source> --not --remotes=<remote>`. It takes a private copy of the checkout's `.claude/skills/commit-all/scripts/checks.sh` and checks every outgoing commit, parents first, stopping at the first failure. It uses a temporary detached worktree and removes it on exit. A commit also fails when a check changes a tracked file or leaves an untracked file visible to Git.
 
 - Its build folder is `src-tauri/target/push-gate`, separate from the checkout's own. Never point it at the shared folder to save space or time: Cargo goes by file times and can report one checkout as clean on the other's result.
-- A commit that passed is recorded under `src-tauri/target/push-gate/passed/` and skipped next time. A record stops counting when `checks.sh` or the Node, npm, Cargo, or Clippy version changes. After any other change to the tools a check relies on, such as LLVM or Microsoft's SDK, delete `passed/` and gate the whole range again. Never create a record by hand.
+- A commit that passed is recorded under `src-tauri/target/push-gate/passed/`. Each record identifies the exact commit, both shell scripts and the tool versions from `checks.sh --versions`. Records from the previous gate format do not count. After any other change to the tools or environment a check relies on, such as Microsoft's SDK, clear `passed/` and gate the whole range again. Never create, rename or transfer a pass record by hand.
 - On failure it prints the end of the log and the log's path. The log stays until you delete it.
+
+### Reuse within a run
+
+Only the script decides when results match. Never skip commits or run checks against the tip alone. A new gate or npm installation starts fresh. A change to a script, lockfile, config, generated notice or unfamiliar path invalidates the group of cached results. Unrecognized package commands or lifecycle hooks use the full checks.
+
+- Prettier uses its content cache. ESLint checks the entire project when its inputs change. The first three required lint runs in a group use `off`, `2` and `4` workers in turn. Later runs use the fastest observed setting. A failed lint blocks the commit.
+- For the reviewed build recipe, the gate runs version sync, both TypeScript projects with separate incremental build files, then Vite. Only changes confined to Rust implementation files, the two project docs or application CSS can reuse the full lint and type results. Changes to a shared type invalidate both, including results for unchanged callers.
+- Rust formatting and debug Clippy can reuse a pass across application TypeScript, CSS and documentation edits. Release Clippy also requires matching names and contents of the freshly built `dist/` assets. The notices generator always reads the installed licenses. The clean-tree check still runs after all steps.
+
+During the script inspection in step 2, check for new dependencies across these groups, including imports or Rust macros that read files outside their usual directories. If an exclusion in `checks.sh` could hide an input, correct it before gating. Preserve the full rule sets and warning thresholds.
 
 ## Authority
 
@@ -84,5 +94,6 @@ Once a failure is repaired, delete the `job-*` folders this run left in the scra
 
 - Run only on explicit invocation. Follow `AGENTS.md`: the gate is static checks and builds only; never add or run tests.
 - Run Git, the gate, and the push in the parent; delegate repairs only as commit-all's "Claude Code execution" allows.
-- Run the gate with `run_in_background` and wait for its exit status. On the maintainer's PC the first commit takes about 3.5 minutes from cold and each later commit about 1.5 minutes.
+- Run the gate with `run_in_background` and wait for its exit status. Report completed commits, reused checks and the gate's ETA from the last five fresh passes. Early estimates can vary with the mix of edits and ESLint worker selection. The ETA excludes future repairs and retries.
+- If either gate script changes during a run, restart under the updated scripts before pushing. Let the old job exit and release its storage lock before starting another. Recheck the source tip, fetched refs and uncommitted work. Keep existing commits and pass records intact. Never force a match between gate versions.
 - After compaction or interruption, check the background job and its output first, and wait for a running job instead of starting a duplicate. Recheck `git status`, the outgoing range, `passed/`, the branch reflog, and `git worktree list` for an unfinished step 5, then resume from step 2. Commits that already passed are skipped.
