@@ -35,12 +35,15 @@ type Group = "all" | EmploymentType;
 
 const groupOrder: readonly EmploymentType[] = ["full_time", "part_time", "prn"];
 
-const periodTitle: Record<PeriodWeeks, string> = {
-  1: "The week",
-  2: "The two weeks",
-  4: "The four weeks",
-  6: "The six weeks",
-};
+/** For one week, two weeks and so on. */
+const periodTitles = [
+  "The week",
+  "The two weeks",
+  "The three weeks",
+  "The four weeks",
+  "The five weeks",
+  "The six weeks",
+];
 
 // The largest count first; people furthest below their minimum or preference
 // first.
@@ -99,6 +102,7 @@ export function FairnessView({
   policy: SchedulingPolicy;
   startDate: string;
   endDate: string;
+  /** The chosen length. Fewer weeks are shown when there are not that many. */
   weeks?: PeriodWeeks | undefined;
   /** The dates shown and counted; the whole schedule when left out. */
   firstDate?: string | undefined;
@@ -195,7 +199,8 @@ export function FairnessView({
   }
 
   return (
-    <div className="fairness-view" data-weeks={strip.length}>
+    // Six weeks have the smallest cells; longer schedules use them too.
+    <div className="fairness-view" data-weeks={Math.min(strip.length, 6)}>
       {history && (
         <Suspense fallback={<p className="status-line">Loading history…</p>}>
           <FairnessHistory
@@ -285,7 +290,10 @@ export function FairnessView({
             <tr>
               {header("name", "Name")}
               <th scope="col" className="fairness-strip-head">
-                <span>{weeks ? periodTitle[weeks] : "The whole schedule"}</span>
+                <span>
+                  {(weeks && periodTitles[strip.length - 1]) ??
+                    "The whole schedule"}
+                </span>
                 <small>
                   {TIMES_OF_DAY.map((time) => (
                     <span key={time}>
