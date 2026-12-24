@@ -110,6 +110,8 @@ export function MultiWeekOverview({
 
   const activeCov = activeDay ? dailyCoverage.get(activeDay) : undefined;
   const activeDayObj = days.find((d) => d.date === activeDay);
+  const isError = (a: Assignment) =>
+    issueDetails?.get(a.id)?.severity === "error";
 
   return (
     <div className="mw-overview" aria-busy={busy || undefined}>
@@ -268,13 +270,20 @@ export function MultiWeekOverview({
                       !row.allByDate.has(d.date)
                         ? ghostMap.get(`${row.key}|${d.date}`)
                         : undefined;
-                    const primary = items[0];
-                    const hasError = items.some(
-                      (a) => issueDetails?.get(a.id)?.severity === "error",
-                    );
+                    // The mark, the name and the click are all about one shift.
+                    const primary =
+                      items.find(isError) ?? items.find(isOpen) ?? items[0];
+                    const hasError = primary !== undefined && isError(primary);
                     const isOpenCell = primary ? isOpen(primary) : false;
                     const blockTitle = primary
-                      ? `${positionLabel(primary)} · ${isOpenCell ? "Open" : employeeLabel(primary)} · ${d.date}`
+                      ? [
+                          positionLabel(primary),
+                          isOpenCell ? "Open" : employeeLabel(primary),
+                          displayLocalDate(d.date),
+                          items.length > 1 && `${items.length} shifts`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
                       : "";
                     return (
                       <td
@@ -303,7 +312,6 @@ export function MultiWeekOverview({
                             title={blockTitle}
                             aria-label={[
                               blockTitle,
-                              items.length > 1 ? `${items.length} shifts` : "",
                               hasError ? "has a problem" : "",
                             ]
                               .filter(Boolean)
