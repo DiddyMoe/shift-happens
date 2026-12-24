@@ -191,55 +191,63 @@ impl Roster {
     fn title(&self) -> String {
         long_range(self.first(), self.last())
     }
-    /// "Draft, printed Dec 24, 2026".
-    fn facts(&self) -> String {
-        // The stretches of days that come from one schedule each.
-        let mut parts: Vec<(usize, LocalDate, LocalDate)> = Vec::new();
+    /// What a page's first line says at the right, after `lead`. Two parts: one that
+    /// can be cut, such as "Winter", and ". Draft, printed Dec 24, 2026".
+    fn facts(&self, lead: Option<String>) -> (String, String) {
+        let mut facts = Vec::from_iter(lead);
+        let printed = format!("printed {}", day_in_year(self.today));
+        let plan = &self.plans[0];
+        // The stretches of days that have one status each.
+        let mut parts: Vec<(&str, LocalDate, LocalDate)> = Vec::new();
         for (date, plan) in &self.days {
             let Some(plan) = plan else { continue };
+            let status = self.plans[*plan].status;
             match parts.last_mut() {
-                Some((last, _, end)) if last == plan => *end = *date,
-                _ => parts.push((*plan, *date, *date)),
+                Some((other, _, end)) if *other == status && later(*end, 1) == *date => {
+                    *end = *date;
+                }
+                _ => parts.push((status, *date, *date)),
             }
         }
-        let same = parts
-            .iter()
-            .all(|(plan, ..)| self.plans[*plan].status == self.plans[0].status);
-        let status = if same {
-            self.plans[0].status.to_owned()
-        } else {
-            parts
+        if parts.iter().any(|(status, ..)| *status != plan.status) {
+            // "Final Dec 20 – 26, draft Dec 27 – Jan 30"
+            let list = parts
                 .iter()
                 .enumerate()
-                .map(|(i, (plan, first, last))| {
-                    let status = self.plans[*plan].status;
+                .map(|(i, (status, first, last))| {
                     let status = if i == 0 {
-                        status.to_owned()
+                        (*status).to_owned()
                     } else {
                         status.to_lowercase()
                     };
                     format!("{status} {}", short_range(*first, *last))
                 })
                 .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let facts = format!("{status}, printed {}", day_in_year(self.today));
+                .join(", ");
+            facts.push(list);
+            return (facts.join(". "), format!(", {printed}"));
+        }
         // A schedule is named after its dates unless someone named it.
-        let plan = &self.plans[0];
         let dates = [
+            long_range(plan.first, plan.last),
             format!("{} – {}", day(plan.first), day(plan.last)),
             short_range(plan.first, plan.last),
             format!("{} to {}", plan.first.format(), plan.last.format()),
         ];
-        if parts.len() == 1 && !dates.contains(&plan.name) {
+        let alone = self
+            .days
+            .iter()
+            .all(|(_, plan)| plan.is_none_or(|plan| plan == 0));
+        if alone && !dates.contains(&plan.name) {
             let mut name: String = plan.name.chars().take(48).collect();
             if name.len() < plan.name.len() {
                 name = format!("{}…", name.trim_end());
             }
-            format!("{name}. {facts}")
-        } else {
-            facts
+            facts.push(name);
         }
+        let stop = if facts.is_empty() { "" } else { ". " };
+        let status = plan.status;
+        (facts.join(". "), format!("{stop}{status}, {printed}"))
     }
 }
 

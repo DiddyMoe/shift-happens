@@ -33,12 +33,8 @@ fn count(n: usize, one: &str, many: &str) -> String {
 pub(super) fn page(roster: &Roster, face: &Face, person: usize, width: f32, height: f32) -> Sheet {
     let mut canvas = Canvas::new(face);
     let name = &roster.people[person].name;
-    canvas.title(
-        width,
-        18.75,
-        name,
-        &format!("{}. {}", roster.title(), roster.facts()),
-    );
+    let (facts, end) = roster.facts(Some(roster.title()));
+    canvas.title(width, 18.75, name, &facts, &end);
     let shifts: Vec<&Shift> = roster
         .shifts
         .iter()

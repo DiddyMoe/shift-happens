@@ -552,11 +552,11 @@ pub(super) fn pages(roster: &Roster, face: &Face, width: f32, height: f32) -> Ve
     let title = roster.title();
     let begin = |index: usize, look: &Look| {
         let mut canvas = Canvas::new(face);
-        let mut facts = roster.facts();
+        let (facts, mut end) = roster.facts(None);
         if count > 1 {
-            facts = format!("{facts}, page {} of {count}", index + 1);
+            end = format!("{end}, page {} of {count}", index + 1);
         }
-        canvas.title(width, look.title, &title, &facts);
+        canvas.title(width, look.title, &title, &facts, &end);
         canvas
     };
     let wall = Wall {

@@ -245,15 +245,17 @@ impl<'a> Canvas<'a> {
         );
         size
     }
-    /// A page's own first line: what it is, and its facts at the right.
-    pub fn title(&mut self, width: f32, size: f32, title: &str, facts: &str) {
+    /// A page's own first line: what it is, and its facts at the right. `end`
+    /// follows the facts and is never cut.
+    pub fn title(&mut self, width: f32, size: f32, title: &str, facts: &str, end: &str) {
         let y = TOP + 15.;
         let room = width - 2. * SIDE;
         let name = shorten(self.face, title, size, room * 0.55);
         let left = self.face.width(&name, size);
         self.text(SIDE, y, bold(size), &name);
-        let facts = shorten(self.face, facts, 9.75, room - left - 18.);
-        self.text_to(width - SIDE, y, plain(9.75), &facts);
+        let room = room - left - 18. - self.face.width(end, 9.75);
+        let facts = shorten(self.face, facts, 9.75, room);
+        self.text_to(width - SIDE, y, plain(9.75), &(facts + end));
     }
 }
 
