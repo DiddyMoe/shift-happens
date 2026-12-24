@@ -28,17 +28,6 @@ export interface Schedule extends RecordMetadata {
 /** Opens one schedule in the Schedule workspace. */
 export const scheduleHref = (id: string) => `/?id=${encodeURIComponent(id)}`;
 
-export function planLabel(plan: Schedule) {
-  return (
-    plan.name +
-    " · " +
-    plan.start_date +
-    " – " +
-    plan.end_date +
-    (plan.archived_at ? " · Archived" : "")
-  );
-}
-
 export type PlanChoice = Pick<
   Schedule,
   | "id"

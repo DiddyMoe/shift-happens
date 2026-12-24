@@ -14,13 +14,11 @@
 @import "./screens/handoff.css";
 @import "./screens/workspace.css";
 @import "./screens/fairness.css";
-@import "./screens/all-schedules.css";
 @import "./screens/employees.css";
 @import "./screens/shift-templates.css";
 @import "./screens/positions-coverage.css";
 @import "./screens/availability-pto.css";
 @import "./screens/holidays.css";
-@import "./screens/generate.css";
 @import "./screens/schedule-output.css";
 @import "./screens/backup.css";
 @import "./screens/settings.css";

@@ -858,26 +858,6 @@
   }
 
   /* ---------- Underline Tabs ---------- */
-  .tabs-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 8px 16px;
-    margin-bottom: 16px;
-    border-bottom: 1px solid var(--rule);
-  }
-  .tabs-bar > .tabs {
-    margin-bottom: 0;
-    border-bottom: 0;
-  }
-  .tabs-bar-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    padding-bottom: 6px;
-  }
   .tabs {
     display: flex;
     flex-wrap: wrap;

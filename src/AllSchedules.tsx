@@ -1,38 +1,59 @@
-import { lazy, Suspense, useId, useMemo, useState } from "react";
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { MenuChevron, Popover } from "./Popover";
 import {
-  Confirmation,
   DraftNavigationGuard,
   LoadError,
   RecordFeedback,
 } from "./RecordControls";
-import { useRecordMutation } from "./hooks/useRecordMutation";
+import { LoadingLine } from "./components/LoadingLine";
+import { PeriodSwitch } from "./components/PeriodSwitch";
+import { UnkeptDrafts } from "./draft/UnkeptDrafts";
 import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
-import { panelProps, tabProps, useTablistKeys } from "./hooks/useTablistKeys";
-import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
+import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useLocalToday } from "./hooks/useLocalToday";
-import {
-  displayLocalDate,
-  displayLocalDateWithWeekday,
-  moveDate,
-} from "./lib/localDate";
-import { getSettings, readCommandResult } from "./lib/ipc";
-import { textSearchKey } from "./lib/text";
+import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
 import { useAnnouncement } from "./lib/announce";
+import { dayTitle } from "./lib/handoffWeeks";
+import { listHolidays } from "./lib/holidays";
+import { getSettings, readCommandResult } from "./lib/ipc";
+import { PERIOD_WEEKS, type PeriodWeeks } from "./lib/periods";
+import { readPreference, writePreference } from "./lib/preferences";
+import { errorText, type Feedback } from "./lib/recordFeedback";
+import { isActive } from "./lib/records";
+import { policyFromSettings } from "./lib/schedulingPolicy";
 import {
-  archiveSchedule,
+  deleteSchedule,
   getCurrentSchedule,
   getScheduleDashboard,
   listSchedules,
   planChoiceDetails,
-  planLabel,
   scheduleHref,
   type Schedule,
-  type ScheduleFilter,
 } from "./lib/schedules";
-import { PlanTags } from "./schedule/PlanTags";
+import {
+  PlanLifecycleDialog,
+  type Lifecycle,
+} from "./schedule/PlanLifecycleDialog";
 import { useCurrentSelection } from "./schedule/useCurrentSelection";
+import { useWorkspaceOperation } from "./schedule/useWorkspaceOperation";
+import { ScheduleList } from "./year/ScheduleList";
+import { YearAxis } from "./year/YearAxis";
+import { listFilters, type ListFilter } from "./year/listFilters";
+import type { ScheduleActions } from "./year/scheduleActions";
+import { useShiftCounts } from "./year/useShiftCounts";
+import {
+  axisFrom,
+  dayNumber,
+  habitWeeks,
+  moveMonth,
+  openPeriods,
+  sameDateDrafts,
+  usualMonth,
+  WINDOW_STEP,
+  type Reminder,
+  type ShiftCount,
+} from "./year/yearPlan";
 
 const CompareDrafts = lazy(() =>
   import("./schedule/CompareDrafts").then((m) => ({
@@ -58,47 +79,18 @@ const FairnessHistory = lazy(() =>
   })),
 );
 
-type IndexFilter =
-  Exclude<ScheduleFilter, "current" | "all_finals"> | "due" | "awaiting";
-const primaryTabs: readonly {
-  value: "non_archived" | "archived" | "all";
-  label: string;
-}[] = [
-  { value: "non_archived", label: "Active" },
-  { value: "archived", label: "Archived" },
-  { value: "all", label: "All" },
-];
-const activeSubfilters: readonly {
-  value: "draft" | "due" | "awaiting" | "final";
-  label: string;
-}[] = [
-  { value: "draft", label: "Drafts" },
-  { value: "due", label: "Due soon" },
-  { value: "awaiting", label: "Awaiting publication" },
-  { value: "final", label: "Final" },
-];
-const filters: readonly { value: IndexFilter; label: string }[] = [
-  ...primaryTabs,
-  ...activeSubfilters,
-];
+const NO_SCHEDULES: readonly Schedule[] = [];
+const WEEKS_KEY = "shifthappens.new-schedule-weeks";
 
-const updatedDate = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-});
+type Tool = "compare" | "copy" | "import" | "history" | "coverage";
 
-function friendlyDate(iso: string): string {
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? iso : updatedDate.format(parsed);
-}
-
-/** Every saved schedule. Opening one shows it in the Schedule workspace. */
+/** The year ahead, and every saved schedule. Opening one shows it in the
+ * Schedule workspace. */
 export function AllSchedules() {
   const [params] = useSearchParams();
   const legacyId = params.get("id");
   if (legacyId) return <Navigate replace to={scheduleHref(legacyId)} />;
-  return <ScheduleIndex />;
+  return <SchedulesPage />;
 }
 
 function PlanPicker({
@@ -137,71 +129,132 @@ function PlanPicker({
   );
 }
 
-function ScheduleIndex() {
+function SchedulesPage() {
   const [params, setParams] = useSearchParams();
-  const navigate = useNavigate();
-  const urlFilter = params.get("show");
-  const filter: IndexFilter =
-    filters.find((item) => item.value === urlFilter)?.value ?? "non_archived";
-
+  // An address with `show` is the list; without it, the year.
+  const filter =
+    listFilters.find((item) => item.value === params.get("show"))?.value ??
+    null;
   const today = useLocalToday();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+
   const settings = useCommandQuery("publication", getSettings);
-  // The last read stays through reloads; no data means unknown, not off.
-  const target = settings.data?.find(
+  const savedLead = settings.data?.find(
     (s) => s.key === "publication_lead_days",
   )?.value;
-  const lead = target?.kind === "integer" ? target.value : null;
-  const [tool, setTool] = useState<
-    "compare" | "copy" | "import" | "history" | "coverage" | null
-  >(null);
-  const [search, setSearch] = useState("");
-  // These pairs of tabs share a database query. Apply the narrower filter
-  // locally, including when the tab changes during an in-flight read.
-  const sourceFilter =
-    filter === "due" ? "draft" : filter === "awaiting" ? "final" : filter;
-  const {
-    data: loaded,
-    error,
-    reload,
-    loading,
-    stale,
-  } = useAsyncQuery(sourceFilter, async () => {
-    const [rows, current, activeSummary, dashboard] = await Promise.all([
-      listSchedules(sourceFilter).then(readCommandResult),
+  const lead = savedLead?.kind === "integer" ? savedLead.value : null;
+  // No setting read yet means unknown, not off.
+  const reminder: Reminder = !settings.data
+    ? { kind: settings.error ? "failed" : "loading" }
+    : lead === null
+      ? { kind: "off" }
+      : { kind: "on", lead };
+
+  const saved = useAsyncQuery("schedules", async () => {
+    const [schedules, current, dashboard] = await Promise.all([
+      listSchedules("all").then(readCommandResult),
       getCurrentSchedule().then(readCommandResult),
-      sourceFilter === "non_archived"
-        ? Promise.resolve(null)
-        : listSchedules("non_archived").then(readCommandResult),
       getScheduleDashboard(false)
         .then(readCommandResult)
         .catch(() => null),
     ]);
-    const openCounts = new Map<string, number>();
-    if (dashboard) {
-      if (dashboard.shown)
-        openCounts.set(
-          dashboard.shown.schedule.id,
-          dashboard.shown.open_shift_count,
-        );
-      for (const item of dashboard.recent) {
-        openCounts.set(item.schedule.id, item.open_shift_count);
-      }
-    }
+    // The newest schedules come with their open shifts already counted.
+    const openCounts = new Map<string, ShiftCount>();
+    for (const item of [dashboard?.shown, ...(dashboard?.recent ?? [])])
+      if (item)
+        openCounts.set(item.schedule.id, {
+          open: item.open_shift_count,
+          total: null,
+        });
     return {
-      rows,
+      schedules,
+      active: schedules.filter((s) => !s.archived_at),
       current,
-      activeSummary: activeSummary ?? rows,
       openCounts,
+      details: planChoiceDetails(schedules),
     };
   });
-  const { busy: archiving, run, feedback, setFeedback } = useRecordMutation();
-  const [archiveTarget, setArchiveTarget] = useState<Schedule | null>(null);
-  const details = useMemo(
-    () => planChoiceDetails(loaded?.rows ?? []),
-    [loaded],
-  );
-  const [publishing, setPublishing] = useState<Schedule | null>(null);
+  const loaded = saved.data;
+  const { reload } = saved;
+  const active = loaded?.active ?? NO_SCHEDULES;
+  const currentId =
+    loaded?.current.kind === "current" ? loaded.current.schedule.id : null;
 
+  const usualFrom = usualMonth(active, lead, today);
+  const axis = axisFrom(params.get("from") ?? "") ?? axisFrom(usualFrom)!;
+  const onScreen = useMemo(
+    () =>
+      active.filter(
+        (s) =>
+          dayNumber(s.start_date) < axis.end &&
+          dayNumber(s.end_date) >= axis.start,
+      ),
+    [active, axis.start, axis.end],
+  );
+  const notEnded = useMemo(
+    () => active.filter((s) => s.end_date >= today),
+    [active, today],
+  );
+  const shiftCounts = useShiftCounts(filter ? notEnded : onScreen);
+  const counts = useMemo(
+    () => new Map([...(loaded?.openCounts ?? []), ...(shiftCounts.data ?? [])]),
+    [loaded, shiftCounts.data],
+  );
+
+  const years = [
+    ...new Set(
+      [axis.months[0]!, axis.months[axis.months.length - 1]!].map((month) =>
+        Number(month.key.slice(0, 4)),
+      ),
+    ),
+  ];
+  const holidays = useAsyncQuery(filter ? null : years.join(), async () =>
+    (
+      await Promise.all(
+        years.map((year) => listHolidays(year).then(readCommandResult)),
+      )
+    )
+      .flat()
+      .flatMap((holiday) =>
+        isActive(holiday) && holiday.resolved_date !== null
+          ? [
+              {
+                day: dayNumber(holiday.resolved_date),
+                label: `${holiday.name} ${dayTitle(holiday.resolved_date)}`,
+              },
+            ]
+          : [],
+      ),
+  );
+
+  // The usual length applies until the manager picks another one.
+  const habit = habitWeeks(active);
+  const [chosenWeeks, setChosenWeeks] = useState<PeriodWeeks | null>(
+    () =>
+      PERIOD_WEEKS.find((w) => String(w) === readPreference(WEEKS_KEY)) ?? null,
+  );
+  const weeks = chosenWeeks ?? habit;
+  function chooseWeeks(next: PeriodWeeks) {
+    const choice = next === habit ? null : next;
+    setChosenWeeks(choice);
+    writePreference(WEEKS_KEY, choice === null ? "" : String(choice));
+  }
+  const weekStart = policyFromSettings(settings.data ?? []).workweekStart;
+  const periods = useMemo(
+    () => openPeriods(active, today, weeks, weekStart, axis.end),
+    [active, today, weeks, weekStart, axis.end],
+  );
+
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [tool, setTool] = useState<Tool | null>(null);
+  const [lifecycle, setLifecycle] = useState<Lifecycle | null>(null);
+  const [changes, setChanges] = useState<{
+    schedule: Schedule;
+    source: "published" | "final";
+  } | null>(null);
+  const [comparing, setComparing] = useState<Schedule | null>(null);
+  const { busy, run } = useWorkspaceOperation("schedules", "");
   const selection = useCurrentSelection(
     loaded?.current.setting_revision ?? null,
     (result, changed) => {
@@ -213,129 +266,110 @@ function ScheduleIndex() {
   useOtherScreenChanges(() => {
     reload();
     settings.reload();
+    holidays.reload();
+    shiftCounts.reload();
   });
 
-  function setFilter(next: IndexFilter) {
-    const updated = new URLSearchParams(params);
-    if (next === "non_archived") updated.delete("show");
-    else updated.set("show", next);
-    setParams(updated, { replace: true });
+  /** The row or button an action started from may be gone after a reload. */
+  function reloadFromHeading() {
+    reload();
+    focusAfterRender(() => heading.current);
   }
-  const activePrimaryTab: "non_archived" | "archived" | "all" =
-    filter === "archived" || filter === "all" ? filter : "non_archived";
-  const onTabKeyDown = useTablistKeys(
-    primaryTabs.map((f) => f.value),
-    activePrimaryTab,
-    setFilter,
-  );
-  const tabsId = useId();
 
-  function confirmArchive() {
-    if (!archiveTarget) return;
-    void run(() => archiveSchedule(archiveTarget.id, archiveTarget.revision), {
-      success: `Archived ${archiveTarget.name}.`,
-      onSuccess: () => {
-        setArchiveTarget(null);
-        reload();
-      },
-      onFailure: () => setArchiveTarget(null),
+  function update(name: "show" | "from", value: string | null) {
+    const next = new URLSearchParams(params);
+    if (value === null) next.delete(name);
+    else next.set(name, value);
+    setParams(next, { replace: true });
+  }
+  function viewHref(show: ListFilter | null) {
+    const next = new URLSearchParams(params);
+    if (show) next.set("show", show);
+    else next.delete("show");
+    const search = next.toString();
+    return search ? `/schedules?${search}` : "/schedules";
+  }
+
+  async function previewDelete(schedule: Schedule) {
+    await run(async (isOpen) => {
+      setFeedback(null);
+      try {
+        const result = await deleteSchedule(
+          schedule.id,
+          schedule.revision,
+          false,
+        );
+        if (!isOpen()) return;
+        if (result.status === "requires_confirmation")
+          setLifecycle({ kind: "delete", schedule, preview: result.data });
+        else
+          setFeedback(
+            "error" in result
+              ? {
+                  message: result.error.message,
+                  stale: result.status === "stale_revision",
+                  failed: true,
+                }
+              : {
+                  message: "Reload the schedules before deleting this one.",
+                  stale: true,
+                  failed: true,
+                },
+          );
+      } catch (error) {
+        if (isOpen())
+          setFeedback({
+            message: errorText(error),
+            stale: false,
+            failed: true,
+          });
+      }
     });
   }
 
-  const current = loaded?.current;
-  const query = textSearchKey(search.trim());
-  const deadlines = useMemo(() => {
-    const dates = new Map<string, string>();
-    if (lead !== null)
-      for (const s of loaded?.rows ?? []) {
-        if (s.status === "draft" && !s.archived_at)
-          dates.set(s.id, moveDate(s.start_date, -lead));
-      }
-    return dates;
-  }, [lead, loaded]);
-  const through = moveDate(today, 7) || "9999-12-31";
-  const tabRows = useMemo(() => {
-    if (!loaded || stale) return;
-    // Number all matching finals before hiding the ones already published.
-    if (filter === "awaiting")
-      return loaded.rows.filter((plan) => !plan.published_on);
-    if (filter !== "due") return loaded.rows;
-    if (lead === null) return settings.data ? [] : undefined;
-    return loaded.rows.filter((s) => {
-      const due = deadlines.get(s.id);
-      return due && due <= through && s.end_date >= today;
-    });
-  }, [loaded, stale, filter, lead, settings.data, deadlines, through, today]);
-  const names = useMemo(
-    () => tabRows?.map((s) => textSearchKey(s.name)),
-    [tabRows],
-  );
-  const rows =
-    query && names
-      ? tabRows?.filter((_, i) => names[i]!.includes(query))
-      : tabRows;
-  const currentId = current?.kind === "current" ? current.schedule.id : null;
-  const openCounts = loaded?.openCounts;
-
-  const tabCounts = useMemo(() => {
-    const active = loaded?.activeSummary;
-    if (!active) return null;
-    let drafts = 0;
-    let finals = 0;
-    let published = 0;
-    let due = 0;
-    let awaiting = 0;
-    for (const s of active) {
-      if (s.archived_at) continue;
-      if (s.status === "draft") {
-        drafts += 1;
-        if (lead !== null) {
-          const targetDate = moveDate(s.start_date, -lead);
-          if (targetDate && targetDate <= through && s.end_date >= today) {
-            due += 1;
-          }
-        }
-      } else if (s.status === "final") {
-        finals += 1;
-        if (s.published_on) published += 1;
-        else awaiting += 1;
-      }
-    }
-    return {
-      non_archived: drafts + finals,
-      draft: drafts,
-      due,
-      awaiting,
-      final: finals,
-      published,
-    };
-  }, [loaded?.activeSummary, lead, through, today]);
-  useAnnouncement(
-    (loading || (filter === "due" && !settings.data && settings.loading)) &&
-      !rows?.length
-      ? "Loading schedules…"
-      : null,
-  );
+  const actions: ScheduleActions = {
+    busy: busy || selection.busy,
+    setCurrent: (schedule) => selection.set(schedule.id),
+    clearCurrent: () => selection.clear(),
+    open: (kind, schedule) => {
+      setFeedback(null);
+      setLifecycle({ kind, schedule });
+    },
+    remove: (schedule) => void previewDelete(schedule),
+    changes: (schedule, source) => setChanges({ schedule, source }),
+    compare: setComparing,
+  };
+  // An active final with no publish date gets one recorded from its dialog.
+  const recording =
+    changes?.source === "published" &&
+    changes.schedule.status === "final" &&
+    !changes.schedule.archived_at &&
+    !changes.schedule.published_on;
 
   return (
-    <section className="page" aria-labelledby="page-title">
+    <section className="page yr-page" aria-labelledby="page-title">
       {/* Filters preserve dialogs. A legacy schedule ID redirects off the page. */}
       <DraftNavigationGuard guardSearch={(next) => !!next.get("id")} />
-      <header className="page-header">
-        <div className="page-heading">
-          <h1 id="page-title">All schedules</h1>
-          <p className="page-lede">
-            Open, compare, set as current, or archive your saved schedules.
+      <header className="view-head">
+        <div>
+          <Link className="yr-back" to="/">
+            <span aria-hidden="true">‹</span> Schedule
+          </Link>
+          <h1 id="page-title" ref={heading} tabIndex={-1}>
+            All schedules
+          </h1>
+          <p>
+            {filter
+              ? "Find any schedule by its name, dates or state."
+              : loaded && active.length === 0
+                ? "There are no schedules yet. Start the first one below."
+                : "When each schedule has to reach staff, and which one to start next."}
           </p>
         </div>
-        <div className="page-actions">
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setTool("import")}
-          >
-            Import schedule…
-          </button>
+        <div className="cluster push">
+          <Link className="btn" to={viewHref(filter ? null : "all")}>
+            {filter ? "Year ahead" : "Older schedules"}
+          </Link>
           <Popover
             label={
               <>
@@ -343,11 +377,22 @@ function ScheduleIndex() {
                 <MenuChevron />
               </>
             }
-            ariaLabel="Schedule comparison and history tools"
+            ariaLabel="Schedule tools"
             className="btn"
             panelLabel="Schedule tools"
             panelClassName="menu"
           >
+            <Link className="menu-item" to="/?open=generate">
+              New schedule, other dates…
+            </Link>
+            <button
+              type="button"
+              className="menu-item"
+              onClick={() => setTool("import")}
+            >
+              Import schedule…
+            </button>
+            <hr className="menu-sep" />
             <button
               type="button"
               className="menu-item"
@@ -378,44 +423,184 @@ function ScheduleIndex() {
               Coverage history…
             </button>
           </Popover>
-          <Link className="btn btn-primary" to="/?open=generate">
-            Generate schedule…
-          </Link>
         </div>
       </header>
-      {publishing && (
-        <Suspense
-          fallback={
-            <p className="status-line" role="status">
-              Loading publication…
-            </p>
-          }
-        >
+
+      {loaded?.current.kind === "stale_setting" && (
+        <p className="notice notice-warn">
+          <span>
+            The saved current schedule is missing or archived.{" "}
+            <Link to="/">Review it in Schedule</Link>
+          </span>
+        </p>
+      )}
+      <UnkeptDrafts schedules={active} />
+      <RecordFeedback
+        feedback={feedback}
+        busy={actions.busy}
+        onReload={() => {
+          setFeedback(null);
+          reload();
+        }}
+        reloadLabel="Reload schedules"
+      />
+      {settings.error && (
+        <LoadError
+          message={`The publish reminder isn’t shown. ${settings.error}`}
+          onRetry={settings.reload}
+        />
+      )}
+      {saved.error && (
+        <LoadError
+          message={`The schedules couldn’t be loaded. ${saved.error}`}
+          onRetry={reload}
+        />
+      )}
+      {!loaded && !saved.error && <LoadingLine text="Loading schedules…" />}
+
+      {loaded && filter && (
+        <ScheduleList
+          schedules={loaded.schedules}
+          filter={filter}
+          onFilter={(next) => update("show", next)}
+          today={today}
+          reminder={reminder}
+          counts={counts}
+          details={loaded.details}
+          currentId={currentId}
+          actions={actions}
+        />
+      )}
+      {loaded && !filter && (
+        <>
+          <div className="yr-tools">
+            <div className="cluster" role="group" aria-label="Months shown">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  update("from", moveMonth(axis.from, -WINDOW_STEP))
+                }
+              >
+                <span aria-hidden="true">‹</span> Earlier
+              </button>
+              <strong className="yr-range" aria-live="polite">
+                {axis.label}
+              </strong>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  update("from", moveMonth(axis.from, WINDOW_STEP))
+                }
+              >
+                Later <span aria-hidden="true">›</span>
+              </button>
+              {axis.from !== usualFrom && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  onClick={() => {
+                    update("from", null);
+                    focusAfterRender(() => heading.current, true);
+                  }}
+                >
+                  Back to today
+                </button>
+              )}
+            </div>
+            <div className="yr-length">
+              <span aria-hidden="true">New schedules last</span>
+              <PeriodSwitch
+                value={weeks}
+                onChange={chooseWeeks}
+                label="New schedules last"
+              />
+            </div>
+          </div>
+          {holidays.error && (
+            <LoadError
+              message={`Holidays aren’t shown. ${holidays.error}`}
+              onRetry={holidays.reload}
+            />
+          )}
+          <YearAxis
+            axis={axis}
+            today={today}
+            schedules={active}
+            periods={periods}
+            holidays={holidays.data ?? []}
+            reminder={reminder}
+            counts={counts}
+            details={loaded.details}
+            currentId={currentId}
+            actions={actions}
+          />
+        </>
+      )}
+
+      {lifecycle && (
+        <PlanLifecycleDialog
+          lifecycle={lifecycle}
+          planDetail={loaded?.details.get(lifecycle.schedule.id)}
+          hasDraftNotes={false}
+          isCurrent={lifecycle.schedule.id === currentId}
+          busy={busy}
+          runOperation={run}
+          feedback={feedback}
+          setFeedback={setFeedback}
+          onClose={() => setLifecycle(null)}
+          onChanged={() => {
+            setLifecycle(null);
+            if (lifecycle.kind === "archive") reloadFromHeading();
+            else reload();
+          }}
+          onDeleted={(schedule) => {
+            setLifecycle(null);
+            setFeedback({
+              message: `Deleted ${schedule.name}.`,
+              stale: false,
+              failed: false,
+            });
+            reloadFromHeading();
+          }}
+        />
+      )}
+      {changes && (
+        <Suspense fallback={<LoadingLine text="Loading publication…" />}>
           <RosterChanges
-            source="published"
-            schedule={publishing}
-            detail={details.get(publishing.id)}
-            onClose={() => setPublishing(null)}
-            onRecorded={() => {
-              setPublishing(null);
-              setFeedback({
-                message: `Recorded publication for ${publishing.name}.`,
-                failed: false,
-                stale: false,
-              });
-              reload();
+            source={changes.source}
+            schedule={changes.schedule}
+            detail={loaded?.details.get(changes.schedule.id)}
+            onClose={() => {
+              // The dialog can change the publish date of a published final.
+              if (changes.source === "published" && !recording) reload();
+              setChanges(null);
             }}
+            {...(recording && {
+              onRecorded: () => {
+                setChanges(null);
+                setFeedback({
+                  message: `Recorded publication for ${changes.schedule.name}.`,
+                  failed: false,
+                  stale: false,
+                });
+                reloadFromHeading();
+              },
+            })}
+          />
+        </Suspense>
+      )}
+      {comparing && (
+        <Suspense fallback={<LoadingLine text="Loading schedule tools…" />}>
+          <CompareDrafts
+            plans={[comparing, ...sameDateDrafts(comparing, active)]}
+            onClose={() => setComparing(null)}
           />
         </Suspense>
       )}
       {tool && (
-        <Suspense
-          fallback={
-            <p className="status-line" role="status">
-              Loading schedule tools…
-            </p>
-          }
-        >
+        <Suspense fallback={<LoadingLine text="Loading schedule tools…" />}>
           {tool === "import" ? (
             <ImportSchedule onClose={() => setTool(null)} />
           ) : tool === "history" || tool === "coverage" ? (
@@ -430,460 +615,6 @@ function ScheduleIndex() {
             <PlanPicker key={tool} tool={tool} onClose={() => setTool(null)} />
           )}
         </Suspense>
-      )}
-      {current?.kind === "stale_setting" && (
-        <p className="notice notice-warn">
-          <span>
-            The saved current schedule is missing or archived.{" "}
-            <Link to="/">Review it in Schedule</Link>
-          </span>
-        </p>
-      )}
-
-      <RecordFeedback
-        feedback={feedback}
-        busy={selection.busy || archiving}
-        onReload={() => {
-          setFeedback(null);
-          reload();
-        }}
-        reloadLabel="Reload schedules"
-      />
-
-      <div className="tabs-bar">
-        <div
-          className="tabs"
-          role="tablist"
-          aria-label="Schedule lifecycle"
-          onKeyDown={onTabKeyDown}
-        >
-          {primaryTabs.map((item) => {
-            const count =
-              item.value === "non_archived" && tabCounts
-                ? tabCounts.non_archived
-                : null;
-            return (
-              <button
-                key={item.value}
-                type="button"
-                {...tabProps(
-                  activePrimaryTab === item.value,
-                  `${tabsId}-${item.value}`,
-                )}
-                className="tab"
-                onClick={() => setFilter(item.value)}
-              >
-                <span>{item.label}</span>
-                {count !== null && count > 0 && (
-                  <span className="all-tab-badge">{count}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <div className="tabs-bar-controls">
-          <input
-            type="search"
-            className="all-search-input"
-            aria-label="Search schedules"
-            placeholder="Filter by schedule name…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {query && tabRows && (
-            <>
-              <span className="fine-print display">
-                {rows?.length ?? 0} of {tabRows.length}
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm btn-quiet"
-                onClick={() => setSearch("")}
-              >
-                Clear
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div
-        className="tab-panel"
-        {...panelProps(`${tabsId}-${activePrimaryTab}`)}
-      >
-        {activePrimaryTab === "non_archived" &&
-          tabCounts &&
-          tabCounts.non_archived > 0 && (
-            <div
-              className="all-kpi-strip"
-              role="group"
-              aria-label="Filter active schedules by stage"
-            >
-              <button
-                type="button"
-                className={`all-kpi-tile${filter === "draft" ? " is-active" : ""}`}
-                aria-pressed={filter === "draft"}
-                onClick={() =>
-                  setFilter(filter === "draft" ? "non_archived" : "draft")
-                }
-              >
-                <span className="all-kpi-label">Drafts in progress</span>
-                <strong className="all-kpi-value display">
-                  {tabCounts.draft}
-                </strong>
-                <span className="all-kpi-sub">Editable before finalizing</span>
-              </button>
-              <button
-                type="button"
-                className={`all-kpi-tile${tabCounts.due > 0 ? " is-warn" : ""}${filter === "due" ? " is-active" : ""}`}
-                aria-pressed={filter === "due"}
-                onClick={() =>
-                  setFilter(filter === "due" ? "non_archived" : "due")
-                }
-              >
-                <span className="all-kpi-label">Due / overdue</span>
-                <strong className="all-kpi-value display">
-                  {tabCounts.due}
-                </strong>
-                <span className="all-kpi-sub">
-                  {lead !== null
-                    ? `Goal: ${lead === 0 ? "by start day" : `${lead}d before start`}`
-                    : "Reminders off"}
-                </span>
-              </button>
-              <button
-                type="button"
-                className={`all-kpi-tile${tabCounts.awaiting > 0 ? " is-info" : ""}${filter === "awaiting" ? " is-active" : ""}`}
-                aria-pressed={filter === "awaiting"}
-                onClick={() =>
-                  setFilter(filter === "awaiting" ? "non_archived" : "awaiting")
-                }
-              >
-                <span className="all-kpi-label">Awaiting publication</span>
-                <strong className="all-kpi-value display">
-                  {tabCounts.awaiting}
-                </strong>
-                <span className="all-kpi-sub">
-                  Finalized, not yet marked shared
-                </span>
-              </button>
-              <button
-                type="button"
-                className={`all-kpi-tile${tabCounts.published > 0 ? " is-ok" : ""}${filter === "final" ? " is-active" : ""}`}
-                aria-pressed={filter === "final"}
-                onClick={() =>
-                  setFilter(filter === "final" ? "non_archived" : "final")
-                }
-              >
-                <span className="all-kpi-label">Published finals</span>
-                <strong className="all-kpi-value display">
-                  {tabCounts.published}
-                </strong>
-                <span className="all-kpi-sub">
-                  {tabCounts.non_archived} active{" "}
-                  {tabCounts.non_archived === 1 ? "schedule" : "schedules"}{" "}
-                  total
-                </span>
-              </button>
-            </div>
-          )}
-
-        {settings.error && (
-          <LoadError message={settings.error} onRetry={settings.reload} />
-        )}
-        {filter === "awaiting" && (
-          <p className="field-help">
-            Active final schedules with no publication date. Review any changes,
-            then record when staff received the roster. Printing or exporting
-            leaves it on this list.
-          </p>
-        )}
-        {filter === "due" && settings.data && !settings.error && (
-          <p className="field-help">
-            {lead === null
-              ? "Publication reminders are off."
-              : `Drafts due through ${displayLocalDate(through)}, including overdue schedules that haven’t ended. Target · ${lead === 0 ? "Start day" : lead + (lead === 1 ? " day" : " days") + " before start"}.`}{" "}
-            <Link to="/settings?tab=rules">Publication settings</Link>
-          </p>
-        )}
-        {error && <LoadError message={error} onRetry={reload} />}
-        {(loading ||
-          (filter === "due" && !settings.data && settings.loading)) &&
-          !rows?.length && <p className="status-line">Loading schedules…</p>}
-        {rows && rows.length === 0 && !loading && !error && (
-          <div className="empty">
-            <h2>No schedules found</h2>
-            <p>
-              {query
-                ? "No schedules match that name."
-                : filter === "awaiting"
-                  ? "No active finals are awaiting publication."
-                  : filter === "due"
-                    ? lead === null
-                      ? "Publication reminders are turned off. Turn them on in Settings to track due drafts."
-                      : "No upcoming drafts are due in the next seven days or overdue."
-                    : filter === "non_archived" || filter === "all"
-                      ? "Generate a new draft schedule to get started."
-                      : "No schedules match this category."}
-            </p>
-            <div className="cluster" style={{ marginTop: 12 }}>
-              {query && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setSearch("")}
-                >
-                  Clear search
-                </button>
-              )}
-              {filter === "due" && lead === null && (
-                <Link className="btn" to="/settings?tab=rules">
-                  Publication settings
-                </Link>
-              )}
-              <Link className="btn btn-primary" to="/?open=generate">
-                Generate schedule…
-              </Link>
-            </div>
-          </div>
-        )}
-        {rows && rows.length > 0 && (
-          <div
-            className="table-wrap"
-            inert={loading || !!error}
-            aria-busy={loading}
-          >
-            <table className="data-table all-table">
-              <caption className="visually-hidden">
-                Saved schedules,{" "}
-                {filters.find((f) => f.value === filter)?.label}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Schedule</th>
-                  <th scope="col">Dates</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Updated</th>
-                  <th scope="col" className="actions">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((schedule) => {
-                  const isCurr = schedule.id === currentId;
-                  const archived = schedule.archived_at !== null;
-                  const deadline = deadlines.get(schedule.id);
-                  const openCount = openCounts?.get(schedule.id);
-                  const label = [planLabel(schedule), details.get(schedule.id)]
-                    .filter(Boolean)
-                    .join(" · ");
-                  return (
-                    <tr
-                      key={schedule.id}
-                      className="all-row-clickable"
-                      onClick={(event) => {
-                        if (
-                          (event.target as HTMLElement).closest(
-                            "a, button, [popover]",
-                          ) !== null
-                        )
-                          return;
-                        void navigate(scheduleHref(schedule.id));
-                      }}
-                    >
-                      <td>
-                        <Link to={scheduleHref(schedule.id)}>
-                          {schedule.name}
-                          {details.has(schedule.id) && (
-                            <span className="fine-print">
-                              {" "}
-                              · {details.get(schedule.id)}
-                            </span>
-                          )}
-                        </Link>
-                        {!archived && (
-                          <div className="all-stepper" aria-hidden="true">
-                            <span
-                              className={
-                                schedule.status === "draft"
-                                  ? "is-active"
-                                  : "is-done"
-                              }
-                            >
-                              Draft
-                            </span>
-                            <span>→</span>
-                            <span
-                              className={
-                                schedule.status === "final" &&
-                                !schedule.published_on
-                                  ? "is-active"
-                                  : schedule.published_on
-                                    ? "is-done"
-                                    : ""
-                              }
-                            >
-                              Final
-                            </span>
-                            <span>→</span>
-                            <span
-                              className={schedule.published_on ? "is-done" : ""}
-                            >
-                              Published
-                            </span>
-                          </div>
-                        )}
-                        {deadline && (
-                          <div className="all-deadline">
-                            <span
-                              className={
-                                deadline <= through &&
-                                schedule.end_date >= today
-                                  ? "tag tag-warn"
-                                  : "fine-print"
-                              }
-                            >
-                              {schedule.end_date < today
-                                ? "Target"
-                                : deadline < today
-                                  ? "Overdue"
-                                  : deadline === today
-                                    ? "Due today"
-                                    : "Publish by"}{" "}
-                              · {displayLocalDateWithWeekday(deadline)}
-                            </span>
-                          </div>
-                        )}
-                      </td>
-                      <td className="display all-dates">
-                        {displayLocalDate(schedule.start_date)} to{" "}
-                        {displayLocalDate(schedule.end_date)}
-                      </td>
-                      <td>
-                        <span className="cluster all-tags">
-                          <PlanTags schedule={schedule} current={isCurr} />
-                          {openCount !== undefined && !archived && (
-                            <span
-                              className={`tag ${openCount > 0 ? "tag-warn" : "tag-ok"}`}
-                              title={
-                                openCount > 0
-                                  ? `${openCount} open shifts remaining`
-                                  : "All coverage slots filled"
-                              }
-                            >
-                              {openCount > 0 ? `${openCount} open` : "✓ Filled"}
-                            </span>
-                          )}
-                          {schedule.status === "final" &&
-                            schedule.published_on && (
-                              <span className="fine-print">
-                                Published{" "}
-                                {displayLocalDate(schedule.published_on)}
-                              </span>
-                            )}
-                        </span>
-                      </td>
-                      <td className="muted">
-                        {friendlyDate(schedule.updated_at)}
-                      </td>
-                      <td className="actions">
-                        {schedule.status === "final" &&
-                        !schedule.published_on &&
-                        !archived ? (
-                          <button
-                            className="btn btn-sm publication-action"
-                            type="button"
-                            onClick={() => setPublishing(schedule)}
-                            aria-haspopup="dialog"
-                            aria-label={`Awaiting publication. Review changes and record publication for ${label}`}
-                          >
-                            Record pub…
-                          </button>
-                        ) : (
-                          <Link
-                            className="btn btn-sm btn-quiet"
-                            aria-label={`Open ${schedule.status} · ${label}`}
-                            to={scheduleHref(schedule.id)}
-                          >
-                            Open
-                          </Link>
-                        )}
-                        {!archived && (
-                          <Popover
-                            label={
-                              <>
-                                ⋯
-                                <span className="visually-hidden">
-                                  More actions for {schedule.name}
-                                </span>
-                              </>
-                            }
-                            ariaLabel={`More actions for ${schedule.name}`}
-                            className="btn btn-sm btn-quiet"
-                            panelLabel={`Actions for ${schedule.name}`}
-                            panelClassName="menu"
-                          >
-                            <Link
-                              className="menu-item"
-                              to={scheduleHref(schedule.id)}
-                            >
-                              Open board
-                            </Link>
-                            {!isCurr && (
-                              <button
-                                type="button"
-                                className="menu-item"
-                                disabled={selection.busy || archiving}
-                                onClick={() => selection.set(schedule.id)}
-                              >
-                                Set as current
-                              </button>
-                            )}
-                            <hr className="menu-sep" />
-                            <button
-                              type="button"
-                              className="menu-item is-danger"
-                              disabled={selection.busy || archiving}
-                              onClick={() => setArchiveTarget(schedule)}
-                            >
-                              Archive…
-                            </button>
-                          </Popover>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {archiveTarget && (
-        <Confirmation
-          title={`Archive ${archiveTarget.name}?`}
-          confirmLabel="Archive schedule"
-          busyLabel="Archiving…"
-          danger
-          busy={archiving}
-          onConfirm={confirmArchive}
-          onCancel={() => setArchiveTarget(null)}
-        >
-          <p>
-            <strong>{archiveTarget.name}</strong>
-            {details.has(archiveTarget.id) &&
-              " · " + details.get(archiveTarget.id)}{" "}
-            (
-            <span className="display">
-              {displayLocalDate(archiveTarget.start_date)} to{" "}
-              {displayLocalDate(archiveTarget.end_date)}
-            </span>
-            ) will move to <strong>Archived</strong> as a read-only record.
-            Archiving cannot be undone.
-          </p>
-        </Confirmation>
       )}
     </section>
   );
