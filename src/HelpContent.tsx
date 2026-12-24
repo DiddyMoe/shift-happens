@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {
   howTo,
@@ -149,7 +149,12 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
   const [section, setSection] = useState<Section>("start");
   const [search, setSearch] = useState("");
   const sectionRef = useRef<HTMLElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
   const query = search.trim().toLowerCase();
+  // Results replace the section in the same pane, which keeps its scroll.
+  useLayoutEffect(() => {
+    if (sectionRef.current) sectionRef.current.scrollTop = 0;
+  }, [query]);
 
   const matching = <T,>(items: readonly T[], text: (item: T) => string) =>
     query
@@ -178,6 +183,7 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
       <nav className="help-nav" aria-label="Help sections">
         <div className="help-search-wrap">
           <input
+            ref={searchBox}
             type="search"
             aria-label="Search help"
             placeholder="Search help…"
@@ -190,7 +196,11 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
               className="help-search-clear"
               aria-label="Clear search"
               title="Clear search"
-              onClick={() => setSearch("")}
+              onClick={() => {
+                setSearch("");
+                // This button goes away with the text.
+                searchBox.current?.focus();
+              }}
             >
               ×
             </button>
