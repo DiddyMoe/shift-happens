@@ -257,10 +257,16 @@ export function RulesPage({
     switch (key) {
       case REST:
         return restLine(rests, policy.minimumRestMinutes, roster);
-      case REST_AFTER:
-        return everyShift
-          ? `All ${plural(rests.length, "rest")} in ${roster.dates} are checked.`
-          : `${rests.length} of ${plural(counted.rests.every.length, "rest")} in ${roster.dates} are checked: those after a shift with “Always rest after this shift” on in Shifts.`;
+      case REST_AFTER: {
+        const total = counted.rests.every.length;
+        if (total === 0)
+          return `There are no rests to check in ${roster.dates}.`;
+        if (!everyShift)
+          return `${rests.length} of ${plural(total, "rest")} in ${roster.dates} ${total === 1 ? "is" : "are"} checked: those after a shift with “Always rest after this shift” on in Shifts.`;
+        return total === 1
+          ? `The only rest in ${roster.dates} is checked.`
+          : `All ${total} rests in ${roster.dates} are checked.`;
+      }
       case DAYS:
         return runLine(counted.runs, policy.maxConsecutiveWorkdays, roster);
       case WEEK:
