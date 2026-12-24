@@ -59,7 +59,7 @@ export function rememberInspectorWidth(width: number) {
   writePreference(DOCK_WIDTH_KEY, String(Math.round(width)));
 }
 
-/** Sets the page theme; "system" follows Windows' light or dark mode. */
+/** Sets the page theme; "system" uses Windows' current light or dark mode. */
 export function applyTheme(theme: ThemePreference) {
   const resolved =
     theme === "system"
@@ -71,6 +71,16 @@ export function applyTheme(theme: ThemePreference) {
   const scheme = getThemeDefinition(resolved).colorScheme;
   document.documentElement.dataset.colorScheme =
     scheme === "light" ? "light" : "dark";
+}
+
+/** Applies a theme and keeps "system" in step with Windows until stopped. */
+export function followTheme(theme: ThemePreference): (() => void) | undefined {
+  applyTheme(theme);
+  if (theme !== "system") return;
+  const query = window.matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => applyTheme("system");
+  query.addEventListener("change", apply);
+  return () => query.removeEventListener("change", apply);
 }
 
 const DENSITY_KEY = "shifthappens.boardDensity";

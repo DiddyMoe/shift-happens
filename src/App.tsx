@@ -17,7 +17,12 @@ import { isTypingTarget, trapDialogFocus } from "./lib/dialogFocus";
 import { errorText } from "./lib/recordFeedback";
 import { useAnnouncement } from "./lib/announce";
 import { HelpContent, HelpQuickReference } from "./HelpContent";
-import { applyTheme, rememberTheme, rememberedTheme } from "./lib/theme";
+import {
+  applyTheme,
+  followTheme,
+  rememberTheme,
+  rememberedTheme,
+} from "./lib/theme";
 import {
   getThemeDefinition,
   isThemePreference,
@@ -352,14 +357,7 @@ export function App({ startup }: { startup: StartupReport }) {
     };
   }, [themeWriter, welcomeWriter]);
 
-  useEffect(() => {
-    applyTheme(theme);
-    if (theme !== "system") return;
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => applyTheme("system");
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
-  }, [theme]);
+  useEffect(() => followTheme(theme), [theme]);
 
   const selectTheme = useCallback(
     (next: ThemePreference) => {
