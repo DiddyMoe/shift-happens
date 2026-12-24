@@ -33,11 +33,11 @@ import { draftOf, entryKinds, type EntryKind } from "./entryKinds";
 import {
   approvedWindows,
   lastTouchedDate,
-  overlappingCoworkerIds,
+  overlappingCoworkers,
 } from "./intervalPreview";
 import { RequestList, type Answer } from "./RequestList";
 import {
-  coworkersOff,
+  awayWindows,
   requestDates,
   requestEffect,
   type Surroundings,
@@ -45,6 +45,7 @@ import {
 import {
   barsByPerson,
   nightStaffAway,
+  nightStaffWindows,
   peopleByDay,
   withAnswers,
   type NightHours,
@@ -274,9 +275,8 @@ export function TimeOffView({
         ? {
             total: nightStaff.size,
             away: nightStaffAway(
-              entries,
+              nightStaffWindows(entries, nightStaff),
               days.map((day) => day.date),
-              nightStaff,
               nightHours,
             ),
           }
@@ -338,13 +338,27 @@ export function TimeOffView({
     [view.tiles, stripDates, home, stripPeople, saved.error, rows],
   );
 
+  // Built once for all requests. Doing it again for each one is slow when there
+  // are many.
+  const windows = useMemo(
+    () => nearby && awayWindows(nearby, names, nightStaff),
+    [nearby, names, nightStaff],
+  );
+  const asked = useMemo(
+    () =>
+      approvedWindows(
+        rows.flatMap((row) => (row.status === "requested" ? [row.entry] : [])),
+        (id) => names.has(id),
+      ),
+    [rows, names],
+  );
   // A failed read counts as done: the sentence then says what is missing.
   const surroundings = useMemo<Surroundings | null>(
     () =>
-      nearby || around.error
-        ? { entries: nearby, names, nightStaff, nightHours, shiftsOn }
+      windows || around.error
+        ? { windows, asked, names, nightStaff, nightHours, shiftsOn }
         : null,
-    [nearby, around.error, names, nightStaff, nightHours, shiftsOn],
+    [windows, asked, around.error, names, nightStaff, nightHours, shiftsOn],
   );
   const effects = useMemo(
     () =>
@@ -352,20 +366,26 @@ export function TimeOffView({
         rows.map((row) => {
           const { entry, status } = row;
           const check = checkFor(entry);
-          const toMove =
-            check && check !== "skipped" ? (check.shifts ?? []) : [];
+          if (status === "requested")
+            return [
+              entry.id,
+              {
+                text: surroundings
+                  ? requestEffect(entry, check, surroundings)
+                  : "Checking the schedule…",
+                href: null,
+              },
+            ];
+          if (status === "denied") return [entry.id, { text: "", href: null }];
+          if (!check || check === "skipped")
+            return [entry.id, { text: "Checking the schedule…", href: null }];
+          const { shifts } = check;
           return [
             entry.id,
             {
               text:
-                status === "requested"
-                  ? surroundings
-                    ? requestEffect(row, rows, check, surroundings)
-                    : "Checking the schedule…"
-                  : status === "approved" && toMove.length
-                    ? shiftsSentence(entry, toMove, true)
-                    : "",
-              href: status === "approved" ? firstShiftHref(toMove) : null,
+                shifts?.length === 0 ? "" : shiftsSentence(entry, shifts, true),
+              href: firstShiftHref(shifts ?? []),
             },
           ];
         }),
@@ -375,7 +395,7 @@ export function TimeOffView({
   const planHref = (row: RequestRow) => effects.get(row.entry.id)?.href ?? null;
   /** Nothing to move, nobody off, and not at the same time as another one. */
   const clear = useMemo(() => {
-    if (!nearby) return [];
+    if (!windows) return [];
     const free = rows.filter((row) => {
       if (row.status !== "requested") return false;
       const check = checkFor(row.entry);
@@ -383,17 +403,17 @@ export function TimeOffView({
         check &&
         check !== "skipped" &&
         check.shifts?.length === 0 &&
-        coworkersOff(row.entry, { entries: nearby, names }).size === 0
+        overlappingCoworkers(row.entry, windows.off) === 0
       );
     });
-    const windows = approvedWindows(
+    const together = approvedWindows(
       free.map((row) => row.entry),
       () => true,
     );
     return free.filter(
-      (row) => overlappingCoworkerIds(row.entry, windows).size === 0,
+      (row) => overlappingCoworkers(row.entry, together) === 0,
     );
-  }, [rows, checkFor, nearby, names]);
+  }, [rows, checkFor, windows]);
 
   /* ---------- Showing a request in the calendar ---------- */
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -801,10 +821,10 @@ export function TimeOffView({
         editor={editor}
         employees={staff}
         coworkerCount={
-          !nearby || !draft?.row || !("status" in draft.row)
+          !windows || !draft?.row || !("status" in draft.row)
             ? undefined
             : answers.includes(draft.row)
-              ? coworkersOff(draft.row, { entries: nearby, names }).size
+              ? overlappingCoworkers(draft.row, windows.off)
               : undefined
         }
       />

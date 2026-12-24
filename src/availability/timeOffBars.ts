@@ -202,17 +202,14 @@ export function peopleByDay(
 
 export type NightHours = Pick<EntryData, "start_time" | "end_time">;
 
-/** Night staff who are away each night: when anything they have overlaps its
- * hours. A whole day off counts for two nights, the one that ends that morning
- * and the one that starts that evening. `entries` has to include the day after
- * the last date. */
-export function nightStaffAway(
+type Windows = ReturnType<typeof approvedWindows>;
+
+/** When night staff can't work, for `nightStaffAway`. */
+export function nightStaffWindows(
   entries: readonly Entry[],
-  dates: readonly string[],
   nightStaff: ReadonlySet<string>,
-  hours: NightHours,
-): readonly ReadonlySet<string>[] {
-  const blocking = approvedWindows(
+): Windows {
+  return approvedWindows(
     entries
       .filter((entry) => {
         const kind = barKind(entry);
@@ -221,6 +218,17 @@ export function nightStaffAway(
       .sort((a, b) => a.start_date.localeCompare(b.start_date)),
     (id) => nightStaff.has(id),
   );
+}
+
+/** Night staff who are away each night: when anything they have overlaps its
+ * hours. A whole day off counts for two nights, the one that ends that morning
+ * and the one that starts that evening. `blocking` has to include the day after
+ * the last date. */
+export function nightStaffAway(
+  blocking: Windows,
+  dates: readonly string[],
+  hours: NightHours,
+): readonly ReadonlySet<string>[] {
   return dates.map((date) => {
     const night: EntryData = {
       ...hours,
