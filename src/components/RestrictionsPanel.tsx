@@ -448,6 +448,8 @@ function RestrictionsMatrix<
         message:
           err instanceof Error ? err.message : "Couldn’t save the change.",
       });
+      // Else the result of an earlier press stays beside the error.
+      setStatusNote("");
       matrixQuery.reload();
     } finally {
       setPending(null);
