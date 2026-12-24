@@ -120,11 +120,23 @@
   .board-table.is-compact .magnet-fatigue-cause {
     display: none;
   }
+  /* A solid card keeps the shift's own color in every theme, so only the ink
+     chosen for that color can be read on it. */
+  :root[data-shift-cards="solid"]
+    .magnet:not(.is-open)
+    :is(
+      .magnet-error-cause,
+      .magnet-fatigue-cause,
+      .magnet-note-icon,
+      .magnet-grip
+    ) {
+    color: inherit;
+  }
   .magnet-open-cta {
     padding: 0 5px;
     border-radius: 4px;
     background: var(--warn);
-    color: var(--on-highlight);
+    color: var(--ink-inverse);
     font-size: 10px;
     font-weight: 700;
     line-height: 15px;
