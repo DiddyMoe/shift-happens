@@ -194,16 +194,20 @@ export function nextWorkingDays(
   const today = now.slice(0, 10);
   const running: Assignment[] = [];
   const days = new Map<string, Assignment[]>();
+  let ahead = 0;
   let last: string | null = null;
   for (const row of rows) {
     if (isOpen(row)) continue;
     last = row.schedule_date;
     if (row.actual_end_datetime <= now) continue;
-    if (row.schedule_date < today) running.push(row);
+    const isEarlier = row.schedule_date < today;
+    if (isEarlier && row.actual_start_datetime <= now) running.push(row);
     else {
       const day = days.get(row.schedule_date);
       if (day) day.push(row);
-      else if (days.size < 2) days.set(row.schedule_date, [row]);
+      // A night of yesterday can start after midnight. It is still to come,
+      // and does not take the place of one of the two days.
+      else if (isEarlier || ahead++ < 2) days.set(row.schedule_date, [row]);
       else break;
     }
   }
