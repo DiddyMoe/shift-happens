@@ -90,7 +90,7 @@ export function WeeklyNeeds({
     return {
       day,
       missing: !plan ? "No plan" : plan.error ? "Not loaded" : "",
-      plan: plan?.template.name ?? "",
+      plan: needs.planName(day),
       shifts: lines.reduce((sum, cell) => sum + cellTotal(cell.lines), 0),
       minutes: lines
         .flatMap((cell) => cell.lines)

@@ -211,6 +211,12 @@ export function useWeeklyNeeds({
       sundayFirst.every((day) => !query.currentData?.[day]?.error),
     error: query.error,
     reload: query.reload,
+    /** A new name arrives after the read that its save started, so it comes
+     * from the list of plans and not from that read. */
+    planName: (day: Weekday) => {
+      const plan = week?.[day]?.template;
+      return (templates?.find((t) => t.id === plan?.id) ?? plan)?.name ?? "";
+    },
     linesAt: (day: Weekday, positionId: string) =>
       current.get(cellKey({ day, positionId })) ?? noLines,
     edit,
