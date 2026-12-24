@@ -173,15 +173,17 @@ pub(crate) async fn read_surroundings(
     .bind(&last)
     .fetch_all(&mut **tx)
     .await?;
+    // Picks the schedule first, so that only its shifts are counted. Beside the
+    // sort, SQLite would count the shifts of every earlier schedule.
     let previous: Option<PreviousRow> = sqlx::query_as(
         "SELECT s.id, s.name, s.status, s.start_date, s.end_date,
             (SELECT COUNT(*) FROM schedule_assignments a
              WHERE a.schedule_id = s.id AND a.open_shift = 0
                AND a.actual_end_datetime > ?1 || 'T00:00:00') AS late_shift_count
-         FROM schedules s
-         WHERE s.archived_at IS NULL AND s.end_date < ?1
-         ORDER BY s.end_date DESC, s.status = 'final' DESC, s.created_at DESC, s.id DESC
-         LIMIT 1",
+         FROM (SELECT id, name, status, start_date, end_date FROM schedules
+               WHERE archived_at IS NULL AND end_date < ?1
+               ORDER BY end_date DESC, status = 'final' DESC, created_at DESC, id DESC
+               LIMIT 1) s",
     )
     .bind(&first)
     .fetch_optional(&mut **tx)
