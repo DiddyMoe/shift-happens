@@ -83,7 +83,6 @@ export function OnDuty({
   coverageNotice,
   onDate,
   onSelect,
-  disabled,
   selectedId,
   focusRequest,
 }: {
@@ -102,7 +101,6 @@ export function OnDuty({
   coverageNotice: string | undefined;
   onDate: (date: string) => void;
   onSelect: ((assignment: Assignment) => void) | undefined;
-  disabled: boolean;
   selectedId: string;
   focusRequest: number;
 }) {
@@ -427,7 +425,7 @@ export function OnDuty({
                     : undefined
                 }
                 aria-pressed={a.id === selectedId}
-                disabled={disabled || external || !onSelect}
+                disabled={external || !onSelect}
                 onClick={() => onSelect?.(a)}
               >
                 <div

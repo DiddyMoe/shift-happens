@@ -45,7 +45,6 @@ export function HandoffWeeks({
   issues,
   selectedId,
   focusRequest,
-  disabled,
   onOpenDay,
   onSelect,
 }: {
@@ -57,7 +56,6 @@ export function HandoffWeeks({
   issues: Issues;
   selectedId: string;
   focusRequest: number;
-  disabled: boolean;
   onOpenDay: (date: string) => void;
   onSelect: ((assignment: Assignment) => void) | undefined;
 }) {
@@ -267,7 +265,6 @@ export function HandoffWeeks({
                         : ""
                     }
                     personId={shownPerson}
-                    disabled={disabled}
                     onOpenDay={onOpenDay}
                     onSelect={onSelect}
                     onPerson={setPersonId}
@@ -338,7 +335,6 @@ const Day = memo(function Day({
   issues,
   selectedId,
   personId,
-  disabled,
   onOpenDay,
   onSelect,
   onPerson,
@@ -349,7 +345,6 @@ const Day = memo(function Day({
   issues: Issues;
   selectedId: string;
   personId: string | null;
-  disabled: boolean;
   onOpenDay: (date: string) => void;
   onSelect: ((assignment: Assignment) => void) | undefined;
   onPerson: (id: string | null) => void;
@@ -403,8 +398,7 @@ const Day = memo(function Day({
               issue={issues?.get(shift.assignment.id)}
               selected={shift.assignment.id === selectedId}
               personId={personId}
-              disabled={disabled || !day.inRange}
-              onSelect={onSelect}
+              onSelect={day.inRange ? onSelect : undefined}
               onPerson={onPerson}
             />
           ))}
@@ -425,7 +419,6 @@ function Bar({
   issue,
   selected,
   personId,
-  disabled,
   onSelect,
   onPerson,
 }: {
@@ -435,7 +428,6 @@ function Bar({
   issue: AssignmentIssue | undefined;
   selected: boolean;
   personId: string | null;
-  disabled: boolean;
   onSelect: ((assignment: Assignment) => void) | undefined;
   onPerson: (id: string | null) => void;
 }) {
@@ -474,7 +466,7 @@ function Bar({
           title={label}
           aria-label={label}
           aria-pressed={selected}
-          disabled={disabled || !onSelect}
+          disabled={!onSelect}
           onClick={() => onSelect?.(a)}
         >
           <b>{positionLabel(a)}</b>

@@ -98,7 +98,6 @@ type HandoffProps = {
   coverageNotice: string | undefined;
   selectedId: string;
   focusRequest: number;
-  disabled: boolean;
   onDate: (date: string) => void;
   onSelect: ((a: Assignment) => void) | undefined;
   onNext: (() => void) | undefined;
@@ -241,7 +240,6 @@ export function DayHandoffView({
             issues={props.issues}
             selectedId={props.selectedId}
             focusRequest={props.focusRequest}
-            disabled={props.disabled}
             onOpenDay={openDay}
             onSelect={props.onSelect}
           />
@@ -261,16 +259,17 @@ function OperationalDay({
   issues,
   coverageNotice,
   selectedId,
-  disabled,
   onDate,
   onSelect,
   onNext,
 }: HandoffProps) {
   const layout = useLayoutPreference();
-  const fixed = (a: Assignment) =>
-    disabled || !onSelect || a.schedule_id !== scheduleId;
+  const fixed = (a: Assignment) => !onSelect || a.schedule_id !== scheduleId;
   const [scrubMinute, setScrubMinute] = useState<number | null>(null);
   const [scrubPinned, setScrubPinned] = useState(false);
+  // The time from the slider, a preset or "Jump to gap". The pointer passes
+  // over the plot on its way to the shifts, so the plot gives this time back.
+  const chosenMinute = useRef<number | null>(null);
   const shownDay = useRef<HTMLButtonElement>(null);
 
   const byDate = useMemo(() => {
@@ -343,9 +342,13 @@ function OperationalDay({
       ? segments.find((s) => s.start <= activeScrub && activeScrub < s.end)
       : undefined;
 
+  function chooseMinute(minute: number | null) {
+    chosenMinute.current = minute;
+    setScrubMinute(minute);
+  }
   function showAllHours() {
     setScrubPinned(false);
-    setScrubMinute(null);
+    chooseMinute(null);
   }
 
   // Hovering the timeline moves the playhead, so this text is shown, not
@@ -518,7 +521,7 @@ function OperationalDay({
               }
               aria-label="Time of day"
               aria-valuetext={scrubText ?? "The whole day"}
-              onChange={(e) => setScrubMinute(Number(e.target.value))}
+              onChange={(e) => chooseMinute(Number(e.target.value))}
             />
             <div className="handoff-presets">
               {presets.map((p) => (
@@ -529,7 +532,7 @@ function OperationalDay({
                   aria-pressed={activeScrub === p.min}
                   onClick={() => {
                     if (activeScrub === p.min) showAllHours();
-                    else setScrubMinute(p.min);
+                    else chooseMinute(p.min);
                   }}
                 >
                   {p.label}
@@ -539,7 +542,7 @@ function OperationalDay({
                 <button
                   type="button"
                   className="btn btn-sm handoff-gap-btn"
-                  onClick={() => setScrubMinute(firstGap.start)}
+                  onClick={() => chooseMinute(firstGap.start)}
                 >
                   Jump to gap ({clock(firstGap.start)})
                 </button>
@@ -600,6 +603,10 @@ function OperationalDay({
                     );
                     setScrubMinute(snapped);
                   }}
+                  onMouseLeave={() => {
+                    if (!scrubPinned && chosenMinute.current !== null)
+                      setScrubMinute(chosenMinute.current);
+                  }}
                   onClick={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     if (rect.width <= 0) return;
@@ -612,6 +619,7 @@ function OperationalDay({
                       start,
                       Math.min(end - 15, Math.round(raw / 15) * 15),
                     );
+                    chosenMinute.current = null;
                     setScrubMinute(snapped);
                     setScrubPinned((p) => !p);
                   }}
@@ -900,12 +908,7 @@ function OperationalDay({
             );
           })}
           {onNext && (
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={disabled}
-              onClick={onNext}
-            >
+            <button type="button" className="btn btn-sm" onClick={onNext}>
               Next flagged shift ›
             </button>
           )}

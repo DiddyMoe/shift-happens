@@ -1007,6 +1007,26 @@ export function ScheduleBoard({
   const onDragOverCell = useStableHandler(dragOverCell);
   const onLeaveCell = useStableHandler(leaveCell);
   const onDropOnCell = useStableHandler(dropOnCell);
+  // Handoff and Fairness draw hundreds of memoized rows with these.
+  const selectHandoffShift = useStableHandler((shift: Assignment) => {
+    if (disabledRef.current) return;
+    if (!clockMode) setAnchor(shift.schedule_date);
+    onSelect?.(shift);
+  });
+  const selectFairnessStaff = useStableHandler(
+    (person: { readonly employeeId: string; readonly displayName: string }) => {
+      const shifts = roster.byPerson.get(person.employeeId);
+      if (
+        shifts?.length &&
+        !assignmentsInRange(shifts, firstVisible, lastVisible).length
+      )
+        setAnchor(shifts[0]!.schedule_date);
+      setQuickFilter("all");
+      setHideEmpty(false);
+      setFilter(person);
+      setView("employees");
+    },
+  );
   const actions = useMemo(
     () => ({
       pickPerson,
@@ -1214,16 +1234,14 @@ export function ScheduleBoard({
             coverageNotice={coverageNotice}
             selectedId={selectedId}
             focusRequest={focusRequest}
-            disabled={disabled}
             onDate={setAnchor}
-            onSelect={(a) => {
-              if (!clockMode) setAnchor(a.schedule_date);
-              onSelect?.(a);
-            }}
+            onSelect={onSelect ? selectHandoffShift : undefined}
             onNext={
               onJumpToNextIssue &&
               ((issueDetails?.size ?? 0) > 0 || roster.openRows.length > 0)
-                ? () => onJumpToNextIssue("any")
+                ? () => {
+                    if (!disabledRef.current) onJumpToNextIssue("any");
+                  }
                 : undefined
             }
           />
@@ -1243,19 +1261,7 @@ export function ScheduleBoard({
             onFilterChange={setFilter}
             filterInputRef={filterInputRef}
             matchingStaff={matchingStaff}
-            onSelectStaff={({ employeeId, displayName }) => {
-              const shifts = roster.byPerson.get(employeeId);
-              if (
-                shifts?.length &&
-                !assignmentsInRange(shifts, firstVisible, lastVisible).length
-              ) {
-                setAnchor(shifts[0]!.schedule_date);
-              }
-              setQuickFilter("all");
-              setHideEmpty(false);
-              setFilter({ employeeId, displayName });
-              setView("employees");
-            }}
+            onSelectStaff={selectFairnessStaff}
           />
         </Suspense>
       ) : showPatternOverview ? (
