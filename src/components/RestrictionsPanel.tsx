@@ -580,7 +580,11 @@ function MatrixRowView<
   onToggle: (employee: Employee, target: T) => void;
   onOpenEmployee: (employeeId: string) => void;
 }) {
-  const blockedCount = rows.filter(isActive).length;
+  // A shift or position no longer in use keeps its restrictions but has no
+  // column here.
+  const blockedCount = targets.filter((t) =>
+    rows.some((r) => target.targetOf(r) === t.id && isActive(r)),
+  ).length;
   return (
     <tr>
       <th scope="row" className="rm-staff-cell">
