@@ -117,12 +117,7 @@ pub async fn read_template(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppRes
         .bind(id)
         .fetch_optional(&mut **tx)
         .await?
-        .ok_or_else(|| {
-            AppError::new(
-                ErrorCode::NotFound,
-                "The shift template could not be found.",
-            )
-        })?;
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound, "The shift could not be found."))?;
     verify_template(&template)?;
     Ok(template)
 }
@@ -197,9 +192,25 @@ async fn write_template(
     if result.rows_affected() != 1 {
         return Err(AppError::new(
             ErrorCode::StaleRevision,
-            "Reload the shift template before saving.",
+            "Reload the shift before saving.",
         ));
     }
+    Ok(())
+}
+/// After a presentation-only edit, carry the saved headcounts that matched the
+/// previous revision forward. Counts that were already outdated stay outdated.
+async fn keep_date_coverage(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &ShiftTemplate,
+) -> AppResult<()> {
+    sqlx::query(
+        "UPDATE date_coverage SET shift_revision=?1 WHERE shift_revision=?1-1
+         AND item_id IN (SELECT id FROM coverage_template_items WHERE shift_template_id=?2)",
+    )
+    .bind(row.revision)
+    .bind(&row.id)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 pub async fn create_template(
@@ -329,15 +340,7 @@ pub async fn update_template(
         advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
         write_template(tx, &row, false).await?;
         if presentation_only {
-            sqlx::query(
-                "UPDATE date_coverage SET shift_revision=? WHERE shift_revision=?
-                 AND item_id IN (SELECT id FROM coverage_template_items WHERE shift_template_id=?)",
-            )
-            .bind(row.revision)
-            .bind(request.expected_revision)
-            .bind(&row.id)
-            .execute(&mut **tx)
-            .await?;
+            keep_date_coverage(tx, &row).await?;
         }
         Ok(Change::Saved(row))
     })
@@ -576,6 +579,7 @@ pub async fn seed_shift_templates(
                     row.data.name = seed.name.to_owned();
                     advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
                     write_template(tx, &row, false).await?;
+                    keep_date_coverage(tx, &row).await?;
                 }
             }
             continue;
