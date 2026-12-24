@@ -864,6 +864,8 @@ export function PlanWorkspace({
     if (mode === "shift") {
       if (!row) return;
       setSheetFor(row.id);
+      // In the new layout the tabs go away once the shift is open.
+      focusAfterRender(sheetTitle, true);
     } else if (mode === "issues") {
       clearCandidate();
       if (returnTo) {
@@ -1077,11 +1079,17 @@ export function PlanWorkspace({
       setInspectorMode("issues");
       return;
     }
+    const hadFocus = inspector.current?.contains(document.activeElement);
     setSheetFor(null);
     setInspectorMode(null);
     // The button that opened it can be gone, as with the bar of the gap view.
     if (shiftOpen && selectedId)
       focusAfterRender(() => firstCard([selectedId]) ?? title.current, true);
+    else if (hadFocus)
+      focusAfterRender(
+        () => (issuesOpen ? issuesButton.current : null) ?? title.current,
+        true,
+      );
   }
 
   const stampsBoard =
