@@ -1,6 +1,6 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useModalDialog } from "../hooks/useModalDialog";
+import { openModal, useModalDialog } from "../hooks/useModalDialog";
 import { trapDialogFocus } from "../lib/dialogFocus";
 
 type DialogName =
@@ -34,7 +34,7 @@ export function ModalDialog({
     <dialog
       {...name}
       tabIndex={-1}
-      closedby={closedby}
+      closedby={busy ? "none" : closedby}
       ref={dialog}
       className={className}
       onKeyDown={(event) => {
@@ -46,6 +46,16 @@ export function ModalDialog({
         // React bubbles a nested confirmation's cancel event to its owner.
         event.stopPropagation();
         event.preventDefault();
+        // A repeated Escape can't be prevented. The close event handles it.
+        if (!busy && event.cancelable) onClose();
+      }}
+      onClose={(event) => {
+        event.stopPropagation();
+        const modal = event.currentTarget;
+        if (event.target !== modal || modal.open || !modal.isConnected) return;
+        // The browser closed the dialog itself. Reopen it, because only the
+        // owner may dismiss it.
+        openModal(modal);
         if (!busy) onClose();
       }}
     >
