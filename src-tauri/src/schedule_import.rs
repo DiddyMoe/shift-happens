@@ -1427,7 +1427,11 @@ fn place(
                         })
                         .or_else(|| {
                             let named = templates.iter().find(|t| {
-                                usable_template(t) && t.data.name.to_lowercase().starts_with(&name)
+                                // A whole word, so T1 is not timed by a T10 template.
+                                usable_template(t)
+                                    && t.data.name.to_lowercase().strip_prefix(&name).is_some_and(
+                                        |rest| !rest.starts_with(char::is_alphanumeric),
+                                    )
                             })?;
                             Some((named, 0))
                         });
