@@ -553,11 +553,11 @@
     text-transform: uppercase;
     user-select: none;
   }
-  .menu-item:hover:not(:disabled) {
+  .menu-item:hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--board-2);
     text-decoration: none;
   }
-  .menu-item:disabled {
+  .menu-item:is(:disabled, [aria-disabled="true"]) {
     opacity: 0.45;
   }
   .menu-item.is-danger {
