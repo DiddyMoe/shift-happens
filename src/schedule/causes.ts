@@ -803,7 +803,7 @@ export function causeFocus(cause: Cause): BoardFocus {
       for (
         let day = text(context.period_start);
         id && day && day < end;
-        day = moveDate(day, 7)
+        day = moveDate(day, 1)
       )
         weeks.add(boardCellKey(id, day));
     }

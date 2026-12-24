@@ -78,20 +78,32 @@ interface Move {
   readonly caution: boolean;
 }
 
+/** What a row reads of the focus. The proposed moves are left out: a row gets
+ * its own as `incoming` and `leaving`. */
+type RowFocus = {
+  readonly [
+    Part in
+      | "source"
+      | "reasons"
+      | "timeOff"
+      | "marks"
+      | "flagged"
+      | "changed"
+      | "weeks"
+  ]: BoardFocus[Part] | undefined;
+};
+
 /** What every row draws the same way. */
 interface Shared {
   readonly days: readonly BoardDay[];
   readonly dayNames: readonly string[];
-  /** The first day of each day's week, for `BoardFocus.weeks`. */
-  readonly weekFirsts: readonly string[];
   readonly weeks: PeriodWeeks;
   /** Hours, nights and weekend shifts at the end of each row. */
   readonly withTotals: boolean;
   readonly horizon: BoardHorizon;
   readonly view: BoardView;
   readonly markedDate: string | undefined;
-  readonly focus: BoardFocus | null;
-  readonly movedIds: ReadonlySet<string>;
+  readonly focus: RowFocus;
   readonly outsideText: ReadonlyMap<string, string>;
   readonly issues: ReadonlyMap<string, AssignmentIssue> | undefined;
   readonly fatigue: ReadonlyMap<string, FatigueHighlight> | null;
@@ -196,6 +208,7 @@ const WeekRow = memo(function WeekRow({
   row,
   beside,
   incoming,
+  leaving,
   employee,
   metrics,
   projected,
@@ -214,6 +227,8 @@ const WeekRow = memo(function WeekRow({
   beside: ByDate | undefined;
   /** Shifts a proposal would give to this row. */
   incoming: ReadonlyMap<string, readonly Move[]> | undefined;
+  /** Its own shifts that a proposal would take away. */
+  leaving: ReadonlySet<string> | undefined;
   employee: Employee | undefined;
   metrics: StaffWindowMetrics | undefined;
   projected: StaffWindowMetrics | undefined;
@@ -232,7 +247,6 @@ const WeekRow = memo(function WeekRow({
   const {
     days,
     dayNames,
-    weekFirsts,
     weeks,
     withTotals,
     horizon,
@@ -251,10 +265,10 @@ const WeekRow = memo(function WeekRow({
   const person = staff && !row.open;
   const short = weeks > 2;
   // The day a shift needs someone gets a column wide enough for words.
-  const askedDate = focus?.source === "gap" ? markedDate : undefined;
-  const reason = person ? focus?.reasons?.get(row.key) : undefined;
+  const askedDate = focus.source === "gap" ? markedDate : undefined;
+  const reason = person ? focus.reasons?.get(row.key) : undefined;
   const timeOff = person
-    ? focus?.timeOff?.filter((entry) => entry.employeeId === row.key)
+    ? focus.timeOff?.filter((entry) => entry.employeeId === row.key)
     : undefined;
   const ghostAt = (index: number) => {
     const day = days[index];
@@ -281,14 +295,20 @@ const WeekRow = memo(function WeekRow({
     );
   const line = staffHoursLine(employee, metrics, projected, hasTimeOff);
   const names = row.copyNames && [...row.copyNames].join(" / ");
+  // Where the full name starts in "Alex M. · Alex Moore", which tells two
+  // people called "Alex M." apart.
+  const sharedName = employee
+    ? row.label.lastIndexOf(` · ${employee.first_name} ${employee.last_name}`)
+    : -1;
+  const fullNameAt = sharedName + " · ".length;
   const totals =
     person && withTotals
       ? nightsAndWeekends([
           ...[...row.allByDate.values()]
             .flat()
-            .filter((a) => !shared.movedIds.has(a.id)),
-          ...[...(incoming?.values() ?? [])]
-            .flat()
+            .filter((a) => !leaving?.has(a.id)),
+          ...days
+            .flatMap((day) => incoming?.get(day.date) ?? [])
             .map((move) => move.assignment),
         ])
       : null;
@@ -335,7 +355,18 @@ const WeekRow = memo(function WeekRow({
           }
           onClick={() => actions.pickPerson(row.key)}
         >
-          <span className="sb-person-name">{row.label}</span>
+          <span className="sb-person-name">
+            {sharedName > 0 ? (
+              <>
+                <span className="sb-shared-name">
+                  {row.label.slice(0, fullNameAt)}
+                </span>
+                {row.label.slice(fullNameAt)}
+              </>
+            ) : (
+              row.label
+            )}
+          </span>
           {reason ? (
             <small
               className={`sb-reason is-${reason.tone}`}
@@ -423,7 +454,7 @@ const WeekRow = memo(function WeekRow({
         const moves = incoming?.get(date);
         const hasCards = Boolean(own.length || near.length || moves);
         const narrow = short && date !== askedDate;
-        const wanted = person ? focus?.marks?.get(cellKey) : undefined;
+        const wanted = person ? focus.marks?.get(cellKey) : undefined;
         // The card itself says why the day is taken.
         const mark =
           wanted?.tone === "off" && narrow && hasCards ? undefined : wanted;
@@ -490,8 +521,7 @@ const WeekRow = memo(function WeekRow({
                   horizon={horizon}
                   selected={a.id === selectedId}
                   multiSelected={multiSelected?.has(a.id) ?? false}
-                  // An open card stays as it is until the change is saved.
-                  isMoving={!a.open_shift && shared.movedIds.has(a.id)}
+                  isMoving={leaving?.has(a.id) ?? false}
                   draggable={shared.canDrag}
                   isDragging={dragging?.id === a.id}
                   isSwapSource={shared.swapSourceId === a.id}
@@ -502,9 +532,9 @@ const WeekRow = memo(function WeekRow({
                   issueMessages={issue?.messages}
                   fatigueHighlight={fatigue?.get(a.id)}
                   ring={
-                    focus?.changed?.has(a.id)
+                    focus.changed?.has(a.id)
                       ? "changed"
-                      : focus?.flagged?.has(a.id)
+                      : focus.flagged?.has(a.id)
                         ? "flag"
                         : undefined
                   }
@@ -542,11 +572,7 @@ const WeekRow = memo(function WeekRow({
               ghost?.kind === "pto-requested" && !proposedOff && "hatch-asked",
               ghost?.kind === "available" && "is-available",
               ghost && !startsRun && "is-run",
-              focus?.weeks?.has(
-                boardCellKey(row.key, weekFirsts[index] ?? ""),
-              ) &&
-                person &&
-                "is-flagged-week",
+              focus.weeks?.has(cellKey) && person && "is-flagged-week",
               mark && "has-mark",
               mark && hasCards && "has-both",
               canDropHere && "is-drop-target",
@@ -932,7 +958,6 @@ export function WeekGrid({
   busy,
   compact,
   days,
-  weekFirsts,
   weeks,
   totalColumns = false,
   horizon,
@@ -982,7 +1007,6 @@ export function WeekGrid({
   busy: boolean;
   compact: boolean;
   days: readonly BoardDay[];
-  weekFirsts: readonly string[];
   weeks: PeriodWeeks;
   /** Shows the row totals in one and two weeks too. */
   totalColumns?: boolean;
@@ -1050,10 +1074,22 @@ export function WeekGrid({
     onKeyDown,
     clickLocks,
   } = cards;
-  const movedIds = useMemo(
-    () => new Set(moves.map((move) => move.assignment.id)),
-    [moves],
-  );
+  // By holder and not in `shared`, so a proposal redraws only the rows it
+  // changes.
+  const leaving = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const { assignment } of moves) {
+      // An open card stays as it is until the change is saved.
+      const holder = isOpen(assignment)
+        ? null
+        : assignment.assigned_employee_id;
+      if (!holder) continue;
+      const ids = map.get(holder);
+      if (ids) ids.add(assignment.id);
+      else map.set(holder, new Set([assignment.id]));
+    }
+    return map;
+  }, [moves]);
   const incoming = useMemo(() => {
     const map = new Map<string, Map<string, Move[]>>();
     for (const move of moves) {
@@ -1076,18 +1112,32 @@ export function WeekGrid({
     }
     return map;
   }, [moves]);
+  // Pointing at a move of two people makes a new `focus` with other moves.
+  const source = focus?.source;
+  const reasons = focus?.reasons;
+  const timeOff = focus?.timeOff;
+  const marks = focus?.marks;
+  const flagged = focus?.flagged;
+  const changed = focus?.changed;
+  const flaggedWeeks = focus?.weeks;
   const shared = useMemo<Shared>(
     () => ({
       days,
       dayNames,
-      weekFirsts,
       weeks,
       withTotals,
       horizon,
       view,
       markedDate,
-      focus,
-      movedIds,
+      focus: {
+        source,
+        reasons,
+        timeOff,
+        marks,
+        flagged,
+        changed,
+        weeks: flaggedWeeks,
+      },
       outsideText,
       issues,
       fatigue,
@@ -1116,14 +1166,18 @@ export function WeekGrid({
     [
       days,
       dayNames,
-      weekFirsts,
       weeks,
       withTotals,
       horizon,
       view,
       markedDate,
-      focus,
-      movedIds,
+      source,
+      reasons,
+      timeOff,
+      marks,
+      flagged,
+      changed,
+      flaggedWeeks,
       outsideText,
       issues,
       fatigue,
@@ -1340,6 +1394,7 @@ export function WeekGrid({
                     row={row}
                     beside={beside.get(row.key)}
                     incoming={incoming.get(row.key)}
+                    leaving={leaving.get(row.key)}
                     employee={person ? employeesById.get(row.key) : undefined}
                     metrics={person ? metrics?.get(row.key) : undefined}
                     projected={person ? projected?.get(row.key) : undefined}

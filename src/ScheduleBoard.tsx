@@ -912,17 +912,11 @@ export function ScheduleBoard({
         )}). Choose the shift to swap with, or press Escape to cancel.`
       : null,
   );
-  const weekFirsts = useMemo(
-    () =>
-      strip?.weeks
-        .filter((week) => week.shown)
-        .flatMap((week) => week.dates.map(() => week.first)) ?? [],
-    [strip],
-  );
+  const first = days[0]?.date ?? "";
+  const last = days.at(-1)?.date ?? "";
   const handoffShifts = useMemo(() => {
-    const [from, to] = [days[0]?.date, days.at(-1)?.date];
     const near = nearby.assignments.filter(
-      (a) => from && to && a.schedule_date >= from && a.schedule_date <= to,
+      (a) => a.schedule_date >= first && a.schedule_date <= last,
     );
     return near.length
       ? [
@@ -931,7 +925,7 @@ export function ScheduleBoard({
           ...near.filter((a) => a.schedule_date >= startDate),
         ]
       : handoffAssignments;
-  }, [nearby.assignments, days, startDate, handoffAssignments]);
+  }, [nearby.assignments, first, last, startDate, handoffAssignments]);
 
   function chooseEmptyDay(
     e: React.MouseEvent<HTMLButtonElement>,
@@ -1090,8 +1084,6 @@ export function ScheduleBoard({
       </p>
     );
 
-  const first = days[0]?.date ?? "";
-  const last = days.at(-1)?.date ?? "";
   const caption = `${label}, ${dayTitle(first)} to ${dayTitle(last)}, rows by ${view === "employees" ? "staff" : "position"}`;
   let openInWindow = 0;
   for (const day of dailyCoverage.values()) {
@@ -1357,7 +1349,6 @@ export function ScheduleBoard({
             busy={disabled}
             compact={density === "compact"}
             days={days}
-            weekFirsts={weekFirsts}
             weeks={weeks}
             horizon={`${weeks}w`}
             view={view}

@@ -103,13 +103,6 @@ export function DraftBoard({
     () => days.filter((day) => day.inRange).map((day) => day.date),
     [days],
   );
-  const weekFirsts = useMemo(
-    () =>
-      shown?.weeks
-        .filter((week) => week.shown)
-        .flatMap((week) => week.dates.map(() => week.first)) ?? [],
-    [shown],
-  );
   const overlayDates = useMemo(
     () => days.filter((d) => d.inRange || d.side !== null).map((d) => d.date),
     [days],
@@ -267,7 +260,6 @@ export function DraftBoard({
         busy={busy}
         compact={false}
         days={days}
-        weekFirsts={weekFirsts}
         weeks={weeks}
         totalColumns
         horizon={`${weeks}w`}

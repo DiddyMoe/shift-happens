@@ -275,6 +275,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* "Alex M. · Alex Moore" and "Alex M. · Alex Marsh": a narrow column would
+     cut off the part that differs. */
+  .sb-table:is(.is-w2, .is-w4, .is-w6) .sb-shared-name {
+    display: none;
+  }
   .sb-person small {
     overflow: hidden;
     color: var(--ink-2);

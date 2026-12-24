@@ -66,7 +66,7 @@ export interface BoardFocus {
   /** Assignment ids that need a look, ringed in amber. */
   readonly flagged?: ReadonlySet<string>;
   /** Weeks that need a look, tinted in amber: `boardCellKey` of the person and
-   * the first day of the week. */
+   * each of the days. A period in Rules can start inside a week of the board. */
   readonly weeks?: ReadonlySet<string>;
   /** Assignment ids that just changed, ringed in the highlight color. */
   readonly changed?: ReadonlySet<string>;
