@@ -143,25 +143,19 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
-/** Display a wire-format civil value without timezone conversion. */
+/** Display a wire-format civil date without timezone conversion: "Jan 10, 2027". */
 export function displayLocalDate(value: string): string {
-  const parsed = parseLocalDate(value);
-  return parsed.ok ? formatLocalDate(parsed.value) : "Invalid local date";
-}
-
-/** Display a civil date in human-readable form without timezone conversion, e.g. "Sun, Jan 10, 2027". */
-export function displayFriendlyDate(value: string): string {
   const parsed = parseLocalDate(value);
   if (!parsed.ok) return "Invalid local date";
   const { year, month, day } = parsed.value;
-  return `${SHORT_WD[localWeekday(parsed.value)]}, ${SHORT_MONTHS[month - 1]} ${day}, ${year}`;
+  return `${SHORT_MONTHS[month - 1]} ${day}, ${year}`;
 }
 
-/** Display a civil date prefixed by its short weekday, e.g. "Sat · 2026-07-04". */
-export function displayLocalDateWithWeekday(value: string): string {
+/** The same with its weekday: "Sun, Jan 10, 2027". */
+export function displayFriendlyDate(value: string): string {
   const parsed = parseLocalDate(value);
   if (!parsed.ok) return "Invalid local date";
-  return `${SHORT_WD[localWeekday(parsed.value)]} · ${formatLocalDate(parsed.value)}`;
+  return `${SHORT_WD[localWeekday(parsed.value)]}, ${displayLocalDate(value)}`;
 }
 
 /** Month arithmetic stays civil; only the current clock uses native local getters. */
@@ -208,5 +202,5 @@ export function moveDate(date: string, days: number) {
 
 export function inclusiveEnd(endExclusive: string | null) {
   if (!endExclusive) return null;
-  return moveDate(endExclusive, -1) || displayLocalDate(endExclusive);
+  return moveDate(endExclusive, -1) || endExclusive;
 }

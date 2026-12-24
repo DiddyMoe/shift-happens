@@ -1,4 +1,5 @@
 import {
+  displayLocalDate,
   localDateOrdinal,
   formatLocalDate,
   parseLocalDate,
@@ -71,23 +72,37 @@ export function formatLocalDateTime(datetime: LocalDateTime): string {
   return `${formatLocalDate(datetime.date)}T${toNativeTimeInput(datetime.time)}:${String(datetime.second).padStart(2, "0")}`;
 }
 
-/** Display a wire-format civil value without timezone conversion. */
-export function displayLocalDateTime(value: string): string {
+/** A wire-format civil value as a date and a clock: "Jan 10, 2027", "1500". */
+function displayParts(value: string) {
   const parsed = parseLocalDateTime(value);
-  if (!parsed.ok) return "Invalid local datetime";
+  if (!parsed.ok) return null;
   // Shift times have minute precision. Preserve any nonzero seconds in findings.
-  return (parsed.value.second ? value : value.slice(0, 16)).replace("T", " ");
+  const { second } = parsed.value;
+  return {
+    date: displayLocalDate(value.slice(0, 10)),
+    clock:
+      value.slice(11, 13) +
+      value.slice(14, 16) +
+      (second ? value.slice(16) : ""),
+  };
 }
 
-/** Preserve both dates for overnight shifts, including a midnight end. */
+/** Display a civil value without timezone conversion: "Jan 10, 2027 1500". */
+export function displayLocalDateTime(value: string): string {
+  const parts = displayParts(value);
+  return parts ? `${parts.date} ${parts.clock}` : "Invalid local datetime";
+}
+
+/** "Jan 10, 2027 1500–2330", or both dates when it ends on another day. */
 export function displayShiftInterval(shift: {
   actual_start_datetime: string;
   actual_end_datetime: string;
 }) {
-  const start = displayLocalDateTime(shift.actual_start_datetime);
-  const end = displayLocalDateTime(shift.actual_end_datetime);
-  const sameDay = start.slice(0, 10) === end.slice(0, 10) && start[10] === " ";
-  return start + " – " + (sameDay ? end.slice(11) : end);
+  const start = displayParts(shift.actual_start_datetime);
+  const end = displayParts(shift.actual_end_datetime);
+  return start && start.date === end?.date
+    ? `${start.date} ${start.clock}–${end.clock}`
+    : `${displayLocalDateTime(shift.actual_start_datetime)} – ${displayLocalDateTime(shift.actual_end_datetime)}`;
 }
 
 /** Local civil minutes, independent of UTC offsets and daylight-saving changes. */
