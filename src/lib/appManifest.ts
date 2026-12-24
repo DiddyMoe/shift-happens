@@ -301,7 +301,7 @@ export const howTo = [
   {
     title: "Give someone a set schedule",
     text: [
-      "In People, choose the person, then choose Change beside Set schedule. Choose whether it repeats every week or every two weeks, then pick a shift for each day they normally work. Choose No set shift for every day to remove it.",
+      "In People, choose the person, then choose Change beside Set schedule. Choose whether it repeats every week or every two weeks, then pick a shift for each day they normally work. To remove it, choose Clear all, or choose Off for every day, then save.",
       "A new draft offers each person their set shifts first and keeps them for those shifts. Time off, restrictions and work rules still apply, so a set shift can go to someone else or stay open. Two-week set schedules count week 1 from the pay period start in Rules.",
     ],
   },
