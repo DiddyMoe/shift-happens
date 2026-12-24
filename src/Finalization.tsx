@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useWindowDraft } from "./hooks/useWindowDraft";
 import { useAnnouncement } from "./lib/announce";
 import type { AssignmentIndex } from "./lib/board";
+import { focusNearestHeading } from "./lib/focusNearestHeading";
 import { unreachableResult } from "./lib/ipc";
 import { errorText } from "./lib/recordFeedback";
 import type { Schedule } from "./lib/schedules";
@@ -10,8 +11,10 @@ import type { SchedulingPolicy } from "./lib/schedulingPolicy";
 import { plural } from "./lib/text";
 import { finalizeSchedule, type ValidationResult } from "./lib/validation";
 import { AcceptedNotes } from "./schedule/CauseParts";
+import { hasUsableNote } from "./schedule/causes";
 import { ReviewPage, type ReviewView } from "./schedule/ReviewPage";
 import type { Issues } from "./schedule/useIssues";
+import { usePinForNotes } from "./schedule/usePinForNotes";
 
 const freshView: ReviewView = {
   selected: null,
@@ -32,6 +35,7 @@ export function Finalization({
   policy,
   issues,
   unsavedNotes,
+  pinSchedule,
   isReviewing,
   onReview,
   onLeaveReview,
@@ -49,6 +53,7 @@ export function Finalization({
   policy: SchedulingPolicy;
   issues: Issues;
   unsavedNotes: ReadonlyMap<string, string>;
+  pinSchedule: () => void;
   isReviewing: boolean;
   onReview: () => void;
   onLeaveReview: () => void;
@@ -61,7 +66,15 @@ export function Finalization({
   children: (finalizeButton: ReactNode) => ReactNode;
 }) {
   const [view, setView] = useState(freshView);
-  const [discardNotes, setDiscardNotes] = useState(false);
+  // The unsaved notes the manager agreed to discard. A note that was added or
+  // changed since then asks again.
+  const [agreedNotes, setAgreedNotes] = useState<ReadonlyMap<
+    string,
+    string
+  > | null>(null);
+  const discardNotes =
+    agreedNotes !== null &&
+    [...unsavedNotes].every(([id, text]) => agreedNotes.get(id) === text);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const sequence = useRef(0);
@@ -70,10 +83,16 @@ export function Finalization({
   const [celebrate, setCelebrate] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const focusAfterRender = useFocusAfterRender();
-  useWindowDraft(
-    [...view.notes.values()].some((note) => note.trim()),
-    `review notes for ${schedule.name}`,
+  const isDraft = schedule.status === "draft" && !schedule.archived_at;
+  const { accepted } = issues.accepts;
+  // A note without its warning stays, in case the warning comes back. But the
+  // review no longer shows it, so there is nothing to warn about.
+  const hasNote = useMemo(
+    () => hasUsableNote(view.notes, issues.result, accepted),
+    [view.notes, issues.result, accepted],
   );
+  useWindowDraft(isDraft && hasNote, `review notes for ${schedule.name}`);
+  usePinForNotes(isDraft && hasNote, pinSchedule);
 
   useEffect(
     () => () => {
@@ -135,7 +154,7 @@ export function Finalization({
         case "success": {
           const { schedule: final, validation } = result.data;
           setView(freshView);
-          setDiscardNotes(false);
+          setAgreedNotes(null);
           setMessage(
             [
               openCount
@@ -200,7 +219,6 @@ export function Finalization({
     }
   }
 
-  const isDraft = schedule.status === "draft" && !schedule.archived_at;
   const showsReview = isReviewing && isDraft;
   const showsMessage =
     !!message && !showsReview && (failed || schedule.status === "final");
@@ -227,14 +245,14 @@ export function Finalization({
         policy={policy}
         issues={issues}
         view={view}
-        onViewChange={(next) => {
+        onViewChange={(update) => {
           // Moving on from a failed attempt retires its message.
           clearMessage();
-          setView(next);
+          setView(update);
         }}
         unsavedNotes={unsavedNotes}
         discardNotes={discardNotes}
-        onDiscardNotes={setDiscardNotes}
+        onDiscardNotes={(on) => setAgreedNotes(on ? unsavedNotes : null)}
         busy={busy}
         disabled={disabled}
         message={failed ? message : ""}
@@ -278,15 +296,16 @@ export function Finalization({
           <button
             type="button"
             className="btn btn-sm btn-quiet"
-            onClick={() => setMessage("")}
+            onClick={(event) => {
+              focusNearestHeading(event);
+              setMessage("");
+            }}
           >
             Dismiss
           </button>
         </div>
       )}
-      {schedule.status === "final" && (
-        <AcceptedNotes accepted={issues.accepts.accepted} />
-      )}
+      {schedule.status === "final" && <AcceptedNotes accepted={accepted} />}
     </div>
   );
 }

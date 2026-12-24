@@ -1872,6 +1872,7 @@ export function PlanWorkspace({
           disabled={barDisabled}
           roster={detail.roster}
           issues={issues}
+          pinSchedule={pinSchedule}
           isReviewing={isReviewing}
           onReview={openReview}
           onLeaveReview={() => setReviewOpen(false)}

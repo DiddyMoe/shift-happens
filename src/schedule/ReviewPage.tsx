@@ -24,6 +24,7 @@ import { LoadError } from "../RecordControls";
 import { FindingList, ShortHours } from "./CauseParts";
 import {
   aboutHours,
+  asSentence,
   causeKey,
   causeLink,
   causeNames,
@@ -33,6 +34,7 @@ import {
   fineChecks,
   groupCauses,
   hoursShortage,
+  reopenedNote,
   reviewText,
   saysEverything,
   scheduleDates,
@@ -146,7 +148,7 @@ export function ReviewPage({
   policy: SchedulingPolicy;
   issues: Issues;
   view: ReviewView;
-  onViewChange: (view: ReviewView) => void;
+  onViewChange: (update: (view: ReviewView) => ReviewView) => void;
   unsavedNotes: ReadonlyMap<string, string>;
   discardNotes: boolean;
   onDiscardNotes: (value: boolean) => void;
@@ -192,6 +194,9 @@ export function ReviewPage({
   const heading = useRef<HTMLHeadingElement>(null);
   const finalizeButton = useRef<HTMLButtonElement>(null);
   const focusAfterRender = useFocusAfterRender();
+  /** Counts the moves to another decision or a shift. A save that ends after
+   * one leaves the place and the focus alone. */
+  const moves = useRef(0);
   useAnnouncement(status === "checking" ? "Checking rules…" : null);
   useAnnouncement(message, "assertive");
   useAnnouncement(accepts.acceptError, "assertive");
@@ -244,10 +249,15 @@ export function ReviewPage({
       article.current.getBoundingClientRect().top >=
         nav.current.getBoundingClientRect().bottom - 1;
     if (moveFocus || isBelow) focusAfterRender(showDecision);
-    onViewChange({ ...view, selected, page: 0 });
+    moves.current += 1;
+    onViewChange((view) => ({ ...view, selected, page: 0 }));
   }
-  function withNote(cause: Cause, note: string | undefined) {
-    const notes = new Map(view.notes);
+  function withNote(
+    { notes: typed }: ReviewView,
+    cause: Cause,
+    note: string | undefined,
+  ) {
+    const notes = new Map(typed);
     if (note === undefined || (result && note === suggestedNote(cause, result)))
       notes.delete(causeKey(cause.id));
     else notes.set(causeKey(cause.id), note);
@@ -258,32 +268,45 @@ export function ReviewPage({
     const next =
       [...decisions.slice(at + 1), ...decisions.slice(0, at)].find(isOpen) ??
       null;
+    const move = moves.current;
     if (!(await accepts.accept(cause.findings, note))) return;
-    focusAfterRender(() =>
-      next ? showDecision() : (finalizeButton.current ?? heading.current),
-    );
-    onViewChange({
+    const stayed = moves.current === move;
+    if (stayed)
+      focusAfterRender(() =>
+        next ? showDecision() : (finalizeButton.current ?? heading.current),
+      );
+    onViewChange((view) => ({
       ...view,
-      selected: next?.id ?? cause.id,
-      page: 0,
-      notes: withNote(cause, undefined),
-    });
+      ...(stayed && { selected: next?.id ?? cause.id, page: 0 }),
+      notes: withNote(view, cause, undefined),
+    }));
   }
   async function undo(cause: Cause) {
-    const notes = withNote(cause, causeNotes(cause, accepted)[0] ?? "");
+    const move = moves.current;
     if (!(await accepts.undoAccept(cause.findings))) return;
-    focusAfterRender(
-      () =>
-        article.current?.querySelector("input[type=text]") ?? heading.current,
-    );
-    onViewChange({ ...view, selected: cause.id, notes });
+    const stayed = moves.current === move;
+    if (stayed)
+      focusAfterRender(
+        () =>
+          article.current?.querySelector("input[type=text]") ?? heading.current,
+      );
+    onViewChange((view) => ({
+      ...view,
+      ...(stayed && { selected: cause.id }),
+      notes: withNote(
+        view,
+        cause,
+        reopenedNote(cause, accepted, view.notes.get(causeKey(cause.id))),
+      ),
+    }));
   }
   const openShift: OpenShift = (returnTo, id, isSwap = false) => {
-    onViewChange({
+    moves.current += 1;
+    onViewChange((view) => ({
       ...view,
       selected: current?.id ?? view.selected,
       opened: returnTo,
-    });
+    }));
     onOpenAssignment(id, isSwap);
   };
 
@@ -516,7 +539,9 @@ export function ReviewPage({
                     schedule={schedule}
                     policy={policy}
                     page={view.page}
-                    onPage={(page) => onViewChange({ ...view, page })}
+                    onPage={(page) =>
+                      onViewChange((view) => ({ ...view, page }))
+                    }
                     disabled={isLocked}
                     onOpen={openShift}
                   />
@@ -553,7 +578,10 @@ export function ReviewPage({
               kept={causeNotes(current, accepted)}
               isSaving={accepts.isAccepting || isLocked}
               onNote={(note) =>
-                onViewChange({ ...view, notes: withNote(current, note) })
+                onViewChange((view) => ({
+                  ...view,
+                  notes: withNote(view, current, note),
+                }))
               }
               onAccept={(note) => void accept(current, note)}
               onUndo={() => void undo(current)}
@@ -782,10 +810,7 @@ function DecisionBar({
       <div className="review-decision is-accepted">
         <CheckIcon />
         <p>
-          <b>Accepted.</b>{" "}
-          {kept
-            .map((text) => (/[.!?]$/u.test(text) ? text : `${text}.`))
-            .join(" ")}
+          <b>Accepted.</b> {kept.map(asSentence).join(" ")}
         </p>
         <button
           type="button"
