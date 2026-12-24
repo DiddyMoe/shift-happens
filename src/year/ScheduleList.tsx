@@ -8,6 +8,7 @@ import { ScheduleRowMenu } from "./ScheduleRowMenu";
 import { inFilter, listFilters, type ListFilter } from "./listFilters";
 import type { ScheduleActions } from "./scheduleActions";
 import {
+  monthName,
   ownName,
   periodLabelWithYear,
   periodOf,
@@ -16,6 +17,22 @@ import {
   type Reminder,
   type ShiftCount,
 } from "./yearPlan";
+
+/** A dash matches however it is typed or spaced. */
+const searchText = (text: string) =>
+  textSearchKey(text).replace(/\s*[–—-]\s*/gu, "-");
+
+/** What a search can match: the name, the dates as the row writes them, and
+ * each end as a date or a month with its year. */
+function searchable(schedule: Schedule) {
+  const { name, start_date, end_date } = schedule;
+  const ends = [start_date, end_date].flatMap((date) => [
+    periodLabelWithYear({ start: date, end: date }),
+    `${monthName(date)} ${date.slice(0, 4)}`,
+  ]);
+  const dates = periodLabelWithYear(periodOf(schedule));
+  return searchText([name, dates, start_date, end_date, ...ends].join(" "));
+}
 
 /** Every saved schedule, newest dates first, with search and filters. */
 export function ScheduleList({
@@ -52,13 +69,9 @@ export function ScheduleList({
     [schedules],
   );
   const matching = newest.filter((s) => inFilter(s, filter, reminder, today));
-  const query = textSearchKey(search.trim());
+  const query = searchText(search.trim());
   const rows = query
-    ? matching.filter((s) =>
-        textSearchKey(
-          `${s.name} ${periodLabelWithYear(periodOf(s))} ${s.start_date} ${s.end_date}`,
-        ).includes(query),
-      )
+    ? matching.filter((s) => searchable(s).includes(query))
     : matching;
   const dueUnknown = reminder.kind === "loading" || reminder.kind === "failed";
   const countOf = (value: ListFilter) =>

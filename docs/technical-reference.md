@@ -147,7 +147,7 @@ change.
     in the **⋯** menu opens the same page.
 - **All schedules (`/schedules`):** One row for each schedule on an axis of
   months, with the publish date, how late it is and the periods nobody has
-  started. **Older schedules** below it has status filters and a name search.
+  started. **Older schedules** has status filters and a search by name or date.
   The chosen filter stays in the URL. **Tools** opens a new schedule for other
   dates, import, comparison, week copy, fairness history and coverage history.
   Legacy routes (`/schedule-editor`, `/validation`, `/generate-schedule`)

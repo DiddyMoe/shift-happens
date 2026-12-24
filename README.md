@@ -78,10 +78,10 @@ still typing saves by itself, and the window then closes without an answer.
 - **All schedules:** One row for each schedule on a line of months, with the
   date it has to reach staff, how late it is, and the periods nobody has
   started. Choose **Start** or **Plan** to build a draft for one. **Older
-  schedules** has filters and a search by name. Under **Tools** you can start a
-  schedule for other dates, import one from Excel, compare two drafts for the
-  same dates, copy a week into a new draft, and open **Fairness history** and
-  **Coverage history**. Fairness history compares scheduled hours and shifts
+  schedules** has filters and a search by name or date. Under **Tools** you can
+  start a schedule for other dates, import one from Excel, compare two drafts
+  for the same dates, copy a week into a new draft, and open **Fairness
+  history** and **Coverage history**. Fairness history compares scheduled hours and shifts
   across final schedules over 4, 8 or 12 weeks or a custom range of up to a
   year. Coverage history shows open and edited shifts by position and weekday.
   Expand a count in either to see the dates.

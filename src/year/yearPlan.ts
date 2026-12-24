@@ -95,7 +95,8 @@ export function moveMonth(month: string, by: number) {
   return `${String(Math.floor(index / 12)).padStart(4, "0")}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
 
-const monthName = (month: string) =>
+/** "Dec", for a month as YYYY-MM or any date in it. */
+export const monthName = (month: string) =>
   shortMonths[Number(month.slice(5, 7)) - 1] ?? "";
 
 /** Null when `from` is not a month, or the window leaves the calendar. */
