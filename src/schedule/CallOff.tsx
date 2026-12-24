@@ -32,6 +32,7 @@ import { dayGap, withoutCover } from "../callOff/dayGap";
 import { TimeOffLink } from "../callOff/TimeOffLink";
 import { WhoIsOut } from "../callOff/WhoIsOut";
 import { LoadingLine } from "../components/LoadingLine";
+import { useLocalToday } from "../hooks/useLocalToday";
 import { useAnnouncement } from "../lib/announce";
 import {
   assignmentsInRange,
@@ -93,6 +94,13 @@ export function CallOff({
   onReopen: () => void;
 }) {
   const [now, setNow] = useState(() => localNow());
+  // "Who is out?" can stay on screen overnight.
+  const today = useLocalToday();
+  const [lastToday, setLastToday] = useState(today);
+  if (today !== lastToday) {
+    setLastToday(today);
+    setNow(localNow());
+  }
   const [entry] = useState(() =>
     enterCallOff(
       roster,
