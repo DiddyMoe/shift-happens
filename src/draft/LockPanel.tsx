@@ -165,6 +165,9 @@ export function LockPanel({
   const still = rest === 0 || plan.busy;
   const noted = rebuilt?.changes.filter((change) => change.has_note) ?? [];
   const notes = rebuilt ?? built;
+  /** As on the board, which tells people with the same name apart. */
+  const nameOf = (id: string | null, sent: string | null) =>
+    roster.employeeNames.get(id ?? "") ?? sent;
 
   function lockAll(shifts: readonly Assignment[]) {
     plan.lockAll(shifts);
@@ -286,8 +289,12 @@ export function LockPanel({
               <>
                 {where(change)}
                 <span>
-                  {change.before_employee_name ?? "Open"} →{" "}
-                  {change.after_employee_name}
+                  {nameOf(
+                    change.before_employee_id,
+                    change.before_employee_name,
+                  ) ?? "Open"}{" "}
+                  →{" "}
+                  {nameOf(change.after_employee_id, change.after_employee_name)}
                 </span>
                 {rebuildReasonLabels[change.reason] && (
                   <small>
@@ -319,7 +326,10 @@ export function LockPanel({
             {(problem) => (
               <>
                 {where(problem)}
-                <span>{problem.employee_name ?? "Nobody"}</span>
+                <span>
+                  {nameOf(problem.employee_id, problem.employee_name) ??
+                    "Nobody"}
+                </span>
                 <small>
                   {[
                     ...(problem.inactive ? ["No longer active"] : []),
