@@ -191,6 +191,14 @@ export function actualPreview(
   shift: ShiftTemplate | undefined,
 ): string {
   if (!shift) return "Shift unavailable";
+  if (day === "holiday_custom") {
+    // A holiday can fall on any weekday, so its items name none.
+    const { start_time: start, end_time: end } = shift;
+    if (item.actual_start_day_offset === 1) return `Next day ${start}–${end}`;
+    return item.actual_end_day_offset === 1
+      ? `${start} → next day ${end}`
+      : `${start}–${end}`;
+  }
   const date = parseLocalDate(referenceDate(day));
   if (!date.ok) return date.error.message;
   const start = addLocalDays(date.value, item.actual_start_day_offset),
