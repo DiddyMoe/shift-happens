@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import type { AttentionSummary } from "../lib/attentionSignals";
@@ -41,11 +41,14 @@ export function useHome(today: string) {
   const schedules = data?.schedules ?? NO_SCHEDULES;
   // Without the schedules the page still works; it opens on this week.
   // `schedulesKnown` keeps it from saying that no schedule exists.
-  const known = data !== null || error !== "";
+  // Once open it stays open while they are read again after a failure, or the
+  // answers given there and an open form would be lost.
+  const [opened, setOpened] = useState(false);
+  if (!opened && (data !== null || error !== "")) setOpened(true);
   const current = data?.current ?? null;
   const home = useMemo(
-    () => (known ? findHome(current, schedules, today) : null),
-    [known, current, schedules, today],
+    () => (opened ? findHome(current, schedules, today) : null),
+    [opened, current, schedules, today],
   );
   return { home, schedules, schedulesKnown: data !== null, error, reload };
 }

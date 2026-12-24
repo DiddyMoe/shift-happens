@@ -104,7 +104,7 @@ export function AvailabilityPto() {
     ? ""
     : list === null
       ? "Loading employees…"
-      : home === null
+      : !schedulesKnown && !homeError
         ? "Loading the schedule…"
         : "";
   useAnnouncement(loadingText);
