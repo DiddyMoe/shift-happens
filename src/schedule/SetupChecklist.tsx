@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useLocalToday } from "../hooks/useLocalToday";
 import { LoadError } from "../RecordControls";
@@ -9,6 +9,7 @@ import { createPosition } from "../lib/positionsCoverage";
 import { createShiftTemplate } from "../lib/shiftTemplates";
 import { readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
 import { useAnnouncement } from "../lib/announce";
 
 interface UnitBlueprint {
@@ -227,6 +228,7 @@ export function SetupChecklist({
   const {
     data: items,
     error,
+    loading,
     reload,
   } = useAsyncQuery(today + ":" + refresh, () => loadSetupStatus(today));
   // Only a department with no active shift templates gets the starter
@@ -236,8 +238,19 @@ export function SetupChecklist({
     Boolean(
       items?.some((i) => i.key === "shift_templates" && i.state !== "ok"),
     );
+  // Blueprints stay on screen until the shifts that one created are read. A
+  // second press in that time would create everything twice.
+  const blueprintsBusy = applyingBlueprint !== null || loading;
+  const checklist = useRef<HTMLElement>(null);
+  const blueprintsUsed = blueprintMsg !== null && !needsStarterBlueprint;
+  useEffect(() => {
+    // The pressed blueprint is gone then, and focus with it.
+    if (blueprintsUsed && document.activeElement === document.body)
+      checklist.current?.focus({ preventScroll: true });
+  }, [blueprintsUsed]);
 
   async function applyBlueprint(bp: UnitBlueprint) {
+    if (blueprintsBusy) return;
     setApplyingBlueprint(bp.id);
     setBlueprintMsg(null);
     try {
@@ -337,7 +350,8 @@ export function SetupChecklist({
           type="button"
           className="btn btn-quiet btn-sm"
           title="Hide until setup status changes (always available in Help)"
-          onClick={() => {
+          onClick={(event) => {
+            focusNearestHeading(event);
             writePreference(HIDDEN_KEY, unfinishedKey);
             setHidden(unfinishedKey);
           }}
@@ -348,7 +362,12 @@ export function SetupChecklist({
     );
   }
   return (
-    <section className="setup-checklist fluent-card" aria-labelledby={titleId}>
+    <section
+      ref={checklist}
+      className="setup-checklist fluent-card"
+      aria-labelledby={titleId}
+      tabIndex={-1}
+    >
       <div className="fluent-card-head">
         <div>
           {level === 2 ? (
@@ -405,7 +424,7 @@ export function SetupChecklist({
                   key={bp.id}
                   type="button"
                   className="blueprint-card"
-                  disabled={applyingBlueprint !== null}
+                  aria-disabled={blueprintsBusy}
                   onClick={() => void applyBlueprint(bp)}
                 >
                   <strong>
