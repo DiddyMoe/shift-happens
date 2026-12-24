@@ -268,8 +268,9 @@ export function ScheduleWorkspace() {
               </h1>
               {loaded && (
                 <p className="page-lede">
-                  No schedules yet. Go through the setup list below, then build
-                  your first one.
+                  {loaded.archivedCount > 0
+                    ? "No schedule is active. Go through the setup list below, then build the next one."
+                    : "No schedules yet. Go through the setup list below, then build your first one."}
                 </p>
               )}
             </div>

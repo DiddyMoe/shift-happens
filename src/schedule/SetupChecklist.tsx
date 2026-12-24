@@ -362,7 +362,7 @@ export function SetupChecklist({
               {blockingCount > 0
                 ? ` · ${blockingCount} required before building`
                 : unfinished.length === 0
-                  ? " · Ready to build your first schedule"
+                  ? " · Ready to build a schedule"
                   : ""}
             </p>
           )}
