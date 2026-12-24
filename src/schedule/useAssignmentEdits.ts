@@ -133,7 +133,8 @@ async function saveNow(
   command: RowEditCommand,
   shown: readonly string[] | null = null,
 ) {
-  let result = await send(command, shown);
+  // Two people can have the same warning, and a repeated entry is refused.
+  let result = await send(command, shown && [...new Set(shown)]);
   for (let tries = 0; tries < 3; tries++) {
     if (result.status !== "requires_confirmation") break;
     if (shown && unseenOf(result.data, shown).length > 0) break;
