@@ -234,9 +234,9 @@ export function PublishEffect({
       }
       notes={["This is only a reminder. It never stops you."]}
     >
-      {reminder.kind === "on" && next && (
+      {reminder.kind === "on" && next && words && (
         <p>
-          {`That is ${plural(reminder.lead, "day")} before ${dayTitle(next.start)}, when ${next.name} starts.`}
+          {`${words.tone === "late" ? `${words.sub},` : "That is"} ${plural(reminder.lead, "day")} before ${dayTitle(next.start)}, when ${next.name} starts.`}
         </p>
       )}
       {changed && (
