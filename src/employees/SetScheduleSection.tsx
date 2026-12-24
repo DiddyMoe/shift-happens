@@ -1,13 +1,15 @@
+import { useEffect, useRef, type RefObject } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import { DirtyBar } from "../components/DirtyBar";
 import { LoadError, RecordFeedback } from "../RecordControls";
+import { useAnnouncement } from "../lib/announce";
 import { shortWeekdays, weekdayNames } from "../lib/calendar";
 import { formatHours } from "../lib/duration";
 import type { Employee } from "../lib/employees";
-import { magnetStyle } from "../lib/magnetColor";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
 import { isActive, statusSuffix } from "../lib/records";
 import {
   getSetSchedule,
@@ -15,6 +17,8 @@ import {
   type SetSchedule,
 } from "../lib/setSchedules";
 import { listShiftTemplates, type ShiftTemplate } from "../lib/shiftTemplates";
+import { timeOfDayClass } from "../lib/timeOfDay";
+import { hoursSentence } from "./sentences";
 
 interface Draft {
   repeat_weeks: 1 | 2;
@@ -23,26 +27,6 @@ interface Draft {
 
 const templateOptionLabel = (t: ShiftTemplate) =>
   `${t.name} (${t.start_time}–${t.end_time})${statusSuffix(t)}`;
-
-function formatTargetSummary(employee: Employee, weeks: 1 | 2): string | null {
-  const parts: string[] = [];
-  if (
-    employee.minimum_paid_minutes !== null &&
-    employee.minimum_period !== "none"
-  ) {
-    const unit = employee.minimum_period === "two_week" ? "2w" : "wk";
-    parts.push(`min ${formatHours(employee.minimum_paid_minutes)}/${unit}`);
-  }
-  if (
-    employee.maximum_paid_minutes !== null &&
-    employee.maximum_period !== "none"
-  ) {
-    const unit = employee.maximum_period === "two_week" ? "2w" : "wk";
-    parts.push(`max ${formatHours(employee.maximum_paid_minutes)}/${unit}`);
-  }
-  if (!parts.length) return null;
-  return `Target (${weeks === 2 ? "2-week" : "weekly"}): ${parts.join(" · ")}`;
-}
 
 /** The employee's standing pattern: one shift or none for each weekday. */
 export function SetScheduleSection({
@@ -55,6 +39,21 @@ export function SetScheduleSection({
   const saved = useCommandQuery(employee.id, () => getSetSchedule(employee.id));
   const templates = useCommandQuery("all", () => listShiftTemplates("all"));
   const mutation = useRecordMutation();
+  // Reading back a save remounts the form and takes away the Save button, so
+  // focus the heading afterwards.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (saved.loading || templates.loading || !refocus.current) return;
+    refocus.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body)
+      heading.current?.focus({ preventScroll: true });
+  }, [saved.loading, templates.loading]);
+  function readBack() {
+    refocus.current = true;
+    saved.reload();
+  }
   useOtherScreenChanges(() => {
     templates.reload();
     if (!edits.dirty) saved.reload();
@@ -62,17 +61,21 @@ export function SetScheduleSection({
   // Keep the last read while refreshing so an open draft stays mounted.
   const schedule = saved.stale ? null : saved.data;
   const error = saved.error || templates.error;
+  const loading = !error && (!schedule || !templates.data);
+  useAnnouncement(loading ? "Loading set schedule…" : null);
   return (
     <section>
       {error ? (
         <>
           <header>
-            <h3>Set schedule</h3>
+            <h3 ref={heading} tabIndex={-1}>
+              Set schedule
+            </h3>
           </header>
           <LoadError
             message={error}
             onRetry={() => {
-              saved.reload();
+              readBack();
               templates.reload();
             }}
           />
@@ -80,14 +83,17 @@ export function SetScheduleSection({
       ) : !schedule || !templates.data ? (
         <>
           <header>
-            <h3>Set schedule</h3>
+            <h3 ref={heading} tabIndex={-1}>
+              Set schedule
+            </h3>
           </header>
-          <p role="status">Loading set schedule…</p>
+          <p>Loading set schedule…</p>
         </>
       ) : (
         <SetScheduleForm
           // A new revision replaces the draft with what was saved.
           key={schedule.revision}
+          headingRef={heading}
           employee={employee}
           saved={schedule}
           templates={templates.data}
@@ -107,10 +113,18 @@ export function SetScheduleSection({
                 success: draft.days.some(Boolean)
                   ? "Set schedule saved."
                   : "Set schedule removed.",
-                onSuccess: saved.reload,
+                onSuccess: readBack,
               },
             )
           }
+          onNothingToSave={() => {
+            mutation.setFeedback({
+              message: "No changes to save.",
+              stale: false,
+              failed: false,
+            });
+            readBack();
+          }}
         />
       )}
       <RecordFeedback
@@ -118,7 +132,7 @@ export function SetScheduleSection({
         busy={mutation.busy}
         onReload={() => {
           mutation.setFeedback(null);
-          saved.reload();
+          readBack();
         }}
         reloadLabel="Reload the saved set schedule and discard edits"
       />
@@ -127,19 +141,23 @@ export function SetScheduleSection({
 }
 
 function SetScheduleForm({
+  headingRef,
   employee,
   saved,
   templates,
   edits,
   busy,
   onSave,
+  onNothingToSave,
 }: {
+  headingRef: RefObject<HTMLHeadingElement | null>;
   employee: Employee;
   saved: SetSchedule;
   templates: readonly ShiftTemplate[];
   edits: DraftSwitch;
   busy: boolean;
   onSave: (draft: Draft) => void;
+  onNothingToSave: () => void;
 }) {
   const initial: Draft = { repeat_weeks: saved.repeat_weeks, days: saved.days };
   const [draft, setDraft] = useGuardedDraft(initial, edits);
@@ -222,24 +240,32 @@ function SetScheduleForm({
   });
   const totalShifts = weekStats.reduce((sum, w) => sum + w.count, 0);
   const totalMinutes = weekStats.reduce((sum, w) => sum + w.minutes, 0);
-  const targetSummary = formatTargetSummary(employee, draft.repeat_weeks);
 
   const headerSummary =
     totalShifts === 0
       ? "Not set"
-      : `${totalShifts} set ${totalShifts === 1 ? "shift" : "shifts"} · ${formatHours(totalMinutes)}${draft.repeat_weeks === 2 ? " / 2 wks" : " / wk"}`;
+      : `${totalShifts} set ${totalShifts === 1 ? "shift" : "shifts"}, ${formatHours(totalMinutes)} ${draft.repeat_weeks === 2 ? "every two weeks" : "a week"}`;
 
   return (
     <>
       <header>
-        <h3>Set schedule</h3>
+        <h3 ref={headingRef} tabIndex={-1}>
+          Set schedule
+        </h3>
         <span className="display set-schedule-summary">{headerSummary}</span>
       </header>
       <form
         className="set-schedule"
         onSubmit={(e) => {
           e.preventDefault();
-          if (dirty && !busy) onSave(draft);
+          if (!dirty || busy) return;
+          // With no shifts before or now, there is nothing to save.
+          if (draft.days.some(Boolean) || saved.days.some(Boolean)) {
+            onSave(draft);
+          } else {
+            setDraft(initial);
+            onNothingToSave();
+          }
         }}
       >
         <DirtyBar
@@ -250,18 +276,16 @@ function SetScheduleForm({
         />
         <div className="set-schedule-intro">
           <p className="muted">
-            Generation offers {employee.display_name} these shifts first. Time
-            off, restrictions, and work rules still apply.
+            A new draft gives {employee.display_name} these shifts first. Time
+            off, restrictions and work rules still apply.
           </p>
-          {targetSummary && (
-            <span className="tag tag-muted">{targetSummary}</span>
-          )}
+          <span className="tag tag-muted">{hoursSentence(employee)}</span>
         </div>
         <div className="set-schedule-bar">
           <div
             className="segmented"
             role="group"
-            aria-label="Set schedule repeat cadence"
+            aria-label="How often it repeats"
           >
             <button
               type="button"
@@ -307,7 +331,11 @@ function SetScheduleForm({
                   type="button"
                   className="btn btn-quiet btn-sm"
                   disabled={busy}
-                  onClick={clearAll}
+                  onClick={(event) => {
+                    // This button goes away with the last shift.
+                    focusNearestHeading(event);
+                    clearAll();
+                  }}
                 >
                   Clear all
                 </button>
@@ -319,7 +347,7 @@ function SetScheduleForm({
           <div
             className="pill-row"
             role="group"
-            aria-label="Clinical rotation presets"
+            aria-label="Common patterns"
             style={{ marginBottom: 8 }}
           >
             <span className="fine-print" style={{ alignSelf: "center" }}>
@@ -370,7 +398,7 @@ function SetScheduleForm({
         {draft.repeat_weeks === 2 && (
           <p className="field-help" style={{ margin: 0 }}>
             Week 1 is the week that holds the two-week pay period start in
-            Settings.
+            Rules.
           </p>
         )}
         {weeks.map((week) => {
@@ -379,7 +407,7 @@ function SetScheduleForm({
             <fieldset key={week} className="set-schedule-week-block">
               <legend className="set-schedule-week-head">
                 <span className="set-schedule-week-label">
-                  {weeks.length > 1 ? `Week ${week + 1}` : "Weekly pattern"}
+                  {weeks.length > 1 ? `Week ${week + 1}` : "Each week"}
                 </span>
                 <span className="display set-schedule-week-total">
                   {stats.count === 0
@@ -396,8 +424,7 @@ function SetScheduleForm({
                   return (
                     <div
                       key={name}
-                      className={`set-day-card${chosen ? " has-shift" : ""}${isWeekend ? " is-weekend" : ""}`}
-                      style={chosen ? magnetStyle(chosen.color_hex) : undefined}
+                      className={`set-day-card${chosen ? ` has-shift ${timeOfDayClass[chosen.is_night_shift ? "night" : chosen.time_of_day]}` : ""}${isWeekend ? " is-weekend" : ""}`}
                     >
                       <label className="set-day-label">
                         <span className="set-day-head">
@@ -442,7 +469,7 @@ function SetScheduleForm({
           );
         })}
         {readOnly && (
-          <p className="muted">Archived employees can&rsquo;t be changed.</p>
+          <p className="muted">Archived people can&rsquo;t be changed.</p>
         )}
       </form>
     </>
