@@ -134,9 +134,19 @@ function Share({
   );
 }
 
-function dateLabel(date: string, count: number) {
-  const formatted = displayLocalDate(date);
-  return count > 1 ? `${formatted} × ${count}` : formatted;
+interface DateCount {
+  date: string;
+  count: number;
+}
+
+/** Earliest first. Sorted before formatting: as text, Apr is before Jan. */
+function dateLabels(dates: DateCount[]) {
+  return dates
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .map(({ date, count }) => {
+      const formatted = displayLocalDate(date);
+      return count > 1 ? `${formatted} × ${count}` : formatted;
+    });
 }
 
 export function FairnessHistory({
@@ -366,8 +376,8 @@ function History({
         nights: number;
         shifts: number;
         holidays: number;
-        nightDates: string[];
-        weekendDates: string[];
+        nightDates: DateCount[];
+        weekendDates: DateCount[];
       }
     >();
     function ensure(id: string, name: string) {
@@ -398,10 +408,10 @@ function History({
       row.shifts += d.shifts;
       row.nights += d.nights;
       row.holidays += d.holidays;
-      if (d.nights) row.nightDates.push(dateLabel(d.date, d.nights));
+      if (d.nights) row.nightDates.push({ date: d.date, count: d.nights });
       if (weekends.get(d.date)) {
         row.weekends += d.shifts;
-        row.weekendDates.push(dateLabel(d.date, d.shifts));
+        row.weekendDates.push({ date: d.date, count: d.shifts });
       }
     }
     return [...totals.values()].map((r) => ({
@@ -409,8 +419,8 @@ function History({
       employee: employees.get(r.id),
       nightShare: r.shifts ? r.nights / r.shifts : -1,
       weekendShare: r.shifts ? r.weekends / r.shifts : -1,
-      nightDates: r.nightDates.sort(),
-      weekendDates: r.weekendDates.sort(),
+      nightDates: dateLabels(r.nightDates),
+      weekendDates: dateLabels(r.weekendDates),
     }));
   }, [staff.data, work.data]);
 
