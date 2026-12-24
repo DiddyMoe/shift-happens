@@ -192,13 +192,16 @@ export function Backup({
     setEarlierProblem("");
     const status = confirmation
       ? await save.confirm()
-      : await save.start(
-          () =>
-            chooseBackupDestination(
-              preservationFilename ?? screen.default_filename,
-            ),
-          createBackup,
-        );
+      : await save.start(async () => {
+          if (preservationFilename)
+            return chooseBackupDestination(preservationFilename);
+          // The suggested name holds the time, and this page may have been
+          // open for hours.
+          const { default_filename } = await getBackupScreen()
+            .then(readCommandResult)
+            .catch(() => screen);
+          return chooseBackupDestination(default_filename);
+        }, createBackup);
     if (status && status !== "requires_overwrite" && status !== "canceled")
       reload();
   }
