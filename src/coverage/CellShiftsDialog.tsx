@@ -20,6 +20,7 @@ import {
 interface Row {
   readonly id: number;
   readonly shiftId: string;
+  /** Kept while another shift is tried, so use `startOf` to read it. */
   readonly start: number;
   readonly count: string;
 }
@@ -30,11 +31,6 @@ const countOf = (text: string) => {
     ? count
     : null;
 };
-
-/** Only a shift in the small hours can belong to the day before it starts. */
-const canStartNextDay = (shift: ShiftTemplate, start: number) =>
-  !isOvernightShift(shift) &&
-  (start === 1 || Number(clock(shift.start_time)) < 600);
 
 /** Which shifts one cell's number stands for. Nothing here is saved yet. */
 export function CellShiftsDialog({
@@ -73,11 +69,19 @@ export function CellShiftsDialog({
   );
   const [problem, setProblem] = useState("");
   const shiftOf = (id: string) => shifts.find((shift) => shift.id === id);
+  /** Only a shift in the small hours can belong to the day before it starts,
+   * or one that is saved that way. */
+  const canStartNextDay = (shift: ShiftTemplate) =>
+    !isOvernightShift(shift) &&
+    (Number(clock(shift.start_time)) < 600 ||
+      lines.some((line) => line.shiftId === shift.id && line.start === 1));
+  const startOf = (row: Row, shift: ShiftTemplate) =>
+    canStartNextDay(shift) ? row.start : 0;
   const result = rows.map((row): NeedLine | null => {
     const shift = shiftOf(row.shiftId);
     const count = countOf(row.count);
     if (!shift || count === null) return null;
-    const { start, end } = timingFor(shift, row.start);
+    const { start, end } = timingFor(shift, startOf(row, shift));
     return { shiftId: shift.id, start, end, count };
   });
   const complete = result.filter((line) => line !== null);
@@ -173,7 +177,7 @@ export function CellShiftsDialog({
                   <select
                     value={row.shiftId}
                     onChange={(event) =>
-                      change(row.id, { shiftId: event.target.value, start: 0 })
+                      change(row.id, { shiftId: event.target.value })
                     }
                   >
                     {!row.shiftId && <option value="">Pick a shift</option>}
@@ -213,7 +217,7 @@ export function CellShiftsDialog({
                 >
                   Remove
                 </button>
-                {shift && canStartNextDay(shift, row.start) && (
+                {shift && canStartNextDay(shift) && (
                   <label className="wn-shift-next">
                     <input
                       type="checkbox"
