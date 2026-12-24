@@ -365,7 +365,9 @@
     color: var(--accent-ink);
     font-size: 11px;
   }
-  .main-content:has(.dirty-bar) {
+  /* Every pane that can scroll under the bar: only the element that scrolls
+     keeps a focused field clear of it. */
+  :is(.main-content, .setup-shell, .setup-pane, .people-sheet):has(.dirty-bar) {
     scroll-padding-bottom: 84px;
   }
   .dirty-dot {
