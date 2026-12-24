@@ -4,7 +4,9 @@ import { App } from "./App";
 import { Backup, RestoreSection } from "./Backup";
 import { CopyButton } from "./components/CopyPath";
 import { FirstLaunch } from "./FirstLaunch";
+import { useNavigate } from "react-router";
 import { useAnnouncement } from "./lib/announce";
+import { focusNearestHeading } from "./lib/focusNearestHeading";
 import {
   classificationLabels,
   getStartupStatus,
@@ -12,6 +14,7 @@ import {
 } from "./lib/startup";
 
 export function StartupGate() {
+  const navigate = useNavigate();
   const [created, setCreated] = useState<StartupReport | null>(null);
   const { currentData, error, reload } = useCommandQuery(
     created ? null : "startup",
@@ -39,6 +42,11 @@ export function StartupGate() {
       )
     : [];
   const paused = report && !report.ready && !report.needs_creation;
+  useAnnouncement(
+    !report && !error && showLoading
+      ? "Checking your local workspace before opening."
+      : null,
+  );
   useAnnouncement(error, "assertive");
   useAnnouncement(
     paused
@@ -56,7 +64,16 @@ export function StartupGate() {
 
   if (report?.ready) return <App startup={report} />;
   if (report?.needs_creation)
-    return <FirstLaunch report={report} onCreated={setCreated} />;
+    return (
+      <FirstLaunch
+        report={report}
+        onCreated={(next) => {
+          // A new workspace has nothing in its Inbox yet.
+          if (next.ready) void navigate("/", { replace: true });
+          setCreated(next);
+        }}
+      />
+    );
   if (!report && !error && !showLoading) return null;
 
   return (
@@ -78,14 +95,21 @@ export function StartupGate() {
               : "Opening Shift Happens…"}
           </h1>
           {!report && !error && (
-            <p className="status-line" role="status">
+            <p className="status-line">
               Checking your local workspace before opening.
             </p>
           )}
           {error && (
             <div className="notice notice-error">
               <p>{error}</p>
-              <button type="button" className="btn btn-sm" onClick={reload}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={(event) => {
+                  focusNearestHeading(event);
+                  reload();
+                }}
+              >
                 Try again
               </button>
             </div>

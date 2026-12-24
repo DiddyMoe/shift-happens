@@ -119,23 +119,28 @@ export function FirstLaunch({
         <div className="first-launch-start">
           <h1>Plan your department’s shifts</h1>
           <p className="first-launch-lede">
-            Shift templates, positions and holidays are filled in for you.
-            Change anything you like.
+            Shifts, positions and holidays are filled in for you. Change
+            anything you like.
           </p>
           <div className="first-launch-actions">
+            {/* Not disabled while busy: a disabled button would drop keyboard
+                focus, and the restore question returns focus here. */}
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy}
-              onClick={() => void create()}
+              aria-disabled={busy}
+              onClick={() => {
+                if (!busy) void create();
+              }}
             >
               {creating ? "Setting up…" : "Start new"}
             </button>
             <button
               type="button"
               className="btn"
-              disabled={busy}
+              aria-disabled={busy}
               onClick={() => {
+                if (busy) return;
                 setError("");
                 void restore.choose();
               }}
