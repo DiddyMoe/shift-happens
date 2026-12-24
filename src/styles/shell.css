@@ -446,8 +446,15 @@
   :root[data-theme^="high-contrast"] .main-content {
     border-color: var(--rule-strong);
   }
+  /* Most pages are as tall as this box, so they get what a notice leaves. */
+  @media screen {
+    .main-content:has(> .shell-notices) {
+      display: grid;
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+      align-items: start;
+    }
+  }
   .shell-notices {
-    margin: 0 auto;
     padding: 16px 32px 0;
   }
   .shell-notices .notice {
