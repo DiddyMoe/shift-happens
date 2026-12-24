@@ -17,36 +17,44 @@ interface TimeOff {
   pto: readonly PtoEntry[];
 }
 
-/** What keeps them away on one date, the firmest first. */
+/** Everything that keeps them away on one date, the firmest first. An entry
+ * for part of the day never hides one for the whole day. */
 function awayOn(date: string, { availability, pto }: TimeOff) {
   const covers = (entry: { start_date: string; end_date: string }) =>
     entry.start_date <= date && entry.end_date >= date;
-  const clock = (entry: AvailabilityEntry | PtoEntry) =>
-    entry.is_full_day ? "" : ` ${entry.start_time}–${entry.end_time}`;
-  const leave = pto.filter(covers);
-  const approved = leave.find((entry) => entry.status === "approved");
-  if (approved)
-    return {
-      hatch: approved.is_full_day ? "hatch-off" : "",
-      text: `${ptoLabels.approved} time off${clock(approved)}`,
-    };
-  const blocked = availability.find(
-    (entry) =>
-      covers(entry) &&
-      (entry.entry_type === "unavailable" || entry.entry_type === "hard_block"),
-  );
-  if (blocked)
-    return {
-      hatch: blocked.is_full_day ? "hatch-off" : "",
-      text: `${availabilityLabels[blocked.entry_type]}${clock(blocked)}`,
-    };
-  const asked = leave.find((entry) => entry.status === "requested");
-  return asked
-    ? {
-        hatch: asked.is_full_day ? "hatch-asked" : "",
-        text: `${ptoLabels.requested} time off${clock(asked)}`,
-      }
-    : null;
+  const away = (
+    entry: AvailabilityEntry | PtoEntry,
+    label: string,
+    hatch: string,
+  ) => ({
+    hatch: entry.is_full_day ? hatch : "",
+    text: entry.is_full_day
+      ? label
+      : `${label} ${entry.start_time}–${entry.end_time}`,
+  });
+  const leave = (status: "approved" | "requested", hatch: string) =>
+    pto
+      .filter((entry) => entry.status === status && covers(entry))
+      .map((entry) => away(entry, `${ptoLabels[status]} time off`, hatch));
+  const entries = [
+    ...leave("approved", "hatch-off"),
+    ...availability
+      .filter(
+        (entry) =>
+          (entry.entry_type === "unavailable" ||
+            entry.entry_type === "hard_block") &&
+          covers(entry),
+      )
+      .map((entry) =>
+        away(entry, availabilityLabels[entry.entry_type], "hatch-off"),
+      ),
+    ...leave("requested", "hatch-asked"),
+  ];
+  if (!entries.length) return null;
+  return {
+    hatch: entries.find((entry) => entry.hatch)?.hatch ?? "",
+    text: [...new Set(entries.map((entry) => entry.text))].join(", "),
+  };
 }
 
 /** One small box for each day of the schedule. A shift opens on the board. */
