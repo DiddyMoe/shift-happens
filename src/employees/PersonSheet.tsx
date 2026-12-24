@@ -74,6 +74,8 @@ import {
 import { SetScheduleSection } from "./SetScheduleSection";
 import { UsualWeek } from "./UsualWeek";
 
+type ListQuery<T> = ReturnType<typeof useCommandQuery<readonly T[]>>;
+
 export interface PersonSheetHandle {
   /** Saves the open fact. False when it could not be saved. */
   save: () => Promise<boolean>;
@@ -111,8 +113,9 @@ export function PersonSheet({
   schedule: Schedule | null | undefined;
   /** Their paid minutes in the schedule. Null while they are not known. */
   minutes: number | null;
-  templates: readonly ShiftTemplate[] | null;
-  positions: readonly Position[] | null;
+  /** All of them, for the names in the facts. */
+  templates: ListQuery<ShiftTemplate>;
+  positions: ListQuery<Position>;
   /** The fact a link asked for. */
   opened: Fact | null;
   showShifts: boolean;
@@ -292,18 +295,31 @@ export function PersonSheet({
           rules.data.filter(isActive),
           shiftBlocks.data.filter(isActive).map((block) => ({
             id: block.shift_template_id,
-            list: templates,
+            list: templates.data,
           })),
           positionBlocks.data.filter(isActive).map((block) => ({
             id: block.shift_position_id,
-            list: positions,
+            list: positions.data,
           })),
         )
       : null;
-  const blockedError = rules.error || shiftBlocks.error || positionBlocks.error;
+  // Names read before stay in use when reading them again fails.
+  const templatesError = templates.data ? "" : templates.error;
+  const positionsError = positions.data ? "" : positions.error;
+  function reloadNames() {
+    templates.reload();
+    positions.reload();
+  }
+  const blockedError =
+    rules.error ||
+    shiftBlocks.error ||
+    positionBlocks.error ||
+    (shiftBlocks.data?.some(isActive) && templatesError) ||
+    (positionBlocks.data?.some(isActive) && positionsError);
+  const setError = setSchedule.error || templatesError;
   const setLines =
-    setSchedule.data && templates
-      ? setScheduleSentences(setSchedule.data, templates)
+    setSchedule.data && templates.data
+      ? setScheduleSentences(setSchedule.data, templates.data)
       : null;
   const more = (upcoming.data?.[0]?.total ?? 0) - (upcoming.data?.length ?? 0);
   const timeOffHref = `/availability-pto?employee=${encodeURIComponent(id)}`;
@@ -475,7 +491,7 @@ export function PersonSheet({
         data={data}
         shifts={shifts}
         rules={rules.data?.filter(isActive) ?? null}
-        templates={templates?.filter(isActive) ?? []}
+        templates={templates.data?.filter(isActive) ?? []}
         caption={
           schedule
             ? `shifts on each day, ${span}`
@@ -508,7 +524,10 @@ export function PersonSheet({
           blockedError ? (
             <LoadError
               message={blockedError}
-              onRetry={() => reloadFacts.current()}
+              onRetry={() => {
+                reloadFacts.current();
+                reloadNames();
+              }}
             />
           ) : blocked ? (
             <Lines lines={blocked} none="Nothing is blocked" />
@@ -518,10 +537,13 @@ export function PersonSheet({
         )}
         {panelFact(
           "set",
-          setSchedule.error ? (
+          setError ? (
             <LoadError
-              message={setSchedule.error}
-              onRetry={setSchedule.reload}
+              message={setError}
+              onRetry={() => {
+                setSchedule.reload();
+                reloadNames();
+              }}
             />
           ) : setLines ? (
             <Lines lines={setLines} none="No set schedule" />

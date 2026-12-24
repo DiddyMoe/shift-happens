@@ -140,6 +140,8 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
   useOtherScreenChanges(() => {
     list.reload();
     dashboard.reload();
+    templates.reload();
+    positions.reload();
   });
 
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -610,8 +612,8 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
                 headingRef={heading}
                 schedule={dashboard.data ? schedule : undefined}
                 minutes={minutes ? (minutes[selection.employee.id] ?? 0) : null}
-                templates={templates.data}
-                positions={positions.data}
+                templates={templates}
+                positions={positions}
                 opened={selection.opened}
                 showShifts={selection.showShifts}
                 edits={edits}
