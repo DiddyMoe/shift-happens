@@ -13,7 +13,7 @@ import { errorText } from "../lib/recordFeedback";
  * copy first, and the next startup installs that copy. */
 export function useRestore() {
   const [phase, setPhase] = useState<
-    "idle" | "checking" | "confirm" | "restoring"
+    "idle" | "checking" | "confirm" | "restoring" | "restarting"
   >("idle");
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [failure, setFailure] = useState<AppError | null>(null);
@@ -71,12 +71,19 @@ export function useRestore() {
       // Success keeps the restoring state; the backend restarts the app.
       if (result.status === "success") return;
       setPreview(null);
-      setPhase("idle");
-      if ("error" in result) setFailure(result.error);
-      else
+      if ("error" in result) {
+        setFailure(result.error);
+        // The data is already closed, so the page stays blocked until the
+        // backend restarts the app.
+        if (result.error.context.stage === "restarting") {
+          setPhase("restarting");
+          return;
+        }
+      } else
         setNotice(
           "Something unexpected happened while restoring. Nothing was changed.",
         );
+      setPhase("idle");
     } catch (error) {
       setPreview(null);
       setPhase("idle");

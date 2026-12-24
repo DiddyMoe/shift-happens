@@ -85,6 +85,12 @@ fn pending_error() -> AppError {
         "A restore is already waiting to be applied. Close all Shift Happens windows and open it again.",
     )
 }
+/// A failure after the pool closed. The window shows the reason until the restart.
+fn restarting(message: &'static str) -> AppError {
+    let mut error = restore_failed(message);
+    error.context.stage = Some("restarting");
+    error
+}
 fn startup_blocked() -> AppError {
     restore_failed(
         "The restore could not be completed. Close all Shift Happens windows and open it again.",
@@ -691,14 +697,15 @@ pub async fn apply(
         pool.close().await;
         match save_current(paths, clock.clone(), runtime).await {
             Ok(path) => safety_backup = Some(path),
-            Err(_) => {
+            Err(cause) => {
                 remove_quietly(&staged.path);
+                let mut error = restarting(
+                    "Your current data could not be saved, so nothing was restored. Shift Happens will restart.",
+                );
+                error.context.cause = Some(cause.code);
+                error.context.sqlite_code = cause.context.sqlite_code;
                 return ApplyOutcome {
-                    result: CommandResult::Failure {
-                        error: restore_failed(
-                            "Your current data could not be saved, so nothing was restored. Shift Happens will restart.",
-                        ),
-                    },
+                    result: CommandResult::Failure { error },
                     restart: Some(guard),
                 };
             }
@@ -722,7 +729,7 @@ pub async fn apply(
     if !written {
         remove_quietly(&staged.path);
         let error = if live.is_some() {
-            restore_failed(
+            restarting(
                 "The restore could not be scheduled. Your data was not changed. Shift Happens will restart.",
             )
         } else {

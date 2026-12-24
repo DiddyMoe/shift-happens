@@ -19,6 +19,9 @@
     display: grid;
     gap: 8px;
   }
+  .bk-last-run > p {
+    margin: 0;
+  }
   .bk-action-row {
     width: 100%;
     display: flex;

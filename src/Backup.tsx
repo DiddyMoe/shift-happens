@@ -1,11 +1,11 @@
 import { useFileSave } from "./hooks/useFileSave";
 import { CopyPath } from "./components/CopyPath";
 import { useAsyncQuery } from "./hooks/useCommandQuery";
-import { useModalDialog } from "./hooks/useModalDialog";
+import { openModal, useModalDialog } from "./hooks/useModalDialog";
 import { useRestore } from "./hooks/useRestore";
 import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
 import { Confirmation, LoadError } from "./RecordControls";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BACKUP_STALE_DAYS,
   backupAgeDays,
@@ -16,6 +16,7 @@ import {
   type BackupRun,
   type RestorePreview,
 } from "./lib/backup";
+import { onAppEvent } from "./lib/appEvents";
 import { readCommandResult, type AppError } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
 import { useAnnouncement } from "./lib/announce";
@@ -141,7 +142,24 @@ export function Backup({
       warnings: result.status === "success" ? (result.warnings ?? []) : [],
     };
   });
-  const { loading } = history;
+  const { loading, reload } = history;
+  // A backup still running from an earlier visit reports to a screen that is
+  // gone, so its outcome shows here. The history leaves out a backup that
+  // stopped before it began writing, so a problem also gets its own notice.
+  const [earlierProblem, setEarlierProblem] = useState("");
+  useEffect(() => {
+    const opened = performance.now();
+    return onAppEvent("operation", ({ command, started, status, message }) => {
+      if (command !== "create_manual_backup" || started >= opened) return;
+      if (status === "requires_overwrite")
+        setEarlierProblem(
+          "The backup you started earlier stopped because the file you chose already exists. No file was written. Start the backup again to replace the file or choose another name.",
+        );
+      else if (status !== "success" && message)
+        setEarlierProblem(`The backup you started earlier failed. ${message}`);
+      reload();
+    });
+  }, [reload]);
   const screen = history.data?.screen;
   const save = useFileSave<BackupFile>("Backup");
   const {
@@ -164,10 +182,14 @@ export function Backup({
   // is read aloud.
   useAnnouncement(file ? "Backup saved and verified." : "", "polite", file);
   useAnnouncement(notice);
+  useAnnouncement(loading ? "Loading backup details…" : null);
   useAnnouncement(failure?.message, "assertive", failure);
+  useAnnouncement(earlierProblem, "assertive");
   useAnnouncement(warnings.map((warning) => warning.message).join(" "));
+  const waiting = busy || loading || !!confirmation;
   async function start() {
     if (!screen) return;
+    setEarlierProblem("");
     const status = confirmation
       ? await save.confirm()
       : await save.start(
@@ -178,7 +200,7 @@ export function Backup({
           createBackup,
         );
     if (status && status !== "requires_overwrite" && status !== "canceled")
-      history.reload();
+      reload();
   }
   return (
     <section
@@ -245,8 +267,13 @@ export function Backup({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || loading || !screen || !!confirmation}
-              onClick={() => void start()}
+              disabled={!screen}
+              // Stays focusable while it works, so focus is not lost.
+              aria-disabled={waiting}
+              onClick={() => {
+                // While a confirmation is open, start() would replace the file.
+                if (!waiting) void start();
+              }}
             >
               {busy
                 ? "Backing up…"
@@ -255,11 +282,7 @@ export function Backup({
                   : "Back up now…"}
             </button>
           </div>
-          {loading && (
-            <p className="status-line" role="status">
-              Loading backup details…
-            </p>
-          )}
+          {loading && <p className="status-line">Loading backup details…</p>}
           {busy && (
             <p className="status-line">
               Backing up and checking the copy… Keep Shift Happens open.
@@ -313,6 +336,9 @@ export function Backup({
           <BackupWarnings warnings={failure.context.cleanup_warnings ?? []} />
         </div>
       )}
+      {earlierProblem && (
+        <p className="notice notice-error">{earlierProblem}</p>
+      )}
       {warnings.length > 0 && (
         <div className="notice notice-warn">
           <BackupWarnings warnings={warnings} />
@@ -352,20 +378,29 @@ function contents(preview: RestorePreview) {
   return [counts, latest].filter(Boolean).join("; ");
 }
 
-/** Shown after a confirmed restore until the window closes for the restart. */
-function RestoringDialog() {
+/** Shown after a confirmed restore until the window closes for the restart. A
+ * failure after the data was closed also ends in a restart. */
+function RestoringDialog({ failure }: { failure: AppError | null }) {
   const dialog = useModalDialog();
   return (
     <dialog
+      closedby="none"
       ref={dialog}
       tabIndex={-1}
       className="dialog"
       aria-labelledby="restoring-title"
       aria-describedby="restoring-detail"
       onCancel={(event) => event.preventDefault()}
+      onClose={(event) => {
+        // A repeated Escape can close it even though cancel was prevented.
+        const modal = event.currentTarget;
+        if (!modal.open) openModal(modal);
+      }}
     >
-      <h2 id="restoring-title">Restoring…</h2>
-      <p id="restoring-detail">Shift Happens will restart.</p>
+      <h2 id="restoring-title">{failure ? "Restore failed" : "Restoring…"}</h2>
+      <p id="restoring-detail">
+        {failure?.message ?? "Shift Happens will restart."}
+      </p>
     </dialog>
   );
 }
@@ -494,7 +529,7 @@ export function RestoreSteps({
   const { phase, preview, failure, notice } = restore;
   return (
     <>
-      {failure && (
+      {failure && phase !== "restarting" && (
         <div className="notice notice-error">
           <p>{failure.message}</p>
           {failure.context.recovery_path && (
@@ -511,7 +546,9 @@ export function RestoreSteps({
           onCancel={restore.cancel}
         />
       )}
-      {phase === "restoring" && <RestoringDialog />}
+      {(phase === "restoring" || phase === "restarting") && (
+        <RestoringDialog failure={failure} />
+      )}
     </>
   );
 }
@@ -537,8 +574,11 @@ export function RestoreSection({
       <button
         type="button"
         className="btn"
-        disabled={restore.phase !== "idle"}
-        onClick={() => void restore.choose()}
+        // Stays focusable while it works, so focus returns here afterward.
+        aria-disabled={restore.phase !== "idle"}
+        onClick={() => {
+          if (restore.phase === "idle") void restore.choose();
+        }}
       >
         {restore.phase === "checking"
           ? "Checking the backup…"

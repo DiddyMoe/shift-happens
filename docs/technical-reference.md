@@ -1176,7 +1176,10 @@ never swapped in place:
    SHA-256, closes the database pool, saves a safety copy of the live database
    to `restore-backups/shift-happens-before-restore-<time>.sqlite` (skipped on
    first launch and blocked startup, where there is no pool), writes
-   `restore-pending.json`, and restarts the app.
+   `restore-pending.json`, and restarts the app. If the safety copy or the
+   marker cannot be written once the pool is closed, nothing is restored: a
+   dialog gives the reason for about 10 seconds, then the app restarts with the
+   existing data.
 3. **Apply (on startup):** Moves the live database and sidecars into
    `restore-backups/replaced-<time>/` (retrying ~10 s for Windows file locks),
    moves the staged file into place, verifies its SHA-256, and removes the

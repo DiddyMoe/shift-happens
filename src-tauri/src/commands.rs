@@ -306,12 +306,18 @@ async fn apply_database_restore(
     )
     .await;
     if let Some(guard) = outcome.restart {
-        // Let this response reach the window first. A restart requested from a
+        // Let this response reach the window first, and leave the reason for a
+        // failure on screen long enough to read. A restart requested from a
         // command runs the normal exit path, which releases the single-instance
         // mutex before the next process starts and applies the restore.
+        let delay = if matches!(outcome.result, CommandResult::Success { .. }) {
+            std::time::Duration::from_millis(750)
+        } else {
+            std::time::Duration::from_secs(10)
+        };
         let handle = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(750));
+            std::thread::sleep(delay);
             handle.request_restart();
             drop(guard);
         });

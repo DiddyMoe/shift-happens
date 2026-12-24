@@ -100,7 +100,8 @@ export const stageDatabaseRestore = (sourcePath: string | null) =>
   desktopInvoke<RestorePreview>("stage_database_restore", {
     request: { source_path: sourcePath },
   });
-/** On success (and on a failure after the data was closed) the app restarts. */
+/** The app restarts on success, and on a failure after the data was closed,
+ * whose error has the `restarting` stage. */
 export const applyDatabaseRestore = (stagedId: string) =>
   desktopInvoke<RestoreScheduled>("apply_database_restore", {
     request: { staged_id: stagedId },
