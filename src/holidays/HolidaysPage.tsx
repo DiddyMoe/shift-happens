@@ -31,7 +31,7 @@ import {
 } from "../lib/holidays";
 import { readCommandResult } from "../lib/ipc";
 import { shortMonths } from "../lib/calendar";
-import { displayLocalDate } from "../lib/localDate";
+import { displayFriendlyDate, displayLocalDate } from "../lib/localDate";
 import { CollisionList } from "./CollisionList";
 import { HolidayForm } from "./HolidayForm";
 import { HolidayList } from "./HolidayList";
@@ -569,7 +569,7 @@ function HolidayYearStrip({
                   disabled={disabled}
                   className={`hol-month-pill${setCls}${selCls}`}
                   aria-current={h.id === selectedId ? "true" : undefined}
-                  title={`${h.name} · ${h.resolved_date}`}
+                  title={`${h.name} · ${displayFriendlyDate(h.resolved_date!)}`}
                   onClick={() => onSelect(h)}
                 >
                   {dayNum ? `${dayNum} ` : ""}
