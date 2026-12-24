@@ -65,6 +65,10 @@ export function employeeError(data: EmployeeData): string {
   const rule = minimumRuleOf(data);
   if (rule === "hours" && (least === null || least <= 0))
     return "Enter valid minimum paid hours.";
+  if (least !== null && data.minimum_period === "week" && least > 168 * 60)
+    return "Minimum paid hours cannot exceed the 168 hours in a week.";
+  if (least !== null && data.minimum_period === "two_week" && least > 336 * 60)
+    return "Minimum paid hours cannot exceed the 336 hours in two weeks.";
   const count = data.minimum_assignment_count;
   if (
     rule === "assignments" &&

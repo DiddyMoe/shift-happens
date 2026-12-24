@@ -292,6 +292,18 @@ impl EmployeeData {
     /// here never makes an existing employee unreadable.
     pub fn normalized_for_save(self) -> AppResult<Self> {
         let data = self.normalized()?;
+        if let Some(min) = data.minimum_paid_minutes {
+            if data.minimum_period == RulePeriod::Week && min > 168 * 60 {
+                return Err(invalid_employee(
+                    "The minimum paid hours cannot exceed the 168 hours in a week.",
+                ));
+            }
+            if data.minimum_period == RulePeriod::TwoWeek && min > 336 * 60 {
+                return Err(invalid_employee(
+                    "The minimum paid hours cannot exceed the 336 hours in two weeks.",
+                ));
+            }
+        }
         if let (Some(min), Some(max)) = (data.minimum_paid_minutes, data.maximum_paid_minutes) {
             let infeasible = match (data.minimum_period, data.maximum_period) {
                 (RulePeriod::Week, RulePeriod::TwoWeek) => min * 2 > max,
