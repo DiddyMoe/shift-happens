@@ -136,8 +136,9 @@ function sheetTitle() {
 /** The first of these shifts that is on screen. */
 function firstCard(ids: Iterable<string>) {
   for (const id of ids) {
+    const shift = CSS.escape(id);
     const card = document.querySelector<HTMLElement>(
-      `button[data-board-key="shift-${CSS.escape(id)}"]`,
+      `button[data-board-key="shift-${shift}"], .handoff-shell button[data-shift="${shift}"]:enabled`,
     );
     if (card) return card;
   }
@@ -366,13 +367,7 @@ export function PlanWorkspace({
       setSelectedId(linkedId);
       if (linkedRow.open_shift) setStepContext("open");
       // Without a card for it, focus stays where the add dialog returned it.
-      if (!focus) focusAfterRender(sheetTitle);
-      else
-        focusAfterRender(() =>
-          document.querySelector<HTMLElement>(
-            `button[data-board-key="shift-${CSS.escape(linkedId)}"]`,
-          ),
-        );
+      focusAfterRender(focus ? () => firstCard([linkedId]) : sheetTitle);
     } else {
       if (linkedId) {
         setSheetFor(null);

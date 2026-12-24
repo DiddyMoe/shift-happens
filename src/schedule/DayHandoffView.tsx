@@ -777,6 +777,7 @@ function OperationalDay({
                             <button
                               type="button"
                               key={a.id}
+                              data-shift={a.id}
                               className={[
                                 "handoff-bar",
                                 layout === "new"

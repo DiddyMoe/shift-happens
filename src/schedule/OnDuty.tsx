@@ -419,6 +419,7 @@ export function OnDuty({
               <button
                 key={a.id}
                 type="button"
+                data-shift={a.id}
                 className={`onduty-card${layout === "new" ? ` is-tod ${timeOfDayClass[timeOfDayOf(a)]}` : ""}${isOpen(a) ? " is-open" : ""}${a.id === selectedId ? " is-selected" : ""}`}
                 style={
                   layout === "classic"
