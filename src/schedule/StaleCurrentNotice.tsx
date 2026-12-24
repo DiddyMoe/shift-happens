@@ -1,4 +1,5 @@
 import { useAnnouncement } from "../lib/announce";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
 
 const message =
   "The saved current schedule is missing or archived. Clear the saved selection, or open a schedule and choose More › Set as current.";
@@ -21,7 +22,11 @@ export function StaleCurrentNotice({
         type="button"
         className="btn btn-sm"
         disabled={busy}
-        onClick={onClear}
+        onClick={(event) => {
+          // The notice goes away once the selection is cleared.
+          focusNearestHeading(event);
+          onClear();
+        }}
       >
         Clear saved selection
       </button>
