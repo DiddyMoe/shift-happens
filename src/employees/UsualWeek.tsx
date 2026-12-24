@@ -54,19 +54,22 @@ export function UsualWeek({
             ? "Does not work weekends"
             : blocked?.state === "blocked"
               ? `Blocked: ${blocked.blockedBy || "restriction"}`
-              : !weekend && !data.can_work_weekdays
-                ? "Only when entered as available"
-                : "";
+              : "";
         const partly =
           !why && blocked?.state === "partly"
             ? `Partly blocked: ${blocked.blockedBy}`
+            : "";
+        // A condition does not rule the day out, so it is said in words only.
+        const only =
+          !why && !weekend && !data.can_work_weekdays
+            ? "Only when entered as available"
             : "";
         return {
           weekday,
           name: weekdayNames[index],
           count: counts?.[time][index] ?? null,
           why,
-          partly,
+          notes: [why, partly, only].filter(Boolean),
         };
       }),
     };
@@ -94,12 +97,12 @@ export function UsualWeek({
           {rows.map(({ time, cells }) => (
             <tr key={time}>
               <th scope="row">{timeOfDayTitle[time]}</th>
-              {cells.map(({ weekday, name, count, why, partly }) => {
+              {cells.map(({ weekday, name, count, why, notes }) => {
                 const words = [
                   ...(count === null
                     ? []
                     : [count ? plural(count, "shift") : "No shifts"]),
-                  ...(why || partly ? [why || partly] : []),
+                  ...notes,
                 ].join(". ");
                 return (
                   <td key={weekday}>
