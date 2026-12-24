@@ -70,6 +70,9 @@ export interface ReadOnly {
 }
 
 const MOST_CHOICES = 8;
+/** What a question has room for. Cut before the texts are written, because
+ * finding the words for one shift looks at all of them. */
+const shown = <T>(items: readonly T[]) => items.slice(0, MOST_CHOICES);
 const verbLabel: Record<Verb, string> = {
   off: "Time off",
   sick: "Call-off",
@@ -146,7 +149,7 @@ export function resolve(
   ): Reading => ({
     ...base,
     message,
-    choices: choices.slice(0, MOST_CHOICES),
+    choices: shown(choices),
     ...more,
   });
   const act = (action: Action, more: Partial<Reading> = {}): Reading => ({
@@ -349,7 +352,7 @@ export function resolve(
     const away = outside();
     if (away) return away;
     const choose = (shifts: readonly Assignment[], withName = true) =>
-      shifts.map((row) => ({
+      shown(shifts).map((row) => ({
         label: `${positionLabel(row)} on ${dayText(row.schedule_date)}${withName ? `, ${label(row.assigned_employee_id!)}` : ""}`,
         text: say(
           typed(row.assigned_employee_id!),
@@ -557,7 +560,7 @@ export function resolve(
       const free = during(days).filter(isOpen);
       return ask(
         `There is no ${shiftText} on ${base.when}.`,
-        free.map((row) => ({
+        shown(free).map((row) => ({
           label: `${positionLabel(row)} on ${dayText(row.schedule_date)}, open`,
           text: say(who, shiftWords(row), dayOf(row)),
         })),
@@ -593,7 +596,7 @@ export function resolve(
     if (open.length === 0 && free.length > 1)
       return ask(
         `Whose ${shiftText}?`,
-        free.map((row) => ({
+        shown(free).map((row) => ({
           label: label(row.assigned_employee_id!),
           text: say(
             who,
@@ -683,20 +686,22 @@ export function resolve(
       ...(person.active
         ? [{ label: "Time off", text: say(typed(id), "off", when) }]
         : []),
-      ...theirs.map((row) => ({
+      ...shown(theirs).map((row) => ({
         label: `Open ${shiftPlace(row)}`,
         text: say(typed(id), "open", shiftWords(row), dayOf(row)),
       })),
       ...(person.active
-        ? distinct(
-            inDays.filter((row) => isOpen(row) && !row.locked),
-            (row) => row.schedule_date + codeAndClock(row),
+        ? shown(
+            distinct(
+              inDays.filter((row) => isOpen(row) && !row.locked),
+              (row) => row.schedule_date + codeAndClock(row),
+            ),
           ).map((row) => ({
             label: `Work ${shiftPlace(row)}`,
             text: say(typed(id), shiftWords(row), dayOf(row)),
           }))
         : []),
-      ...theirs.map((row) => ({
+      ...shown(theirs).map((row) => ({
         label: `Called off ${shiftPlace(row)}`,
         text: say(typed(id), "sick", shiftWords(row), dayOf(row)),
       })),
