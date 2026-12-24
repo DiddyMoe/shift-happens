@@ -131,6 +131,7 @@ export function HolidayForm({
         <legend>Date</legend>
         <HolidayDateFields
           data={data}
+          initial={initial}
           year={year}
           rotation={rotation}
           onChange={onChange}
@@ -159,13 +160,18 @@ export function HolidayForm({
                   aria-pressed={data.coverage_behavior === val}
                   onClick={() => {
                     // Pressing the current choice again keeps the chosen
-                    // template instead of resetting it to the first one.
+                    // template, and going back to custom restores the saved
+                    // one, instead of resetting it to the first one.
                     if (val === data.coverage_behavior) return;
                     onChange({
                       ...data,
                       coverage_behavior: val,
                       custom_coverage_template_id:
-                        val === "custom" ? (templates?.[0]?.id ?? null) : null,
+                        val === "custom"
+                          ? (initial.custom_coverage_template_id ??
+                            templates?.[0]?.id ??
+                            null)
+                          : null,
                     });
                   }}
                 >

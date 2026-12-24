@@ -42,11 +42,14 @@ const occurrences = ["First", "Second", "Third", "Fourth"];
 /** The holiday's date rule, with the date it falls on in the chosen year. */
 export function HolidayDateFields({
   data,
+  initial,
   year,
   rotation,
   onChange,
 }: {
   data: HolidayData;
+  /** The saved values, or the blank holiday. */
+  initial: HolidayData;
   year: number;
   rotation?: RotationPreview | undefined;
   onChange: (data: HolidayData) => void;
@@ -82,6 +85,20 @@ export function HolidayDateFields({
   function changeKind(kind: DateKind) {
     // Pressing the current rule again must keep the date already entered.
     if (kind === data.date_kind) return;
+    // Going back to the saved rule restores its date.
+    if (kind === initial.date_kind) {
+      const { month, day_of_month, weekday, nth, exact_date } = initial;
+      onChange({
+        ...data,
+        date_kind: kind,
+        month,
+        day_of_month,
+        weekday,
+        nth,
+        exact_date,
+      });
+      return;
+    }
     onChange({
       ...data,
       date_kind: kind,
