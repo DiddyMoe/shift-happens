@@ -40,11 +40,12 @@ A full pass means the script exits zero and `git status` shows no file the seque
 
 ## Commit boundaries
 
-A logical change is one reason to change the code: one fix, feature, refactor, or migration that can be described, reviewed, and reverted on its own.
+A logical change is one fix, feature, refactor, or migration that can be described, reviewed, and reverted on its own. Look across screens and files for changes that correct the same defect or apply the same behavior or presentation convention. Keep them together when one review and one revert make sense. For example, replacing numeric dates with the same spoken date format on the schedule board and its overview can be one accessibility fix.
+
+Use the reason for a revert to decide close calls. Separate fixes someone may want to undo independently, even in the same component. Different files, hunks, screen names, or a conjunction in the subject alone never require a split. Avoid quotas and preserve prerequisite ordering.
 
 Split a group when any of these holds and whole files or whole hunks separate it:
 
-- its subject needs "and" or a comma list to describe it;
 - its body needs separate paragraphs for unrelated topics;
 - it fits more than one Conventional Commit type;
 - it mixes refactor, rename, move, or formatting hunks with behavior changes.
