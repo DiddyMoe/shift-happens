@@ -54,7 +54,7 @@
     background: none;
     box-shadow: none;
     color: var(--ink);
-    font: 600 19px var(--font-ui);
+    font: 600 19px var(--font-sans);
   }
   .type-it-field input::placeholder {
     color: var(--ink-3);
