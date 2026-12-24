@@ -177,13 +177,17 @@ export function EntryList({
             <button
               type="button"
               className="btn btn-sm btn-quiet"
-              onClick={() =>
+              onClick={(event) => {
+                // This button goes with the dates; the first preset stays.
+                event.currentTarget.parentElement
+                  ?.querySelector("button")
+                  ?.focus();
                 setFilters((f) => ({
                   ...f,
                   start_date: null,
                   end_date: null,
-                }))
-              }
+                }));
+              }}
             >
               All dates
             </button>

@@ -2,6 +2,7 @@ import { useAnnouncement } from "../lib/announce";
 import { positionLabel, positionWithSlot, shiftClock } from "../lib/board";
 import type { RankedCandidate } from "../lib/candidateRanking";
 import { hoursText } from "../lib/duration";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
 import { dayTitle } from "../lib/handoffWeeks";
 import type { Assignment } from "../lib/schedules";
 import { timeOfDayOf } from "../lib/timeOfDay";
@@ -59,7 +60,14 @@ export function GapBar({
           : (counts ?? "Checking who can work it…")}
       </p>
       {error && (
-        <button type="button" className="btn btn-sm" onClick={onRetry}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={(event) => {
+            focusNearestHeading(event);
+            onRetry();
+          }}
+        >
           Try again
         </button>
       )}

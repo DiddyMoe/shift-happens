@@ -107,6 +107,8 @@ export function StartupGate() {
                 className="btn btn-sm"
                 onClick={(event) => {
                   focusNearestHeading(event);
+                  // Keeps this page and its focus while the check runs again.
+                  setShowLoading(true);
                   reload();
                 }}
               >

@@ -144,7 +144,17 @@ export function StampBar({
           </button>
         )}
         {problem === "error" && (
-          <button type="button" className="btn btn-sm" onClick={onRetry}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              // This button goes with the error, so focus has to move first.
+              bar.current
+                ?.querySelector<HTMLElement>("[data-stamps-done]")
+                ?.focus();
+              onRetry();
+            }}
+          >
             Try again
           </button>
         )}

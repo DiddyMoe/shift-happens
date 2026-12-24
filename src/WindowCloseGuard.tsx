@@ -96,7 +96,11 @@ export function WindowCloseGuard() {
       <button
         type="button"
         className="btn btn-sm btn-quiet"
-        onClick={() => setError("")}
+        onClick={() => {
+          // This notice is outside the page, so no heading is near it.
+          document.querySelector("main")?.focus({ preventScroll: true });
+          setError("");
+        }}
       >
         Dismiss
       </button>
