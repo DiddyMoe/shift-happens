@@ -371,6 +371,7 @@ export function Holidays() {
           </div>
           <div className="split">
             <HolidayList
+              year={year}
               rows={visible}
               selectedId={draft?.row?.id ?? null}
               dirty={isDirty}

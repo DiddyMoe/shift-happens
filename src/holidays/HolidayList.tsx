@@ -19,6 +19,7 @@ function HolidaySetTag({ set }: { set: HolidaySet }) {
 }
 
 export function HolidayList({
+  year,
   rows,
   selectedId,
   dirty = false,
@@ -26,6 +27,8 @@ export function HolidayList({
   headingRef,
   onChoose,
 }: {
+  /** The year the rows' dates are for. */
+  year: number;
   rows: readonly HolidayListEntry[];
   selectedId: string | null;
   dirty?: boolean | undefined;
@@ -69,7 +72,7 @@ export function HolidayList({
                         {displayFriendlyDate(row.resolved_date)}
                       </span>
                     ) : (
-                      "No date this year"
+                      `No date in ${year}`
                     )}
                   </span>
                   <span className="record-meta hol-item-meta">
