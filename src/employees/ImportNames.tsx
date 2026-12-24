@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 import { announce, useAnnouncement } from "../lib/announce";
+import { LoadError } from "../RecordControls";
 
 interface NameLink {
   label_key: string;
@@ -10,11 +12,11 @@ interface NameLink {
 }
 
 /**
- * The last enabled control in the same fieldset that comes before `row`.
+ * The last enabled control in the same form that comes before `row`.
  * Unchosen options are skipped, so a second keypress cannot change a choice.
  */
 function controlBefore(row: HTMLElement | null): HTMLElement | null {
-  const scope = row?.closest("fieldset");
+  const scope = row?.closest("form");
   if (!row || !scope) return null;
   const controls = scope.querySelectorAll<HTMLElement>(
     "button:enabled:not([aria-pressed='false']), input:enabled, select:enabled, textarea:enabled",
@@ -34,25 +36,14 @@ export function ImportNames({ employeeId }: { employeeId: string }) {
       request: { employee_id: employeeId },
     }),
   );
+  // Forgotten names leave the list here. A second read could fail and leave
+  // a name on screen after it was forgotten.
+  const [forgotten, setForgotten] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useAnnouncement(error, "assertive");
   const chips = useRef<HTMLDivElement>(null);
-  // The pressed chip leaves with the reload, so focus moves to the chip that
-  // takes its place (or the one before it) once the new list is shown. When
-  // the last chip goes this row goes too, so focus moves to the form control
-  // before it.
-  const refocusAt = useRef<number | null>(null);
-  const before = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const at = refocusAt.current;
-    if (at === null) return;
-    refocusAt.current = null;
-    const buttons = chips.current?.querySelectorAll("button");
-    const next = buttons?.[Math.min(at, buttons.length - 1)];
-    (next ?? before.current)?.focus();
-    before.current = null;
-  }, [names.data]);
+  const focusAfterRender = useFocusAfterRender();
   async function forget(link: NameLink, index: number) {
     setBusy(true);
     setError("");
@@ -62,17 +53,33 @@ export function ImportNames({ employeeId }: { employeeId: string }) {
           request: { label_key: link.label_key },
         }),
       );
-      refocusAt.current = index;
-      before.current = controlBefore(chips.current);
+      setForgotten((current) => [...current, link.label_key]);
       announce(`Schedule imports will no longer match "${link.label}".`);
-      names.reload();
     } catch (e) {
       setError(errorText(e));
     } finally {
       setBusy(false);
+      // The pressed button was disabled, and leaves with its chip. Focus moves
+      // to the button now in its place, or the one before it. When the last
+      // chip goes this row goes too, so focus moves to the form control before
+      // it.
+      const before = controlBefore(chips.current);
+      focusAfterRender(() => {
+        const buttons = chips.current?.querySelectorAll("button");
+        return buttons?.[Math.min(index, buttons.length - 1)] ?? before;
+      }, true);
     }
   }
-  const list = names.stale ? [] : (names.data ?? []);
+  if (names.error)
+    return (
+      <LoadError
+        message={`Names remembered from schedule imports could not be loaded. ${names.error}`}
+        onRetry={names.reload}
+      />
+    );
+  const list = names.stale
+    ? []
+    : (names.data ?? []).filter((link) => !forgotten.includes(link.label_key));
   if (!list.length && !error) return null;
   return (
     <div className="import-names-known">

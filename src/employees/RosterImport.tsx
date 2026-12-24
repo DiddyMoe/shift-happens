@@ -2,6 +2,7 @@ import { useDialogDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog } from "../RecordControls";
 import {
   memo,
+  useCallback,
   useId,
   useMemo,
   useRef,
@@ -11,6 +12,7 @@ import {
 } from "react";
 import { CopyButton } from "../components/CopyPath";
 import { ModalDialog } from "../components/ModalDialog";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { formatFileSize } from "../lib/fileDetails";
 import { staffNameKey } from "../lib/staffLabels";
@@ -51,6 +53,25 @@ function formatTypeAndGroup(cells: readonly string[]) {
   return `${empType} · ${group}`;
 }
 
+async function readFile(file: File) {
+  try {
+    return await file.arrayBuffer();
+  } catch {
+    throw new Error(
+      "Couldn't read this file. If it changed since you chose it, choose it again.",
+    );
+  }
+}
+function decodeText(bytes: ArrayBuffer) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(
+      "This file isn't UTF-8 text. In Excel, save it as CSV UTF-8 or XLSX, then choose it again.",
+    );
+  }
+}
+
 // Roster fields are single-line text. Respect quoted commas and doubled quotes
 // while keeping the spreadsheet's original row numbers in any error.
 function parseSheet(text: string) {
@@ -64,7 +85,7 @@ function parseSheet(text: string) {
   const lines = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/, 1003);
   if (lines.at(-1) === "") lines.pop();
   if (lines.length > 1001)
-    throw new Error("Import up to 1,000 employees at a time.");
+    throw new Error("Import up to 1,000 people at a time.");
   // Excel can use a semicolon as the regional list separator. Detect it
   // from the fixed header so punctuation in a person's name has no effect.
   const header = lines[0] ?? "";
@@ -121,7 +142,7 @@ const ImportRow = memo(function ImportRow({
   decision,
   label,
   conflict,
-  setChoices,
+  onDecide,
   setLabels,
 }: {
   row: Row;
@@ -129,7 +150,7 @@ const ImportRow = memo(function ImportRow({
   decision: Decision;
   label: string | undefined;
   conflict: string | undefined;
-  setChoices: Dispatch<SetStateAction<Record<number, Decision>>>;
+  onDecide: (row: number, choice: Decision, pressed: HTMLButtonElement) => void;
   setLabels: Dispatch<SetStateAction<Record<number, string>>>;
 }) {
   useAnnouncement(conflict);
@@ -187,9 +208,7 @@ const ImportRow = memo(function ImportRow({
               type="button"
               disabled={busy}
               aria-pressed={decision === "add"}
-              onClick={() =>
-                setChoices((current) => ({ ...current, [r.row]: "add" }))
-              }
+              onClick={(e) => onDecide(r.row, "add", e.currentTarget)}
             >
               {r.duplicate ? "Add separately" : "Add"}
             </button>
@@ -197,9 +216,7 @@ const ImportRow = memo(function ImportRow({
               type="button"
               disabled={busy}
               aria-pressed={decision === "skip"}
-              onClick={() =>
-                setChoices((current) => ({ ...current, [r.row]: "skip" }))
-              }
+              onClick={(e) => onDecide(r.row, "skip", e.currentTarget)}
             >
               Skip
             </button>
@@ -233,12 +250,19 @@ export function RosterImport({
   const rows = review?.rows;
   const { requestClose, confirmation } = useDialogDraft(
     !!text.trim() || !!file || !!rows,
-    "the employee import",
+    "the roster import",
     onClose,
   );
   const [choices, setChoices] = useState<Record<number, Decision>>({});
   const [labels, setLabels] = useState<Record<number, string>>({});
   const previousPreview = useRef("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const filters = useRef<HTMLDivElement>(null);
+  const tableBody = useRef<HTMLTableSectionElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   const dropLabelId = useId();
   const dropHelpId = useId();
   const decision = (r: Row): Decision =>
@@ -296,6 +320,25 @@ export function RosterImport({
   useAnnouncement(summary);
   useAnnouncement(overLimit, "assertive");
   useAnnouncement(error, "assertive");
+  const decide = useCallback(
+    (row: number, choice: Decision, pressed: HTMLButtonElement) => {
+      const at = pressed.closest("tr")?.sectionRowIndex ?? 0;
+      setChoices((current) => ({ ...current, [row]: choice }));
+      // Under "To add" and "Skipped" the row leaves the list. Focus moves to
+      // the same choice in the row now in its place, or the one before it.
+      focusAfterRender(() => {
+        const shown = tableBody.current?.rows;
+        const next = shown?.[Math.min(at, shown.length - 1)];
+        return (
+          next?.querySelector<HTMLElement>("button[aria-pressed='false']") ??
+          filters.current?.querySelector<HTMLElement>(
+            "button[aria-pressed='true']",
+          )
+        );
+      }, true);
+    },
+    [focusAfterRender],
+  );
   function resolveAllMatches(choice: Decision) {
     setChoices((current) => {
       const next = { ...current };
@@ -311,15 +354,9 @@ export function RosterImport({
         throw new Error("Choose a file under 2 MB.");
       const request =
         file && /\.xlsx$/i.test(file.name)
-          ? { workbook: Array.from(new Uint8Array(await file.arrayBuffer())) }
+          ? { workbook: Array.from(new Uint8Array(await readFile(file))) }
           : {
-              rows: parseSheet(
-                file
-                  ? new TextDecoder("utf-8", { fatal: true }).decode(
-                      await file.arrayBuffer(),
-                    )
-                  : text,
-              ),
+              rows: parseSheet(file ? decodeText(await readFile(file)) : text),
             };
       const data = readCommandResult(
         await desktopInvoke<ImportPreview>("preview_employee_import", {
@@ -336,8 +373,10 @@ export function RosterImport({
         previousPreview.current = previewKey;
       }
       setReview(data);
+      focusAfterRender(() => heading.current, true);
     } catch (e) {
       setError(errorText(e));
+      focusAfterRender(() => previewButton.current, true);
     } finally {
       setBusy(false);
     }
@@ -361,6 +400,7 @@ export function RosterImport({
       );
     } catch (e) {
       setError(errorText(e));
+      focusAfterRender(() => importButton.current, true);
     } finally {
       setBusy(false);
     }
@@ -375,8 +415,8 @@ export function RosterImport({
     >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
       <div className="roster-import-head">
-        <h2 id="import-title">
-          {rows ? "Review employees" : "Import employees"}
+        <h2 id="import-title" ref={heading} tabIndex={-1}>
+          {rows ? "Review people" : "Import roster"}
         </h2>
         <ol className="import-step-strip" aria-label="Import steps">
           <li className={!rows ? "is-current" : "is-done"}>1. Source</li>
@@ -386,12 +426,13 @@ export function RosterImport({
       {rows ? (
         <>
           <p className="field-help" style={{ margin: 0 }}>
-            New profiles use active status and the standard employment defaults.
-            No existing profiles will be changed. Matches include archived
-            profiles and earlier rows with the same full or display name.
+            New people start with the usual hours for their employment type.
+            Nobody already in the list is changed. A match is a person in the
+            list or the archive, or an earlier row, with the same name.
           </p>
           <div className="roster-review-bar">
             <div
+              ref={filters}
               className="segmented"
               role="group"
               aria-label="Filter reviewed rows"
@@ -459,13 +500,13 @@ export function RosterImport({
               <thead>
                 <tr>
                   <th scope="col">Row</th>
-                  <th scope="col">Employee</th>
+                  <th scope="col">Person</th>
                   <th scope="col">Type / group</th>
                   <th scope="col">Review</th>
                   <th scope="col">Action</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody ref={tableBody}>
                 {filteredRows.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="muted">
@@ -482,7 +523,7 @@ export function RosterImport({
                       label={labels[r.row]}
                       conflict={conflicts.get(r.row)}
                       setLabels={setLabels}
-                      setChoices={setChoices}
+                      onDecide={decide}
                     />
                   ))
                 )}
@@ -495,9 +536,9 @@ export function RosterImport({
       ) : (
         <>
           <p className="field-help" style={{ margin: 0 }}>
-            Import an XLSX workbook (first visible sheet), UTF-8 CSV (comma or
-            semicolon) or TSV, or paste cells including the header. Up to 1,000
-            employees and 2 MB. Files stay on this computer.
+            Choose an Excel, CSV or TSV file, or paste the cells with their
+            header row. From an Excel file, the first visible sheet is read. Up
+            to 1,000 people and 2 MB. The file stays on this computer.
           </p>
           <div className="roster-template-bar">
             <div className="cluster">
@@ -536,6 +577,7 @@ export function RosterImport({
                 onClick={() => {
                   setFile(null);
                   setError("");
+                  focusAfterRender(() => fileInput.current);
                 }}
               >
                 Choose another file or paste cells
@@ -554,6 +596,7 @@ export function RosterImport({
                 onDrop={() => setDragOver(false)}
               >
                 <input
+                  ref={fileInput}
                   type="file"
                   className="roster-dropzone-input"
                   aria-labelledby={dropLabelId}
@@ -564,6 +607,7 @@ export function RosterImport({
                     setFile(e.target.files?.[0] ?? null);
                     setError("");
                     setDragOver(false);
+                    focusAfterRender(() => previewButton.current, true);
                   }}
                 />
                 <div className="roster-dropzone-copy" aria-hidden="true">
@@ -608,11 +652,13 @@ export function RosterImport({
               onClick={() => {
                 setReview(null);
                 setError("");
+                focusAfterRender(() => heading.current);
               }}
             >
               Back to source
             </button>
             <button
+              ref={importButton}
               type="button"
               className="btn btn-primary"
               disabled={!canImport}
@@ -620,11 +666,12 @@ export function RosterImport({
             >
               {busy
                 ? "Importing…"
-                : `Import ${selected.length} ${selected.length === 1 ? "employee" : "employees"}`}
+                : `Import ${selected.length} ${selected.length === 1 ? "person" : "people"}`}
             </button>
           </>
         ) : (
           <button
+            ref={previewButton}
             type="button"
             className="btn btn-primary"
             disabled={busy || (!text.trim() && !file)}
