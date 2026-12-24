@@ -21,6 +21,9 @@ export function useBoardKeys(
    * layout, or collapses the open row. */
   layout: string,
   movePage: (step: number) => void,
+  /** What a tool draws over the cells: it adds and removes buttons. */
+  marks?: unknown,
+  moves?: unknown,
 ) {
   const last = useRef("");
   /** Row and column of the cell that last held focus. */
@@ -82,17 +85,19 @@ export function useBoardKeys(
         ? empty.current.querySelector<HTMLButtonElement>("button:enabled")
         : null;
       // A removed shift leaves an empty cell: stay there, not at the top.
-      const emptied =
+      const place =
         same || !cell.current
           ? null
-          : root
-              .querySelector("table")
-              ?.rows[cell.current[0]]?.cells[
-                cell.current[1]
-              ]?.querySelector<HTMLButtonElement>("button:enabled");
+          : root.querySelector("table")?.rows[cell.current[0]]?.cells[
+              cell.current[1]
+            ];
+      const emptied = place?.querySelector<HTMLButtonElement>("button:enabled");
+      // A preview covers the cell only for a while. The button under it gets
+      // the focus back when the preview ends.
+      if (!kept && !emptied && place?.querySelector(".is-preview")) return;
       (kept ?? emptied ?? next ?? root).focus();
     }
-  }, [wrap, rows, coverage, disabled, interactive, page, layout]);
+  }, [wrap, rows, coverage, disabled, interactive, page, layout, marks, moves]);
 
   function onFocusCapture(event: FocusEvent<HTMLDivElement>) {
     inside.current = true;

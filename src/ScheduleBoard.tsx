@@ -862,6 +862,8 @@ export function ScheduleBoard({
     shownPage,
     `${view}|${newLook}|${tableDays[0]?.date ?? ""}|${tableDays.length}|${showPatternOverview}|${openRowCollapsed}|${fillByTime || asksWho}|${listsEveryone}|${order}`,
     movePage,
+    focus?.marks,
+    moves,
   );
   useAnnouncement(
     range ? null : "This schedule’s date range could not be read.",
