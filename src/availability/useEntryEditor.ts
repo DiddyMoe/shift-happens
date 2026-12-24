@@ -35,7 +35,8 @@ export function newEntry(
     : { ...base, status: "requested" };
 }
 
-export function useEntryEditor(refresh: () => void) {
+/** `refresh` gets the entry as it was saved, read again or archived. */
+export function useEntryEditor(refresh: (entry?: Entry) => void) {
   const [draft, setDraft] = useState<{
     row: Entry | null;
     data: EntryDraft;
@@ -58,7 +59,7 @@ export function useEntryEditor(refresh: () => void) {
 
   function show(row: Entry) {
     setDraft({ row, data: entryData(row) });
-    refresh();
+    refresh(row);
   }
 
   function reload() {
@@ -96,10 +97,10 @@ export function useEntryEditor(refresh: () => void) {
         "entry_type" in confirmation
           ? "Availability entry archived."
           : "Time off entry archived.",
-      onSuccess: () => {
+      onSuccess: (archived) => {
         setConfirmation(null);
         close();
-        refresh();
+        refresh(archived);
       },
       onFailure: () => setConfirmation(null),
     });

@@ -93,10 +93,21 @@ export const EntryPanel = memo(function EntryPanel({
       leaving: page.leaving,
     });
   useOtherScreenChanges(entries.reload);
-  const editor = useEntryEditor(entries.reload);
+  const [edited, setEdited] = useState<Entry | null>(null);
+  const editor = useEntryEditor((entry) => {
+    if (entry) setEdited(entry);
+    entries.reload();
+  });
   const { draft, busy, feedback, setFeedback, setConfirmation } = editor;
   const decision = usePtoDecision(editor.run, entries.reload);
   const lastDecision = decision.last;
+  // Once the editor changes the entry again, the decision can't be undone.
+  if (
+    lastDecision &&
+    edited?.id === lastDecision.entry.id &&
+    edited.revision > lastDecision.entry.revision
+  )
+    decision.dismiss();
   // A dialog opened over the editor, such as the Inbox, can link to this same
   // page. As on the timeline, the editor was for the view before the link, so
   // it closes, unless a save still has to show its result there.
