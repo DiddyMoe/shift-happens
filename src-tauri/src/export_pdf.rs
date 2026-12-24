@@ -28,7 +28,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_script::{Script, UnicodeScript};
 
 const FONT: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
-const WIDTHS: [f32; 10] = [60., 57., 62., 42., 63., 115., 93., 101., 40., 87.];
+const WIDTHS: [f32; 10] = [60., 57., 70., 42., 63., 115., 85., 101., 40., 87.];
 fn widths(snapshot: &ExportSnapshot) -> &'static [f32] {
     if snapshot.staff_copy {
         &[62., 57., 70., 43., 77., 105., 106., 150., 50.]
