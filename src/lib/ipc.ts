@@ -164,17 +164,15 @@ export type SettingValue =
   | { readonly kind: "weekday"; readonly value: Weekday }
   | { readonly kind: "schedule_id"; readonly value: string };
 
-const managerSettingKeys = [
-  "workweek_start_weekday",
-  "two_week_period_anchor_date",
-  "publication_lead_days",
-  "max_consecutive_workdays",
-  "quick_turnaround_rule_enabled",
-  "minimum_rest_minutes_between_shifts",
-  "theme_preference",
-  "welcome_completed",
-] as const;
-export type ManagerSettingKey = (typeof managerSettingKeys)[number];
+export type ManagerSettingKey =
+  | "workweek_start_weekday"
+  | "two_week_period_anchor_date"
+  | "publication_lead_days"
+  | "max_consecutive_workdays"
+  | "quick_turnaround_rule_enabled"
+  | "minimum_rest_minutes_between_shifts"
+  | "theme_preference"
+  | "welcome_completed";
 export type SettingKey =
   | ManagerSettingKey
   | "holiday_rotation_start_year"
@@ -335,7 +333,3 @@ export const updateManagerSetting = (
   desktopInvoke<SettingView>("update_manager_setting", {
     request: { key, value, expected_revision: expectedRevision },
   });
-
-export function isManagerSettingKey(key: SettingKey): key is ManagerSettingKey {
-  return (managerSettingKeys as readonly SettingKey[]).includes(key);
-}

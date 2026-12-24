@@ -137,7 +137,7 @@ change.
   clock inputs. `RecordNameField` in `RecordControls.tsx` handles required
   names. Forms that skip native validation must check their own errors before
   saving. Text limits count Unicode scalar values after trimming.
-- Settings and Welcome render theme choices with `components/ThemeCard.tsx`.
+- Appearance and Welcome render theme choices with `components/ThemeCard.tsx`.
   `components/CopyPath.tsx` provides copy feedback and selectable text if
   clipboard access fails.
 - **Time units:** Durations are stored and calculated in whole minutes, and
@@ -504,7 +504,7 @@ revision checks):
 1. `workweek_start_weekday` (default `sunday`)
 2. `two_week_period_anchor_date` (default `null`; required before generating
    schedules when any active employee has a two-week minimum or maximum.
-   Settings warns, without blocking the save, when it does not fall on the
+   Rules warns, without blocking the save, when it does not fall on the
    workweek start day, since two-week limits and weekly overtime then do not
    line up)
 3. `max_consecutive_workdays` (default `5`, range `1–31`)
@@ -517,7 +517,7 @@ revision checks):
    `solarized-dark`, `dracula`, `high-contrast-dark`, `high-contrast-light`, and
    `colorblind-safe`)
 7. `welcome_completed` (default `false`; opens the Welcome Guide automatically
-   on first launch until dismissed or toggled in Settings)
+   on first launch until dismissed or toggled in Appearance)
 8. `publication_lead_days` (default `null` = no reminders, range `0–365`; how
    many days before a schedule starts it should be finalized. It only drives
    reminders and never blocks finalization)

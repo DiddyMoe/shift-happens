@@ -119,7 +119,7 @@ impl Policy {
                 self.anchor.ok_or_else(|| {
                     AppError::new(
                         ErrorCode::TwoWeekAnchorRequired,
-                        "Set the two-week pay period start in Settings before generating schedules for employees with two-week rules.",
+                        "Set the two-week pay period start in Rules before generating schedules for employees with two-week rules.",
                     )
                 })?,
             ),
@@ -766,7 +766,7 @@ pub(crate) async fn preflight(
         if anchor_required || set_two_week {
             return Err(AppError::new(
                 ErrorCode::TwoWeekAnchorRequired,
-                "Some active employees have two-week rules or set schedules. Set the two-week pay period start in Settings, then try again.",
+                "Some active employees have two-week rules or set schedules. Set the two-week pay period start in Rules, then try again.",
             ));
         }
     }

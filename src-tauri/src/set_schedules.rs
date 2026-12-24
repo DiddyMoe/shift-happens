@@ -137,7 +137,7 @@ pub async fn update(pool: &SqlitePool, request: Update) -> AppResult<SetSchedule
         if Policy::from_settings(&settings)?.anchor.is_none() {
             return Err(AppError::new(
                 ErrorCode::TwoWeekAnchorRequired,
-                "Set the two-week pay period start in Settings before using a two-week set schedule.",
+                "Set the two-week pay period start in Rules before using a two-week set schedule.",
             ));
         }
     }

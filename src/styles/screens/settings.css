@@ -1,271 +1,119 @@
 @layer components {
-  /* ---------- Settings tabs & 19-theme gallery ---------- */
-  .set-narrow {
+  /* ---------- Appearance ---------- */
+  .set-page {
     display: grid;
-    gap: 18px;
-    max-width: 816px;
+    gap: 26px;
   }
-  .set-themes {
+  .set-section {
     display: grid;
-    gap: 20px;
+    gap: 12px;
+    min-width: 0;
   }
-  .set-board-rows {
-    display: grid;
-    gap: 14px;
-  }
-  .set-board-copy {
-    display: grid;
-    gap: 3px;
-  }
-  .set-board-copy h3 {
+  .set-section > h2,
+  .set-themes-head > h2 {
     margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .set-layouts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: 12px;
+    max-width: 760px;
+  }
+  .set-layout {
+    display: grid;
+    align-content: start;
+    gap: 3px;
+    padding: 14px 16px;
+    border: 1.5px solid var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .set-layout:hover {
+    background: var(--board-2);
+  }
+  .set-layout[aria-pressed="true"] {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+    box-shadow: inset 4px 0 0 var(--highlight);
+  }
+  @media (forced-colors: active) {
+    .set-layout[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+    }
+  }
+  .set-layout > strong {
+    font-size: 16px;
+  }
+  .set-layout > span {
+    color: var(--ink-2);
     font-size: 14.5px;
+    line-height: 1.4;
+  }
+  .set-choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 20px;
+    max-width: 960px;
+  }
+  .set-choice + .set-choice {
+    padding-top: 14px;
+    border-top: 1px solid var(--rule);
+  }
+  .set-choice > div:first-child {
+    flex: 1 1 320px;
+  }
+  .set-choice h3 {
+    margin: 0 0 3px;
+    font-size: 15px;
     font-weight: 650;
   }
-  .set-board-copy .field-help {
+  .set-choice .field-help {
+    max-width: 60ch;
     margin: 0;
   }
-  .set-board-row-sep {
-    padding-top: 14px;
+  .set-check {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
   }
-  .set-themes-intro {
+  .set-themes-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px 16px;
   }
-  .set-themes-intro p {
-    max-width: 70ch;
-    font-size: 13.5px;
-  }
   .set-theme-group {
     display: grid;
-    gap: 12px;
+    gap: 10px;
   }
-  .set-theme-group > h2 {
+  .set-theme-group > h3 {
+    margin: 0;
+    color: var(--ink-2);
     font-size: 14px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--ink-3);
+    font-weight: 650;
   }
   .theme-gallery {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
     gap: 12px;
   }
-  .set-welcome-card {
-    display: grid;
-    gap: 16px;
-    border-color: var(--highlight);
-    background: var(--highlight-soft);
-  }
-  .set-welcome-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px 20px;
-  }
-  .set-welcome-head h2 {
-    margin-bottom: 4px;
-  }
-  .set-welcome-toggle {
-    display: inline-flex;
-    flex-direction: row !important;
-    align-items: center;
-    gap: 8px;
-    padding-top: 12px;
-    border-top: 1px solid var(--rule);
-    font-size: 13.5px;
-    font-weight: 500;
-    cursor: pointer;
-  }
-  .set-link-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px 20px;
-  }
-  .set-link-row h2 {
-    margin-bottom: 4px;
-  }
 
-  /* Fluent 2 Direct-Control Settings Cards (preserving full manual field editability) */
-  .set-card {
-    border: 1px solid var(--rule-alpha);
-    border-radius: 10px;
-    background: var(--board-2);
-    overflow: hidden;
-  }
-  .set-card > .notice {
-    margin: 0 16px 14px;
-  }
-  .set-card + .set-card {
-    margin-top: 16px;
-  }
-  .set-card-head {
-    padding: 11px 16px;
-    border-bottom: 1px solid var(--rule-alpha);
-    background: color-mix(in oklab, var(--board) 45%, var(--board-2));
-  }
-  .set-card-head > h2 {
-    margin: 0;
-    font-size: 14.5px;
-    font-weight: 650;
-  }
-  .set-card-rows {
-    display: grid;
-  }
-  .set-row {
-    display: grid;
-    gap: 8px;
-    padding: 13px 16px;
-    min-width: 0;
-  }
-  .set-row + .set-row {
-    border-top: 1px solid var(--rule-alpha);
-  }
-  .set-row-main {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px 20px;
-  }
-  .set-row-copy {
-    flex: 1 1 280px;
-    display: grid;
-    gap: 3px;
-    min-width: 0;
-  }
-  .set-row-copy > .field-help {
-    margin: 0;
-    max-width: 58ch;
-  }
-  .set-row-control {
-    flex: 0 0 auto;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-  .set-row > .notice {
-    margin: 2px 0 0;
-  }
-  .set-live-preview {
-    padding: 10px 16px;
-    border-top: 1px solid var(--rule-alpha);
-    background: var(--info-soft);
-    color: var(--marker);
-    font-size: 12.5px;
-    line-height: 1.45;
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Tactile Fluent Toggle Switch (native checkbox underneath) */
-  .set-switch {
-    position: relative;
-    display: inline-flex !important;
-    flex-direction: row !important;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-    user-select: none;
-  }
-  .set-switch input[type="checkbox"] {
-    position: absolute;
-    opacity: 0;
-    width: 1px;
-    height: 1px;
-    pointer-events: none;
-  }
-  .set-switch-track {
-    position: relative;
-    width: 38px;
-    height: 22px;
-    border-radius: 999px;
-    border: 1px solid var(--rule-strong);
-    background: var(--well);
-    transition:
-      background-color 140ms ease,
-      border-color 140ms ease;
-  }
-  .set-switch-thumb {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 16px;
-    height: 16px;
-    border-radius: 999px;
-    background: var(--ink-2);
-    transition:
-      transform 140ms ease,
-      background-color 140ms ease;
-  }
-  .set-switch input:checked + .set-switch-track {
-    border-color: var(--accent);
-    background: var(--accent);
-  }
-  .set-switch input:checked + .set-switch-track .set-switch-thumb {
-    transform: translateX(16px);
-    background: var(--accent-ink);
-  }
-  .set-switch:has(:focus-visible) .set-switch-track {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
-  .set-switch-text {
-    font-size: 13px;
-    font-weight: 600;
-    min-width: 24px;
-  }
-
-  /* Groups are separated by rules, not cards (Welcome & System). */
-  .set-group + .set-group {
-    margin-top: 10px;
-    padding-top: 20px;
-    border-top: 1px solid var(--rule-alpha);
-  }
-  .set-group > h2 {
-    margin-bottom: 14px;
-  }
+  /* ---------- About ---------- */
   .set-note {
     margin-top: 10px;
-  }
-
-  /* One setting: name, explanation, then its control with its own
-     Save / Cancel changes beside it. */
-
-  .set-item-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .set-item-head > label {
-    color: var(--ink);
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .set-item-control {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 10px;
-  }
-  .set-item-control > input,
-  .set-item-control > select {
-    width: 176px;
-    max-width: 100%;
-  }
-  .set-item-control .cluster {
-    gap: 4px;
-  }
-  .set-value {
-    font-size: 14px;
   }
 
   /* Read-only settings: the description sits under each value. */
