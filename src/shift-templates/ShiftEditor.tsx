@@ -326,7 +326,12 @@ export function ShiftEditor({
           >
             {more ? "Less" : "More"}
           </button>
-          <button type="button" className="btn btn-quiet" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-quiet"
+            disabled={busy}
+            onClick={onClose}
+          >
             Close
           </button>
         </div>
