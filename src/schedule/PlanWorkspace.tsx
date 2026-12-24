@@ -453,6 +453,7 @@ export function PlanWorkspace({
     scheduleId,
     candidateRefresh !== null,
     detail?.roster.rows.length ?? 0,
+    detail !== null && loading,
   );
 
   const issueDetails = useMemo(

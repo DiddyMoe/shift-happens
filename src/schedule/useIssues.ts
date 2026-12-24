@@ -57,6 +57,8 @@ export function useIssues(
   scheduleId: string,
   ready: boolean,
   rowCount: number,
+  /** The plan is read again, and its check follows by itself. */
+  isReloading: boolean,
 ) {
   const [result, setResult] = useState<ValidationResult | null>(null);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
@@ -247,7 +249,7 @@ export function useIssues(
       ? "failed"
       : shown
         ? "done"
-        : auto && ready
+        : auto && (ready || isReloading)
           ? "checking"
           : "idle";
   return {
