@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router";
+import { BackupFailure, BackupWarnings } from "../components/BackupNotices";
 import { useFileSave } from "../hooks/useFileSave";
 import { useAnnouncement } from "../lib/announce";
 import type { AttentionSummary } from "../lib/attentionSignals";
@@ -44,7 +45,7 @@ function reason({
  * is still shown after the summary loads again. */
 export function BackupCard({ summary }: { summary: AttentionSummary }) {
   const save = useFileSave<BackupFile>("Backup");
-  const { busy, file, notice, failure, confirmation } = save;
+  const { busy, file, notice, failure, confirmation, warnings } = save;
   const title = useRef<HTMLHeadingElement>(null);
   // The button goes away once the copy is saved.
   useEffect(() => {
@@ -54,6 +55,7 @@ export function BackupCard({ summary }: { summary: AttentionSummary }) {
   useAnnouncement(file ? "Backup saved and verified." : null, "polite", file);
   useAnnouncement(notice);
   useAnnouncement(failure?.message, "assertive", failure);
+  useAnnouncement(warnings.map((warning) => warning.message).join(" "));
   if (!summary.backupStale && !file && !busy && !notice && !failure)
     return null;
 
@@ -109,10 +111,9 @@ export function BackupCard({ summary }: { summary: AttentionSummary }) {
         </div>
       </div>
       {failure && (
-        <div className="notice notice-error">
-          <p>{failure.message}</p>
+        <BackupFailure failure={failure}>
           <Link to="/backup">Open the Backup page</Link>
-        </div>
+        </BackupFailure>
       )}
       {broken && (
         <div className="notice notice-error">
@@ -123,11 +124,11 @@ export function BackupCard({ summary }: { summary: AttentionSummary }) {
           <Link to="/backup">Open the Backup page</Link>
         </div>
       )}
-      {save.warnings.map((warning) => (
-        <p key={warning.code} className="notice notice-warn">
-          {warning.message}
-        </p>
-      ))}
+      {warnings.length > 0 && (
+        <div className="notice notice-warn">
+          <BackupWarnings warnings={warnings} />
+        </div>
+      )}
       {confirmation && (
         <Confirmation
           title="Replace this existing backup file?"

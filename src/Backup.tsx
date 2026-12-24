@@ -1,4 +1,5 @@
 import { useFileSave } from "./hooks/useFileSave";
+import { BackupFailure, BackupWarnings } from "./components/BackupNotices";
 import { CopyPath } from "./components/CopyPath";
 import { useAsyncQuery } from "./hooks/useCommandQuery";
 import { openModal, useModalDialog } from "./hooks/useModalDialog";
@@ -324,21 +325,7 @@ export function Backup({
         </Confirmation>
       )}
       {notice && <p className="notice notice-info">{notice}</p>}
-      {failure && (
-        <div className="notice notice-error">
-          <p>{failure.message}</p>
-          {failure.context.destination_path && (
-            <p className="literal">{failure.context.destination_path}</p>
-          )}
-          {failure.context.recovery_path && (
-            <p>
-              Previous file saved at:{" "}
-              <span className="literal">{failure.context.recovery_path}</span>
-            </p>
-          )}
-          <BackupWarnings warnings={failure.context.cleanup_warnings ?? []} />
-        </div>
-      )}
+      {failure && <BackupFailure failure={failure} />}
       {earlierProblem && (
         <p className="notice notice-error">{earlierProblem}</p>
       )}
@@ -350,15 +337,6 @@ export function Backup({
       {!preservationFilename && <RestoreSection />}
     </section>
   );
-}
-
-function BackupWarnings({ warnings }: { warnings: readonly AppError[] }) {
-  return warnings.map((warning, index) => (
-    <p key={index}>
-      {warning.message}{" "}
-      <span className="literal">{warning.context.destination_path}</span>
-    </p>
-  ));
 }
 
 function counted(count: number, noun: string) {
