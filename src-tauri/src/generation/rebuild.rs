@@ -89,8 +89,8 @@ pub struct RebuildChange {
     /// The note stays with the shift, so the new person inherits it.
     pub has_note: bool,
 }
-/// A filled shift the generator would not have given to its holder, and which
-/// the rebuild left alone: it is locked, or nobody else can take it.
+/// A filled shift the generator would not have given to the person who holds it
+/// after the rebuild: it is locked, or nobody else can take it.
 #[derive(Serialize)]
 pub struct RebuildProblem {
     pub assignment_id: String,
@@ -776,19 +776,19 @@ async fn prepare(
     })
     .await
     .map_err(|_| arithmetic_error())??;
-    let ids: Vec<_> = plan
-        .changes
-        .iter()
-        .map(|change| change.slot)
-        .chain(plan.problems.iter().map(|problem| problem.slot))
-        .map(|slot| plan.rows[slot].0.as_str())
-        .collect();
-    let mut rows = schedule_assignments::read_assignments(tx, &schedule, &ids).await?;
-    let kept = rows.split_off(plan.changes.len());
+    let id = |slot: usize| plan.rows[slot].0.as_str();
+    let changed: Vec<_> = plan.changes.iter().map(|c| id(c.slot)).collect();
+    let broken: Vec<_> = plan.problems.iter().map(|p| id(p.slot)).collect();
+    // Two reads, because each takes a shift once and a changed shift can still
+    // break a rule.
+    let rows = schedule_assignments::read_assignments(tx, &schedule, &changed).await?;
+    let problem_rows = schedule_assignments::read_assignments(tx, &schedule, &broken).await?;
     let mut employees = Vec::with_capacity(rows.len());
     let mut changes = Vec::with_capacity(rows.len());
+    let mut moved_to = BTreeMap::new();
     for (change, row) in plan.changes.into_iter().zip(&rows) {
         let employee = &plan.employees[change.employee];
+        moved_to.insert(change.slot, employee);
         changes.push(RebuildChange {
             assignment_id: row.id.clone(),
             schedule_date: plan.rows[change.slot].1.clone(),
@@ -805,15 +805,25 @@ async fn prepare(
     let problems: Vec<_> = plan
         .problems
         .into_iter()
-        .zip(kept)
-        .map(|(problem, row)| RebuildProblem {
-            assignment_id: row.id,
-            schedule_date: plan.rows[problem.slot].1.clone(),
-            employee_id: row.editable.assigned_employee_id,
-            employee_name: row.editable.employee_display_name_snapshot,
-            locked: row.editable.locked,
-            inactive: problem.inactive,
-            exclusions: problem.exclusions,
+        .zip(problem_rows)
+        .map(|(problem, row)| {
+            // The rows are from before the rebuild, the problems from after it.
+            let (employee_id, employee_name) = match moved_to.get(&problem.slot) {
+                Some(e) => (Some(e.id.clone()), Some(e.data.display_name.clone())),
+                None => (
+                    row.editable.assigned_employee_id,
+                    row.editable.employee_display_name_snapshot,
+                ),
+            };
+            RebuildProblem {
+                assignment_id: row.id,
+                schedule_date: plan.rows[problem.slot].1.clone(),
+                employee_id,
+                employee_name,
+                locked: row.editable.locked,
+                inactive: problem.inactive,
+                exclusions: problem.exclusions,
+            }
         })
         .collect();
     let result = RebuildResult {

@@ -231,8 +231,8 @@ export interface RebuildChange {
   /** The note stays on the shift, so the new person takes it over. */
   readonly has_note: boolean;
 }
-/** A filled shift that breaks a rule and was left alone, because it is locked
- *  or because nobody else can take it. */
+/** A filled shift that breaks a rule for the person who holds it after the
+ *  rebuild, because it is locked or because nobody else can take it. */
 export interface RebuildProblem {
   readonly assignment_id: string;
   readonly schedule_date: string;
