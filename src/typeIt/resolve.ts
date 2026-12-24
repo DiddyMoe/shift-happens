@@ -4,7 +4,7 @@ import type { Assignment } from "../lib/schedules";
 import { shiftPlace } from "../schedule/editSentence";
 import { typedDays, type Days } from "./dates";
 import type { Book, Meaning, Verb } from "./parse";
-import { rewrite } from "./words";
+import { keysOf, rewrite } from "./words";
 
 /**
  * Decides what a typed line asks for in the open schedule. Anything missing or
@@ -492,25 +492,50 @@ export function resolve(
     const isNamed = (row: Assignment) =>
       calls.some((name) => fitsCall(row, name)) ||
       (clock !== null && row.shift_start_snapshot === clock.start);
+    const pair = [one, two];
+    const theirs = pair.map((id) => during(days).filter(holds(id)));
+    // A choice writes the shift right after its person's name.
+    const { shiftAt } = meaning;
+    const after = names.map(({ at }) => {
+      const words: string[] = [];
+      for (let i = at.at(-1)! + 1; shiftAt.includes(i); i++)
+        words.push(tokens[i]!.key);
+      return words;
+    });
+    const picked = theirs.map((all, n) =>
+      all.filter(
+        (row) => keysOf(shiftWords(row)).join(" ") === after[n]!.join(" "),
+      ),
+    );
+    // Typed words can also stand before a name, or beside the person who gets
+    // the shift. Unless each one fits the name before it, they count for both.
+    const isPlaced =
+      after.flat().length === shiftAt.length &&
+      after.every((words, n) => words.length === 0 || picked[n]!.length > 0);
+    const left = theirs.map((all, n) => {
+      const named = isPlaced ? picked[n]! : all.filter(isNamed);
+      return named.length > 0 ? named : all;
+    });
+    /** Says again which of several shifts it is, once that is clear. */
+    const settled = (n: number) =>
+      theirs[n]!.length > 1 && left[n]!.length === 1
+        ? shiftWords(left[n]![0]!)
+        : "";
     const chosen: Assignment[] = [];
-    for (const id of [one, two]) {
-      const all = during(days).filter(holds(id));
-      const named = all.filter(isNamed);
-      const left = named.length > 0 ? named : all;
-      const [row] = left;
+    for (const [n, id] of pair.entries()) {
+      const [row] = left[n]!;
       if (!row) return ask(`${label(id)} has no shift on ${base.when}.`);
-      if (left.length > 1)
+      if (left[n]!.length > 1)
         return ask(
           `Which shift of ${label(id)}?`,
-          left.map((shift) => ({
+          left[n]!.map((shift) => ({
             label: codeAndClock(shift),
             text: say(
               "swap",
-              ...[one, two].map((other) =>
-                other === id
-                  ? `${typed(other)} ${shiftWords(shift)}`
-                  : typed(other),
-              ),
+              ...pair.flatMap((other, m) => [
+                typed(other),
+                m === n ? shiftWords(shift) : settled(m),
+              ]),
               when,
             ),
           })),
