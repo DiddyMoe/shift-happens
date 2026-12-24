@@ -227,8 +227,26 @@ function costRank(code: string) {
 /** What a finding already says about the same person, by the code it covers. */
 const SAID_BY: Readonly<Record<string, string>> = {
   multiple_shifts_same_day: "employee_assignment_overlap",
-  projected_overtime: "maximum_paid_minutes_exceeded",
 };
+/** Whether the overtime of a week is what the maximum already says: the same
+ * hours over, of the same person in the same days. */
+function isSaidByMaximum(overtime: Finding, all: readonly Finding[]) {
+  const { employee_id, period_start, period_end_exclusive, excess_minutes } =
+    overtime.context;
+  return (
+    overtime.code === "projected_overtime" &&
+    all.some(
+      ({ code, context }) =>
+        code === "maximum_paid_minutes_exceeded" &&
+        context.employee_id === employee_id &&
+        context.period_start === period_start &&
+        context.period_end_exclusive === period_end_exclusive &&
+        count(context.after_paid_minutes) -
+          count(context.maximum_paid_minutes) ===
+          count(excess_minutes),
+    )
+  );
+}
 
 /** What a step through a rebuild left open, and what breaks a rule by now. */
 function rebuildCosts(
@@ -336,7 +354,9 @@ function tradeOffs(
     }),
   );
   const [first] = incoming;
-  const findings = outcome.analysis.warnings.map((finding) => {
+  const { warnings } = outcome.analysis;
+  const toSay = warnings.filter((w) => !isSaidByMaximum(w, warnings));
+  const findings = toSay.map((finding) => {
     const { employee_id, metric, period_start } = finding.context;
     // A change for two people says whose finding it is. Any other has one.
     const who =
