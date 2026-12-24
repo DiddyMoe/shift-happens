@@ -286,8 +286,8 @@ pub(super) fn shorten(face: &Face, text: &str, size: f32, width: f32) -> String 
     "…".to_owned()
 }
 /// Names that fit a column. A long one keeps the first name and the start of
-/// the last, or an initial and more of the last: the first that can only mean
-/// that person.
+/// the last, or an initial and more of the last, or also the initials between
+/// them: the first that can only mean that person.
 pub(super) fn short_names(face: &Face, names: &[&str], size: f32, width: f32) -> Vec<String> {
     let fits = |text: &str| face.width(text, size) <= width;
     let people: Vec<Name> = names.iter().map(|name| Name::new(name)).collect();
@@ -303,18 +303,19 @@ pub(super) fn short_names(face: &Face, names: &[&str], size: f32, width: f32) ->
             if fits(name) {
                 return (*name).to_owned();
             }
+            // A text that another row already has is never a choice.
+            let free = |text: &str| fits(text) && !used.contains(text);
             let others = || people.iter().filter(|other| !std::ptr::eq(*other, person));
             let ways = person.ways();
             let short = ways
                 .iter()
-                .filter(|shown| fits(&person.text(shown)))
+                .filter(|shown| free(&person.text(shown)))
                 .find(|shown| !others().any(|other| person.could_be(shown, other)))
                 .map(|shown| person.text(shown))
-                // At least no two rows with the same text.
                 .or_else(|| {
                     ways.iter()
                         .map(|shown| person.text(shown))
-                        .find(|text| fits(text) && !used.contains(text))
+                        .find(|text| free(text))
                 })
                 .unwrap_or_else(|| shorten(face, name, size, width));
             used.insert(short.clone());
@@ -323,32 +324,56 @@ pub(super) fn short_names(face: &Face, names: &[&str], size: f32, width: f32) ->
         .collect()
 }
 struct Name {
+    /// Written with the last name first: "Johnson, Christopher".
+    turned: bool,
     first: Vec<char>,
+    /// The initials of the names between the first and the last.
+    middle: Vec<char>,
     last: Vec<char>,
-    /// The " #2" that tells two people with the same name apart.
-    number: String,
+    /// What always shows: " Jr.", ", RN", or the " #2" that tells two people
+    /// with the same name apart.
+    ending: String,
 }
 /// How many letters show: of the first name, and from the start and the end of
-/// the last.
+/// the last. And whether the initials between them do.
 struct Shown {
     first: usize,
+    middle: bool,
     start: usize,
     end: usize,
 }
 impl Name {
     fn new(name: &str) -> Self {
-        let (person, number) = match name.rsplit_once(" #") {
+        let (mut person, mut ending) = match name.rsplit_once(" #") {
             Some((person, number)) if number.chars().all(|c| c.is_ascii_digit()) => {
                 (person, format!(" #{number}"))
             }
             _ => (name, String::new()),
         };
-        let (first, last) = person.split_once(' ').unwrap_or(("", person));
-        let last = last.split_whitespace().next_back().unwrap_or("");
+        // A first and a last name stay in front of the ending.
+        while let Some((before, word)) = person.rsplit_once(' ')
+            && before.contains(' ')
+            && is_ending(word, before.ends_with(','), name)
+        {
+            let before = before.trim_end_matches(',');
+            ending = format!("{}{ending}", &person[before.len()..]);
+            person = before;
+        }
+        let turned = person.rsplit_once(", ");
+        let mut words = turned.map_or(person, |(_, given)| given).split_whitespace();
+        let last = match turned {
+            Some((last, _)) => last,
+            None => words.next_back().unwrap_or(""),
+        };
+        let first = words.next().unwrap_or("");
         Self {
+            turned: turned.is_some(),
             first: first.chars().collect(),
+            middle: words
+                .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
+                .collect(),
             last: last.chars().collect(),
-            number,
+            ending,
         }
     }
     /// The ways to cut this name, best first.
@@ -356,38 +381,54 @@ impl Name {
         const LEAST: usize = 3;
         let last = self.last.len();
         let firsts = [self.first.len(), self.first.len().min(1)];
-        let starts = firsts.iter().flat_map(|&first| {
-            (LEAST.min(last)..=last).rev().map(move |start| Shown {
-                first,
-                start,
-                end: 0,
+        let starts = |middle| {
+            firsts.iter().flat_map(move |&first| {
+                (LEAST.min(last)..=last).rev().map(move |start| Shown {
+                    first,
+                    middle,
+                    start,
+                    end: 0,
+                })
             })
-        });
+        };
         let ends = firsts.iter().flat_map(|&first| {
             (2 * LEAST..last).rev().flat_map(move |letters| {
                 (LEAST..=letters - LEAST).map(move |end| Shown {
                     first,
+                    middle: false,
                     start: letters - end,
                     end,
                 })
             })
         });
-        starts.chain(ends).collect()
+        let mut ways: Vec<Shown> = starts(false).chain(ends).chain(starts(true)).collect();
+        // "Montgomery …" says no more than "Montgomery…".
+        ways.retain(|shown| shown.start == 0 || self.last[shown.start - 1] != ' ');
+        ways
     }
     fn text(&self, shown: &Shown) -> String {
-        let mut text: String = self.first[..shown.first].iter().collect();
+        let mut first: String = self.first[..shown.first].iter().collect();
         if shown.first < self.first.len() {
-            text.push('.');
+            first.push('.');
         }
-        if !text.is_empty() {
-            text.push(' ');
+        if shown.middle {
+            for initial in &self.middle {
+                first.extend([' ', *initial, '.']);
+            }
         }
-        text.extend(&self.last[..shown.start]);
+        let mut last: String = self.last[..shown.start].iter().collect();
         if self.cuts(shown) {
-            text.push('…');
-            text.extend(&self.last[self.last.len() - shown.end..]);
+            last.push('…');
+            last.extend(&self.last[self.last.len() - shown.end..]);
         }
-        text + &self.number
+        let ending = &self.ending;
+        if first.is_empty() {
+            format!("{last}{ending}")
+        } else if self.turned {
+            format!("{last}, {first}{ending}")
+        } else {
+            format!("{first} {last}{ending}")
+        }
     }
     fn cuts(&self, shown: &Shown) -> bool {
         shown.start + shown.end < self.last.len()
@@ -415,8 +456,28 @@ impl Name {
         } else {
             same(last, &self.last)
         };
-        first && last && (self.number.is_empty() || self.number == other.number)
+        first
+            && last
+            && (!shown.middle || same(&other.middle, &self.middle))
+            && (self.ending.is_empty() || self.ending == other.ending)
     }
+}
+/// Whether the last word of a name is "Jr." or "III", or what the person is:
+/// "RN", or "PharmD" after a comma. In a name that is all in capitals, only a
+/// short word after a comma is one: "LOPEZ, CHRISTOPHER" ends in a first name.
+fn is_ending(word: &str, after_comma: bool, name: &str) -> bool {
+    let letters: String = word.chars().filter(|c| c.is_alphabetic()).collect();
+    let count = letters.chars().count();
+    let capitals = letters.chars().filter(|c| c.is_uppercase()).count();
+    let short = capitals == count && count <= 4;
+    let mixed = name.chars().any(char::is_lowercase);
+    ["JR", "SR", "II", "III", "IV", "PHARMD"].contains(&&*letters.to_uppercase())
+        || (capitals > 1
+            && if mixed {
+                after_comma || short
+            } else {
+                after_comma && short
+            })
 }
 
 pub(super) fn short_weekday(day: Weekday, letters: usize) -> &'static str {
