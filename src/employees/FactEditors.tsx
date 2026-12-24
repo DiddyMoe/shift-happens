@@ -473,7 +473,7 @@ export function NotesFields({ data, change, disabled }: FactEditorProps) {
       value={data.notes}
       rows={4}
       disabled={disabled}
-      onChange={(notes) => change({ notes })}
+      onChange={(notes) => change({ notes: notes || null })}
     />
   );
 }
