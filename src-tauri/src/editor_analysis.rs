@@ -963,7 +963,13 @@ impl Replacement {
             let Some(target) = target else { continue };
             let mut leg = Analysis::default();
             self.evaluate_target(target, operation, false, &mut leg)?;
-            let leg = leg.finish()?;
+            let mut leg = leg.finish()?;
+            // Two people can be involved, so each finding says whose it is.
+            for finding in leg.blockers.iter_mut().chain(&mut leg.warnings) {
+                if let Some(context) = finding.context.as_object_mut() {
+                    context.insert("employee_id".into(), json!(target));
+                }
+            }
             combined.blockers.extend(leg.blockers);
             combined.warnings.extend(leg.warnings);
             // The sheet displays projections for the first non-open target.
