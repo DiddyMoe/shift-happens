@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode, type Ref } from "react";
+import { useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   boardShiftClock,
   employeeLabel,
@@ -31,6 +32,7 @@ function ShiftCard({
     <button
       type="button"
       className={`tod-card co-card ${timeOfDayClass[timeOfDayOf(shift)]}`}
+      data-shift={shift.id}
       onClick={() => onPick(shift)}
     >
       <b>{withDay ? dayTitle(shift.schedule_date) : employeeLabel(shift)}</b>
@@ -60,6 +62,8 @@ export function WhoIsOut({
   const { rows, byPerson, findRosterIds } = roster;
   const [search, setSearch] = useState("");
   const [allOf, setAllOf] = useState<string | null>(null);
+  const view = useRef<HTMLElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   const today = now.slice(0, 10);
   const days = useMemo(() => nextWorkingDays(rows, now), [rows, now]);
   const found = useMemo(() => {
@@ -73,9 +77,26 @@ export function WhoIsOut({
     if (date === today) return `Today, ${day}`;
     return date === moveDate(today, 1) ? `Tomorrow, ${day}` : day;
   }
+  /** The button goes away, so the first shift it adds takes the focus. */
+  function showAll(
+    id: string,
+    all: readonly Assignment[],
+    shifts: readonly Assignment[],
+  ) {
+    const first = all.find((shift) => !shifts.includes(shift));
+    setAllOf(id);
+    if (first)
+      focusAfterRender(
+        () =>
+          view.current?.querySelector<HTMLElement>(
+            `[data-shift="${CSS.escape(first.id)}"]`,
+          ),
+        true,
+      );
+  }
 
   return (
-    <section className="co-start">
+    <section ref={view} className="co-start">
       <header>
         <div>
           <h2 ref={headline} tabIndex={-1}>
@@ -151,7 +172,7 @@ export function WhoIsOut({
                           <button
                             type="button"
                             className="btn"
-                            onClick={() => setAllOf(id)}
+                            onClick={() => showAll(id, all, shifts)}
                           >
                             All {plural(all.length, "shift")}
                           </button>
