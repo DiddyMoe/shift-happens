@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { CopyPath } from "./components/CopyPath";
 import { ModalDialog } from "./components/ModalDialog";
-import { useCommandQuery } from "./hooks/useCommandQuery";
+import { useAsyncQuery } from "./hooks/useCommandQuery";
 import { useContentPlacement } from "./hooks/useContentPlacement";
 import { useFileSave } from "./hooks/useFileSave";
 import { useScheduleChanged } from "./hooks/useScheduleChanged";
@@ -20,7 +20,8 @@ import {
   type PagesChoice,
 } from "./lib/exports";
 import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
-import type { Weekday } from "./lib/ipc";
+import { focusNearestHeading } from "./lib/focusNearestHeading";
+import { readCommandResult, type Weekday } from "./lib/ipc";
 import {
   displayLocalDate,
   localDateOrdinal,
@@ -168,7 +169,7 @@ export function ExportDialog({
   const [staffCopy, setStaffCopy] = useState(true);
   const [summary, setSummary] = useState(true);
   const compactManager = !staffCopy && format === "pdf" && summary;
-  const sample = useCommandQuery(
+  const sample = useAsyncQuery(
     JSON.stringify([
       schedule.id,
       schedule.revision,
@@ -176,12 +177,23 @@ export function ExportDialog({
       staffCopy,
       compactManager,
     ]),
-    () => previewExport(schedule.id, format, staffCopy, compactManager),
+    async () => {
+      const result = await previewExport(
+        schedule.id,
+        format,
+        staffCopy,
+        compactManager,
+      );
+      if ("error" in result) return { failure: result.error, snapshot: null };
+      return { failure: null, snapshot: readCommandResult(result) };
+    },
   );
   const save = useFileSave<ExportFile>("Export");
   const { busy, failure, file, confirmation, notice, warnings, clearResult } =
     save;
-  const currentSample = sample.currentData;
+  const exportButton = useRef<HTMLButtonElement>(null);
+  const sampleFailure = sample.currentData?.failure;
+  const currentSample = sample.currentData?.snapshot ?? null;
   const changed =
     useScheduleChanged(schedule, currentSample) ||
     failure?.code === "stale_revision";
@@ -360,10 +372,19 @@ export function ExportDialog({
               ` · ${compactManager ? "Exceptions and notes" : "Assignment details"} ${preview.pdf_pages.appendix}`}
           </p>
         )}
+        {sampleFailure && !changed && (
+          <Failure error={sampleFailure} onRetry={sample.reload} />
+        )}
         {sample.error && (
           <p className="notice notice-error">
             {sample.error}{" "}
-            <button className="btn" onClick={sample.reload}>
+            <button
+              className="btn"
+              onClick={(event) => {
+                focusNearestHeading(event);
+                sample.reload();
+              }}
+            >
               Retry
             </button>
           </p>
@@ -390,8 +411,9 @@ export function ExportDialog({
           <Failure
             error={failure}
             onRetry={() => {
-              clearResult();
-              sample.reload();
+              // This button goes with the error, so focus has to move first.
+              exportButton.current?.focus();
+              start();
             }}
           />
         )}
@@ -439,6 +461,7 @@ export function ExportDialog({
             {file ? "Done" : "Cancel"}
           </button>
           <button
+            ref={exportButton}
             type="button"
             className="btn btn-primary"
             // Stays focusable, so focus is still here after the file picker.

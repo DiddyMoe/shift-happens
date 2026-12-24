@@ -1,6 +1,7 @@
 import { useAnnouncement } from "../lib/announce";
 import type { ExportDiagnostic } from "../lib/exports";
-import type { AppError } from "../lib/ipc";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
+import type { AppError, ErrorCode } from "../lib/ipc";
 
 /** Names the stored column a diagnostic points at in words a manager knows. */
 function fieldLabel(field: string, scheduleLevel: boolean): string {
@@ -49,6 +50,14 @@ export function Diagnostics({
   );
 }
 
+/** Caused by the schedule's own text or size, so they fail the same each time. */
+const lasting: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
+  "pdf_text_not_renderable",
+  "xlsx_text_limit_exceeded",
+  "export_too_large_for_format",
+  "export_text_budget_exceeded",
+]);
+
 /** Why a preview or a file could not be made. */
 export function Failure({
   error,
@@ -56,7 +65,7 @@ export function Failure({
   retryLabel = "Try again",
 }: {
   error: AppError;
-  /** Offered for a read that can simply run again. */
+  /** Runs the failed read or export again. Offered unless that can't help. */
   onRetry?: () => void;
   retryLabel?: string;
 }) {
@@ -108,8 +117,15 @@ export function Failure({
           <span className="literal">{w.context.destination_path}</span>
         </p>
       ))}
-      {onRetry && (
-        <button type="button" className="btn btn-sm" onClick={onRetry}>
+      {onRetry && !lasting.has(error.code) && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={(event) => {
+            focusNearestHeading(event);
+            onRetry();
+          }}
+        >
           {retryLabel}
         </button>
       )}
