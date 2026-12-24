@@ -431,8 +431,9 @@ export function DraftPage({
           message={`This schedule could not be loaded. ${plan.error}`}
           onRetry={plan.reload}
         />
-        {/* An undecided draft would only open again. Discard is above. */}
-        {mode === "ordinary" && (
+        {/* An undecided draft would only open again, and Discard is above.
+            Neither is true once it was deleted in All schedules. */}
+        {(mode === "ordinary" || (schedules !== null && !shown)) && (
           <Link className="btn self-start" to="/?open=generate">
             Start a new schedule
           </Link>
