@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { useCallback, useRef, type Ref, type RefObject } from "react";
 import { MenuChevron, Popover } from "../Popover";
 import { displayLocalDate } from "../lib/localDate";
 import type { HistoryState } from "../lib/scheduleEditor";
@@ -254,7 +254,7 @@ export function ReviewIssuesButton({
   onClick,
   onJumpTier,
 }: {
-  ref: Ref<HTMLButtonElement>;
+  ref: RefObject<HTMLButtonElement | null>;
   result: ValidationResult | null;
   /** What is left once accepted warnings are taken off. */
   counts: FindingCounts | null;
@@ -266,6 +266,23 @@ export function ReviewIssuesButton({
   onClick: () => void;
   onJumpTier: (kind: "error" | "open" | "warning") => void;
 }) {
+  // The single button and the pill replace each other around every check. Focus
+  // that was in the old one goes to the Issues button of the new one.
+  const hadFocus = useRef(false);
+  const issuesRef = useCallback(
+    (node: HTMLButtonElement) => {
+      ref.current = node;
+      if (hadFocus.current && document.activeElement === document.body)
+        node.focus();
+      hadFocus.current = false;
+      return () => {
+        const pill = node.closest(".ws-health-pill") ?? node;
+        hadFocus.current = pill.contains(document.activeElement);
+        ref.current = null;
+      };
+    },
+    [ref],
+  );
   const errors = counts?.toFix ?? 0;
   const warnings = counts?.toCheck ?? 0;
   const issueCount = errors + warnings;
@@ -289,7 +306,7 @@ export function ReviewIssuesButton({
   ) {
     return (
       <button
-        ref={ref}
+        ref={issuesRef}
         type="button"
         className="btn btn-sm"
         disabled={disabled}
@@ -357,7 +374,7 @@ export function ReviewIssuesButton({
         </button>
       )}
       <button
-        ref={ref}
+        ref={issuesRef}
         type="button"
         className="ws-health-seg"
         disabled={disabled}
