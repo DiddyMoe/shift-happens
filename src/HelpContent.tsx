@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import {
   howTo,
   monthlySteps,
@@ -26,12 +26,23 @@ function Steps({
   steps: readonly { path: string; title: string; detail: string }[];
   onNavigate?: () => void;
 }) {
+  const { pathname, search } = useLocation();
+  const scheduleId =
+    pathname === "/" ? new URLSearchParams(search).get("id") : null;
+  // Without its ID, a step on Schedule would switch to the default schedule.
+  function keepSchedule(path: string) {
+    const [route, query] = path.split("?");
+    if (route !== "/" || !scheduleId) return path;
+    const params = new URLSearchParams(query);
+    params.set("id", scheduleId);
+    return `/?${params.toString()}`;
+  }
   return (
     <ol className="help-workflow">
       {steps.map((step) => (
         <li key={step.title}>
           {onNavigate ? (
-            <Link to={step.path} onClick={onNavigate}>
+            <Link to={keepSchedule(step.path)} onClick={onNavigate}>
               {step.title}
             </Link>
           ) : (
