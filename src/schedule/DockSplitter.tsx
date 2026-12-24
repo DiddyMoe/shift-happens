@@ -41,6 +41,8 @@ export function DockSplitter({
         rememberInspectorWidth(0);
       }}
       onKeyDown={(event) => {
+        // Alt with an arrow goes back or forward.
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
         // The handle is the panel's left edge: left widens it.
         const step =
           event.key === "ArrowLeft" ? 24 : event.key === "ArrowRight" ? -24 : 0;
