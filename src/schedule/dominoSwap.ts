@@ -91,6 +91,8 @@ export function findDominoChains(
   candidateRead: Candidates | null,
   roster: AssignmentIndex,
   policy: SchedulingPolicy,
+  /** Civil time, as the database writes it. */
+  now: string,
   /** Ids of chains not to suggest. */
   refused: ReadonlySet<string> = new Set(),
   maxChains = 2,
@@ -101,6 +103,15 @@ export function findDominoChains(
   if (!week) return [];
   const targetRestCalc = prepareRestCalculation(target, policy);
   const otLimit = policy.weeklyOvertimeThresholdMinutes;
+  // Nobody can give away a shift they have worked or are working: that would
+  // only hide their hours. Once `target` runs, shifts that start with it can
+  // still go, and once it is over any shift can, to record what happened.
+  const givesFrom =
+    target.actual_end_datetime <= now
+      ? ""
+      : target.actual_start_datetime < now
+        ? target.actual_start_datetime
+        : now;
 
   // Focus on candidates who have NO hard blockers for `target` (status ===
   // "requires_confirmation") because moving one of their shifts in the same
@@ -167,6 +178,7 @@ export function findDominoChains(
 
     for (const shiftA of nearA) {
       if (shiftA.id === target.id || shiftA.locked) continue;
+      if (shiftA.actual_start_datetime < givesFrom) continue;
       if (!isInWeek(shiftA, week)) continue;
       if (aSameDayConflict && shiftA.schedule_date !== target.schedule_date)
         continue;

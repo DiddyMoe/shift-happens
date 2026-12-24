@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { localNow } from "../callOff/absence";
 import type { AssignmentIndex } from "../lib/board";
 import { rankCandidates, type RankedCandidate } from "../lib/candidateRanking";
 import { readCommandResult } from "../lib/ipc";
@@ -77,8 +78,9 @@ export function useTwoPersonMoves(
     ) {
       const covers = new Map<string, RankedCandidate>();
       const refused = new Set<string>();
+      const now = localNow();
       let hasFailed = false;
-      let chains = findDominoChains(target, read, index, rules);
+      let chains = findDominoChains(target, read, index, rules, now);
       for (let checks = 0; checks < MOST_CHECKS; checks++) {
         const next = chains.find((chain) => !covers.has(chain.id));
         if (!next) break;
@@ -92,7 +94,7 @@ export function useTwoPersonMoves(
         if (cover) covers.set(next.id, cover);
         else {
           refused.add(next.id);
-          chains = findDominoChains(target, read, index, rules, refused);
+          chains = findDominoChains(target, read, index, rules, now, refused);
         }
       }
       setFound({
