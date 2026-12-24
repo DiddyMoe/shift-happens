@@ -61,9 +61,11 @@ import { usePaidTime } from "./usePaidTime";
 interface OpenShift {
   readonly row: ShiftTemplate;
   readonly data: ShiftTemplateData;
-  /** The last times that could be used. The bar and the name follow these, so
-   * neither jumps while a time is being typed. */
+  /** The last whole times that could be used. The bar and the name follow
+   * these, so neither jumps while a time is being typed. */
   readonly drawn: ShiftTimes;
+  /** A time is still being typed, so it can't be called wrong yet. */
+  readonly typing: boolean;
 }
 const timesOf = ({ start_time, end_time }: ShiftTimes): ShiftTimes => ({
   start_time,
@@ -73,16 +75,28 @@ const openShift = (row: ShiftTemplate): OpenShift => ({
   row,
   data: templateData(row),
   drawn: timesOf(row),
+  typing: false,
 });
-function withTimes(open: OpenShift, times: Partial<ShiftTimes>): OpenShift {
-  const data = { ...open.data, ...times };
-  if (!shiftSpan(data)) return { ...open, data };
+/** Lets the bar and the name follow the times as they are now. */
+function settled(open: OpenShift): OpenShift {
+  const { data } = open;
+  const done = { ...open, typing: false };
+  if (!shiftSpan(data) || timesText(data) === timesText(open.drawn))
+    return done;
   const drawn = timesOf(data);
   return {
-    ...open,
+    ...done,
     data: { ...data, name: renameForTimes(data.name, open.drawn, drawn) },
     drawn,
   };
+}
+function withTimes(
+  open: OpenShift,
+  times: Partial<ShiftTimes>,
+  whole = true,
+): OpenShift {
+  const next = { ...open, data: { ...open.data, ...times }, typing: true };
+  return whole ? settled(next) : next;
 }
 
 const noTimes: ShiftTimes = { start_time: "", end_time: "" };
@@ -150,7 +164,9 @@ export function ShiftTemplates() {
     open !== null &&
     open.row.archived_at === null &&
     JSON.stringify(open.data) !== JSON.stringify(templateData(open.row));
-  const paid = usePaidTime(open?.data ?? noTimes);
+  const paid = usePaidTime(
+    open && (open.typing || shiftSpan(open.data)) ? open.drawn : noTimes,
+  );
   const lanes = useRef<HTMLDivElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const focusLane = (id: string, onlyIfLost: boolean) =>
@@ -280,7 +296,7 @@ export function ShiftTemplates() {
 
   function save() {
     if (!open) return;
-    const { row, data } = open;
+    const { row, data } = settled(open);
     if (row.active_status === "active" && data.active_status === "inactive")
       setConfirmation({
         kind: "inactive",
@@ -453,7 +469,8 @@ export function ShiftTemplates() {
             formRef={formRef}
             more={more}
             onMore={setMore}
-            onTimes={(times) => setOpen(withTimes(open, times))}
+            onTimes={(times, whole) => setOpen(withTimes(open, times, whole))}
+            onSettle={() => setOpen((now) => now && settled(now))}
             onChange={(patch) =>
               setOpen({ ...open, data: { ...open.data, ...patch } })
             }

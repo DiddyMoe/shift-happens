@@ -49,12 +49,16 @@ const weeklyNeeds = (
 function ShiftSays({
   row,
   data,
+  drawn,
+  usable,
   dirty,
   blocked,
   use,
 }: {
   row: ShiftTemplate;
   data: ShiftTemplateData;
+  drawn: ShiftTimes;
+  usable: boolean;
   dirty: boolean;
   blocked: boolean;
   use: ShiftUse | null | undefined;
@@ -66,12 +70,11 @@ function ShiftSays({
         <b>{title}</b> is archived. It can&rsquo;t be changed or used again.
       </p>
     );
-  const usable = shiftSpan(data) !== null;
-  const moved = usable && timesText(data) !== timesText(row);
+  const moved = usable && timesText(drawn) !== timesText(row);
   const week = (count: number) => `${plural(count, "shift")} a week`;
   if (moved) {
     if (blocked) {
-      const overnight = crossesMidnight(data);
+      const overnight = crossesMidnight(drawn);
       return (
         <>
           <p>
@@ -94,7 +97,7 @@ function ShiftSays({
       <>
         <p>
           <b>
-            {title} changes from {timesText(row)} to {timesText(data)}.
+            {title} changes from {timesText(row)} to {timesText(drawn)}.
           </b>{" "}
           {use && use.perWeek > 0 && `${week(use.perWeek)} use it.`}
           {use === null && "Nothing uses it yet."}
@@ -165,6 +168,7 @@ export function ShiftEditor({
   more,
   onMore,
   onTimes,
+  onSettle,
   onChange,
   onPutBack,
   onSave,
@@ -174,18 +178,21 @@ export function ShiftEditor({
 }: {
   row: ShiftTemplate;
   data: ShiftTemplateData;
-  /** The last times that could be used. */
+  /** The last whole times that could be used. */
   drawn: ShiftTimes;
   dirty: boolean;
   use: ShiftUse | null | undefined;
-  /** Null while the times can't be used. */
+  /** Null when the times can't be used, but not while one is being typed. */
   paid: ShiftTimeCalculation | null;
   busy: boolean;
   feedback: Feedback | null;
   formRef: RefObject<HTMLFormElement | null>;
   more: boolean;
   onMore: (open: boolean) => void;
-  onTimes: (times: Partial<ShiftTimes>) => void;
+  /** `whole` is false while a time is still being typed. */
+  onTimes: (times: Partial<ShiftTimes>, whole: boolean) => void;
+  /** The typed times are done, however short they are. */
+  onSettle: () => void;
   onChange: (patch: Partial<ShiftTemplateData>) => void;
   onPutBack: () => void;
   onSave: () => void;
@@ -200,9 +207,9 @@ export function ShiftEditor({
   const archived = row.archived_at !== null;
   const locked = busy || archived;
   // The weekly needs that use a shift count on the day it ends.
-  const blocked =
-    !!use && !!paid && crossesMidnight(data) !== crossesMidnight(row);
-  const canSave = !busy && paid !== null && !blocked;
+  const blocked = (times: ShiftTimes) =>
+    !!use && crossesMidnight(times) !== crossesMidnight(row);
+  const canSave = !busy && shiftSpan(data) !== null && !blocked(data);
   const nightMismatch = data.time_of_day === "night" && !data.is_night_shift;
   // Read aloud when an edit causes it, not each time a saved shift opens.
   useAnnouncement(
@@ -244,6 +251,7 @@ export function ShiftEditor({
       aria-label={`Change ${shiftTitle(row)}`}
       onSubmit={(event) => {
         event.preventDefault();
+        onSettle();
         if (dirty && canSave) onSave();
       }}
       onInvalidCapture={(event) => {
@@ -270,8 +278,10 @@ export function ShiftEditor({
             <ShiftSays
               row={row}
               data={data}
+              drawn={drawn}
+              usable={paid !== null}
               dirty={dirty}
-              blocked={blocked}
+              blocked={blocked(drawn)}
               use={use}
             />
           </div>
@@ -298,13 +308,22 @@ export function ShiftEditor({
           )}
         </div>
         <div className="shift-dock-line">
-          <fieldset disabled={locked} className="shift-times">
+          <fieldset
+            disabled={locked}
+            className="shift-times"
+            onBlur={onSettle}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") onSettle();
+            }}
+          >
             <legend className="visually-hidden">Times</legend>
             <label>
               Start
               <TimeInput
                 value={data.start_time}
-                onChange={(time) => onTimes({ start_time: time ?? "" })}
+                onChange={(time, whole) =>
+                  onTimes({ start_time: time ?? "" }, whole)
+                }
               />
             </label>
             <label>
@@ -312,7 +331,9 @@ export function ShiftEditor({
               <TimeInput
                 value={data.end_time}
                 start={data.start_time}
-                onChange={(time) => onTimes({ end_time: time ?? "" })}
+                onChange={(time, whole) =>
+                  onTimes({ end_time: time ?? "" }, whole)
+                }
               />
             </label>
           </fieldset>

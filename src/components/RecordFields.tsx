@@ -170,7 +170,9 @@ export function TimeInput({
   describedBy?: string;
   /** Optional hospital shift-boundary quick chips (0700 / 1500 / 1900 / 2300). */
   showPresets?: boolean;
-  onChange: (time: string | null) => void;
+  /** `whole` is false while the text can still grow into another time: "09"
+   * is 0900 already, but may become 0930. */
+  onChange: (time: string | null, whole: boolean) => void;
 }) {
   const [raw, setRaw] = useState(value ?? "");
   const [prevValue, setPrevValue] = useState(value);
@@ -212,7 +214,7 @@ export function TimeInput({
         onChange={(event) => {
           const next = event.target.value;
           setRaw(next);
-          onChange(parseFlexibleTime(next));
+          onChange(parseFlexibleTime(next), !/^\s*\d{1,3}\s*$/.test(next));
         }}
         onBlur={() => {
           setTouched(true);
@@ -233,7 +235,7 @@ export function TimeInput({
               onClick={() => {
                 setRaw(preset);
                 setTouched(true);
-                onChange(preset);
+                onChange(preset, true);
               }}
             >
               {preset}
