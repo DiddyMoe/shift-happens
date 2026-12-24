@@ -433,8 +433,11 @@ and development launches:
    - Current databases run `PRAGMA quick_check`; pending upgrades run full
      `integrity_check` and `foreign_key_check`.
 5. **New database:** On first launch in the GUI, no database is created until
-   the manager clicks **Start new** (`create_database`), which claims the absent
-   file set with OS create-new semantics. **Restore backup** on the same screen
+   the manager clicks **Start new** (`create_database`). It builds the database
+   under a private `.new-database-<id>.sqlite` name in the same folder, migrates
+   it there, then moves it to the main path without replacing anything. If this
+   is interrupted, no main file is left and the next startup removes the
+   leftovers. **Restore backup** on the same screen
    installs a backup file instead (see
    [Backup and restore](#backup-and-restore)). Until a database supplies the
    saved theme, this screen follows Windows' light or dark mode. (CLI
@@ -442,8 +445,9 @@ and development launches:
 6. **Pending upgrade:** Creates a verified pre-migration backup in
    `migration-backups/` (`pre_migration_strict`: full integrity, zero
    foreign-key violations, fsynced, read-back verified) before running embedded
-   SQLx migrations. If backup fails, migration is aborted. Old backups are never
-   deleted.
+   SQLx migrations. If backup fails, migration is aborted. A full disk, an
+   unwritable folder or a busy database during migration has its own message.
+   Old backups are never deleted.
 7. **Open pool & initialize:** Sets WAL mode only when needed; opens a 4-connection
    pool verifying `WAL`, `foreign_keys = ON`, `synchronous = FULL`, and a
    5,000 ms busy timeout. Runs the single post-schema initializer transaction:

@@ -415,15 +415,13 @@ async fn initialize(
     match physical {
         FileClassification::New => {
             // First launch waits for the manager. The first-launch screen runs
-            // this same startup again with `create` to claim and initialize.
+            // this same startup again with `create` to build the database.
             if !create {
                 report.needs_creation = true;
                 return Ok(None);
             }
-            progress.stage = "claim_new_database";
-            let owned = paths.clone();
-            let classified = files.clone();
-            files = blocking(move || database::claim_new_database(&owned, &classified)).await??;
+            progress.stage = "create_new_database";
+            files = database::create_new_database(paths, &files).await?;
             progress.files = Some(files.clone());
         }
         FileClassification::UninitializedEmpty => {}
@@ -605,7 +603,8 @@ pub async fn start_database(
                     progress.physically_readable = false;
                 }
             }
-            if progress.stage == "migrate" {
+            // A full disk or unwritable folder says nothing about the upgrade history.
+            if progress.stage == "migrate" && !error.code.is_database_operation_failure() {
                 report.reasons.push(Classification::FailedOrDirtyMigration);
             }
             report.reasons.sort();

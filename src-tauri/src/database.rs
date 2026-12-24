@@ -9,7 +9,7 @@ use crate::{
 use serde::Serialize;
 use sqlx::{
     ConnectOptions, Connection, Row, SqliteConnection, SqlitePool,
-    migrate::Migrator,
+    migrate::{MigrateError, Migrator},
     sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteSynchronous},
 };
 use std::{
@@ -18,9 +18,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
+use uuid::Uuid;
 
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 pub const DATABASE_FILENAME: &str = "shift-happens.sqlite";
+/// Starts the private name of a database still being created. The next startup
+/// removes what an interrupted creation left behind.
+pub(crate) const NEW_DATABASE_PREFIX: &str = ".new-database-";
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_POOL_CONNECTIONS: u32 = 4;
 /// SQLite steps between deadline checks on a bounded connection.
@@ -292,11 +296,40 @@ pub fn inspect_database_file_set(paths: &DatabasePaths) -> AppResult<FileSet> {
     })
 }
 
-/// This is the only main-file creation operation. SQLite itself is always create-disabled.
-pub fn claim_new_database(paths: &DatabasePaths, classified: &FileSet) -> AppResult<FileSet> {
-    if classified.classification()? != FileClassification::New
-        || inspect_database_file_set(paths)? != *classified
-    {
+/// The only main-file creation operation. The database is built under a private
+/// name beside the main path and moved there once its schema is complete, so an
+/// interrupted creation never leaves a main file that later startups must refuse.
+pub async fn create_new_database(
+    paths: &DatabasePaths,
+    classified: &FileSet,
+) -> AppResult<FileSet> {
+    let building = DatabasePaths {
+        directory: paths.directory.clone(),
+        main: paths
+            .directory
+            .join(format!("{NEW_DATABASE_PREFIX}{}.sqlite", Uuid::new_v4())),
+    };
+    let claimed = claim_new_file(&building)?;
+    apply_embedded_migrations(&building).await?;
+    initialize_startup_wal(&building).await?;
+    let paths = paths.clone();
+    let classified = classified.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        claimed.after_writer(&building)?;
+        safe_destination::require_no_sidecars(&building.main).map_err(|_| database_error())?;
+        classified.require_unchanged(&paths)?;
+        crate::restore::move_with_retry(&building.main, &paths.main, false)
+            .map_err(|_| database_error())?;
+        claimed.after_writer(&paths)
+    })
+    .await
+    .map_err(|_| database_error())?
+}
+
+/// Creates the empty file with create-new semantics. SQLite itself is always create-disabled.
+fn claim_new_file(paths: &DatabasePaths) -> AppResult<FileSet> {
+    let absent = inspect_database_file_set(paths)?;
+    if absent.classification()? != FileClassification::New {
         return Err(classification_error());
     }
     let handle = fs::OpenOptions::new()
@@ -314,7 +347,7 @@ pub fn claim_new_database(paths: &DatabasePaths, classified: &FileSet) -> AppRes
     drop(handle);
     let observed = inspect_database_file_set(paths)?;
     if observed.classification()? != FileClassification::UninitializedEmpty
-        || observed.parent != classified.parent
+        || observed.parent != absent.parent
         || observed.main.as_ref() != Some(&identity)
     {
         return Err(classification_error());
@@ -603,13 +636,31 @@ pub async fn apply_embedded_migrations(paths: &DatabasePaths) -> AppResult<()> {
     validate_embedded_migrations()?;
     let mut connection = open_main(paths, false).await?;
     inspect_engine(&mut connection).await?;
-    let result = MIGRATOR.run(&mut connection).await.map_err(|_| {
-        AppError::new(
-            ErrorCode::MigrationInvalid,
-            "The embedded database migration could not complete.",
-        )
-    });
+    let result = MIGRATOR.run(&mut connection).await.map_err(migration_error);
     close_after(connection, result).await
+}
+
+/// SQLite's own failure (full disk, unwritable folder) keeps its code, because
+/// the migration itself is not at fault.
+fn migration_error(error: MigrateError) -> AppError {
+    let mut invalid = AppError::new(
+        ErrorCode::MigrationInvalid,
+        "The embedded database migration could not complete.",
+    );
+    if let MigrateError::Execute(cause) | MigrateError::ExecuteMigration(cause, _) = error
+        && matches!(cause, sqlx::Error::Database(_))
+    {
+        let cause = AppError::from(cause);
+        if matches!(
+            cause.code,
+            ErrorCode::DiskFull | ErrorCode::DataFolderUnwritable | ErrorCode::DatabaseBusy
+        ) {
+            return cause;
+        }
+        invalid.context.cause = Some(cause.code);
+        invalid.context.sqlite_code = cause.context.sqlite_code;
+    }
+    invalid
 }
 
 pub async fn initialize_startup_wal(paths: &DatabasePaths) -> AppResult<()> {

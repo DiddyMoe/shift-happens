@@ -286,7 +286,7 @@ fn move_file(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
         fs::rename(from, to)
     }
 }
-fn move_with_retry(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
+pub(crate) fn move_with_retry(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
     with_retry(|| move_file(from, to, replace))
 }
 /// Retries a move or removal for a bounded time. A missing source or an existing
@@ -344,7 +344,8 @@ fn marker_exists(paths: &DatabasePaths) -> bool {
     !matches!(fs::symlink_metadata(paths.restore_marker()), Err(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
-/// Removes abandoned staged copies and temporaries from app-owned folders.
+/// Removes abandoned staged copies, unfinished new databases and temporaries
+/// from app-owned folders.
 fn cleanup_staging(paths: &DatabasePaths) {
     let owned = |directory: &Path, keep: &dyn Fn(&str) -> bool| {
         let Ok(entries) = fs::read_dir(directory) else {
@@ -364,7 +365,8 @@ fn cleanup_staging(paths: &DatabasePaths) {
             || (name.starts_with(".shift-happens-") && name.ends_with(".tmp"))
     });
     owned(&paths.directory, &|name| {
-        name.starts_with(".restore-pending-") && name.ends_with(".tmp")
+        (name.starts_with(".restore-pending-") && name.ends_with(".tmp"))
+            || name.starts_with(database::NEW_DATABASE_PREFIX)
     });
 }
 
