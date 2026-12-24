@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useBlocker, useSearchParams } from "react-router";
+import { useBlocker, useLocation, useSearchParams } from "react-router";
 import { SearchIcon } from "../components/icons";
 import { LoadingLine } from "../components/LoadingLine";
 import { PeopleTabs } from "../components/PeopleTabs";
@@ -83,8 +83,15 @@ type Question =
 
 export function Employees() {
   const [params] = useSearchParams();
-  // A new link starts with its own filters and person.
-  return <People key={params.toString()} searchParams={params} />;
+  const { key } = useLocation();
+  // A new link starts with its own filters and person. So does the same link
+  // to a person again, because someone else may be open by then.
+  return (
+    <People
+      key={params.has("employee") ? `${params} ${key}` : params.toString()}
+      searchParams={params}
+    />
+  );
 }
 
 function People({ searchParams }: { searchParams: URLSearchParams }) {
@@ -189,7 +196,9 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
     ({ currentLocation, nextLocation }) =>
       !!pendingDrafts() &&
       (currentLocation.pathname !== nextLocation.pathname ||
-        nextLocation.search !== currentLocation.search),
+        nextLocation.search !== currentLocation.search ||
+        // The same link to a person again replaces the sheet too.
+        new URLSearchParams(nextLocation.search).has("employee")),
   );
   const blocked = blocker.state === "blocked";
 
@@ -229,27 +238,40 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
   const [linkedId, setLinkedId] = useState(searchParams.get("employee"));
   const [started, setStarted] = useState(false);
   if (!started && list.data && !list.loading && !list.error && !list.stale) {
-    setStarted(true);
-    setLinkedId(null);
     const tab = searchParams.get("tab");
     const found = linkedId
       ? list.data.find((person) => person.id === linkedId)
       : (list.data.find(isActive) ?? list.data[0]);
-    if (found)
-      setSelection({
-        employee: found,
-        chosen: linkedId !== null,
-        opened: (linkedId && tab && linkedFacts[tab]) || null,
-        showShifts: linkedId !== null && tab === "schedule",
-      });
-    else if (linkedId)
-      setFeedback({
-        failed: true,
-        stale: false,
-        message:
-          "The linked person isn’t in this list. Check the filter or choose someone else.",
-      });
+    // A link does not always know whether its person is archived, so look
+    // through everyone before saying they are gone.
+    if (linkedId && !found && filters.status !== "all")
+      setFilters((now) => ({ ...now, status: "all" }));
+    else {
+      setStarted(true);
+      setLinkedId(null);
+      if (found)
+        setSelection({
+          employee: found,
+          chosen: linkedId !== null,
+          opened: (linkedId && tab && linkedFacts[tab]) || null,
+          showShifts: linkedId !== null && tab === "schedule",
+        });
+      else if (linkedId)
+        setFeedback({
+          failed: true,
+          stale: false,
+          message:
+            "The linked person is no longer in the staff list. Choose someone else.",
+        });
+    }
   }
+  // A link followed on this page itself builds the page again, which takes
+  // away whatever had focus.
+  const linked = searchParams.has("employee");
+  useEffect(() => {
+    if (started && linked && document.activeElement === document.body)
+      (heading.current ?? pageHeading.current)?.focus({ preventScroll: true });
+  }, [started, linked]);
   // Role matrix saves land in the list. A sheet without edits follows them.
   const latest =
     selection && !dirty
