@@ -46,7 +46,8 @@ import { useChangeCheck } from "./useChangeCheck";
 import { backText, useSaving, type OpenPlan } from "./useSaving";
 import type { TypeItHandle } from "./useTypeIt";
 
-/** The board follows once typing pauses, because it can be large. */
+/** The board follows once typing pauses, because it can be large. Every letter
+ * starts this wait and the next one again, also one that changes nothing. */
 const BOARD_DELAY_MS = 150;
 /** Longer than between two letters, so that nothing is read out in between. */
 const SPEAK_DELAY_MS = 700;
@@ -238,7 +239,7 @@ export function TypeItBar({
       key === null ? 0 : BOARD_DELAY_MS,
     );
     return () => window.clearTimeout(timer);
-  }, [key]);
+  }, [key, text]);
   useEffect(
     () => () =>
       setBoardFocus((shown) => (shown?.source === "type-it" ? null : shown)),
@@ -439,7 +440,7 @@ export function TypeItBar({
   useEffect(() => {
     const timer = window.setTimeout(() => setTold(said), SPEAK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [said]);
+  }, [said, text]);
   useAnnouncement(said && told === said ? said : null);
 
   // Above a page to open, the words were not a change to the schedule.
