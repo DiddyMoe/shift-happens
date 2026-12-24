@@ -456,7 +456,7 @@ async fn select_coverage(
         let Some((_, id, count)) = choices.iter().find(|(day, _, _)| day == weekday) else {
             return Err(fatal(
                 ErrorCode::CoverageMissing,
-                "Select one active normal default for this weekday in Positions and Coverage.",
+                "Select one active normal default for this weekday in Weekly needs, under Coverage plans and holidays.",
                 None,
                 Some(weekday),
             ));
