@@ -1,23 +1,4 @@
 @layer components {
-  /* Loading, error and empty states inside the employee list column. */
-  .emp-list-state {
-    padding: 12px 14px;
-  }
-  .emp-list-state > .notice,
-  .emp-list-state > .status-line {
-    margin: 0;
-  }
-
-  /* Help paragraphs that follow a field grid (not an intro under a legend). */
-  .emp-help {
-    display: grid;
-    gap: 6px;
-    margin-top: 14px;
-  }
-  .emp-help > p.field-help {
-    margin-top: 0;
-  }
-
   /* A field whose help text sits outside its <label>, so the help describes
      the input instead of becoming part of its name. */
   .emp-field {
@@ -67,15 +48,9 @@
   }
 }
 @layer components {
-  .employee-hours {
-    color: var(--marker);
-    background: var(--info-soft);
-    font-variant-numeric: tabular-nums;
-  }
-  .record-title .employee-hours {
-    margin-left: auto;
-  }
   .employee-schedule {
+    /* Leaves "Hide shifts" in sight when the list scrolls into view. */
+    scroll-margin-top: 56px;
     display: grid;
     gap: 18px;
     font-size: 13px;
@@ -100,55 +75,18 @@
   .employee-schedule section > p {
     padding: 12px 14px;
   }
-  .emp-upcoming-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .emp-upcoming-item {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 10px;
-    padding: 9px 14px;
-  }
-  .emp-upcoming-item + .emp-upcoming-item,
-  .emp-upcoming-more-row {
-    border-top: 1px solid var(--rule-alpha);
-  }
-  .emp-upcoming-dates {
-    font-weight: 500;
-    color: var(--ink);
-  }
-  .emp-upcoming-hours {
-    margin-left: auto;
-    color: var(--ink-2);
-    font-size: 12.5px;
-    font-variant-numeric: tabular-nums;
-  }
-  .emp-upcoming-more-row {
-    padding: 8px 14px;
-    background: var(--board-2);
-  }
-  .emp-upcoming-more {
-    font-size: 12.5px;
-    font-weight: 600;
-  }
   .employee-shifts {
     margin: 0;
     padding: 0;
     list-style: none;
-    max-height: 48dvh;
-    overflow: auto;
-    overscroll-behavior-x: none;
   }
   .emp-shift-link {
     display: grid;
-    grid-template-columns: minmax(140px, 1.1fr) minmax(130px, 1.4fr) auto auto;
+    grid-template-columns: 88px 104px minmax(60px, 1fr) auto;
     align-items: center;
     gap: 6px 12px;
     text-decoration: none;
-    padding: 10px 14px;
+    padding: 7px 14px;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
   }
@@ -184,11 +122,6 @@
   }
   .employee-shifts li + li {
     border-top: 1px solid var(--rule-alpha);
-  }
-  @media (max-width: 720px) {
-    .emp-shift-link {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
   }
   .set-schedule-summary {
     font-size: 12.5px;
@@ -382,259 +315,7 @@
     font-weight: 600;
   }
 
-  /* Staff Command Center: Roster overview dashboard + capability strip */
-  .emp-roster-overview {
-    display: grid;
-    gap: 18px;
-    padding: 8px 4px;
-    align-content: start;
-  }
-  .emp-overview-head h2 {
-    margin: 0 0 4px;
-    font-size: 18px;
-  }
-  .emp-overview-head p {
-    margin: 0;
-    max-width: 60ch;
-    font-size: 13.5px;
-  }
-  .emp-kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-    gap: 10px;
-  }
-  .emp-kpi-card {
-    display: grid;
-    gap: 3px;
-    padding: 12px 14px;
-    border: 1px solid var(--rule);
-    border-radius: 9px;
-    background: var(--board-2);
-  }
-  .emp-kpi-label {
-    font-size: 11.5px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--ink-3);
-  }
-  .emp-kpi-val {
-    font-size: 24px;
-    font-weight: 700;
-    line-height: 1.15;
-    color: var(--ink);
-  }
-  .emp-rhythm-strip {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-    padding: 8px 10px;
-    margin-bottom: 14px;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    background: var(--board-2);
-  }
-  .emp-rhythm-strip.is-inline {
-    padding: 8px 0 0;
-    margin: 0;
-    border: 0;
-    border-top: 1px solid var(--rule-alpha);
-    border-radius: 0;
-    background: transparent;
-  }
-
-  /* Scannable left-pane roster micro-badges */
-  .emp-list-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .emp-list-caps {
-    color: var(--ink-2);
-    font-weight: 600;
-  }
-  .emp-list-avail {
-    color: var(--warn);
-    font-weight: 600;
-  }
-
-  /* Pinned Employee Profile Hero Card */
-  .emp-hero-card {
-    display: grid;
-    gap: 10px;
-    padding: 14px 16px 12px;
-    margin-bottom: 16px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 10px;
-    background: var(--board-2);
-  }
-  .emp-hero-top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .emp-hero-id {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-  }
-  .emp-hero-avatar {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    flex: none;
-    border-radius: 10px;
-    background: var(--info-soft);
-    color: var(--marker);
-    font-family: var(--font-display);
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-  }
-  .emp-hero-titles {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .emp-hero-name-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
-  .emp-hero-name-row h2 {
-    margin: 0;
-    font-size: 20px;
-    line-height: 1.2;
-  }
-  .emp-hero-sub {
-    margin: 0;
-    color: var(--ink-2);
-    font-size: 12.5px;
-  }
-  .emp-hero-right {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-  }
-  .emp-hero-load {
-    display: grid;
-    gap: 4px;
-    min-width: 132px;
-  }
-  .emp-hero-load-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 11.5px;
-    color: var(--ink-3);
-    font-variant-numeric: tabular-nums;
-  }
-  .emp-hero-load-row strong {
-    color: var(--ink);
-  }
-  .emp-hero-load-track {
-    height: 5px;
-    border-radius: 999px;
-    background: var(--rule);
-    overflow: hidden;
-  }
-  .emp-hero-load-fill {
-    display: block;
-    height: 100%;
-    border-radius: 999px;
-    background: var(--ok);
-  }
-
-  /* Tactile Capability Toggle Chips (native accessible checkbox underneath) */
-  .emp-toggle-groups {
-    display: grid;
-    gap: 8px;
-  }
-  .emp-toggle-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .emp-toggle-chip {
-    position: relative;
-    display: inline-flex !important;
-    flex-direction: row !important;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 11px;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    background: var(--well);
-    color: var(--ink-2);
-    font-size: 13px !important;
-    font-weight: 600 !important;
-    cursor: pointer;
-    user-select: none;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .emp-toggle-chip:hover {
-    border-color: var(--rule-strong);
-    color: var(--ink);
-  }
-  .emp-toggle-chip:has(:focus-visible) {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
-  .emp-toggle-chip input[type="checkbox"] {
-    position: absolute;
-    opacity: 0;
-    width: 1px;
-    height: 1px;
-    pointer-events: none;
-  }
-  .emp-toggle-chip.is-checked {
-    border-color: color-mix(in oklab, var(--marker) 60%, var(--rule));
-    background: var(--info-soft);
-    color: var(--marker);
-  }
-  .emp-toggle-check {
-    font-size: 11.5px;
-    font-weight: 800;
-    line-height: 1;
-  }
-  .emp-cap-chip {
-    padding: 1px 7px;
-    border-radius: 999px;
-    border: 1px solid var(--rule);
-    background: var(--board);
-    color: var(--ink-3);
-    font-size: 11px;
-    font-weight: 600;
-    opacity: 0.65;
-  }
-  .emp-cap-chip.is-on {
-    border-color: color-mix(in oklab, var(--ok) 48%, var(--rule));
-    background: var(--ok-soft);
-    color: var(--ok);
-    opacity: 1;
-  }
-  .emp-cap-sep {
-    width: 1px;
-    height: 14px;
-    background: var(--rule);
-    margin: 0 2px;
-  }
-
-  /* Department Role × Staff Eligibility Matrix */
+  /* ---------- Who can work what ---------- */
   .role-matrix-section {
     display: grid;
     gap: 12px;
@@ -653,35 +334,33 @@
     font-size: 12px;
     color: var(--ink-2);
   }
+  .role-matrix-legend > span {
+    display: inline-flex;
+    align-items: center;
+  }
   .rm-dot {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 18px;
     height: 18px;
+    margin-right: 4px;
+    border: 1px solid var(--rule);
     border-radius: 4px;
     font-size: 11px;
     font-weight: 700;
-    margin-right: 4px;
-  }
-  .rm-dot.is-yes {
-    background: var(--ok-soft);
-    color: var(--ok);
-  }
-  .rm-dot.is-no {
-    background: var(--danger-soft);
-    color: var(--danger);
   }
   .role-matrix-wrap {
     overflow: auto;
     overscroll-behavior-x: none;
-    max-height: 70dvh;
+    max-height: max(320px, calc(100dvh - 230px));
     border: 1px solid var(--rule-strong);
     border-radius: 10px;
     background: var(--board);
   }
   .role-matrix-table {
-    width: 100%;
+    /* A width between two pixels must not bring a scroll bar. */
+    width: calc(100% - 1px);
     border-collapse: separate;
     border-spacing: 0;
     font-size: 12.5px;
@@ -689,11 +368,9 @@
   .role-matrix-table thead tr.rm-group-row th {
     top: 0;
     padding: 5px 8px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.03em;
-    text-transform: uppercase;
-    color: var(--ink-3);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
     border-bottom: 1px solid var(--rule-alpha);
   }
   .role-matrix-table thead tr:nth-child(2) th {
@@ -728,11 +405,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .rm-thin-tag {
-    margin-top: 2px;
-    font-size: 10px;
+  .rm-thin {
+    display: block;
+    color: var(--warn);
+    font-size: 11px;
     line-height: 15px;
-    padding: 0 4px;
   }
   .role-matrix-table .rm-group-end {
     border-right: 2px solid var(--rule-strong);
@@ -779,52 +456,51 @@
     text-align: center;
   }
   .rm-cell-btn {
-    width: 28px;
-    height: 28px;
+    display: block;
+    width: 100%;
+    min-width: 32px;
+    height: 32px;
     padding: 0;
     border: 1px solid transparent;
     border-radius: 6px;
-    font-size: 12px;
+    background-color: transparent;
+    color: var(--ink);
+    font-size: 13px;
     font-weight: 700;
     line-height: 1;
     cursor: pointer;
-    transition:
-      border-color 110ms ease,
-      background-color 110ms ease;
   }
-  .rm-cell-btn.is-yes {
-    background: var(--ok-soft);
-    color: var(--ok);
+  .rm-cell-btn.hatch-off {
+    border-color: var(--rule);
+  }
+  .rm-cell-btn:hover:not([aria-disabled="true"]) {
+    border-color: var(--rule-strong);
   }
   .rm-cell-btn[aria-disabled="true"] {
     cursor: default;
   }
-  .rm-cell-btn.is-yes:hover:not([aria-disabled="true"]) {
-    border-color: var(--ok);
-  }
-  .rm-cell-btn.is-off {
-    background: var(--board-2);
-    color: var(--ink-3);
-  }
-  .rm-cell-btn.is-off:hover:not([aria-disabled="true"]) {
-    border-color: var(--rule-strong);
+  /* Blocked shifts and positions carry the "off" hatch. Both rules win over the
+     plain backgrounds that shift-templates.css sets later. */
+  .restriction-chip.hatch-off,
+  .rm-toggle.hatch-off {
+    background: repeating-linear-gradient(
+      135deg,
+      var(--board-2) 0 5px,
+      var(--hatch) 5px 6px
+    );
     color: var(--ink);
   }
-  .rm-cell-btn.is-no {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-  .rm-cell-btn.is-no:hover:not([aria-disabled="true"]) {
-    border-color: var(--danger);
-  }
-  .rm-dot.is-off {
+  .restriction-chip.hatch-off .restriction-chip-edit:not(:hover) {
     background: var(--board-2);
-    color: var(--ink-3);
+  }
+  .restriction-matrix .rm-col-count {
+    color: var(--ink-2);
   }
   .role-matrix-table tfoot th,
   .role-matrix-table tfoot td {
     position: sticky;
-    bottom: 0;
+    /* One pixel past the edge, so no row shows through below it. */
+    bottom: -1px;
     z-index: 3;
     padding: 7px 6px;
     border-top: 1.5px solid var(--rule-strong);
@@ -848,129 +524,12 @@
     color: var(--warn);
   }
 
-  /* ---------- Employee Form Fluent Cards, Rules & Weekend Strip ---------- */
-  .emp-cards-stack {
-    display: grid;
-    gap: 14px;
-  }
-  .emp-cards-stack[hidden] {
-    display: none;
-  }
+  /* ---------- Plain field sets ---------- */
   .emp-plain-fieldset {
     border: 0;
     margin: 0;
     padding: 0;
     min-width: 0;
-  }
-  .emp-rule-stack {
-    display: grid;
-    gap: 10px;
-  }
-  .emp-rule-card {
-    display: grid;
-    gap: 10px;
-    padding: 12px 14px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 9px;
-    background: var(--board-2);
-  }
-  .emp-rule-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px 12px;
-  }
-  .emp-rule-controls {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 12px;
-    padding-top: 10px;
-    border-top: 1px solid var(--rule-alpha);
-  }
-  .emp-switch-row {
-    padding: 4px 2px;
-  }
-  .emp-switch-row .field-help {
-    margin-top: 2px;
-  }
-  .emp-toggle-group {
-    display: grid;
-    gap: 6px;
-  }
-  .emp-toggle-group-label {
-    font-size: 11.5px;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--ink-3);
-  }
-  .emp-pref-row {
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid var(--rule-alpha);
-  }
-  .emp-weekend-box {
-    display: grid;
-    gap: 12px;
-    margin-top: 12px;
-    padding: 12px 14px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 9px;
-    background: var(--board-2);
-  }
-  .emp-weekend-top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 8px 16px;
-  }
-  .emp-weekend-date {
-    flex: 0 1 210px;
-  }
-  .emp-weekend-strip {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
-    gap: 6px;
-  }
-  .emp-weekend-pill {
-    display: grid;
-    gap: 2px;
-    padding: 7px 6px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 8px;
-    background: var(--well);
-    color: var(--ink);
-    text-align: center;
-    cursor: pointer;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-  .emp-weekend-pill:hover:not(:disabled) {
-    border-color: var(--rule-strong);
-  }
-  .emp-weekend-pill.is-work {
-    border-color: var(--accent);
-    background: var(--info-soft);
-  }
-  .emp-weekend-pill.is-off {
-    background: transparent;
-  }
-  .emp-weekend-pill-date {
-    font-size: 12px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
-  .emp-weekend-pill-state {
-    font-family: var(--font-display);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--ink-3);
-  }
-  .emp-weekend-pill.is-work .emp-weekend-pill-state {
-    color: var(--marker);
   }
 
   /* ---------- Restrictions Hub & 24h Blocked Clock ---------- */

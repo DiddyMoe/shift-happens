@@ -84,15 +84,6 @@ export const periodLabels: Record<Exclude<RulePeriod, "none">, string> = {
   week: "Each workweek",
   two_week: "Each two-week pay period",
 };
-export const holidayGroupLabels: Record<HolidayGroup, string> = {
-  none: "None",
-  a: "Group A",
-  b: "Group B",
-};
-export const weekendPatternLabels: Record<WeekendPattern, string> = {
-  none: "No rotation",
-  every_other_weekend: "Every other weekend",
-};
 export const restrictionKindLabels: Record<RestrictionKind, string> = {
   time_of_day_block: "Shift type",
   recurring_day_time_block: "Weekday and time",

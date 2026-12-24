@@ -1,0 +1,151 @@
+import { useMemo, useState, type KeyboardEvent } from "react";
+import { Link } from "react-router";
+import {
+  availabilityLabels,
+  ptoLabels,
+  type AvailabilityEntry,
+  type PtoEntry,
+} from "../lib/availabilityPto";
+import { positionLabel, positionWithSlot, shiftClock } from "../lib/board";
+import { scheduleHref, type Assignment, type Schedule } from "../lib/schedules";
+import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
+import { scheduleDays } from "./scheduleStats";
+import { dayText } from "./sentences";
+
+interface TimeOff {
+  availability: readonly AvailabilityEntry[];
+  pto: readonly PtoEntry[];
+}
+
+/** What keeps them away on one date, the firmest first. */
+function awayOn(date: string, { availability, pto }: TimeOff) {
+  const covers = (entry: { start_date: string; end_date: string }) =>
+    entry.start_date <= date && entry.end_date >= date;
+  const clock = (entry: AvailabilityEntry | PtoEntry) =>
+    entry.is_full_day ? "" : ` ${entry.start_time}–${entry.end_time}`;
+  const leave = pto.filter(covers);
+  const approved = leave.find((entry) => entry.status === "approved");
+  if (approved)
+    return {
+      hatch: approved.is_full_day ? "hatch-off" : "",
+      text: `${ptoLabels.approved} time off${clock(approved)}`,
+    };
+  const blocked = availability.find(
+    (entry) =>
+      covers(entry) &&
+      (entry.entry_type === "unavailable" || entry.entry_type === "hard_block"),
+  );
+  if (blocked)
+    return {
+      hatch: blocked.is_full_day ? "hatch-off" : "",
+      text: `${availabilityLabels[blocked.entry_type]}${clock(blocked)}`,
+    };
+  const asked = leave.find((entry) => entry.status === "requested");
+  return asked
+    ? {
+        hatch: asked.is_full_day ? "hatch-asked" : "",
+        text: `${ptoLabels.requested} time off${clock(asked)}`,
+      }
+    : null;
+}
+
+/** One small box for each day of the schedule. A shift opens on the board. */
+export function ScheduleStrip({
+  schedule,
+  shifts,
+  timeOff,
+}: {
+  schedule: Schedule;
+  /** Null while the shifts are not known. */
+  shifts: readonly Assignment[] | null;
+  timeOff: TimeOff | null;
+}) {
+  const days = useMemo(() => {
+    const byDate = new Map<string, Assignment[]>();
+    for (const shift of shifts ?? []) {
+      const day = byDate.get(shift.schedule_date) ?? [];
+      day.push(shift);
+      byDate.set(shift.schedule_date, day);
+    }
+    return scheduleDays(schedule).map((date) => ({
+      date,
+      shifts: byDate.get(date) ?? [],
+      away: timeOff ? awayOn(date, timeOff) : null,
+    }));
+  }, [schedule, shifts, timeOff]);
+  const [current, setCurrent] = useState<string | null>(null);
+  const links = days.filter((day) => day.shifts.length).map((day) => day.date);
+  // One stop for Tab. The arrow keys go from shift to shift.
+  const stop = current && links.includes(current) ? current : links[0];
+
+  function onKeyDown(event: KeyboardEvent<HTMLOListElement>) {
+    const rows = [...event.currentTarget.querySelectorAll("a")];
+    const at = rows.findIndex((link) => link === document.activeElement);
+    const next =
+      event.key === "ArrowRight" || event.key === "ArrowDown"
+        ? at + 1
+        : event.key === "ArrowLeft" || event.key === "ArrowUp"
+          ? at - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? rows.length - 1
+              : null;
+    if (at < 0 || next === null) return;
+    event.preventDefault();
+    rows[next]?.focus();
+  }
+
+  return (
+    <ol
+      className="person-days"
+      aria-label="Each day of the schedule"
+      onKeyDown={onKeyDown}
+    >
+      {days.map(({ date, shifts: worked, away }) => {
+        const first = worked[0];
+        const words = [
+          dayText(date),
+          ...worked.map(
+            (shift) => `${positionWithSlot(shift)} ${shiftClock(shift)}`,
+          ),
+          ...(away ? [away.text] : []),
+          ...(first || away || !shifts ? [] : ["no shift"]),
+        ].join(", ");
+        const number = (
+          <span className="person-day-number" aria-hidden="true">
+            {Number(date.slice(8))}
+          </span>
+        );
+        return (
+          <li key={date}>
+            {first ? (
+              <Link
+                to={`${scheduleHref(schedule.id)}&assignment=${encodeURIComponent(first.id)}`}
+                className={`person-day is-worked ${timeOfDayClass[timeOfDayOf(first)]}`}
+                title={words}
+                aria-label={words}
+                tabIndex={date === stop ? 0 : -1}
+                onFocus={() => setCurrent(date)}
+              >
+                {number}
+                <b>
+                  {positionLabel(first)}
+                  {worked.length > 1 ? ` +${worked.length - 1}` : ""}
+                </b>
+              </Link>
+            ) : (
+              <span
+                className={`person-day${away?.hatch ? ` ${away.hatch}` : ""}`}
+                title={words}
+              >
+                {number}
+                <span className="visually-hidden">{words}</span>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

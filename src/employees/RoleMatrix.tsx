@@ -1,4 +1,6 @@
 import {
+  memo,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -6,26 +8,27 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
+import { positionRestrictions } from "../components/restrictionTargets";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import {
   employeeData,
-  employmentLabels,
   updateEmployee,
   type Employee,
   type EmployeeData,
 } from "../lib/employees";
 import { readCommandResult } from "../lib/ipc";
 import { isActive } from "../lib/records";
+import { plural } from "../lib/text";
 import {
-  archivePositionRestriction,
-  createPositionRestriction,
-  listPositionRestrictions,
   listPositions,
+  type Position,
   type PositionRestriction,
 } from "../lib/positionsCoverage";
+import { LoadingLine } from "../components/LoadingLine";
 import { LoadError, RecordFeedback, SaveStatusPill } from "../RecordControls";
+import { typeWords } from "./sentences";
 
 type CapKey =
   | "can_work_day_shift"
@@ -37,12 +40,22 @@ type CapKey =
 
 const CAP_COLS: readonly { key: CapKey; short: string; label: string }[] = [
   { key: "can_work_day_shift", short: "Day", label: "Day shifts" },
-  { key: "can_work_evening_shift", short: "Eve", label: "Evening shifts" },
+  { key: "can_work_evening_shift", short: "Evening", label: "Evening shifts" },
   { key: "can_work_night_shift", short: "Night", label: "Night shifts" },
-  { key: "can_work_weekends", short: "Wknd", label: "Weekends" },
-  { key: "can_work_holidays", short: "Hol", label: "Holidays" },
-  { key: "can_work_ortho_or", short: "OR", label: "ORTHO & OR" },
+  { key: "can_work_weekends", short: "Weekends", label: "Weekends" },
+  { key: "can_work_holidays", short: "Holidays", label: "Holidays" },
+  { key: "can_work_ortho_or", short: "ORTHO", label: "ORTHO & OR" },
 ];
+
+/** Active and paused restrictions, by `employee id|position id`. */
+type RestrictionRows = ReadonlyMap<string, readonly PositionRestriction[]>;
+
+/** "Day shifts" in the middle of a sentence. */
+const inSentence = (label: string) =>
+  label.startsWith("ORTHO") ? label : label.toLowerCase();
+
+const isRestricted = (rows: RestrictionRows, key: string) =>
+  rows.get(key)?.some(isActive) ?? false;
 
 /** Rows that PageUp and PageDown move through. */
 const PAGE_ROWS = 10;
@@ -115,12 +128,16 @@ function reveal(table: HTMLTableElement, cell: HTMLTableCellElement) {
 
 export function RoleMatrix({
   employees,
+  allEmployees,
   label,
   onSelectEmployee,
   onEmployeesChanged,
   reloading,
 }: {
+  /** The employees that match the page's search and filters. */
   employees: readonly Employee[];
+  /** Everyone, so a search or filter never changes the bench counts. */
+  allEmployees: readonly Employee[];
   label: (id: string, fallback: string) => string;
   onSelectEmployee: (employee: Employee) => void;
   onEmployeesChanged: () => void;
@@ -130,67 +147,81 @@ export function RoleMatrix({
   const [busyCell, setBusyCell] = useState<string | null>(null);
   const [spofOnly, setSpofOnly] = useState(false);
   const [localPatch, setLocalPatch] = useState<{
-    base: Map<string, PositionRestriction> | null;
-    entries: Map<string, PositionRestriction | null>;
+    base: RestrictionRows | null;
+    entries: RestrictionRows;
   }>({ base: null, entries: new Map() });
-  const mutation = useRecordMutation();
-  const { feedback, setFeedback, run } = mutation;
+  const { busy, feedback, setFeedback, run } = useRecordMutation();
 
   const editableEmployees = useMemo(
     () => employees.filter(isActive),
     [employees],
   );
-  const employeeIdsKey = useMemo(
-    () => editableEmployees.map((e) => e.id).join(","),
-    [editableEmployees],
+  const activeStaff = useMemo(
+    () => allEmployees.filter(isActive),
+    [allEmployees],
   );
 
   const positions = useCommandQuery("active-positions", () =>
     listPositions("active"),
   );
-  // One read lists every employee's restrictions; the roster key refetches
-  // when the active staff change.
-  const restrictions = useAsyncQuery(employeeIdsKey, async () => {
-    const map = new Map<string, PositionRestriction>();
-    for (const r of readCommandResult(
-      await listPositionRestrictions(null, "active"),
-    )) {
-      if (r.restriction_type === "cannot_work" && !r.archived_at) {
-        map.set(`${r.employee_id}|${r.shift_position_id}`, r);
+  // One read for every employee. Rows of employees not shown are ignored, so
+  // a search or filter needs no new read.
+  const restrictions = useAsyncQuery(
+    "role-matrix-restrictions",
+    async (): Promise<RestrictionRows> => {
+      const byCell = new Map<string, PositionRestriction[]>();
+      for (const row of readCommandResult(
+        await positionRestrictions.list(null, "current"),
+      )) {
+        const key = `${row.employee_id}|${row.shift_position_id}`;
+        const rows = byCell.get(key);
+        if (rows) rows.push(row);
+        else byCell.set(key, [row]);
       }
-    }
-    return map;
-  });
+      return byCell;
+    },
+  );
 
   useOtherScreenChanges(() => {
     positions.reload();
     restrictions.reload();
   });
 
-  const activePositions = useMemo(() => positions.data ?? [], [positions.data]);
-  const restrictionMap = useMemo(() => {
-    const base = restrictions.data ?? new Map<string, PositionRestriction>();
+  // Without both reads every position would look open to everyone, so the
+  // position columns wait for them. Capabilities come with the employee list.
+  const ready = positions.data !== null && restrictions.data !== null;
+  const activePositions = useMemo(
+    () => (ready ? (positions.data ?? []) : []),
+    [ready, positions.data],
+  );
+  const restrictionRows = useMemo((): RestrictionRows => {
+    const base: RestrictionRows = restrictions.data ?? new Map();
     if (localPatch.base !== restrictions.data || localPatch.entries.size === 0)
       return base;
-    const next = new Map(base);
-    for (const [k, v] of localPatch.entries) {
-      if (v) next.set(k, v);
-      else next.delete(k);
-    }
-    return next;
+    return new Map([...base, ...localPatch.entries]);
   }, [restrictions.data, localPatch]);
 
+  const capabilityCounts = useMemo(
+    () =>
+      new Map(
+        CAP_COLS.map((cap) => [
+          cap.key,
+          activeStaff.filter((e) => e[cap.key]).length,
+        ]),
+      ),
+    [activeStaff],
+  );
   const positionBenchCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const pos of activePositions) {
       let eligible = 0;
-      for (const emp of editableEmployees) {
-        if (!restrictionMap.has(`${emp.id}|${pos.id}`)) eligible++;
+      for (const emp of activeStaff) {
+        if (!isRestricted(restrictionRows, `${emp.id}|${pos.id}`)) eligible++;
       }
       counts.set(pos.id, eligible);
     }
     return counts;
-  }, [activePositions, editableEmployees, restrictionMap]);
+  }, [activePositions, activeStaff, restrictionRows]);
 
   const spofPositions = useMemo(
     () =>
@@ -201,7 +232,6 @@ export function RoleMatrix({
   );
   const visiblePositions =
     spofOnly && spofPositions.length > 0 ? spofPositions : activePositions;
-  const loading = positions.loading || restrictions.loading;
   const error = positions.error || restrictions.error;
 
   // The grid has one tab stop. It is kept by row and column key so it stays
@@ -312,75 +342,87 @@ export function RoleMatrix({
     reveal(table, cell);
   }
 
-  function toggleCapability(emp: Employee, capKey: CapKey, capLabel: string) {
-    if (mutation.busy || reloading) return;
-    const cellKey = `${emp.id}|cap|${capKey}`;
-    setBusyCell(cellKey);
-    const nextVal = !emp[capKey];
-    const data: EmployeeData = { ...employeeData(emp), [capKey]: nextVal };
-    void run(() => updateEmployee(emp, data), {
-      success: `${emp.display_name}: ${capLabel} ${nextVal ? "enabled" : "disabled"}.`,
-      onSuccess: () => {
-        setBusyCell(null);
-        onEmployeesChanged();
-      },
-      onFailure: () => setBusyCell(null),
-    });
-  }
-
-  /** Clear the busy cell and show the saved toggle until the next full read. */
-  function patchRestriction(key: string, value: PositionRestriction | null) {
-    setBusyCell(null);
-    setLocalPatch((prev) => {
-      const entries =
-        prev.base === restrictions.data
-          ? new Map(prev.entries)
-          : new Map<string, PositionRestriction | null>();
-      entries.set(key, value);
-      return { base: restrictions.data ?? null, entries };
-    });
-  }
-
-  function togglePositionEligibility(
-    emp: Employee,
-    positionId: string,
-    positionName: string,
-  ) {
-    if (mutation.busy || restrictions.loading) return;
-    const key = `${emp.id}|${positionId}`;
-    const existing = restrictionMap.get(key);
-    setBusyCell(key);
-    if (existing) {
-      void run(() => archivePositionRestriction(existing), {
-        success: `${emp.display_name} can now work ${positionName}.`,
-        onSuccess: () => patchRestriction(key, null),
+  // Stable handlers let memo(MatrixRow) skip unchanged rows when the grid's
+  // tab stop moves.
+  const toggleCapability = useCallback(
+    (emp: Employee, name: string, capKey: CapKey, capLabel: string) => {
+      if (busy || reloading) return;
+      const cellKey = `${emp.id}|cap|${capKey}`;
+      setBusyCell(cellKey);
+      const nextVal = !emp[capKey];
+      const data: EmployeeData = { ...employeeData(emp), [capKey]: nextVal };
+      void run(() => updateEmployee(emp, data), {
+        success: `${name} ${nextVal ? "can now work" : "no longer works"} ${inSentence(capLabel)}.`,
+        onSuccess: () => {
+          setBusyCell(null);
+          onEmployeesChanged();
+        },
         onFailure: () => setBusyCell(null),
       });
-    } else {
-      void run(
-        () =>
-          createPositionRestriction(emp.id, {
-            shift_position_id: positionId,
-            restriction_type: "cannot_work",
-            active_status: "active",
-            notes: null,
-          }),
-        {
-          success: `Restricted ${emp.display_name} from ${positionName}.`,
-          onSuccess: (created) => patchRestriction(key, created),
-          onFailure: () => setBusyCell(null),
+    },
+    [busy, reloading, run, onEmployeesChanged],
+  );
+
+  const togglePosition = useCallback(
+    (emp: Employee, name: string, positionId: string, positionName: string) => {
+      if (busy || restrictions.loading) return;
+      const key = `${emp.id}|${positionId}`;
+      const rows = restrictionRows.get(key) ?? [];
+      const active = rows.find(isActive);
+      const paused = rows.find((r) => !isActive(r));
+      // Archiving can't be undone, so a restriction with notes is paused
+      // instead, and restricting the cell again brings it back.
+      const save = () => {
+        if (active)
+          return active.notes
+            ? positionRestrictions.update(active, {
+                targetId: positionId,
+                active_status: "inactive",
+                notes: active.notes,
+              })
+            : positionRestrictions.archive(active);
+        return paused
+          ? positionRestrictions.update(paused, {
+              targetId: positionId,
+              active_status: "active",
+              notes: paused.notes,
+            })
+          : positionRestrictions.create(emp.id, {
+              targetId: positionId,
+              active_status: "active",
+              notes: null,
+            });
+      };
+      setBusyCell(key);
+      void run(save, {
+        success: active
+          ? `${name} can now work ${positionName}${active.notes ? ". The note is kept" : ""}.`
+          : `${name} no longer works ${positionName}.`,
+        // Show the saved toggle until the next full read.
+        onSuccess: (saved) => {
+          setBusyCell(null);
+          const others = rows.filter((r) => r.id !== saved.id);
+          setLocalPatch((prev) => ({
+            base: restrictions.data,
+            entries: new Map([
+              ...(prev.base === restrictions.data ? prev.entries : []),
+              [key, saved.archived_at ? others : [saved, ...others]],
+            ]),
+          }));
         },
-      );
-    }
-  }
+        onFailure: () => setBusyCell(null),
+      });
+    },
+    [busy, restrictions.loading, restrictions.data, restrictionRows, run],
+  );
 
   return (
     <div className="role-matrix-section">
       <div className="role-matrix-bar">
         <div className="cluster" style={{ gap: 10 }}>
           <p className="field-help" style={{ margin: 0 }}>
-            Click any cell to toggle capabilities or role eligibility. Bench
-            depth counts appear in column headers.
+            Press a cell to change it. The totals always count everyone who is
+            active.
           </p>
           {spofPositions.length > 0 && (
             <button
@@ -389,13 +431,12 @@ export function RoleMatrix({
               aria-pressed={spofOnly}
               onClick={() => setSpofOnly((v) => !v)}
             >
-              <span aria-hidden="true">▲ </span>Thin bench ≤1 (
-              {spofPositions.length})
+              Only positions with one person or nobody ({spofPositions.length})
             </button>
           )}
         </div>
         <div className="role-matrix-legend">
-          {mutation.busy ? (
+          {busy ? (
             <span className="tag tag-muted" role="status" aria-live="polite">
               Saving…
             </span>
@@ -403,22 +444,14 @@ export function RoleMatrix({
             <SaveStatusPill dirty={false} feedback={feedback} />
           )}
           <span>
-            <span className="rm-dot is-yes" aria-hidden="true">
+            <span className="rm-dot" aria-hidden="true">
               ✓
             </span>{" "}
-            Eligible
+            Works this
           </span>
           <span>
-            <span className="rm-dot is-off" aria-hidden="true">
-              —
-            </span>{" "}
-            Off
-          </span>
-          <span>
-            <span className="rm-dot is-no" aria-hidden="true">
-              ⊘
-            </span>{" "}
-            Restricted
+            <span className="rm-dot hatch-off" aria-hidden="true" /> Does not
+            work this
           </span>
         </div>
       </div>
@@ -426,7 +459,7 @@ export function RoleMatrix({
       <RecordFeedback
         errorsOnly
         feedback={feedback}
-        busy={mutation.busy}
+        busy={busy}
         onReload={() => {
           setFeedback(null);
           setLocalPatch({ base: null, entries: new Map() });
@@ -434,12 +467,12 @@ export function RoleMatrix({
           restrictions.reload();
           onEmployeesChanged();
         }}
-        reloadLabel="Reload matrix"
+        reloadLabel="Read again"
       />
 
       {error && (
         <LoadError
-          message={error}
+          message={`Who can work which position could not be ${ready ? "refreshed" : "loaded"}. ${error}`}
           onRetry={() => {
             positions.reload();
             restrictions.reload();
@@ -447,29 +480,27 @@ export function RoleMatrix({
         />
       )}
 
-      {loading && !editableEmployees.length ? (
-        <p className="status-line" role="status">
-          Loading role matrix…
-        </p>
-      ) : editableEmployees.length === 0 ? (
+      {!ready && !error && <LoadingLine text="Loading who can work what…" />}
+
+      {editableEmployees.length === 0 ? (
         <div className="empty">
-          <h2>No active employees to display</h2>
+          <h2>Nobody to show</h2>
           <p>
-            Add an employee, or clear the search and filters, to manage role
-            eligibility here.
+            Add a person, or clear the search and filters, to say who can work
+            what.
           </p>
         </div>
       ) : (
         <div
           className="role-matrix-wrap"
           role="region"
-          aria-label="Department role and capability eligibility matrix"
+          aria-label="Who can work what"
         >
           <table
             ref={tableRef}
             className="role-matrix-table"
             role="grid"
-            aria-label="Staff eligibility by capability and position"
+            aria-label="Shifts and positions each person can work"
             onFocus={onGridFocus}
             onBlur={onGridBlur}
             onKeyDown={onGridKeyDown}
@@ -477,14 +508,14 @@ export function RoleMatrix({
             <thead>
               <tr className="rm-group-row">
                 <th scope="col" className="rm-staff-col rm-group-head">
-                  Active staff
+                  <span className="visually-hidden">Name</span>
                 </th>
                 <th
                   scope="colgroup"
                   colSpan={CAP_COLS.length}
                   className="rm-group-head rm-group-end"
                 >
-                  Shift &amp; day capabilities
+                  Shifts and days
                 </th>
                 {visiblePositions.length > 0 && (
                   <th
@@ -498,17 +529,15 @@ export function RoleMatrix({
               </tr>
               <tr>
                 <th scope="col" className="rm-staff-col">
-                  Staff ({editableEmployees.length})
+                  Name
                 </th>
                 {CAP_COLS.map((cap, idx) => {
-                  const capCount = editableEmployees.filter(
-                    (e) => e[cap.key],
-                  ).length;
+                  const capCount = capabilityCounts.get(cap.key) ?? 0;
                   return (
                     <th
                       key={cap.key}
                       scope="col"
-                      title={`${cap.label}: ${capCount} eligible`}
+                      title={`${cap.label}: ${plural(capCount, "person", "people")}`}
                       className={
                         idx === CAP_COLS.length - 1 ? "rm-group-end" : undefined
                       }
@@ -524,15 +553,15 @@ export function RoleMatrix({
                     <th
                       key={pos.id}
                       scope="col"
-                      title={`${pos.name}: ${bench} eligible staff${thin ? " (thin bench risk)" : ""}`}
+                      title={`${pos.name}: ${plural(bench, "person", "people")}`}
                       className="rm-pos-col"
                     >
                       <div className="rm-pos-label">
                         {pos.display_label?.trim() || pos.name}
                       </div>
                       {thin && (
-                        <small className="display tag tag-danger rm-thin-tag">
-                          ▲ {bench}
+                        <small className="rm-thin">
+                          {bench === 0 ? "Nobody" : "One person"}
                         </small>
                       )}
                     </th>
@@ -541,87 +570,22 @@ export function RoleMatrix({
               </tr>
             </thead>
             <tbody>
-              {editableEmployees.map((emp, r) => {
-                const empLabel = label(emp.id, emp.display_name);
-                return (
-                  <tr key={emp.id}>
-                    <th scope="row" className="rm-staff-head">
-                      <button
-                        type="button"
-                        className="rm-staff-link"
-                        tabIndex={tabStop(r, 0)}
-                        onClick={() => onSelectEmployee(emp)}
-                      >
-                        <span className="rm-staff-name">{empLabel}</span>
-                        <span className="rm-staff-type">
-                          {employmentLabels[emp.employment_type]}
-                        </span>
-                      </button>
-                    </th>
-                    {CAP_COLS.map((cap, idx) => {
-                      const allowed = emp[cap.key];
-                      const isBusy = busyCell === `${emp.id}|cap|${cap.key}`;
-                      return (
-                        <td
-                          key={cap.key}
-                          className={
-                            idx === CAP_COLS.length - 1
-                              ? "rm-group-end"
-                              : undefined
-                          }
-                        >
-                          <button
-                            type="button"
-                            className={`rm-cell-btn${allowed ? " is-yes" : " is-off"}`}
-                            tabIndex={tabStop(r, 1 + idx)}
-                            role="checkbox"
-                            aria-checked={allowed}
-                            aria-disabled={mutation.busy || reloading}
-                            aria-label={`${empLabel} · ${cap.label}`}
-                            title={`${empLabel} · ${cap.label} (click to ${allowed ? "disable" : "enable"})`}
-                            onClick={() =>
-                              toggleCapability(emp, cap.key, cap.label)
-                            }
-                          >
-                            {isBusy ? "…" : allowed ? "✓" : "—"}
-                          </button>
-                        </td>
-                      );
-                    })}
-                    {visiblePositions.map((pos, idx) => {
-                      const key = `${emp.id}|${pos.id}`;
-                      const restricted = restrictionMap.has(key);
-                      const isBusy = busyCell === key;
-                      const posName = pos.display_label?.trim() || pos.name;
-                      return (
-                        <td key={pos.id}>
-                          <button
-                            type="button"
-                            className={`rm-cell-btn${restricted ? " is-no" : " is-yes"}`}
-                            tabIndex={tabStop(r, 1 + CAP_COLS.length + idx)}
-                            role="checkbox"
-                            aria-checked={!restricted}
-                            aria-disabled={
-                              mutation.busy || restrictions.loading
-                            }
-                            aria-label={`${empLabel} · ${posName}`}
-                            title={
-                              restricted
-                                ? `${empLabel} cannot work ${posName} (click to allow)`
-                                : `${empLabel} can work ${posName} (click to restrict)`
-                            }
-                            onClick={() =>
-                              togglePositionEligibility(emp, pos.id, posName)
-                            }
-                          >
-                            {isBusy ? "…" : restricted ? "⊘" : "✓"}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
+              {editableEmployees.map((emp, r) => (
+                <MatrixRow
+                  key={emp.id}
+                  employee={emp}
+                  label={label(emp.id, emp.display_name)}
+                  positions={visiblePositions}
+                  restrictions={restrictionRows}
+                  stopCol={r === stop.r ? stop.c : -1}
+                  busyCell={busyCell}
+                  capabilitiesLocked={busy || reloading}
+                  positionsLocked={busy || restrictions.loading}
+                  onSelect={onSelectEmployee}
+                  onToggleCapability={toggleCapability}
+                  onTogglePosition={togglePosition}
+                />
+              ))}
             </tbody>
             <tfoot>
               <tr>
@@ -630,19 +594,17 @@ export function RoleMatrix({
                   className="rm-staff-head"
                   tabIndex={tabStop(totalsRow, 0)}
                 >
-                  Eligible staff
+                  How many can work it
                 </th>
                 {CAP_COLS.map((cap, idx) => {
-                  const count = editableEmployees.filter(
-                    (e) => e[cap.key],
-                  ).length;
+                  const count = capabilityCounts.get(cap.key) ?? 0;
                   return (
                     <td
                       key={cap.key}
                       className={`rm-foot-count${idx === CAP_COLS.length - 1 ? " rm-group-end" : ""}${count <= 1 ? " is-low" : ""}`}
                       tabIndex={tabStop(totalsRow, 1 + idx)}
                     >
-                      {count <= 1 && <span aria-hidden="true">▲ </span>}
+                      {count <= 1 && <span aria-hidden="true">! </span>}
                       {count}
                       {count <= 1 && (
                         <span className="visually-hidden"> (low)</span>
@@ -658,7 +620,7 @@ export function RoleMatrix({
                       className={`rm-foot-count${count <= 1 ? " is-low" : ""}`}
                       tabIndex={tabStop(totalsRow, 1 + CAP_COLS.length + idx)}
                     >
-                      {count <= 1 && <span aria-hidden="true">▲ </span>}
+                      {count <= 1 && <span aria-hidden="true">! </span>}
                       {count}
                       {count <= 1 && (
                         <span className="visually-hidden"> (low)</span>
@@ -674,3 +636,113 @@ export function RoleMatrix({
     </div>
   );
 }
+
+/** One staff row. Moving the grid's tab stop renders only the row it leaves
+ * and the row it enters. */
+const MatrixRow = memo(function MatrixRow({
+  employee: emp,
+  label,
+  positions,
+  restrictions,
+  stopCol,
+  busyCell,
+  capabilitiesLocked,
+  positionsLocked,
+  onSelect,
+  onToggleCapability,
+  onTogglePosition,
+}: {
+  employee: Employee;
+  label: string;
+  positions: readonly Position[];
+  restrictions: RestrictionRows;
+  /** The column of the grid's tab stop, or -1 when it is in another row. */
+  stopCol: number;
+  busyCell: string | null;
+  capabilitiesLocked: boolean;
+  positionsLocked: boolean;
+  onSelect: (employee: Employee) => void;
+  onToggleCapability: (
+    employee: Employee,
+    name: string,
+    capKey: CapKey,
+    capLabel: string,
+  ) => void;
+  onTogglePosition: (
+    employee: Employee,
+    name: string,
+    positionId: string,
+    positionName: string,
+  ) => void;
+}) {
+  const tabStop = (c: number) => (c === stopCol ? 0 : -1);
+  return (
+    <tr>
+      <th scope="row" className="rm-staff-head">
+        <button
+          type="button"
+          className="rm-staff-link"
+          tabIndex={tabStop(0)}
+          onClick={() => onSelect(emp)}
+        >
+          <span className="rm-staff-name">{label}</span>
+          <span className="rm-staff-type">
+            {typeWords[emp.employment_type]}
+          </span>
+        </button>
+      </th>
+      {CAP_COLS.map((cap, idx) => {
+        const allowed = emp[cap.key];
+        const isBusy = busyCell === `${emp.id}|cap|${cap.key}`;
+        return (
+          <td
+            key={cap.key}
+            className={idx === CAP_COLS.length - 1 ? "rm-group-end" : undefined}
+          >
+            <button
+              type="button"
+              className={`rm-cell-btn${allowed ? "" : " hatch-off"}`}
+              tabIndex={tabStop(1 + idx)}
+              role="checkbox"
+              aria-checked={allowed}
+              aria-disabled={capabilitiesLocked}
+              aria-label={`${label} · ${cap.label}`}
+              title={`${label} ${allowed ? "works" : "does not work"} ${inSentence(cap.label)}`}
+              onClick={() => onToggleCapability(emp, label, cap.key, cap.label)}
+            >
+              {isBusy ? "…" : allowed ? "✓" : ""}
+            </button>
+          </td>
+        );
+      })}
+      {positions.map((pos, idx) => {
+        const key = `${emp.id}|${pos.id}`;
+        const restriction = restrictions.get(key)?.find(isActive);
+        const restricted = restriction !== undefined;
+        const isBusy = busyCell === key;
+        const posName = pos.display_label?.trim() || pos.name;
+        return (
+          <td key={pos.id}>
+            <button
+              type="button"
+              className={`rm-cell-btn${restricted ? " hatch-off" : ""}`}
+              tabIndex={tabStop(1 + CAP_COLS.length + idx)}
+              role="checkbox"
+              aria-checked={!restricted}
+              aria-disabled={positionsLocked}
+              aria-label={`${label} · ${posName}`}
+              title={
+                restricted
+                  ? `${label} does not work ${posName}${restriction.notes ? `: ${restriction.notes}` : ""}`
+                  : `${label} works ${posName}`
+              }
+              onClick={() => onTogglePosition(emp, label, pos.id, posName)}
+            >
+              {isBusy ? "…" : restricted ? "" : "✓"}
+            </button>
+          </td>
+        );
+      })}
+    </tr>
+  );
+});
