@@ -87,6 +87,8 @@ export function ScheduleStrip({
   const stop = current && links.includes(current) ? current : links[0];
 
   function onKeyDown(event: KeyboardEvent<HTMLOListElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
     const rows = [...event.currentTarget.querySelectorAll("a")];
     const at = rows.findIndex((link) => link === document.activeElement);
     const next =
