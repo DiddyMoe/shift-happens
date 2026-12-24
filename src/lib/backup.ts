@@ -43,10 +43,18 @@ export interface BackupScreen {
 }
 /** A successful backup older than this many days is due for a fresh one. */
 export const BACKUP_STALE_DAYS = 14;
+/** Local calendar days since a backup, so one from last evening is a day old. */
 export function backupAgeDays(completedAt: string): number | null {
-  const ts = Date.parse(completedAt);
-  if (Number.isNaN(ts)) return null;
-  return Math.max(0, Math.floor((Date.now() - ts) / 86_400_000));
+  const day = new Date(completedAt);
+  if (Number.isNaN(day.getTime())) return null;
+  const today = new Date();
+  day.setHours(0, 0, 0, 0);
+  today.setHours(0, 0, 0, 0);
+  // Rounding absorbs the 23 and 25 hour days when the clocks change.
+  return Math.max(
+    0,
+    Math.round((today.getTime() - day.getTime()) / 86_400_000),
+  );
 }
 export const getBackupScreen = () =>
   desktopInvoke<BackupScreen>("get_backup_screen");

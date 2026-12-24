@@ -1160,6 +1160,8 @@ Shared by manual backups, pre-migration backups, and XLSX/PDF exports:
 - `manual_preserve` preserves physically valid files even with foreign-key
   violations (reporting a schema-only warning); `pre_migration_strict` rejects
   foreign-key violations.
+- The suggested file name uses this computer's local time. Copies made before a
+  restore or migration, and preserved databases, are named in UTC.
 - Never logs notes, employee names, or row contents.
 
 ### Restore from a backup (`restore.rs`)

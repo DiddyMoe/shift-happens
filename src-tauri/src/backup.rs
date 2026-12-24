@@ -472,7 +472,7 @@ pub struct BackupScreen {
     pub last_successful_backup: Option<BackupRun>,
     pub history_available: bool,
 }
-/// YYYYMMDDHHMMSS, as backup, restore and startup preservation file names are built.
+/// YYYYMMDDHHMMSS in UTC, as restore and startup preservation file names are built.
 pub(crate) fn stamp(clock: &dyn MetadataClock) -> AppResult<String> {
     Ok(clock_timestamp(clock)?
         .chars()
@@ -480,16 +480,28 @@ pub(crate) fn stamp(clock: &dyn MetadataClock) -> AppResult<String> {
         .take(14)
         .collect())
 }
+/// The same digits in this computer's time, which the Backup screen shows.
+async fn local_stamp(pool: &SqlitePool, clock: &dyn MetadataClock) -> AppResult<String> {
+    Ok(
+        sqlx::query_scalar("SELECT strftime('%Y%m%d%H%M%S',?,'localtime')")
+            .bind(clock_timestamp(clock)?)
+            .fetch_one(pool)
+            .await?,
+    )
+}
 pub async fn screen(
     pool: Option<&SqlitePool>,
     clock: &dyn MetadataClock,
 ) -> AppResult<(BackupScreen, Vec<AppError>)> {
-    let stamp = stamp(clock)?;
+    let mut stamp = stamp(clock)?;
     let mut warnings = Vec::new();
     let (last_manual_backup, last_successful_backup, history_available) = if let Some(pool) = pool {
-        match manual_history(pool).await {
-            Ok((last, last_success)) => (last, last_success, true),
-            Err(_) => {
+        match (local_stamp(pool, clock).await, manual_history(pool).await) {
+            (Ok(local), Ok((last, last_success))) => {
+                stamp = local;
+                (last, last_success, true)
+            }
+            _ => {
                 warnings.push(metadata_warning());
                 (None, None, false)
             }
