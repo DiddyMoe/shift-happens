@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LoadError } from "../RecordControls";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useAnnouncement } from "../lib/announce";
 import { type AssignmentIndex, positionLabel } from "../lib/board";
 import {
@@ -165,6 +166,7 @@ export function AssignNames({
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const list = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   const { employeesById, findStaffIds } = roster;
   const short = useMemo(
     () => shortNames([...employeesById.values()]),
@@ -251,7 +253,16 @@ export function AssignNames({
           <button
             type="button"
             className="btn btn-sm as-more"
-            onClick={() => setLimit((count) => count + PAGE_SIZE)}
+            onClick={(event) => {
+              const names = event.currentTarget.previousElementSibling;
+              setLimit(limit + PAGE_SIZE);
+              // The button goes with the last page, so the first name that page
+              // adds takes the focus.
+              focusAfterRender(
+                () => names?.children[limit]?.querySelector("button"),
+                true,
+              );
+            }}
           >
             Show more names ({page.length} of {people.length} shown)
           </button>
