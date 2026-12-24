@@ -7,16 +7,11 @@ import { useMemo, useRef, useState } from "react";
 import { useAnnouncement } from "../lib/announce";
 import { clockAt } from "../lib/handoffWeeks";
 import { plural } from "../lib/text";
-import { Navigate } from "react-router";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 import { exclusionLabels } from "../lib/generation";
 import { editorFindingLabel } from "../lib/editorText";
-import {
-  planChoiceDetails,
-  scheduleHref,
-  type Schedule,
-} from "../lib/schedules";
+import { planChoiceDetails, type Schedule } from "../lib/schedules";
 import {
   displayLocalDate,
   localWeekday,
@@ -25,6 +20,7 @@ import {
 } from "../lib/localDate";
 import { weekdayNames } from "../lib/calendar";
 import { planLabel } from "../year/yearPlan";
+import { OpenCreated } from "./OpenCreated";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 interface Decision {
@@ -59,9 +55,14 @@ const labels: Readonly<Record<string, string>> = {
 
 export function CopyWeek({
   plans,
+  openId,
+  onCreated,
   onClose,
 }: {
   plans: readonly Schedule[];
+  /** The schedule open behind the dialog, copied from unless another is chosen. */
+  openId?: string | undefined;
+  onCreated?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const [createdId, setCreatedId] = useState("");
@@ -75,10 +76,14 @@ export function CopyWeek({
       }));
   }, [plans]);
   const [sourceId, setSourceId] = useState("");
-  const source = sources.find((p) => p.id === sourceId) ?? sources[0];
+  const first = sources.find((p) => p.id === openId) ?? sources[0];
+  const source = sources.find((p) => p.id === sourceId) ?? first;
   const [from, setFrom] = useState(source?.start_date ?? "");
   const [start, setStart] = useState(moveDate(from, 7));
   const [name, setName] = useState("");
+  const defaultName = start
+    ? "Week of " + displayLocalDate(start)
+    : "New draft";
   const [busy, setBusy] = useState(false);
   const [startTouched, setStartTouched] = useState(false);
   const [error, setError] = useState("");
@@ -89,8 +94,8 @@ export function CopyWeek({
   const { requestClose, confirmation } = useDialogDraft(
     !createdId &&
       (!!name.trim() ||
-        source?.id !== sources[0]?.id ||
-        from !== (sources[0]?.start_date ?? "") ||
+        source?.id !== first?.id ||
+        from !== (first?.start_date ?? "") ||
         start !== moveDate(from, 7)),
     "the week copy",
     onClose,
@@ -106,7 +111,7 @@ export function CopyWeek({
       source_revision: source.revision,
       source_start: from,
       destination_start: start,
-      name: name.trim() || "Week of " + start,
+      name: name.trim() || defaultName,
     };
     setBusy(true);
     setError("");
@@ -119,6 +124,7 @@ export function CopyWeek({
         );
         // Retire the draft before the router checks for unsaved edits.
         setCreatedId(plan.id);
+        onCreated?.();
       } else {
         const result = readCommandResult(
           await desktopInvoke<Preview>("preview_week_copy", { request }),
@@ -175,7 +181,7 @@ export function CopyWeek({
     "polite",
     preview,
   );
-  if (createdId) return <Navigate to={scheduleHref(createdId)} />;
+  if (createdId) return <OpenCreated id={createdId} onClose={onClose} />;
   const footer = source ? (
     <div className="cluster" style={{ width: "100%" }}>
       {/* Both stay focusable while they work, so focus is not lost. */}
@@ -244,9 +250,7 @@ export function CopyWeek({
               New draft name
               <input
                 value={name}
-                placeholder={
-                  start ? "Week of " + displayLocalDate(start) : "New draft"
-                }
+                placeholder={defaultName}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>

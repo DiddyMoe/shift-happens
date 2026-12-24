@@ -354,9 +354,11 @@ const DIFF_PAGE_SIZE = 60;
 
 export function CompareDrafts({
   plans,
+  openId,
   onClose,
 }: {
   plans: readonly Schedule[];
+  openId?: string | undefined;
   onClose: () => void;
 }) {
   const settings = useCommandQuery("policy", getSettings);
@@ -483,6 +485,21 @@ export function CompareDrafts({
       </select>
     </label>
   );
+  const openLink = (plan: Schedule, label: string) => (
+    <Link
+      className="btn btn-sm"
+      to={scheduleHref(plan.id)}
+      onClick={(event) => {
+        const modified =
+          event.ctrlKey || event.shiftKey || event.altKey || event.metaKey;
+        // This draft is already behind the dialog, so the link changes nothing.
+        // Another one replaces the page, unless unsaved edits keep it here.
+        if (plan.id === openId && !modified) onClose();
+      }}
+    >
+      {label}
+    </Link>
+  );
   return (
     <ReviewDialog title="Compare drafts" onClose={onClose}>
       {!a || !b ? (
@@ -527,12 +544,8 @@ export function CompareDrafts({
           {changes && summaryA && summaryB && (
             <>
               <div className="diff-draft-links">
-                <Link className="btn btn-sm" to={scheduleHref(a.id)}>
-                  Open Draft A
-                </Link>
-                <Link className="btn btn-sm" to={scheduleHref(b.id)}>
-                  Open Draft B
-                </Link>
+                {openLink(a, "Open Draft A")}
+                {openLink(b, "Open Draft B")}
               </div>
               <div
                 className="diff-kpi-strip"

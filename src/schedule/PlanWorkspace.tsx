@@ -1867,7 +1867,12 @@ export function PlanWorkspace({
           )
         : tool && (
             <Suspense fallback={<p className="status-line">Loading…</p>}>
-              <ScheduleTools tool={tool} onClose={() => setTool(null)} />
+              <ScheduleTools
+                tool={tool}
+                openId={scheduleId}
+                onCreated={onPlansChanged}
+                onClose={() => setTool(null)}
+              />
             </Suspense>
           )}
       {showChanges && detail && (

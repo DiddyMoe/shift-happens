@@ -21,27 +21,42 @@ export type ScheduleTool = "import" | "copy" | "compare";
 /** The tools that work on more than the open schedule, each in a dialog. */
 export function ScheduleTools({
   tool,
+  openId,
+  onCreated,
   onClose,
 }: {
   tool: ScheduleTool;
+  /** The schedule open behind the dialog. */
+  openId?: string | undefined;
+  /** A draft was added, and its page opens next. */
+  onCreated?: (() => void) | undefined;
   onClose: () => void;
 }) {
   let content: ReactNode;
   switch (tool) {
     case "import":
-      content = <ImportSchedule onClose={onClose} />;
+      content = <ImportSchedule onCreated={onCreated} onClose={onClose} />;
       break;
     case "copy":
       content = (
         <WithSchedules title="Copy a week" filter="all" onClose={onClose}>
-          {(plans) => <CopyWeek plans={plans} onClose={onClose} />}
+          {(plans) => (
+            <CopyWeek
+              plans={plans}
+              openId={openId}
+              onCreated={onCreated}
+              onClose={onClose}
+            />
+          )}
         </WithSchedules>
       );
       break;
     case "compare":
       content = (
         <WithSchedules title="Compare drafts" filter="draft" onClose={onClose}>
-          {(plans) => <CompareDrafts plans={plans} onClose={onClose} />}
+          {(plans) => (
+            <CompareDrafts plans={plans} openId={openId} onClose={onClose} />
+          )}
         </WithSchedules>
       );
       break;

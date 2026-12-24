@@ -879,7 +879,8 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   finals meet. Peer filters use current
   eligibility and employment type. There is no adjustment for contracted hours.
 - **Copy a week** creates a separate seven-day draft starting on the same
-  weekday as the source week. The destination uses current coverage, including
+  weekday as the source week. Opened from a schedule's menu, it starts with that
+  schedule as the source. The destination uses current coverage, including
   holidays. Matching uses day offset, coverage item and slot index, then checks
   position, shift template, times and offsets. The generator rechecks each
   assignee against work already copied. Hard conflicts and requested or
