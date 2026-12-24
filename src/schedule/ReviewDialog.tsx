@@ -63,8 +63,8 @@ export function ReviewTable<T>({
         <div className="cluster">
           <button
             className="btn btn-sm"
-            disabled={!current}
-            onClick={() => setPage(current - 1)}
+            aria-disabled={current === 0}
+            onClick={() => setPage(Math.max(0, current - 1))}
           >
             Previous
           </button>
@@ -73,8 +73,8 @@ export function ReviewTable<T>({
           </span>
           <button
             className="btn btn-sm"
-            disabled={current === last}
-            onClick={() => setPage(current + 1)}
+            aria-disabled={current === last}
+            onClick={() => setPage(Math.min(last, current + 1))}
           >
             Next
           </button>
