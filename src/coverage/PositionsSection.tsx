@@ -1,4 +1,4 @@
-import { isActive, type RecordFilter } from "../lib/records";
+import { isActive, matchesFilter, type RecordFilter } from "../lib/records";
 import { SortOrderField } from "./SortOrderField";
 import { useAnnouncement } from "../lib/announce";
 import { useNamedRecords } from "../hooks/useNamedRecords";
@@ -102,6 +102,10 @@ export function PositionsSection({
       setFormDirty(false);
     },
     refresh: refreshSources,
+    added: (row) => {
+      setFilter((f) => (matchesFilter(row, f) ? f : "current"));
+      setSearch("");
+    },
   });
   // Another window can move a position while this editor is hidden.
   // Only advance a dirty draft's revision if no other field changed.

@@ -134,6 +134,12 @@ export function Holidays() {
     },
     close: () => setDraft(null),
     refresh: yearInfo.reload,
+    added: (row) => {
+      setFilter((f) => (matchesFilter(row, f) ? f : "current"));
+      setSetChoice((s) => (s === row.holiday_set ? s : "all"));
+      setCoverageChoice((c) => (c === row.coverage_behavior ? c : "all"));
+      setSearch("");
+    },
   });
 
   function save(data: HolidayData) {

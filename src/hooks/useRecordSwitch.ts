@@ -15,12 +15,16 @@ export function useRecordSwitch<Row extends RecordMetadata>({
   open,
   close,
   refresh,
+  added,
 }: {
   current: Row | null | undefined;
   dirty: boolean;
   open: (row: Row | null) => void;
   close: () => void;
   refresh: () => void;
+  /** Called with a new record that stays open once saved, so that the page can
+   * drop the filters that would leave it out of the list. */
+  added?: (row: Row) => void;
 }) {
   const [pending, setPending] = useState<Destination<Row> | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -60,6 +64,7 @@ export function useRecordSwitch<Row extends RecordMetadata>({
       success: pending ? null : message,
       onSuccess: (row) => {
         refresh();
+        if (!current && !pending) added?.(row);
         move(pending ?? { kind: "row", row });
       },
       onFailure: focusDetail,
