@@ -1173,4 +1173,16 @@
   .sb-table tbody tr.is-drop-blocked > * > * {
     opacity: 0.7;
   }
+  /* The stamp bar says who is lit, and there can be many. */
+  .sb-table tbody tr.is-picked > .sb-name,
+  .sb-table:not(.is-stamping) tbody tr.is-lit > .sb-name {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  /* Dotted is a warning, as on the cards. */
+  .sb-table tbody tr.is-drop-warn > .sb-name,
+  .sb-table td.is-flagged-week:not(.is-drop-target) {
+    outline: 2px dotted CanvasText;
+    outline-offset: -2px;
+  }
 }

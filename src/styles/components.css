@@ -1269,7 +1269,8 @@
 }
 
 /* Windows contrast themes drop backgrounds and shadows, so states shown only
-   by a fill or an inset stripe get an outline in the system highlight colour. */
+   by a fill, a ring or an inset stripe get an outline in the system highlight
+   colour. */
 @media (forced-colors: active) {
   /* System colors replace the transparent ones that hide these buttons. */
   .board-empty-btn:not(
@@ -1280,8 +1281,31 @@
   ) {
     opacity: 0;
   }
+  /* A warning, not a choice, so it must not look like one. */
+  :is(
+    .sb-card.is-fatigue,
+    .sb-card.is-flagged,
+    .magnet[class*="is-fatigue-"]
+  ):where(:not(:focus-visible)) {
+    outline: 2px dotted CanvasText;
+  }
+  /* A pressed card of a draft is not here: it is locked, and outlined as such. */
   .magnet[aria-pressed="true"],
   .magnet.is-multi-selected,
+  .magnet.is-changed,
+  .magnet.is-swap-target,
+  .sb-card[aria-pressed="true"]:not(.draft-board *),
+  .sb-card.is-multi-selected,
+  .sb-card.is-changed,
+  .sb-card.is-preview,
+  .sb-card.is-swap-target,
+  .sb-table thead th.is-marked-day,
+  .sb-table td.is-drop-target,
+  .is-marked,
+  .stamp[aria-pressed="true"],
+  .off-count[aria-pressed="true"],
+  .off-card.is-selected,
+  .off-table tbody td.is-chosen,
   .cmdk-item.is-active,
   .record-item[aria-pressed="true"],
   .record-item.is-selected,
@@ -1318,10 +1342,19 @@
   .avail-table tbody tr.is-selected {
     outline: 2px solid Highlight;
     outline-offset: -2px;
-    /* This outline replaces the focus ring, so focus makes it thicker. */
-    &:focus-visible {
+    /* This outline replaces the focus ring, so focus makes it thicker. So does
+       a card held over a day. */
+    &:is(:focus-visible, [data-drag-over]) {
       outline-width: 4px;
     }
+    /* The shift to swap is not always the selected one. */
+    &.is-swap-target {
+      outline-style: dashed;
+    }
+  }
+  /* The dot still tells a locked card that was also just changed. */
+  .draft-board .sb-card.is-locked::after {
+    background: ButtonText;
   }
   .fluent-switch[aria-checked="true"] {
     border-color: Highlight;
