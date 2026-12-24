@@ -74,7 +74,7 @@ export function weekSpanLabel(first: string, last: string) {
   const lastMonth = shortMonths[Number(last.slice(5, 7)) - 1] ?? "";
   const firstDay = Number(first.slice(8, 10));
   const lastDay = Number(last.slice(8, 10));
-  return firstMonth === lastMonth
+  return first.slice(0, 7) === last.slice(0, 7)
     ? `${firstMonth} ${firstDay}–${lastDay}`
     : `${firstMonth} ${firstDay}–${lastMonth} ${lastDay}`;
 }
@@ -85,7 +85,7 @@ export function dateSpanLabel(first: string, last: string) {
   const start = `${month(first)} ${Number(first.slice(8, 10))}`;
   if (first === last) return start;
   const end = Number(last.slice(8, 10));
-  return month(first) === month(last)
+  return first.slice(0, 7) === last.slice(0, 7)
     ? `${start} – ${end}`
     : `${start} – ${month(last)} ${end}`;
 }
