@@ -262,7 +262,11 @@ export function NeedsGrid({
                               if (!isActive) onActive(cell);
                             }}
                             onKeyDown={(event) => onKeyDown(event, cell)}
-                            onOpen={() => onOpen(cell)}
+                            onOpen={() => {
+                              // Has focus again once the shifts are closed.
+                              focusCell(cell);
+                              onOpen(cell);
+                            }}
                             onStep={(by) => {
                               step(cell, by);
                               // Back to the number, so it can be typed over.
