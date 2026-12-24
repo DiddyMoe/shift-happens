@@ -9,7 +9,7 @@ import {
   shortPositionCode,
   weekLabel,
 } from "../lib/board";
-import { displayLocalDate } from "../lib/localDate";
+import { displayFriendlyDate, displayLocalDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import type { Assignment } from "../lib/schedules";
 import type { StaffWindowMetrics } from "../lib/schedulingPolicy";
@@ -169,8 +169,8 @@ export function MultiWeekOverview({
                               ? "pending"
                               : "ok";
                   const label = cov
-                    ? `${shortWeekdays[d.weekday]} ${d.date} · ${cov.filled}/${cov.total} filled${coverageNotice && cov.total > 0 ? ` · ${coverageNotice}` : ""}`
-                    : d.date;
+                    ? `${displayFriendlyDate(d.date)} · ${cov.filled}/${cov.total} filled${coverageNotice && cov.total > 0 ? ` · ${coverageNotice}` : ""}`
+                    : displayLocalDate(d.date);
                   return (
                     <button
                       key={d.date}
@@ -237,7 +237,7 @@ export function MultiWeekOverview({
                       }}
                       disabled={!d.inRange}
                       onClick={() => setSelectedDay(d.date)}
-                      title={`${shortWeekdays[d.weekday]} ${d.date}`}
+                      title={displayFriendlyDate(d.date)}
                     >
                       {Number(d.date.slice(8))}
                     </button>
