@@ -1,4 +1,9 @@
-import { useRef, type KeyboardEvent, type RefObject } from "react";
+import {
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+} from "react";
 import { shortWeekdays, sundayFirst, weekdayLabels } from "../lib/calendar";
 import { hoursText } from "../lib/duration";
 import type { Weekday } from "../lib/ipc";
@@ -362,6 +367,13 @@ function NeedCell({
   onOpen: () => void;
   onStep: (by: number) => void;
 }) {
+  // − and + appear under the pointer when a press picks the cell, so the
+  // second press of a double click can land on one.
+  const justPicked = useRef(false);
+  function press(event: MouseEvent, by: number) {
+    if (!justPicked.current || event.detail < 2) onStep(by);
+    else if (event.detail === 2) onOpen();
+  }
   const total = cellTotal(lines);
   const main = mainLine(lines);
   const tone = main && shiftTimeOfDay(shifts.get(main.shiftId));
@@ -380,7 +392,12 @@ function NeedCell({
     .filter(Boolean)
     .join(" ");
   return (
-    <div className={className}>
+    <div
+      className={className}
+      onMouseDownCapture={(event) => {
+        if (event.detail === 1) justPicked.current = !isActive;
+      }}
+    >
       {isActive && (
         <button
           type="button"
@@ -388,7 +405,7 @@ function NeedCell({
           tabIndex={-1}
           aria-label={`One less, ${label}`}
           aria-disabled={locked || total === 0}
-          onClick={() => onStep(-1)}
+          onClick={(event) => press(event, -1)}
         >
           −
         </button>
@@ -424,7 +441,7 @@ function NeedCell({
           tabIndex={-1}
           aria-label={`One more, ${label}`}
           aria-disabled={locked || total >= MAX_NEEDED}
-          onClick={() => onStep(1)}
+          onClick={(event) => press(event, 1)}
         >
           +
         </button>
