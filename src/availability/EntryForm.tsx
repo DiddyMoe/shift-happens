@@ -33,7 +33,8 @@ import {
 } from "../lib/availabilityPto";
 import { type Employee } from "../lib/employees";
 import { isActive } from "../lib/records";
-import { displayFriendlyDate } from "../lib/localDate";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
+import { displayFriendlyDate, displayLocalDate } from "../lib/localDate";
 import { useRevealOnMount } from "../lib/reveal";
 import { intervalPreview } from "./intervalPreview";
 import { useAnnouncement } from "../lib/announce";
@@ -193,8 +194,7 @@ export function EntryForm({
     noun +
       " for " +
       (employee?.display_name ?? "this employee") +
-      " on " +
-      data.start_date,
+      (data.start_date ? " on " + displayLocalDate(data.start_date) : ""),
   );
   const lengthHelpId = useId();
   const root = useRef<HTMLFormElement>(null);
@@ -264,7 +264,10 @@ export function EntryForm({
                     <button
                       type="button"
                       className="btn-link"
-                      onClick={review.reload}
+                      onClick={(event) => {
+                        focusNearestHeading(event);
+                        review.reload();
+                      }}
                     >
                       Retry
                     </button>
