@@ -387,12 +387,6 @@
   .sb-table thead th.is-marked-day:not(.is-today) .sb-day b {
     color: inherit;
   }
-  .sb-table td.is-drop-target {
-    box-shadow: inset 0 0 0 2px var(--ok);
-  }
-  .sb-table td.is-drop-target.is-over {
-    background-color: var(--ok-soft);
-  }
   .sb-cell {
     display: flex;
     flex-direction: column;
@@ -460,6 +454,13 @@
     box-shadow:
       inset 0 2px 0 var(--highlight),
       inset 0 -2px 0 var(--highlight);
+  }
+  /* While a card is held, where it can go matters more than who is free. */
+  .sb-table td.is-drop-target {
+    box-shadow: inset 0 0 0 2px var(--ok);
+  }
+  .sb-table td.is-drop-target[data-drag-over] {
+    background-color: var(--ok-soft);
   }
 
   /* Open shifts */
@@ -801,7 +802,7 @@
   .sb-table tbody tr.is-drop-warn > td.is-drop-target {
     box-shadow: inset 0 0 0 2px var(--open-line);
   }
-  .sb-table tbody tr.is-drop-warn > td.is-drop-target.is-over {
+  .sb-table tbody tr.is-drop-warn > td.is-drop-target[data-drag-over] {
     background-color: var(--warn-soft);
   }
   .sb-table .sb-section > th {
