@@ -1,0 +1,470 @@
+/* The year ahead (AllSchedules.tsx, year/): schedules on one time axis, and
+ * the list of every saved schedule. */
+@layer components {
+  .page.yr-page {
+    display: flex;
+    flex-direction: column;
+    padding: 18px 28px 20px;
+  }
+  .yr-back {
+    display: inline-block;
+    min-height: 24px;
+    color: var(--ink-2);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 24px;
+    text-decoration: none;
+  }
+  .yr-back:hover {
+    color: var(--ink);
+    text-decoration: underline;
+  }
+  /* The message and its one button share a line. */
+  .yr-page > .notice {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .yr-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 24px;
+    margin-top: 16px;
+  }
+  .yr-range {
+    min-width: 150px;
+    font-size: 14.5px;
+    text-align: center;
+  }
+  .yr-length {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+
+  /* ---------- The axis ---------- */
+  .yr {
+    container: year / inline-size;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    margin-top: 10px;
+  }
+  .yr-head,
+  .yr-row,
+  .yr-foot {
+    display: grid;
+    grid-template-columns: 204px minmax(0, 1fr) 330px;
+  }
+  .yr-head > .yr-track,
+  .yr-foot > .yr-track {
+    grid-column: 2;
+  }
+  .yr-track {
+    position: relative;
+    min-width: 0;
+  }
+  .yr-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    height: 30px;
+    background: var(--board);
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .yr-head.has-stars {
+    height: 42px;
+  }
+  .yr-head span {
+    position: absolute;
+    top: 3px;
+    padding-left: 6px;
+    white-space: nowrap;
+  }
+  .yr-rows {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .yr-row {
+    flex: 1 0 auto;
+    align-items: center;
+    min-height: 78px;
+    max-height: 104px;
+    border-top: 1px solid var(--rule);
+  }
+  .yr-row:has(> .yr-name > small ~ small ~ small) {
+    max-height: none;
+  }
+  .yr-row.is-next {
+    margin: 0 -10px;
+    padding: 0 10px;
+    background: var(--highlight-soft);
+  }
+  .yr-row > .yr-track {
+    align-self: stretch;
+  }
+  .yr-name {
+    min-width: 0;
+    padding: 8px 6px 8px 0;
+  }
+  .yr-name b {
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  .yr-name > a {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .yr-name > a:hover b {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+  .yr-name small,
+  .yr-words small {
+    display: block;
+    color: var(--ink-2);
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .yr-name .yr-own {
+    overflow: hidden;
+    color: var(--ink);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .yr-rule {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--rule);
+  }
+  .yr-now {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 3;
+    width: 2.5px;
+    background: var(--bar);
+    pointer-events: none;
+  }
+  .yr-head .yr-now {
+    top: auto;
+    height: 7px;
+  }
+  .yr-bar {
+    position: absolute;
+    top: 50%;
+    z-index: 1;
+    height: 46px;
+    overflow: hidden;
+    border-radius: 7px;
+    transform: translateY(-50%);
+  }
+  .yr-bar.is-draft,
+  .yr-bar.is-final {
+    min-width: 6px;
+    background: color-mix(in oklab, var(--ink-2) 58%, var(--board));
+  }
+  .yr-bar.is-final {
+    background: color-mix(in oklab, var(--ok) 72%, var(--board));
+  }
+  /* The share still open, at the end of the bar. */
+  .yr-bar > i {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: max(4px, var(--open));
+    background: var(--open-line);
+  }
+  .yr-bar.is-open {
+    border: 2px dashed var(--rule-strong);
+    background: var(--well);
+  }
+  .is-next > .yr-track > .yr-bar.is-open {
+    border-color: var(--accent);
+    background: var(--info-soft);
+  }
+  .yr-lead {
+    position: absolute;
+    top: 50%;
+    height: 12px;
+    background: repeating-linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--ink-2) 45%, var(--board)) 0 3px,
+      transparent 3px 7px
+    );
+    transform: translateY(-50%);
+  }
+  .yr-mark {
+    position: absolute;
+    top: 50%;
+    z-index: 2;
+    width: 17px;
+    height: 17px;
+    border-radius: 3px;
+    background: var(--accent);
+    transform: translate(-50%, -50%) rotate(45deg);
+  }
+  .yr-mark.is-late {
+    background: var(--well);
+    box-shadow: inset 0 0 0 3px var(--danger);
+  }
+  .yr-mark.is-done {
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .yr-star {
+    position: absolute;
+    top: 0;
+    z-index: 4;
+    color: var(--ink);
+    font-size: 15px;
+    font-style: normal;
+    line-height: 1;
+    transform: translateX(-50%);
+  }
+  .yr-row .yr-star {
+    top: calc(50% - 41px);
+  }
+  .yr-head .yr-star {
+    top: auto;
+    bottom: 0;
+    font-size: 12px;
+  }
+  .yr-do {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 34px;
+    align-items: center;
+    gap: 4px 8px;
+    padding-left: 22px;
+  }
+  .yr-do > .btn {
+    min-width: 72px;
+    min-height: 38px;
+  }
+  .yr-do > .yr-more,
+  .yl-actions > .yr-more {
+    min-width: 34px;
+    padding: 0;
+    font-size: 17px;
+  }
+  .yr-words {
+    margin: 0;
+  }
+  .yr-words b {
+    display: block;
+    font-size: 16px;
+    line-height: 1.35;
+  }
+  .yr-words.is-late b,
+  .yl-late {
+    color: var(--danger);
+    font-weight: 700;
+  }
+  .yr-none {
+    margin: 0;
+    padding: 28px 0;
+    border-top: 1px solid var(--rule);
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .yr-foot {
+    min-height: 28px;
+    border-top: 1px solid var(--rule);
+  }
+  .yr-today {
+    position: absolute;
+    top: 0;
+    padding: 1px 8px;
+    border-radius: 0 0 4px 4px;
+    background: var(--bar);
+    color: var(--bar-ink);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .yr-rest {
+    grid-column: 3;
+    justify-self: end;
+    margin-top: 6px;
+  }
+  .yr-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 30px;
+    margin: 10px 0 0 204px;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .yr-legend > span {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .yr-legend .yr-mark {
+    position: static;
+    flex: none;
+    width: 13px;
+    height: 13px;
+    transform: rotate(45deg);
+  }
+  .yr-legend .yr-lead {
+    position: static;
+    flex: none;
+    width: 34px;
+    transform: none;
+  }
+  .yr-legend .yr-star {
+    position: static;
+    transform: none;
+  }
+
+  /* Without room for three columns the axis goes under the words. */
+  /* No room for "Jan 2027" beside "Feb". The range above has the years. */
+  @container year ((min-width: 860px) and (max-width: 1060px)) or (max-width: 440px) {
+    .yr-year {
+      display: none;
+    }
+  }
+  @container year (max-width: 860px) {
+    .yr-head,
+    .yr-foot {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .yr-head > .yr-track,
+    .yr-foot > .yr-track,
+    .yr-rest {
+      grid-column: 1;
+    }
+    .yr-foot > .yr-track {
+      min-height: 22px;
+    }
+    .yr-head span {
+      padding-left: 4px;
+      font-size: 13px;
+    }
+    .yr-row {
+      grid-template-columns: minmax(0, 1fr) minmax(290px, auto);
+      max-height: none;
+    }
+    .yr-row > .yr-track {
+      grid-row: 2;
+      grid-column: 1 / -1;
+      height: 52px;
+    }
+    .yr-row .yr-star {
+      top: 0;
+    }
+    .yr-bar {
+      height: 28px;
+    }
+    .yr-do {
+      padding: 6px 0;
+    }
+    .yr-legend {
+      margin-left: 0;
+    }
+  }
+  @container year (max-width: 540px) {
+    .yr-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .yr-row > .yr-track {
+      grid-row: 3;
+    }
+    .yr-name {
+      padding-bottom: 0;
+    }
+  }
+
+  /* ---------- The list ---------- */
+  .yl-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 20px;
+    margin-top: 16px;
+  }
+  .yl-count {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+  }
+  .yl-search {
+    width: 230px;
+    max-width: 100%;
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: 13.5px;
+  }
+  .yl-help {
+    margin: 10px 0;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .yl-table tbody th[scope="row"],
+  .yl-table tbody td {
+    vertical-align: middle;
+  }
+  .yl-table small {
+    display: block;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .yl-table th[scope="row"] a {
+    font-size: 15px;
+  }
+  .yl-tags {
+    gap: 4px 6px;
+  }
+  .yl-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* Windows contrast themes drop fills, which are all these bars have. */
+  @media (forced-colors: active) {
+    .yr-bar.is-draft {
+      border: 1px solid CanvasText;
+    }
+    .yr-bar.is-final {
+      border: 3px solid CanvasText;
+    }
+    .yr-bar > i,
+    .yr-now,
+    .yr-mark {
+      background: CanvasText;
+    }
+    .yr-mark.is-late {
+      border: 3px solid CanvasText;
+      background: Canvas;
+    }
+    .yr-lead {
+      forced-color-adjust: none;
+      background: repeating-linear-gradient(
+        90deg,
+        CanvasText 0 3px,
+        transparent 3px 7px
+      );
+    }
+  }
+}

@@ -1,0 +1,581 @@
+/* The call-off: who is out, the day without them, and who to call next. */
+@layer components {
+  .page-workspace:has(> .call-off) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 0;
+  }
+  .page-workspace:has(> .call-off) > :not(.call-off, .result-bar, dialog) {
+    margin: 10px 16px 0;
+  }
+  .page-workspace > .call-off {
+    container: call-off / inline-size;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  /* The button in the top row, while this is open. */
+  .btn[data-call-off][aria-pressed="true"] {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--ink-inverse);
+  }
+
+  .co-view {
+    display: grid;
+    grid-template:
+      "head list" auto
+      "clock list" minmax(0, 1fr) / minmax(0, 1fr) clamp(350px, 32%, 430px);
+    height: 100%;
+    min-height: 420px;
+  }
+  /* Nothing to call about, so no panel either. */
+  .co-view.is-bare {
+    grid-template: "head" auto / minmax(0, 1fr);
+    height: auto;
+    min-height: 0;
+  }
+  .co-head {
+    /* The result bar centers under this, and so stays clear of the list. */
+    anchor-name: --ws-board;
+    grid-area: head;
+    min-width: 0;
+    padding: 14px 16px 0 22px;
+  }
+  .co-head h2,
+  .co-start h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .co-head > p,
+  .co-start > header p {
+    max-width: 90ch;
+    margin: 4px 0 0;
+    color: var(--ink-2);
+    font-size: 16px;
+  }
+  .co-none {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    margin-top: 16px;
+  }
+
+  /* ---------- How long, and which shift ---------- */
+  .co-controls {
+    display: grid;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .co-window,
+  .co-times,
+  .co-shifts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+  }
+  .co-times label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .co-shifts {
+    max-height: 116px;
+    padding: 2px;
+    overflow: auto;
+  }
+  .co-shifts .btn {
+    gap: 6px;
+  }
+  .co-shifts small {
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 400;
+  }
+  .co-shifts .is-needed small {
+    color: var(--open-ink);
+    font-weight: 600;
+  }
+  .co-shifts .btn[aria-pressed="true"] {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--ink-inverse);
+  }
+  .co-shifts .btn[aria-pressed="true"] small {
+    color: inherit;
+  }
+
+  /* ---------- The day on a clock ---------- */
+  .co-clock {
+    --co-gutter: calc(var(--co-label) * 1.15 + 12px);
+    grid-area: clock;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    margin: 18px 6px 10px 12px;
+    padding: 0 26px 0 calc(var(--co-gutter) + 10px);
+    overflow: auto;
+    font-size: 15px;
+  }
+  .co-axis {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    flex: none;
+    height: 23px;
+    border-bottom: 1px solid var(--rule-strong);
+    background: var(--board);
+    /* Also over the names of the lanes that scroll under it. */
+    box-shadow: calc(var(--co-gutter) * -1 - 10px) 0 0 var(--board);
+  }
+  /* Each label is centered on its line, the first and last ones too. */
+  .co-axis span:first-child,
+  .co-axis span:last-child {
+    transform: translateX(-50%);
+  }
+  .co-lanes {
+    position: relative;
+    flex: 0 1 calc(var(--co-lanes) * 74px + 34px);
+    min-height: calc(var(--co-lanes) * 42px + 34px);
+    padding: 6px 0 28px;
+  }
+  .co-lanes ul {
+    position: relative;
+    display: grid;
+    grid-auto-rows: minmax(0, 1fr);
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .co-lane {
+    display: flex;
+    align-items: center;
+  }
+  .co-lane > b {
+    position: absolute;
+    left: calc(var(--co-gutter) * -1);
+    width: calc(var(--co-gutter) - 8px);
+    overflow: hidden;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .co-lane .clock-lane {
+    flex: 1;
+    height: min(54px, 100% - 8px);
+  }
+  .co-bar {
+    display: flex;
+    align-items: center;
+    padding: 0 11px 0 9px;
+    border-left: 3px solid var(--tod-line);
+    border-radius: 7px;
+    background: var(--tod);
+    color: var(--tod-ink);
+    font-size: 14px;
+    overflow: hidden;
+  }
+  /* Black on black: the outline is all that shows where a night runs. */
+  :root[data-theme^="high-contrast"] .co-bar:not(.is-open, .is-carried) {
+    border-block: 1px solid var(--tod-line);
+    border-right: 1px solid var(--tod-line);
+  }
+  .co-bar.is-open {
+    border: 2px dashed var(--open-line);
+    background: var(--open-fill);
+    color: var(--open-ink);
+  }
+  /* The end of last night, or the start of tomorrow. */
+  .co-bar.is-carried {
+    border: 1px solid var(--rule-strong);
+    background: var(--board-2);
+    color: var(--ink-2);
+  }
+  .co-beside {
+    position: absolute;
+    top: 50%;
+    padding: 0 8px;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform: translateY(-50%);
+  }
+  /* What does not fit goes to a second line, or is left to the tooltip. */
+  .co-bar-text {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    min-width: 0;
+    max-height: round(down, 100%, 20px);
+    overflow: hidden;
+    line-height: 20px;
+    white-space: nowrap;
+  }
+  .co-bar-text b {
+    max-width: 100%;
+    overflow: hidden;
+    font-weight: 700;
+    text-overflow: ellipsis;
+  }
+  .co-bar-text span {
+    font-variant-numeric: tabular-nums;
+  }
+  .co-bar-text em {
+    margin-left: auto;
+    font-style: normal;
+  }
+  .co-marks i {
+    position: absolute;
+    inset-block: 0;
+    width: 1px;
+    background: var(--rule);
+  }
+  .co-thin {
+    position: absolute;
+    inset-block: 0;
+    background: var(--highlight-soft);
+  }
+  /* Its own background, so no line of the clock runs through the words. */
+  .co-thin b {
+    position: absolute;
+    bottom: 4px;
+    left: 6px;
+    z-index: 1;
+    padding: 0 2px;
+    background: var(--highlight-soft);
+    color: var(--ink);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+
+  /* ---------- How many people, hour by hour ---------- */
+  .co-people {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    flex: none;
+    margin: 0 -2px 0 calc(var(--co-gutter) * -1 - 10px);
+    padding: 14px 2px 0 calc(var(--co-gutter) + 10px);
+    background: var(--board);
+  }
+  .co-people p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin: 0;
+    font-size: 14px;
+  }
+  .co-people p > span {
+    color: var(--ink-2);
+  }
+  .co-swatch {
+    display: inline-block;
+    width: 18px;
+    height: 12px;
+    vertical-align: -1px;
+  }
+  .co-swatch,
+  .co-chart u {
+    border: 1px solid var(--open-line);
+    background: repeating-linear-gradient(
+      135deg,
+      var(--open-fill) 0 4px,
+      var(--open-line) 4px 5.5px
+    );
+  }
+  .co-chart {
+    position: relative;
+    height: 112px;
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  .co-chart > div {
+    position: absolute;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    text-align: center;
+  }
+  .co-chart span {
+    color: var(--ink-2);
+    font-size: 12.5px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .co-chart u,
+  .co-chart s {
+    display: block;
+    height: calc(var(--missing) * var(--co-unit));
+  }
+  .co-chart s {
+    height: calc(var(--n) * var(--co-unit));
+    background: var(--tick);
+  }
+
+  /* ---------- Who to call ---------- */
+  .co-panel {
+    grid-area: list;
+    margin: 14px 14px 14px 0;
+  }
+  .co-panel > header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .co-panel > header > div {
+    display: contents;
+  }
+  .co-panel > header > .btn {
+    grid-area: 1 / 2;
+    margin-block: -4px -8px;
+  }
+  .co-panel h3 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .co-panel > header p {
+    grid-column: 1 / -1;
+    margin: 4px 0 0;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .co-find {
+    padding: 0 16px 10px;
+  }
+  .co-find input {
+    width: 100%;
+  }
+  .co-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .co-list > li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 11px 16px 12px;
+    border-top: 1px solid var(--rule);
+    scroll-margin-block: 60px;
+  }
+  .co-list b {
+    display: block;
+    font-size: 15.5px;
+    overflow-wrap: anywhere;
+  }
+  .co-list small {
+    display: block;
+    color: var(--ink-2);
+    font-size: 13.5px;
+  }
+  .co-hours {
+    color: var(--ink-2);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .co-list > .is-next {
+    background: var(--highlight-soft);
+    box-shadow: inset 4px 0 0 var(--highlight);
+  }
+  .co-list > .is-next small,
+  .co-list > .is-next .co-hours {
+    color: var(--ink);
+  }
+  .co-list > .is-done b {
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+  .co-answers {
+    display: flex;
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .co-answers .btn {
+    min-height: 32px;
+    padding: 4px 14px;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .co-answers .btn[aria-pressed="true"] {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--ink-inverse);
+  }
+  .co-note {
+    margin: 0;
+    padding: 12px 16px;
+    border-top: 1px solid var(--rule);
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .co-more {
+    padding: 10px 16px;
+    border-top: 1px solid var(--rule);
+  }
+  .co-foot {
+    display: grid;
+    gap: 8px;
+    padding: 10px 16px 12px;
+    border-top: 1px solid var(--rule);
+  }
+  .co-foot p {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+  .co-foot > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .co-tell {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    padding: 4px 16px 16px;
+  }
+  .co-tell p {
+    margin: 0;
+  }
+
+  /* ---------- Who is out ---------- */
+  .co-start {
+    padding: 14px 22px 24px;
+  }
+  .co-start > header {
+    display: flex;
+    gap: 12px;
+  }
+  .co-start > header > div {
+    flex: 1;
+    min-width: 0;
+  }
+  .co-start > header > .btn {
+    flex: none;
+    align-self: flex-start;
+  }
+  .co-start > input {
+    width: min(340px, 100%);
+    margin-top: 14px;
+  }
+  .co-start > .notice {
+    margin: 12px 0 0;
+  }
+  .co-start h3 {
+    margin: 20px 0 8px;
+    font-size: 15.5px;
+    font-weight: 700;
+  }
+  .co-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+    gap: 8px;
+  }
+  .co-card {
+    gap: 3px;
+    min-height: 56px;
+    padding: 7px 12px;
+    border-radius: 6px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .co-card b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .co-card small {
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .co-card:hover {
+    box-shadow: 0 0 0 2px var(--ink-2);
+  }
+
+  /* ---------- Narrow: one column, and the page scrolls ---------- */
+  @container call-off (max-width: 860px) {
+    .co-view {
+      grid-template: "head" auto "list" auto "clock" auto / minmax(0, 1fr);
+      height: auto;
+      min-height: 0;
+    }
+    .co-panel {
+      margin: 14px 16px 0;
+    }
+    .co-clock {
+      overflow: visible;
+    }
+    .co-axis,
+    .co-people {
+      position: relative;
+    }
+    .co-lanes {
+      flex-basis: calc(var(--co-lanes) * 50px + 34px);
+    }
+    .co-axis .is-minor {
+      display: none;
+    }
+    .co-head h2,
+    .co-start h2 {
+      font-size: 25px;
+    }
+    .co-list > li {
+      padding-block: 9px 10px;
+    }
+  }
+}
+@layer components {
+  /* Windows contrast themes drop fills, which show the hours on the clock. */
+  @media (forced-colors: active) {
+    .co-bar:not(.is-open, .is-carried) {
+      border-block: 1px solid CanvasText;
+      border-right: 1px solid CanvasText;
+    }
+    .co-chart s {
+      background: CanvasText;
+    }
+    .co-chart u,
+    .co-swatch {
+      border-style: dashed;
+    }
+    .co-thin {
+      border-inline: 1px dashed CanvasText;
+    }
+    .co-list > .is-next {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .btn[data-call-off][aria-pressed="true"],
+    :is(.co-shifts, .co-answers) .btn[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
+@media (max-height: 700px) {
+  /* Too low for a chart that stays in place over the lanes. */
+  .co-people {
+    position: relative;
+  }
+}

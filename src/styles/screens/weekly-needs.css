@@ -1,0 +1,485 @@
+/*
+ * Weekly needs: one number for each position and day of a normal week, with
+ * the hours those shifts supply and how many people are at work through each
+ * day. Cell colors mean time of day, as on the board.
+ */
+@layer components {
+  .wn-page {
+    padding: 20px 28px 16px;
+  }
+  .wn-head {
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .wn-head p {
+    margin: 4px 0 0;
+  }
+
+  /* ---------- Hours supplied and hours needed ---------- */
+  .wn-supply {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 18px;
+    margin-bottom: 12px;
+    padding: 10px 18px;
+    border-radius: 10px;
+    background: var(--cell-soft);
+  }
+  .wn-supply p {
+    margin: 0;
+  }
+  .wn-supply-amount {
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .wn-supply-amount b {
+    margin-right: 3px;
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 25px;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+  }
+  .wn-meter {
+    position: relative;
+    display: flex;
+    height: 16px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .wn-meter-fill {
+    background: color-mix(in oklab, var(--ink-2) 62%, var(--board));
+  }
+  /* Dashed amber means open on the board. Hours nobody can get are hatched. */
+  .wn-meter-gap {
+    flex: 1;
+    background: repeating-linear-gradient(
+      135deg,
+      var(--open-fill) 0 4px,
+      var(--open-line) 4px 6px
+    );
+  }
+  .wn-meter-mark {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--ink);
+    box-shadow: 0 0 0 1px var(--board);
+  }
+  .wn-supply-line {
+    grid-column: 1 / -1;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .wn-supply-line strong {
+    color: var(--ok);
+    font-size: 15.5px;
+    font-weight: 600;
+  }
+  .wn-supply.is-short .wn-supply-line strong {
+    color: var(--warn);
+  }
+
+  /* ---------- The selected number, and unsaved changes ---------- */
+  .wn-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    min-height: 32px;
+    margin-bottom: 4px;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .wn-tools p {
+    margin: 0;
+  }
+  .wn-tools b {
+    color: var(--ink);
+  }
+  .wn-tools > .push {
+    margin-left: auto;
+  }
+  .wn-tools-state {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .wn-failures ul,
+  .wn-removals {
+    margin: 0;
+    padding-left: 20px;
+    list-style: disc;
+  }
+  .wn-removals {
+    margin: 12px 0;
+  }
+
+  /* ---------- Positions by days ---------- */
+  .wn-grid-box {
+    container-type: inline-size;
+  }
+  /* Holds the names for screen readers, so they can't widen the page. */
+  .wn-grid-scroll {
+    position: relative;
+  }
+  .wn-grid {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    font-variant-numeric: tabular-nums;
+  }
+  .wn-col-position {
+    width: 236px;
+  }
+  .wn-col-week {
+    width: 84px;
+  }
+  .wn-grid th,
+  .wn-grid td {
+    padding: 3px 5px;
+    border-bottom: 1px solid var(--cell-line);
+    background: var(--board);
+    text-align: center;
+    vertical-align: middle;
+  }
+  .wn-grid .is-weekend {
+    background: var(--cell-soft);
+  }
+  .wn-grid th[scope="row"],
+  .wn-grid thead th:first-child {
+    padding-left: 0;
+    text-align: left;
+  }
+  .wn-grid thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    height: 32px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .wn-grid thead small {
+    display: block;
+    color: var(--warn);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .wn-position {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .wn-position b {
+    flex: none;
+    width: 44px;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+  }
+  /* A position without a code shows its whole name. */
+  .wn-position b.is-name {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 44px;
+    max-width: 60%;
+    font-size: 14px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .wn-position small {
+    min-width: 0;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.3;
+  }
+  .wn-grid .is-unused b {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .wn-week {
+    font-size: 15.5px;
+    font-weight: 700;
+  }
+  .wn-missing {
+    color: var(--ink-2);
+  }
+
+  .wn-cell {
+    display: flex;
+    align-items: center;
+    height: 35px;
+    border-radius: 7px;
+    background: var(--tod, transparent);
+    color: var(--tod-ink, var(--ink-2));
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--tod-line, transparent) 24%, transparent);
+  }
+  .wn-number {
+    flex: 1;
+    align-self: stretch;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .wn-cell:not(.is-active) .wn-number:hover {
+    box-shadow: inset 0 0 0 1.5px var(--rule-strong);
+  }
+  .wn-cell.is-changed {
+    box-shadow:
+      0 0 0 2.5px var(--highlight),
+      0 0 0 3.5px var(--ink-2);
+  }
+  .wn-cell.is-active {
+    background: var(--highlight);
+    color: var(--on-highlight);
+    box-shadow: 0 0 0 1px var(--on-highlight);
+  }
+  .wn-cell.is-active.is-changed {
+    box-shadow:
+      0 0 0 1px var(--on-highlight),
+      0 0 0 3px var(--highlight),
+      0 0 0 4px var(--ink-2);
+  }
+  .wn-cell.is-active .wn-number {
+    font-size: 18px;
+  }
+  /* The usual ring can be as yellow as the cell. */
+  .wn-cell.is-active button:focus-visible {
+    outline: 2px solid var(--on-highlight);
+    outline-offset: -3px;
+    box-shadow: none;
+  }
+  .wn-step {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    margin: 0 3px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: color-mix(in oklab, white 82%, var(--highlight));
+    color: var(--on-highlight);
+    font: inherit;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .wn-step:hover {
+    background: white;
+  }
+  .wn-step[aria-disabled="true"] {
+    background: none;
+    cursor: default;
+    opacity: 0.55;
+  }
+
+  /* ---------- Totals and people at work ---------- */
+  .wn-grid tfoot td,
+  .wn-grid tfoot th {
+    height: 32px;
+    font-size: 15px;
+  }
+  .wn-grid tfoot th {
+    font-weight: 600;
+  }
+  .wn-grid tfoot tr:first-child > * {
+    border-top: 1.5px solid var(--rule-strong);
+  }
+  .wn-grid tfoot tr:last-child > * {
+    border-bottom: 0;
+  }
+  .wn-through small {
+    display: block;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .wn-profile {
+    margin: 0;
+    padding-top: 6px;
+  }
+  .wn-profile svg {
+    display: block;
+    width: 100%;
+    height: 46px;
+    border-bottom: 1px solid var(--rule-strong);
+    shape-rendering: crispedges;
+  }
+  .wn-profile .is-day {
+    fill: color-mix(in oklab, var(--tod-day-line) 38%, var(--tod-day));
+  }
+  .wn-profile .is-evening {
+    fill: color-mix(in oklab, var(--tod-eve-line) 38%, var(--tod-eve));
+  }
+  .wn-profile .is-night {
+    fill: color-mix(in oklab, var(--tod-nig-line) 55%, var(--tod-nig));
+  }
+  .wn-profile .is-here {
+    fill: var(--ink);
+  }
+  .wn-profile figcaption {
+    color: var(--ink-2);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .wn-profile-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+  }
+  .wn-profile-list > div {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .wn-profile-list dt {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .wn-profile-list dd {
+    margin: 0;
+  }
+
+  /* Room for two digits between − and + in a narrow day. */
+  @container (max-width: 1100px) {
+    .wn-step {
+      width: 25px;
+      margin: 0 1px 0 2px;
+    }
+    .wn-number + .wn-step {
+      margin: 0 2px 0 1px;
+    }
+    .wn-cell.is-active .wn-number {
+      font-size: 17px;
+      letter-spacing: -0.02em;
+    }
+  }
+
+  /* The days scroll beside the names once they can't hold − and +. */
+  @container (max-width: 850px) {
+    .wn-grid-scroll {
+      overflow-x: auto;
+    }
+    .wn-grid {
+      min-width: 850px;
+    }
+    .wn-col-position {
+      width: 176px;
+    }
+    .wn-col-week {
+      width: 64px;
+    }
+    .wn-grid thead th {
+      position: static;
+    }
+    .wn-grid th[scope="row"],
+    .wn-grid thead th:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+    }
+    .wn-grid thead th:first-child {
+      z-index: 2;
+    }
+  }
+
+  /* ---------- Shifts of one cell ---------- */
+  .wn-shifts {
+    width: min(560px, calc(100vw - 32px));
+  }
+  .wn-shift-lines {
+    display: grid;
+    gap: 12px;
+    margin: 12px 0;
+    padding: 0;
+    list-style: none;
+  }
+  .wn-shift-lines li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px auto;
+    align-items: end;
+    gap: 8px 10px;
+  }
+  .wn-shift-lines select,
+  .wn-shift-lines input[type="number"] {
+    width: 100%;
+  }
+  .wn-shift-next {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink-2);
+    font-weight: 400;
+  }
+  .wn-shift-none {
+    margin: 12px 0;
+    color: var(--ink-2);
+  }
+  .wn-shift-problem {
+    margin: 10px 0 0;
+    color: var(--danger);
+  }
+  .wn-shift-problem:empty {
+    margin: 0;
+  }
+
+  /* ---------- Copy a day ---------- */
+  .wn-copy-from {
+    max-width: 220px;
+  }
+  .wn-copy-to {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin: 14px 0;
+    padding: 0;
+    border: 0;
+  }
+  .wn-copy-to legend {
+    margin-bottom: 4px;
+    font-weight: 600;
+  }
+  .wn-copy-to label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    font-weight: 400;
+  }
+}
+
+@media (max-width: 900px) {
+  .wn-supply {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 14px;
+  }
+  .wn-supply .wn-meter {
+    order: 3;
+    grid-column: 1 / -1;
+  }
+  .wn-supply .wn-supply-line {
+    order: 4;
+  }
+  .wn-supply .wn-supply-amount b {
+    font-size: 21px;
+  }
+}
+:root[data-theme^="high-contrast"] .wn-cell:not(.is-active, .is-changed) {
+  box-shadow: inset 0 0 0 1px var(--tod-line, transparent);
+}

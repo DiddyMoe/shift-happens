@@ -1,0 +1,961 @@
+/* The Time off page: one calendar with everyone, and the requests beside it.
+ * The entry form, its review and the list are in availability-pto.css. */
+@layer components {
+  .page.time-off {
+    padding: 14px 28px 16px;
+  }
+  /* Where the People page has the same tabs. */
+  .time-off > .people-tabs {
+    width: max-content;
+    margin: 0 0 8px -12px;
+  }
+  .time-off .view-head {
+    margin-bottom: 12px;
+  }
+  .time-off .view-head h1:focus {
+    outline: none;
+  }
+  .off-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .off-back {
+    padding: 2px 4px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .off-chosen {
+    max-width: 220px;
+    overflow: hidden;
+    border-color: var(--rule-strong);
+    background: var(--highlight-soft);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .off-go {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  .off-go input {
+    width: 136px;
+    min-height: 32px;
+  }
+  .off-filter {
+    min-width: 250px;
+    padding: 12px 14px;
+  }
+  .off-filter fieldset {
+    margin: 0 0 6px;
+    padding: 0 0 8px;
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .off-filter legend {
+    padding: 0 0 4px;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .off-filter label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    font-size: 14.5px;
+  }
+  .off-filter input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+  }
+
+  /* ---------- Weeks ---------- */
+  .off-weeks {
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .off-weeks .period-switch {
+    margin-left: 6px;
+  }
+  .off-turn {
+    flex: none;
+    width: 28px;
+    padding: 0;
+    font-size: 18px;
+    line-height: 1;
+  }
+  .off-weeks .week-ticks > span {
+    gap: 4px;
+  }
+  .off-weeks .week-ticks i {
+    width: 10px;
+  }
+  .off-weeks .week-tiles[data-weeks="6"] .week-ticks > span {
+    gap: 2px;
+  }
+  .off-weeks .week-tiles[data-weeks="6"] .week-ticks i {
+    width: 4px;
+  }
+  /* These marks are smaller than the board's, so they fit sooner. */
+  @container week-tile (min-width: 200px) {
+    .off-weeks .week-ticks {
+      display: grid;
+    }
+  }
+
+  /* ---------- Calendar and requests ---------- */
+  .off-columns {
+    display: grid;
+    gap: 20px;
+    min-width: 0;
+  }
+  .off-calendar {
+    --off-name: 128px;
+    container: off-calendar / inline-size;
+    min-width: 0;
+  }
+  .off-scroll {
+    --off-col: 20px;
+    position: relative;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 48px 0 76px var(--off-name);
+  }
+  .off-scroll[data-days="7"] {
+    --off-col: 64px;
+  }
+  .off-scroll[data-days="14"] {
+    --off-col: 34px;
+  }
+  .off-scroll[data-days="42"] {
+    --off-col: 14px;
+  }
+  .off-table {
+    width: 100%;
+    min-width: calc(var(--off-name) + var(--days) * var(--off-col));
+    border-spacing: 0;
+    border-collapse: separate;
+    table-layout: fixed;
+  }
+  .off-name-col {
+    width: var(--off-name);
+  }
+  .off-table th,
+  .off-table td {
+    padding: 0;
+    background: var(--board);
+    font-weight: inherit;
+  }
+  .off-table td,
+  .off-table thead th:not(.off-corner) {
+    border-left: 1px solid var(--cell-line);
+  }
+  .off-table .is-weekend {
+    background: var(--cell-soft);
+  }
+  .off-table .is-week {
+    border-left-color: var(--week-line);
+  }
+  /* Another schedule starts here. */
+  .off-table .is-cut {
+    border-left-color: var(--ink-2);
+    box-shadow: inset 2px 0 0 var(--ink-2);
+  }
+  .off-table thead {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
+  .off-table tfoot {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+  }
+  .off-table tr > :first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+  }
+  .off-table .off-no-staff {
+    position: static;
+    padding: 24px 16px;
+    border-left: 0;
+    color: var(--ink-2);
+  }
+
+  .off-table thead th {
+    height: 46px;
+    color: var(--ink-2);
+    text-align: center;
+    vertical-align: middle;
+  }
+  .off-table thead th > span,
+  .off-table thead th > b {
+    display: block;
+    line-height: 1.3;
+  }
+  .off-table thead th > span {
+    font-size: 12.5px;
+  }
+  .off-table thead th > b {
+    width: fit-content;
+    min-width: min(22px, 100%);
+    margin: 0 auto;
+    border-radius: 5px;
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 14.5px;
+    font-weight: 700;
+  }
+  .off-table thead th.is-today > b {
+    background: var(--ink);
+    color: var(--board);
+  }
+  .off-scroll[data-days="42"] thead th > b {
+    min-width: 0;
+    font-size: 12px;
+    letter-spacing: -0.02em;
+  }
+  .off-scroll[data-days="42"] thead th.is-today > b {
+    margin-inline: -1px;
+    width: auto;
+  }
+  .off-corner input {
+    width: calc(100% - 10px);
+    min-height: 30px;
+    margin-right: 10px;
+    padding: 4px 8px;
+    font-size: 13.5px;
+  }
+
+  /* ---------- One person ---------- */
+  .off-table tbody th,
+  .off-table tbody td {
+    border-top: 1px solid var(--rule);
+  }
+  .off-table tbody th {
+    text-align: left;
+  }
+  .off-table tbody th a {
+    display: flex;
+    align-items: center;
+    min-height: max(30px, calc(var(--lanes) * 18px + 8px));
+    padding-right: 8px;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .off-table tbody th a:hover {
+    text-decoration: underline;
+  }
+  .off-table tbody td {
+    position: relative;
+    cursor: cell;
+  }
+  .off-table tbody td:hover {
+    background: var(--cell-hover);
+  }
+  .off-table tbody td.is-chosen {
+    background: color-mix(in oklab, var(--highlight) 55%, var(--board));
+  }
+  .off-table tbody td:focus-visible,
+  .off-table tbody th a:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .off-table tr.is-highlighted > th,
+  .off-table tr.is-highlighted > td:not(.is-chosen, :hover) {
+    background: var(--highlight-soft);
+  }
+  .off-table tr.is-highlighted > th {
+    box-shadow: inset 4px 0 0 var(--highlight);
+  }
+  .off-table tr.is-highlighted > th a {
+    padding-left: 10px;
+  }
+
+  /* The shifts stay in the background, under the entries. */
+  .off-shifts {
+    position: absolute;
+    right: 2px;
+    bottom: 5px;
+    left: 2px;
+    display: flex;
+    gap: 1px;
+    opacity: 0.72;
+    pointer-events: none;
+  }
+  .off-shifts > i,
+  .off-legend-shifts > i {
+    flex: 1;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--tod);
+    /* Without its edge, a day shift all but vanishes on a white page. */
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--tod-line) 55%, transparent);
+  }
+  /* On a dark page the day shifts shine and the nights sink. */
+  :root:not([data-color-scheme="light"]) .off-shifts {
+    opacity: 0.6;
+  }
+  :root:not([data-color-scheme="light"])
+    :is(.off-shifts, .off-legend-shifts)
+    > i {
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--tod-line) 65%, transparent);
+  }
+
+  .off-bar {
+    position: absolute;
+    top: calc(4px + var(--lane) * (100% - 8px) / var(--lanes));
+    left: 2px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: calc(var(--span) * (100% + 1px) - 5px);
+    height: calc((100% - 8px) / var(--lanes) - (var(--lanes) - 1) * 0.5px);
+    min-height: 0;
+    padding: 0 2px;
+    overflow: hidden;
+    border: 1.5px solid transparent;
+    border-radius: 6px;
+    background-color: transparent;
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+    container: off-bar / inline-size;
+  }
+  .off-table.is-dragging .off-bar {
+    pointer-events: none;
+  }
+  .off-bar:focus-visible {
+    z-index: 2;
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .off-bar:hover {
+    filter: brightness(1.06);
+  }
+  .off-bar.is-marked {
+    z-index: 2;
+  }
+  .off-bar.is-from-before {
+    left: 0;
+    width: calc(var(--span) * (100% + 1px) - 3px);
+    border-left-style: none;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .off-bar.is-until-after {
+    width: calc(var(--span) * (100% + 1px) - 3px);
+    border-right-style: none;
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .off-bar.is-from-before.is-until-after {
+    width: calc(var(--span) * (100% + 1px) - 1px);
+  }
+
+  /* The same looks on a bar and in the legend. */
+  .off-bar.is-off,
+  .off-swatch.is-off {
+    border-color: color-mix(in oklab, var(--ink) 80%, var(--board));
+    background-color: color-mix(in oklab, var(--ink) 30%, transparent);
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 5px,
+      var(--hatch) 5px 6px
+    );
+  }
+  .off-bar.is-asked,
+  .off-swatch.is-asked {
+    border: 2px solid var(--open-line);
+    background-color: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--open-line) 15%, var(--warn-soft)) 85%,
+      transparent
+    );
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 8px,
+      var(--hatch-asked) 8px 9px
+    );
+    color: var(--open-ink);
+  }
+  .off-bar.is-away,
+  .off-swatch.is-away {
+    background-color: color-mix(in oklab, var(--ink) 6%, transparent);
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 5px,
+      var(--hatch) 5px 6px
+    );
+  }
+  .off-bar.is-away {
+    font-size: 12.5px;
+    text-shadow:
+      0 0 2px var(--board),
+      0 0 3px var(--board),
+      0 0 4px var(--board);
+  }
+  .off-bar.is-denied {
+    border-color: var(--rule-strong);
+    color: var(--ink-2);
+    text-decoration: line-through;
+  }
+  .off-bar.is-can,
+  .off-swatch.is-can {
+    border-color: var(--rule-strong);
+    color: var(--ink-2);
+  }
+  .off-bar.is-off {
+    justify-content: flex-start;
+    padding-left: 5px;
+  }
+  /* Its word stays clear of the shift under it. */
+  .off-bar.is-off:has(+ .off-shifts) {
+    align-items: flex-start;
+    padding-top: 1px;
+  }
+  /* Only part of the day. */
+  .off-bar.is-part {
+    height: calc(((100% - 8px) / var(--lanes)) * 0.62);
+    border-radius: 4px;
+    font-size: 12.5px;
+  }
+
+  /* A bar too narrow for its word shows a mark. */
+  .off-bar-word,
+  .off-bar-hours {
+    display: none;
+  }
+  .off-bar-hours {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .off-bar-mark {
+    flex: 1;
+    text-align: center;
+  }
+  .off-bar.is-off .off-bar-mark {
+    margin-left: -5px;
+  }
+  @container off-bar (min-width: 26px) {
+    .is-off > .off-bar-word {
+      display: inline;
+    }
+    .is-off > .off-bar-mark {
+      display: none;
+    }
+  }
+  @container off-bar (min-width: 40px) {
+    :is(.is-asked, .is-away) > .off-bar-word {
+      display: inline;
+    }
+    :is(.is-asked, .is-away) > .off-bar-mark {
+      display: none;
+    }
+  }
+  @container off-bar (min-width: 48px) {
+    .is-denied > .off-bar-word {
+      display: inline;
+    }
+    .is-denied > .off-bar-mark {
+      display: none;
+    }
+  }
+  @container off-bar (min-width: 62px) {
+    .is-can > .off-bar-word {
+      display: inline;
+    }
+    .is-can > .off-bar-mark {
+      display: none;
+    }
+  }
+  @container off-bar (min-width: 118px) {
+    .off-bar-hours {
+      display: inline;
+    }
+  }
+
+  /* ---------- Totals ---------- */
+  .off-table tfoot th {
+    padding-right: 6px;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-align: left;
+    vertical-align: middle;
+  }
+  .off-away-row > * {
+    height: 47px;
+    border-top: 1.5px solid var(--rule-strong);
+  }
+  .off-night-row > * {
+    height: 28px;
+    border-top: 1px solid var(--rule-strong);
+  }
+  .off-count {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 45px;
+    padding: 2px 1px 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  .off-count:hover {
+    background: var(--cell-hover);
+  }
+  .off-count[aria-pressed="true"] {
+    background: var(--highlight);
+    color: var(--on-highlight);
+  }
+  .off-count:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .off-count b {
+    font-variant-numeric: tabular-nums;
+  }
+  .off-stack {
+    display: grid;
+    gap: 1px;
+    width: min(18px, 100% - 2px);
+  }
+  .off-stack > i {
+    height: calc(
+      var(--count) * min(9px, var(--off-stack-room, 27px) / var(--most))
+    );
+    border-radius: 1.5px;
+    background: var(--ink-2);
+  }
+  .off-stack > i.is-asked {
+    border: 2px solid var(--open-line);
+    background: var(--open-fill);
+  }
+  .off-count[aria-pressed="true"] .off-stack > i:not(.is-asked) {
+    background: var(--on-highlight);
+  }
+  .off-night-row td {
+    text-align: center;
+    vertical-align: middle;
+  }
+  .off-night-row .fill-count {
+    display: inline-block;
+    padding: 1px 3px;
+    border-radius: 4px;
+    font-size: 13px;
+  }
+  .off-night-row .fill-count.is-short {
+    background: color-mix(in oklab, var(--open-line) 15%, var(--warn-soft));
+    color: var(--open-ink);
+  }
+
+  /* ---------- Under the calendar ---------- */
+  .off-below {
+    flex: none;
+    display: grid;
+    gap: 5px;
+    margin: 9px 0 0 var(--off-name);
+    color: var(--ink-2);
+    font-size: 13.5px;
+  }
+  .off-hint {
+    margin: 0;
+    min-height: 1.35em;
+    line-height: 1.35;
+  }
+  .off-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .off-legend > li {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .off-swatch {
+    flex: none;
+    width: 26px;
+    height: 15px;
+    border: 1.5px solid transparent;
+    border-radius: 4px;
+  }
+  .off-swatch.is-part {
+    height: 9px;
+  }
+  .off-legend-shifts {
+    display: flex;
+    gap: 2px;
+    width: 64px;
+  }
+  .off-keys {
+    position: relative;
+    margin-left: auto;
+  }
+  .off-keys summary {
+    padding: 2px 4px;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .off-keys p {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    z-index: 5;
+    width: 330px;
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    background: var(--raised);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+    box-shadow: var(--overlay-shadow);
+  }
+
+  /* ---------- Requests ---------- */
+  .off-requests {
+    min-width: 0;
+  }
+  .off-requests h2 {
+    margin: 0 0 10px;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .off-requests h2:focus {
+    outline: none;
+  }
+  .off-requests h2:focus-visible {
+    text-decoration: underline;
+    text-decoration-thickness: 3px;
+    text-decoration-color: var(--focus);
+    text-underline-offset: 4px;
+  }
+  .off-requests ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .off-quiet {
+    margin: 0 0 12px;
+    color: var(--ink-2);
+  }
+  .off-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 12px 14px 13px;
+    border: 1px solid var(--rule);
+    border-radius: 9px;
+    background: var(--raised);
+    font-size: 14.5px;
+    line-height: 1.45;
+  }
+  .off-card:hover {
+    border-color: var(--rule-strong);
+  }
+  .off-card.is-selected {
+    border-color: color-mix(in oklab, var(--highlight) 70%, var(--ink));
+    background: var(--highlight-soft);
+  }
+  /* The whole card shows the request in the calendar. */
+  .off-card-name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font-size: 16.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    text-align: left;
+  }
+  .off-card-name::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 8px;
+  }
+  .off-card-name:focus-visible {
+    outline: none;
+  }
+  .off-card-name:focus-visible::after {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .off-card p {
+    margin: 0;
+  }
+  .off-card-dates {
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .off-card .off-card-effect {
+    margin: 3px 0 11px;
+  }
+  .off-card-effect a,
+  .off-card-actions {
+    position: relative;
+    z-index: 1;
+  }
+  .off-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: fit-content;
+    margin-top: auto;
+  }
+  .off-requests > .btn {
+    margin-top: 12px;
+    margin-right: 8px;
+  }
+
+  .off-answer {
+    position: fixed;
+    right: 0;
+    bottom: 10px;
+    left: 0;
+    z-index: 38;
+    margin-inline: auto;
+    max-width: min(900px, calc(100vw - 32px));
+  }
+  .off-answer > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .off-answer a {
+    color: inherit;
+  }
+  .off-answer :is(button, a):focus-visible {
+    outline: 2px solid var(--bar-ink);
+    outline-offset: 2px;
+  }
+  .result-bar .off-answer-close {
+    min-width: 32px;
+    padding: 5px 8px;
+    background: transparent;
+    color: inherit;
+  }
+  .result-bar .off-answer-close:hover {
+    background: color-mix(in oklab, var(--bar-ink) 18%, transparent);
+  }
+
+  /* ---------- What to add on the chosen days ---------- */
+  .off-chooser {
+    position: fixed;
+    z-index: 46;
+    width: 300px;
+    padding: 12px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 9px;
+    background: var(--raised);
+    box-shadow: var(--overlay-shadow);
+  }
+  .off-chooser > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .off-chooser > header p {
+    display: grid;
+    margin: 0;
+    font-size: 14.5px;
+    line-height: 1.35;
+  }
+  .off-chooser > header span {
+    color: var(--ink-2);
+  }
+  .off-chooser-kinds {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .off-chooser-kind {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 6px 8px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--board);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .off-chooser-kind:hover {
+    border-color: var(--ink-2);
+    background: var(--cell-hover);
+  }
+}
+
+/* Beside each other when there is room. The calendar then takes the height
+ * that is left and scrolls inside its own box. */
+@media (min-width: 1081px) and (min-height: 680px) {
+  .page.time-off.is-calendar {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .time-off.is-calendar > * {
+    flex: none;
+  }
+  .time-off.is-calendar > .off-columns {
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 316px;
+    min-height: 0;
+  }
+  .off-columns .off-calendar {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .off-calendar .off-scroll {
+    flex: 0 1 calc(126px + var(--staff) * 41px);
+    min-height: 0;
+  }
+  .off-calendar .off-table {
+    height: 100%;
+  }
+  /* Only the cards scroll, so the count and "Add time off" stay in view. */
+  .off-columns .off-requests {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-height: 0;
+  }
+  .off-requests > * {
+    flex: none;
+    max-width: 100%;
+  }
+  .off-requests > ul {
+    flex: 0 1 auto;
+    grid-template-columns: minmax(0, 1fr);
+    width: calc(100% + 16px);
+    max-width: none;
+    min-height: 0;
+    margin: -4px -8px;
+    padding: 4px 8px;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .off-jump {
+    display: none;
+  }
+}
+@media (min-width: 1081px) and (max-width: 1320px) and (min-height: 680px) {
+  .time-off.is-calendar > .off-columns {
+    grid-template-columns: minmax(0, 1fr) 276px;
+    gap: 16px;
+  }
+  .off-columns .off-calendar {
+    --off-name: 116px;
+  }
+}
+@media (max-width: 900px) {
+  .page.time-off {
+    padding-inline: 16px;
+  }
+  .time-off > .people-tabs {
+    margin-left: 0;
+  }
+  .off-columns .off-calendar {
+    --off-name: 112px;
+  }
+  .off-below {
+    margin-left: 0;
+  }
+}
+/* The requests are under the calendar, and the weeks need the whole width. */
+@media (max-width: 1080px), (max-height: 679px) {
+  .off-weeks .week-tiles {
+    flex: 1 1 calc(100% - 80px);
+  }
+  .off-weeks .period-switch {
+    margin-left: 0;
+  }
+  .off-jump {
+    margin-left: auto;
+  }
+  .off-weeks .week-tiles[data-weeks="6"] .week-tile {
+    padding: 6px;
+  }
+  .off-weeks .week-tiles[data-weeks="6"] .week-tile-text b {
+    font-size: 12.5px;
+    letter-spacing: -0.02em;
+  }
+}
+@media (max-width: 860px) {
+  .off-weeks .week-tiles[data-weeks="6"] .week-tile-text > * {
+    text-wrap: balance;
+    white-space: normal;
+  }
+}
+/* 14 people still fit in the window's first size, 1180 by 800. */
+@media (min-width: 1081px) and (min-height: 680px) and (max-height: 859px) {
+  .off-table tbody th a {
+    min-height: max(26px, calc(var(--lanes) * 17px + 6px));
+  }
+  .off-table .off-away-row > * {
+    height: 43px;
+  }
+  .off-table .off-count {
+    --off-stack-room: 21px;
+    height: 41px;
+  }
+}
+/* 28 days with less than 27px each, which is what a padded 4/4 needs. */
+@container off-calendar (max-width: 884px) {
+  .off-scroll[data-days="28"] .off-night-row .fill-count {
+    padding: 1px 0;
+    font-size: 12px;
+    letter-spacing: -0.03em;
+  }
+}
+@media (forced-colors: active) {
+  /* The slim scheduled shifts are only a fill. */
+  :is(.off-shifts, .off-legend-shifts) > i {
+    border: 1px solid CanvasText;
+  }
+}

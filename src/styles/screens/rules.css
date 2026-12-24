@@ -1,0 +1,421 @@
+/*
+ * Rules: each scheduling rule as a sentence with its number in it, and beside
+ * the selected one what a change does to the current schedule.
+ */
+@layer components {
+  .rules {
+    container-type: inline-size;
+  }
+  /* Save stays in reach however long the list gets. */
+  .rules-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    align-items: center;
+    margin-top: -12px;
+    padding: 12px 0;
+    background: var(--board);
+  }
+  .rules-head h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  .rules-head .push {
+    justify-content: flex-end;
+  }
+  .rules-head .rules-state {
+    margin: 0;
+    font-size: 14px;
+  }
+  .rules-head .rules-state[data-failed] {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .rules-intro {
+    max-width: 90ch;
+    margin: 0 0 14px;
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+
+  .rules-body {
+    display: flex;
+    flex-direction: column;
+  }
+  /* Tabbing back up stops below the header that stays in place. */
+  .rules-body :is(button, input, select, a) {
+    scroll-margin-top: 76px;
+  }
+  .rules-row {
+    padding: 14px 16px 16px;
+    border-top: 1px solid var(--rule);
+  }
+  .rules-row[data-selected] {
+    border-color: transparent;
+    border-radius: 10px;
+    background: var(--highlight-soft);
+  }
+  .rules-row[data-selected] + .rules-row,
+  .rules-row[data-selected] + .rules-aside + .rules-row,
+  .rules-row[data-selected] + .rules-aside + .rules-fixed {
+    border-color: transparent;
+  }
+  .rules-sentence {
+    margin: 0;
+    font-size: 19px;
+    line-height: 2.4;
+  }
+  .rules-effect,
+  .rules-row > .field-error {
+    max-width: 68ch;
+    margin: 2px 0 0;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .rules-effect {
+    color: var(--ink-2);
+  }
+  .rules-effect:empty {
+    display: none;
+  }
+  .rules-row > .notice {
+    margin: 10px 0 0;
+  }
+  .rules-row > .rules-effect + .rules-sentence {
+    margin-top: 8px;
+  }
+  .rules-conflict p {
+    margin: 0 0 8px;
+  }
+  .rules-check {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  /* ---------- The number, weekday or date inside a sentence ---------- */
+  .rules-stepper {
+    display: inline-flex;
+    margin: 0 4px;
+    overflow: hidden;
+    border: 1.5px solid var(--rule-strong);
+    border-radius: 9px;
+    background: var(--board);
+    line-height: 1.2;
+    vertical-align: middle;
+  }
+  .rules-stepper-value:focus-within {
+    outline: 2px solid var(--focus);
+    outline-offset: -3px;
+  }
+  .rules-stepper[data-invalid] {
+    border-color: var(--danger);
+  }
+  .rules-step {
+    width: 38px;
+    min-height: 40px;
+    border: 0;
+    background: var(--board-2);
+    color: var(--marker);
+    font-size: 21px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .rules-step:hover {
+    background: var(--well);
+  }
+  .rules-step[aria-disabled="true"] {
+    color: var(--ink-3);
+    cursor: default;
+  }
+  .rules-step:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -3px;
+  }
+  .rules-stepper-value {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3em;
+    min-width: 98px;
+    padding: 0 8px;
+    color: var(--ink);
+    font-size: 19px;
+    font-weight: 700;
+    cursor: text;
+  }
+  .rules-stepper-value > input {
+    width: auto;
+    min-width: 1ch;
+    max-width: 6em;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    field-sizing: content;
+  }
+  .rules-stepper-value > input:disabled,
+  .rules-stepper-value > input:disabled + span {
+    color: var(--ink-3);
+  }
+  .rules-sentence > select,
+  .rules-sentence > input {
+    display: inline-block;
+    width: auto;
+    min-height: 43px;
+    margin: 0 2px 0 4px;
+    padding-block: 0;
+    border: 1.5px solid var(--rule-strong);
+    border-radius: 9px;
+    font-size: 19px;
+    font-weight: 700;
+    vertical-align: middle;
+  }
+
+  .rules-fixed {
+    padding: 18px 16px 0;
+    border-top: 1px solid var(--rule);
+  }
+  .rules-fixed h2 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .rules-fixed p {
+    margin: 0 0 4px;
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+
+  /* ---------- What the selected rule does ---------- */
+  /* Last on a narrow page, so choosing a rule never moves the others. */
+  .rules-aside {
+    order: 1;
+    min-width: 0;
+    margin-top: 24px;
+    padding: 20px 24px;
+    border-radius: 12px;
+    background: var(--board-2);
+  }
+  .rules-aside-when {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .rules-aside h2 {
+    margin: 4px 0 6px;
+    font-family: var(--font-display);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+  .rules-aside h3 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .rules-aside > p:not(.rules-aside-when) {
+    margin: 0 0 14px;
+    color: var(--ink-2);
+    font-size: 15.5px;
+  }
+  .rules-effect-list {
+    margin: 0 0 8px;
+    padding: 0;
+    list-style: none;
+  }
+  .rules-effect-list > li {
+    display: grid;
+    gap: 1px;
+    padding: 9px 0;
+    border-top: 1px solid var(--rule);
+  }
+  .rules-effect-list strong {
+    font-size: 16px;
+  }
+  .rules-effect-list span {
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .rules-aside-notes {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+  }
+  .rules-aside-notes > p {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .rules-aside-notes > p + p {
+    margin-top: 6px;
+  }
+
+  @container (min-width: 700px) {
+    .rules-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(min(400px, 42%), 40%);
+      /* Five rules, what the app sets, and room for a taller panel. */
+      grid-template-rows: repeat(6, auto) 1fr;
+      column-gap: 24px;
+    }
+    .rules-row,
+    .rules-fixed {
+      grid-column: 1;
+    }
+    .rules-aside {
+      position: sticky;
+      top: 76px;
+      grid-column: 2;
+      grid-row: 1 / -1;
+      align-self: start;
+      margin-top: 0;
+    }
+  }
+
+  /* ---------- How many rests each number of hours would catch ---------- */
+  .rules-chart {
+    margin: 0 0 18px;
+  }
+  .rules-chart > figcaption {
+    margin-bottom: 6px;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .rules-chart-plot {
+    --gap: 6px;
+    --column: calc((100% + var(--gap)) / var(--columns));
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    gap: var(--gap);
+    height: 236px;
+    /* Room for the rule's hours when it stands between two columns. */
+    padding-top: 26px;
+  }
+  .rules-chart-column {
+    position: relative;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .rules-chart-column:hover {
+    background: color-mix(in oklab, var(--ink) 7%, transparent);
+  }
+  .rules-chart-column:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .rules-chart-area {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 0;
+  }
+  .rules-chart-count {
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .rules-chart-bar {
+    min-height: 2px;
+    border-radius: 4px 4px 0 0;
+    background: color-mix(in oklab, var(--ink-2) 55%, var(--board));
+  }
+  .rules-chart-column[aria-pressed="true"] .rules-chart-bar {
+    background: var(--warn);
+  }
+  .rules-chart-label {
+    padding: 5px 0;
+    border-top: 1px solid var(--rule-strong);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  /* The rule itself, over the hours it stands between or on. */
+  .rules-chart-rule {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--column) * var(--rule-at));
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    width: calc(var(--column) - var(--gap));
+    border-radius: 6px;
+    background: var(--highlight-soft);
+    pointer-events: none;
+    transition: left 160ms ease-out;
+  }
+  /* At the top, so the hours of both neighbors stay readable. */
+  .rules-chart-rule[data-between] {
+    align-items: flex-start;
+  }
+  .rules-chart-rule[data-between] > span {
+    padding: 2px 6px;
+  }
+  .rules-chart-rule > span {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    min-width: 100%;
+    padding: 5px 0;
+    border-radius: 6px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+    font-size: 14px;
+    font-weight: 700;
+    line-height: inherit;
+    text-align: center;
+    white-space: nowrap;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rules-chart-rule {
+      transition: none;
+    }
+  }
+  /* Nine columns of hours in the narrowest panel beside the rules. */
+  @container (700px <= width < 860px) {
+    .rules-aside {
+      padding-inline: 16px;
+    }
+    .rules-chart-plot {
+      --gap: 3px;
+    }
+  }
+
+  /* Windows contrast themes drop these fills unless they use its colors. */
+  @media (forced-colors: active) {
+    .rules-row[data-selected] {
+      outline: 2px solid Highlight;
+    }
+    .rules-chart-bar {
+      background: CanvasText;
+    }
+    .rules-chart-rule > span {
+      background: Highlight;
+      color: HighlightText;
+    }
+  }
+}

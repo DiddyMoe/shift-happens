@@ -1243,10 +1243,19 @@ IDs, notes and editing history. Staff Excel uses 14 columns and staff PDF uses
 a nine-column summary without assignment detail pages. The dialog samples up
 to eight shifts and checks the reviewed schedule revision on export. The
 table below describes **Manager detail**, also used by the CLI. Both audiences
-share the file limits. Print preview defaults to the staff wall grid.
+share the file limits. Print defaults to the wall page.
 
-Changing the print layout requests a fresh snapshot for the selected layout.
-The wall grid groups shifts by the first row number for each employee in the
+`print_pages.rs` lays out the wall page and the calendars for each person once,
+in Rust. The preview, the printer and the saved PDF all draw that one layout, so
+they match. It covers 1, 2, 4 or 6 weeks on landscape Letter or A4 and repeats
+the header and key on every page. The preview starts with the schedule alone. A
+longer length adds the days of the neighboring schedules. Time off is not
+printed. Names outside the
+bundled font's Latin scripts print, but saving them as a PDF returns the error
+in the table below.
+
+Under **Other layouts**, changing the layout requests a fresh snapshot for the selected layout.
+The weekly grid groups shifts by the first row number for each employee in the
 snapshot, so identical names stay separate and a mid-roster rename preserves
 weekly totals. The grid and summary table skip manager notes and assignment
 details. The full shift log includes both. The compact manager PDF still
@@ -1256,7 +1265,7 @@ includes its exceptions and notes appendix.
 | --------------- | ------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Excel (`.xlsx`) | 100,000                   | 64 MiB     | One `Schedule` sheet, 6 metadata rows, 20 columns, frozen header, literal strings only (no formulas), preserves all Unicode (32,767 UTF-16 units/cell max).                                                                                                                      |
 | PDF (`.pdf`)    | 10,000 (max 25,000 pages) | 64 MiB     | Letter landscape, 10-column summary table + full assignment details. Uses bundled `NotoSans-Regular.ttf` (OFL). Supports ASCII, Latin (`U+00A0–024F`, `U+1E00–1EFF`), and listed common punctuation. Non-Latin/bidi text returns `pdf_text_not_renderable` and recommends Excel. |
-| Print preview   | 10,000                    | 64 MiB     | In-app read-only preview printed via the OS print dialog (`window.print()`). Creates no hidden files.                                                                                                                                                                            |
+| Other layouts   | 10,000                    | 64 MiB     | In-app read-only preview printed via the OS print dialog (`window.print()`). Creates no hidden files.                                                                                                                                                                            |
 
 - **Independent read-back:** Every `.xlsx` is re-parsed with `calamine` (verifying
   sheet, headers, cell values/order, and zero formulas) and every `.pdf` is

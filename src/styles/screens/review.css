@@ -1,0 +1,781 @@
+/* What the rule check found, by cause, and the review before finalizing. */
+@layer components {
+  /* ---------- Causes beside the board ---------- */
+  .cause-panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .dock-inspector > .tab-panel > .cause-panel {
+    flex-shrink: 1;
+  }
+  .cause-panel > header {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 14px 10px 10px 16px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .cause-panel > header > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .cause-panel h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  /* Positioned, so hidden labels scroll with them instead of stretching the page. */
+  .cause-scroll,
+  .review-body,
+  .review-side,
+  .review-scroll {
+    position: relative;
+  }
+  .cause-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .cause-messages:not(:empty) {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+    padding: 14px 16px;
+  }
+  .cause-messages .notice {
+    margin: 0;
+  }
+
+  .cause + .cause,
+  .cause-guide,
+  .cause-group {
+    border-top: 1px solid var(--rule);
+  }
+  .cause h3 {
+    margin: 0;
+    font: inherit;
+  }
+  .cause-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 13px 16px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+  }
+  .cause-head:hover {
+    background: var(--board-2);
+  }
+  .cause-head:focus-visible {
+    outline-offset: -3px;
+  }
+  .cause-title {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+  .cause.is-open .cause-head {
+    padding-bottom: 4px;
+  }
+  .cause.is-open .cause-title {
+    font-size: 16.5px;
+  }
+  .cause-count {
+    flex: none;
+    min-width: 26px;
+    padding: 1px 7px;
+    border-radius: 9px;
+    background: var(--warn);
+    color: var(--ink-inverse);
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .cause-count.is-error {
+    background: var(--danger);
+  }
+  .cause-chip {
+    flex: none;
+    padding: 1px 8px;
+    border-radius: 6px;
+    background: var(--board-2);
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+  .cause-chip.is-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .cause-body {
+    padding: 0 16px 15px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .cause-body p {
+    margin: 0 0 9px;
+    overflow-wrap: anywhere;
+  }
+  .cause-body .fine-print {
+    margin-bottom: 4px;
+  }
+  .cause-group {
+    margin: 0;
+    padding: 14px 16px 2px;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .cause-kept-note,
+  .accepted-notes li > p:first-child {
+    padding-left: 10px;
+    border-left: 3px solid var(--ok);
+  }
+  .cause-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 4px;
+  }
+  .cause-chips .tod-chip {
+    min-height: 26px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .cause-more {
+    display: block;
+    min-height: 24px;
+    margin-top: 6px;
+    font-size: 13.5px;
+  }
+  .cause-guide {
+    padding: 12px 16px 18px;
+    font-size: 13.5px;
+  }
+  .cause-guide > summary {
+    color: var(--ink-2);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cause-guide .how-it-works {
+    margin-top: 14px;
+  }
+
+  /* ---------- Parts the panel and the review share ---------- */
+  .cause-weeks-scroll {
+    overflow-x: auto;
+  }
+  .cause-weeks table {
+    border-collapse: collapse;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cause-weeks caption {
+    margin-bottom: 2px;
+    color: var(--ink-3);
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .cause-weeks thead th {
+    padding: 0 0 3px 4px;
+    color: var(--ink-3);
+    font-size: 12.5px;
+    font-weight: 400;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .cause-weeks tbody th {
+    padding: 2px 8px 2px 0;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .cause-weeks tbody td {
+    min-width: 58px;
+    padding: 2px 0 2px 4px;
+  }
+  .cause-short {
+    display: block;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: color-mix(
+      in oklab,
+      var(--open-line) calc(10% + var(--v) * 28%),
+      var(--warn-soft)
+    );
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  :root[data-color-scheme="light"] .cause-short {
+    background: color-mix(
+      in oklab,
+      #f0a020 calc(12% + var(--v) * 80%),
+      var(--warn-soft)
+    );
+    color: var(--open-ink);
+  }
+  .cause-findings {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .cause-findings > li {
+    padding: 8px 0;
+    border-top: 1px solid var(--rule);
+  }
+  .cause-findings > li:first-child {
+    border-top: 0;
+  }
+  .cause-findings p {
+    margin: 0;
+  }
+  .cause-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 16px;
+    font-size: 13.5px;
+  }
+  .cause-links .btn-link {
+    min-height: 24px;
+  }
+  .cause-quickfix {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .cause-quickfix:focus {
+    outline: none;
+  }
+  .cause-why {
+    font-size: 13px;
+  }
+  .cause-why > summary {
+    width: max-content;
+    min-height: 24px;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .cause-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .cause-body .cause-note {
+    display: grid;
+    gap: 4px;
+    margin: 12px 0 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .cause-note input {
+    width: 100%;
+    min-height: 34px;
+    font-weight: 400;
+  }
+  .accepted-notes {
+    margin: 0 0 10px;
+    font-size: 14px;
+  }
+  .accepted-notes > summary {
+    width: max-content;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .accepted-notes ul {
+    display: grid;
+    gap: 10px;
+    max-width: 640px;
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .accepted-notes p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .accepted-notes .fine-print {
+    padding-left: 13px;
+  }
+  .finalization-panel .finalize-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 6px;
+  }
+
+  /* ---------- Review before finalizing: decisions, the open one, the end ---------- */
+  .page-workspace:has(> .review-page) {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 0;
+  }
+  .page-workspace:has(> .review-page) > :not(.review-page, dialog) {
+    margin: 10px 16px 0;
+  }
+  .page-workspace > .review-page {
+    container: review / inline-size;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .review-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .review-head h1 {
+    min-width: 0;
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 23px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .review-head h1 small {
+    color: var(--ink-2);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 400;
+  }
+  .review-page :is(h1, h2):focus {
+    outline: none;
+  }
+
+  .review-body {
+    display: grid;
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: 340px minmax(0, 1fr);
+    min-height: 0;
+  }
+  .review-side {
+    padding: 18px 14px;
+    overflow: auto;
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .review-side h2 {
+    margin: 0 10px 8px;
+    font: 700 14px/1.4 var(--font-sans);
+  }
+  .review-side > * + * {
+    margin-top: 22px;
+  }
+  .review-side ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .review-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    margin-bottom: 4px;
+    padding: 11px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+  }
+  .review-item:hover,
+  .review-item[aria-current="true"] {
+    background: var(--board);
+  }
+  .review-item[aria-current="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--ink);
+  }
+  .review-item i {
+    display: grid;
+    flex: none;
+    place-items: center;
+    min-width: 32px;
+    height: 32px;
+    padding: 0 6px;
+    border-radius: 16px;
+    background: var(--warn);
+    color: var(--ink-inverse);
+    font-size: 15px;
+    font-style: normal;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .review-item.is-error i {
+    background: var(--danger);
+  }
+  .review-item.is-accepted i {
+    background: var(--ok);
+  }
+  .review-item span {
+    min-width: 0;
+  }
+  .review-item b,
+  .review-item small {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .review-item b {
+    font-size: 15px;
+    line-height: 1.3;
+  }
+  .review-item small {
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+  .review-fine li {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 5px 10px;
+    color: var(--ink-2);
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .review-fine svg {
+    flex: none;
+    margin-top: 2px;
+    color: var(--ok);
+  }
+
+  .review-body > article {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .review-scroll {
+    flex: 1;
+    min-height: 0;
+    padding: 30px 44px;
+    overflow: auto;
+  }
+  .review-scroll > .notice {
+    max-width: 820px;
+    margin: 0 0 18px;
+  }
+  .review-unsaved {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+  }
+  .review-scroll > h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .review-scroll h3 {
+    margin: 0;
+    font: 700 15px/1.4 var(--font-sans);
+  }
+  .review-lead {
+    max-width: 640px;
+    margin: 8px 0 0;
+    color: var(--ink-2);
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .review-bars {
+    display: grid;
+    gap: 10px;
+    max-width: 820px;
+    margin: 24px 0 30px;
+  }
+  .review-bars dt {
+    font-size: 14px;
+  }
+  .review-bars dd {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 3px 0 0;
+    padding: 9px 14px;
+    border-radius: 5px;
+    background: color-mix(in oklab, var(--ink) 13%, var(--board));
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .review-bars .is-schedule dd {
+    width: calc(var(--share) * 100%);
+    min-width: max-content;
+    background: var(--accent-fill, var(--accent));
+    color: var(--accent-ink);
+  }
+  .review-two {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 28px 56px;
+    margin-top: 24px;
+  }
+  .review-bars + .review-two {
+    margin-top: 0;
+  }
+  .review-two > * {
+    min-width: 0;
+  }
+  .review-two .cause-weeks {
+    width: 470px;
+    max-width: 100%;
+  }
+  .review-two .cause-weeks table {
+    width: 100%;
+  }
+  .review-two .cause-weeks tbody th {
+    width: 99%;
+  }
+  .review-two .cause-weeks caption {
+    margin-bottom: 8px;
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .review-options {
+    margin: 6px 0 0;
+    padding: 0;
+    font-size: 15px;
+    line-height: 1.75;
+    list-style: none;
+  }
+  .review-options :is(a, .btn-link) {
+    font-weight: 600;
+  }
+  .review-options .btn-link {
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  .review-rows {
+    max-width: 820px;
+    margin: 22px 0 10px;
+    padding: 0;
+    list-style: none;
+  }
+  .review-rows li {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 18px;
+    padding: 12px 0;
+    border-top: 1px solid var(--rule);
+  }
+  .review-rows .tod-card {
+    height: 44px;
+  }
+  .review-rows p {
+    grid-column: 2;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .review-rows p > b {
+    display: block;
+    font-size: 15.5px;
+  }
+  .review-rows p > small {
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .review-scroll .cause-findings,
+  .review-link {
+    max-width: 820px;
+    margin-top: 22px;
+  }
+
+  .review-decision {
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+    margin: 0;
+    padding: 14px 44px;
+    border-top: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .review-decision label {
+    display: grid;
+    flex: 1;
+    gap: 4px;
+    max-width: 560px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .review-decision .input {
+    width: 100%;
+    height: 38px;
+    font-size: 15px;
+    font-weight: 400;
+  }
+  .review-decision .btn {
+    flex: none;
+    min-height: 38px;
+  }
+  .review-decision.is-accepted {
+    align-items: center;
+    background: var(--ok-soft);
+  }
+  .review-decision.is-accepted > svg {
+    flex: none;
+    color: var(--ok);
+  }
+  .review-decision.is-accepted p {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+  }
+  .review-decision.is-error {
+    background: var(--danger-soft);
+  }
+
+  .review-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--rule-strong);
+    font-size: 14.5px;
+  }
+  .review-foot p {
+    flex: 1 1 320px;
+    margin: 0;
+  }
+  .review-foot b {
+    font-variant-numeric: tabular-nums;
+  }
+  .review-foot .btn {
+    min-height: 40px;
+  }
+  .review-finalize.is-waiting {
+    border-color: var(--rule-strong);
+    background: var(--board-2);
+    color: var(--ink-2);
+  }
+  .review-finalize[aria-disabled="true"] {
+    opacity: 1;
+  }
+
+  @container review (width < 1000px) {
+    .review-body {
+      grid-template-columns: 270px minmax(0, 1fr);
+    }
+    .review-scroll {
+      padding: 22px 24px;
+    }
+    .review-decision {
+      padding-inline: 24px;
+    }
+  }
+  /* One column: the decisions, the open one, then what is fine. */
+  @container review (width < 760px) {
+    .review-head {
+      padding: 8px 14px;
+    }
+    .review-head h1 {
+      font-size: 20px;
+    }
+    .review-body {
+      display: flex;
+      flex-direction: column;
+      overflow: auto;
+    }
+    .review-side {
+      display: contents;
+    }
+    .review-side > *,
+    .review-body > article {
+      flex: none;
+      order: 1;
+    }
+    .review-side > * {
+      margin: 0;
+      padding: 12px 14px;
+      background: var(--board-2);
+    }
+    .review-side > * + * {
+      padding-top: 0;
+    }
+    .review-body > article,
+    .review-body > .review-side > .review-fine {
+      border-top: 1px solid var(--rule);
+    }
+    .review-body > .review-side > .review-fine {
+      order: 2;
+      padding-top: 12px;
+    }
+    .review-scroll {
+      padding: 18px 14px;
+      overflow: visible;
+    }
+    .review-scroll > h2 {
+      font-size: 23px;
+    }
+    .review-decision {
+      flex-wrap: wrap;
+      padding-inline: 14px;
+    }
+    .review-decision label {
+      flex-basis: 260px;
+    }
+    .review-rows li {
+      grid-template-columns: 88px minmax(0, 1fr);
+      gap: 6px 12px;
+    }
+    .review-rows .btn {
+      grid-column: 2;
+      justify-self: start;
+    }
+    .review-foot {
+      padding: 8px 14px;
+    }
+    .review-foot p {
+      flex-basis: 240px;
+      line-height: 1.35;
+    }
+    .review-foot .btn {
+      min-height: 34px;
+    }
+  }
+
+  /* Windows contrast themes drop fills: what they said needs a line. */
+  @media (forced-colors: active) {
+    .review-item[aria-current="true"] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    .cause-count,
+    .review-item i,
+    .review-bars dd {
+      border: 1px solid CanvasText;
+    }
+    .review-fine svg,
+    .review-decision.is-accepted > svg {
+      color: CanvasText;
+    }
+  }
+}

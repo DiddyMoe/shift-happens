@@ -1,5 +1,6 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { desktopInvoke } from "./ipc";
+import { desktopInvoke, type Weekday } from "./ipc";
+import type { PeriodWeeks } from "./periods";
 
 export type ExportFormat = "xlsx" | "pdf";
 export type ExportCell =
@@ -133,18 +134,117 @@ export const exportSchedule = (
       },
     },
   );
-/** Keep the audience and extension visible even for long Unicode names. */
-function exportFileName(
-  format: ExportFormat,
-  scheduleName: string,
-  audience: "Staff" | "Manager" | "Manager summary",
-) {
-  const suffix = ` - ${audience}.${format}`;
-  const cleaned = [...scheduleName]
+type PagesPaper = "letter" | "a4";
+/** Which pages to lay out: one for everyone, or a calendar for each person. */
+export interface PagesChoice {
+  readonly kind: "wall" | "people";
+  readonly weeks: PeriodWeeks;
+  /** Id of one of the listed ranges; null shows the likeliest one. */
+  readonly range: string | null;
+  readonly paper: PagesPaper;
+  readonly week_start: Weekday;
+  /** Null makes a page for everyone who has a shift on these days. */
+  readonly people: readonly string[] | null;
+}
+/** One shape on a page, in points from the top left. A text's `y` is its
+ * baseline, and `bold` is the width of the outline that thickens it. */
+export type PrintMark =
+  | {
+      readonly kind: "fill";
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+      readonly r: number;
+      readonly gray: number;
+    }
+  | {
+      readonly kind: "outline";
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+      readonly r: number;
+      readonly gray: number;
+      readonly line: number;
+      readonly dash: readonly number[];
+    }
+  | {
+      readonly kind: "text";
+      readonly x: number;
+      readonly y: number;
+      readonly size: number;
+      readonly bold: number;
+      readonly ink: "black" | "white";
+      readonly text: string;
+    };
+export interface PrintPage {
+  readonly label: string;
+  readonly marks: readonly PrintMark[];
+}
+export interface PagesRange {
+  readonly id: string;
+  readonly label: string;
+  /** Days of neighboring schedules the range reaches into. */
+  readonly days_before: number;
+  readonly days_after: number;
+}
+export interface PrintPages {
+  readonly schedule_id: string;
+  readonly schedule_name: string;
+  readonly revision: number;
+  readonly ranges: readonly PagesRange[];
+  /** Index of the range these pages show. */
+  readonly range: number;
+  readonly people: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly shifts: number;
+  }[];
+  readonly width: number;
+  readonly height: number;
+  readonly pages: readonly PrintPage[];
+  /** Changes with anything on the pages, so a file matches its preview. */
+  readonly digest: string;
+}
+export const buildPrintPages = (scheduleId: string, pages: PagesChoice) =>
+  desktopInvoke<PrintPages>("build_print_pages", {
+    request: { schedule_id: scheduleId, pages },
+  });
+/** Saves the pages in `preview`, or nothing if they would now differ. */
+export const exportPages = (
+  preview: PrintPages,
+  pages: PagesChoice,
+  destinationPath: string | null,
+  overwriteToken: string | null,
+) =>
+  desktopInvoke<ExportFile>("export_schedule_pdf", {
+    request: {
+      schedule_id: preview.schedule_id,
+      staff_copy: true,
+      compact_manager: false,
+      expected_revision: preview.revision,
+      destination_path: destinationPath,
+      overwrite_token: overwriteToken,
+      pages,
+      expected_digest: preview.digest,
+    },
+  });
+function fileNameText(value: string) {
+  return [...value]
     .map((c) => (c < " " || '<>:"/\\|?*'.includes(c) ? " " : c))
     .join("")
     .replace(/\s+/g, " ")
     .trim();
+}
+/** Keep the contents and extension visible even for long Unicode names. */
+function exportFileName(
+  format: ExportFormat,
+  scheduleName: string,
+  contents: string,
+) {
+  const suffix = ` - ${fileNameText(contents)}.${format}`;
+  const cleaned = fileNameText(scheduleName);
   // Windows checks device names before the first dot, even with an extension.
   const reserved =
     /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *\./i;
@@ -158,11 +258,12 @@ function exportFileName(
 export const chooseExportDestination = (
   format: ExportFormat,
   scheduleName: string,
-  audience: "Staff" | "Manager" | "Manager summary",
+  /** Who the file is for or what is in it, for the end of its name. */
+  contents: string,
 ) =>
   save({
     title: `Save schedule as ${format === "xlsx" ? "Excel workbook" : "PDF"}`,
-    defaultPath: exportFileName(format, scheduleName, audience),
+    defaultPath: exportFileName(format, scheduleName, contents),
     filters: [
       {
         name: format === "xlsx" ? "Excel workbook" : "PDF document",

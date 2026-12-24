@@ -1,153 +1,48 @@
-import { useFileSave } from "./hooks/useFileSave";
-import {
-  PrintPreview,
-  type WallPaper,
-  type WallPreviewMeta,
-  type WallSize,
-} from "./schedule/PrintPreview";
-import { displayLocalDate } from "./lib/localDate";
-import { onAppEvent } from "./lib/appEvents";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { CopyPath } from "./components/CopyPath";
 import { ModalDialog } from "./components/ModalDialog";
+import { useCommandQuery } from "./hooks/useCommandQuery";
+import { useContentPlacement } from "./hooks/useContentPlacement";
+import { useFileSave } from "./hooks/useFileSave";
+import { useScheduleChanged } from "./hooks/useScheduleChanged";
+import { useAnnouncement } from "./lib/announce";
 import {
-  Confirmation as RecordConfirmation,
-  HowItWorks,
-} from "./RecordControls";
-import { ScheduleStatusTag } from "./schedule/PlanTags";
-import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
-import {
-  buildPrintDto,
-  type PrintLayoutMode,
   cellText,
   chooseExportDestination,
   compactHeaders,
   exportHeaders,
   exportSchedule,
   previewExport,
-  type ExportDiagnostic,
   type ExportFile,
   type ExportFormat,
   type ExportSnapshot,
+  type PagesChoice,
 } from "./lib/exports";
-import { type AppError, type Weekday } from "./lib/ipc";
-import type { Schedule } from "./lib/schedules";
-import { CopyPath } from "./components/CopyPath";
 import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
-import { useAnnouncement } from "./lib/announce";
+import type { Weekday } from "./lib/ipc";
+import {
+  displayLocalDate,
+  localDateOrdinal,
+  parseLocalDate,
+} from "./lib/localDate";
+import { PERIOD_WEEKS, type PeriodWeeks } from "./lib/periods";
+import type { Schedule } from "./lib/schedules";
 import { plural } from "./lib/text";
+import {
+  Confirmation as RecordConfirmation,
+  HowItWorks,
+} from "./RecordControls";
+import {
+  Diagnostics,
+  Failure,
+  ScheduleChanged,
+  UnsavedNotesNotice,
+} from "./schedule/OutputNotices";
+import { ScheduleStatusTag } from "./schedule/PlanTags";
+import { PrintLayouts } from "./schedule/PrintLayouts";
+import { PrintPages } from "./schedule/PrintPages";
 
-/** Names the stored column a diagnostic points at in words a manager knows. */
-function fieldLabel(field: string, scheduleLevel: boolean): string {
-  const base = field.replace(/_snapshot$/, "");
-  if (base === "notes") return scheduleLevel ? "schedule notes" : "shift notes";
-  if (base === "name") return "schedule name";
-  if (base.startsWith("employee") || base === "assigned_employee_id")
-    return "employee name";
-  for (const part of ["position", "shift", "holiday", "coverage"]) {
-    if (base.startsWith(part)) return `${part} details`;
-  }
-  return base.endsWith("date") ? "date" : "record details";
-}
-
-function diagnosticSummary(d: ExportDiagnostic): string {
-  const prefix = d.row ? `Shift ${d.row}: ` : "";
-  switch (d.code) {
-    case "legacy_control_replaced":
-      return `${prefix}Unprintable characters in the ${fieldLabel(d.field, d.row === null)} appear as [U+…] markers.`;
-    case "incomplete_employee_snapshot":
-      return `${prefix}The saved employee name was incomplete, so the current name is shown.`;
-    case "unknown_assigned_employee":
-      return `${prefix}The assigned employee couldn’t be found and is shown as “Unknown employee”.`;
-  }
-}
-
-function Diagnostics({
-  values,
-  omitted,
-}: {
-  values: readonly ExportDiagnostic[];
-  omitted: number;
-}) {
-  if (!values.length && !omitted) return null;
-  return (
-    <div className="notice notice-warn export-controls">
-      <p>Export formatting notes (your saved schedule was not changed):</p>
-      <ul className="bullets">
-        {values.map((d, i) => (
-          <li key={i}>{diagnosticSummary(d)}</li>
-        ))}
-      </ul>
-      {omitted > 0 && <p>{omitted} additional notes not shown.</p>}
-    </div>
-  );
-}
-function Failure({
-  error,
-  onRetry,
-}: {
-  error: AppError;
-  /** Offered for a read that can simply run again. */
-  onRetry?: () => void;
-}) {
-  const context = error.context;
-  const detail = context.diagnostics;
-  const alternative =
-    typeof detail === "object" &&
-    detail !== null &&
-    "xlsx_alternative" in detail &&
-    detail.xlsx_alternative === true;
-  useAnnouncement(error.message, "assertive", error);
-  return (
-    <div className="notice notice-error export-controls">
-      <p>{error.message}</p>
-      {context.observed_count !== undefined && (
-        <p>
-          Found:{" "}
-          <span className="display">
-            {context.observed_count.toLocaleString()}
-          </span>
-          ; limit:{" "}
-          <span className="display">{context.limit?.toLocaleString()}</span>
-        </p>
-      )}
-      {alternative && (
-        <p>
-          This schedule fits within Excel&rsquo;s limits. Export as an Excel
-          workbook to keep all text as entered.
-        </p>
-      )}
-      {error.code === "pdf_text_not_renderable" && (
-        <p>
-          PDF only supports Latin letters and common punctuation. Use Excel for
-          other scripts or special characters.
-        </p>
-      )}
-      {context.destination_path && (
-        <p className="literal">{context.destination_path}</p>
-      )}
-      {context.recovery_path && (
-        <p>
-          Previous file saved at:{" "}
-          <span className="literal">{context.recovery_path}</span>
-        </p>
-      )}
-      {context.cleanup_warnings?.map((w, i) => (
-        <p key={i}>
-          {w.message}{" "}
-          <span className="literal">{w.context.destination_path}</span>
-        </p>
-      ))}
-      {onRetry && (
-        <button type="button" className="btn btn-sm" onClick={onRetry}>
-          Try again
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** A modal opened from a schedule's action row. It renders at the document
- * root so print rules can show it without the app shell around it. */
 function Subject({ schedule }: { schedule: Schedule }) {
   return (
     <p className="out-subject">
@@ -258,76 +153,19 @@ function ExportSample({
   );
 }
 
-function UnsavedNotesNotice({ count }: { count: number }) {
-  if (!count) return null;
-  return (
-    <p className="notice notice-warn export-controls">
-      {count === 1
-        ? "One shift has unsaved notes."
-        : `${count} shifts have unsaved notes.`}{" "}
-      This copy uses the last saved text. Save your changes on each shift to
-      include them.
-    </p>
-  );
-}
-
-// Each dialog is keyed by schedule and revision. Invalidate an already-open
-// document as soon as a save lands, even while the board is still reloading.
-function useScheduleChanged(
-  schedule: Schedule,
-  snapshot: ExportSnapshot | null,
-) {
-  const [saved, setSaved] = useState(false);
-  useEffect(
-    () =>
-      onAppEvent("operation", (event) => {
-        if (
-          event.status === "success" &&
-          event.changesRecords &&
-          event.id === schedule.id &&
-          event.command !== "set_current_schedule"
-        )
-          setSaved(true);
-      }),
-    [schedule.id],
-  );
-  return (
-    saved || (snapshot !== null && snapshot.revision !== schedule.revision)
-  );
-}
-
-const scheduleChangedText =
-  "The schedule changed. Reload it to review the latest shifts before sharing.";
-
-function ScheduleChanged({ onReload }: { onReload: () => void }) {
-  useAnnouncement(scheduleChangedText, "assertive");
-  return (
-    <div className="notice notice-error export-controls">
-      <p>{scheduleChangedText}</p>
-      <button type="button" className="btn btn-sm" onClick={onReload}>
-        Reload schedule
-      </button>
-    </div>
-  );
-}
-
 export function ExportDialog({
   unsavedNotes,
-  managerPdf,
   schedule,
   onReload,
   onClose,
 }: {
   unsavedNotes: number;
-  managerPdf: boolean;
   schedule: Schedule;
   onReload: () => void;
   onClose: () => void;
 }) {
-  const [format, setFormat] = useState<ExportFormat>(
-    managerPdf ? "pdf" : "xlsx",
-  );
-  const [staffCopy, setStaffCopy] = useState(!managerPdf);
+  const [format, setFormat] = useState<ExportFormat>("xlsx");
+  const [staffCopy, setStaffCopy] = useState(true);
   const [summary, setSummary] = useState(true);
   const compactManager = !staffCopy && format === "pdf" && summary;
   const sample = useCommandQuery(
@@ -348,8 +186,9 @@ export function ExportDialog({
     useScheduleChanged(schedule, currentSample) ||
     failure?.code === "stale_revision";
   const preview = changed ? null : currentSample;
+  const controlsDisabled = busy || !!confirmation || changed;
   function start() {
-    if (!preview) return;
+    if (controlsDisabled || !preview) return;
     void save.start(
       () =>
         chooseExportDestination(
@@ -369,7 +208,6 @@ export function ExportDialog({
         ),
     );
   }
-  const controlsDisabled = busy || !!confirmation || changed;
   const label = (f: ExportFormat) => (f === "xlsx" ? "Excel" : "PDF");
   const pdfPages = preview?.pdf_pages;
   useAnnouncement(
@@ -603,7 +441,8 @@ export function ExportDialog({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={controlsDisabled || !preview}
+            // Stays focusable, so focus is still here after the file picker.
+            aria-disabled={controlsDisabled || !preview}
             onClick={start}
           >
             {busy ? "Exporting…" : `Export as ${label(format)}…`}
@@ -634,377 +473,112 @@ export function ExportDialog({
   );
 }
 
+/** The smallest number of weeks that shows the whole schedule. */
+function wholeSchedule({ start_date, end_date }: Schedule): PeriodWeeks {
+  const start = parseLocalDate(start_date);
+  const end = parseLocalDate(end_date);
+  const days =
+    start.ok && end.ok
+      ? localDateOrdinal(end.value) - localDateOrdinal(start.value) + 1
+      : 0;
+  return PERIOD_WEEKS.find((weeks) => weeks * 7 >= days) ?? 6;
+}
+
+/** Print, laid over the schedule as a page of its own. It opens on the page
+ * for the wall; the older layouts are one step further. It renders at the
+ * document root so print rules can show it without the app shell around it. */
 export function PrintDialog({
   unsavedNotes,
   schedule,
   onReload,
   weekStart,
-  onManagerPdf,
+  onExport,
   onClose,
 }: {
   schedule: Schedule;
   weekStart: Weekday;
   unsavedNotes: number;
   onReload: () => void;
-  onManagerPdf: () => void;
+  onExport: () => void;
   onClose: () => void;
 }) {
-  const [layoutMode, setLayoutMode] = useState<PrintLayoutMode>("wall_grid");
-  const [paper, setPaper] = useState<WallPaper>("Letter");
-  const [size, setSize] = useState<WallSize>("standard");
-  const [wallMeta, setWallMeta] = useState<WallPreviewMeta | null>(null);
-  const [zoomMode, setZoomMode] = useState<"fit" | "100" | "125">("fit");
-  const [stageWidth, setStageWidth] = useState(960);
-  const [activeWeek, setActiveWeek] = useState(0);
-  const stageRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const measure = () => setStageWidth(el.clientWidth);
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const {
-    currentData,
-    loading,
-    error: notice,
-    reload: retry,
-  } = useAsyncQuery(
-    JSON.stringify([schedule.id, schedule.revision, layoutMode]),
-    async () => {
-      const result = await buildPrintDto(schedule.id, layoutMode);
-      if ("error" in result) return { failure: result.error, snapshot: null };
-      if (result.status !== "success")
-        throw new Error("Print preview could not be loaded.");
-      // Keep the DOM bounded even when the desktop response is unexpected.
-      if (result.data.rows.length > 10_000)
-        throw new Error("The print preview exceeds its row limit.");
-      return { failure: null, snapshot: result.data };
-    },
-  );
-  const failure = currentData?.failure;
-  const snapshot = currentData?.snapshot ?? null;
-  const changed = useScheduleChanged(schedule, snapshot);
-  const preview = changed ? null : snapshot;
-
-  // Natural sheet width in CSS px (96px/in + 56px horizontal sheet padding)
-  const naturalSheetWidth =
-    layoutMode === "wall_grid"
-      ? (paper === "A4" ? (297 / 25.4 - 1) * 96 : 10 * 96) + 60
-      : 980;
-  const effectiveZoom =
-    zoomMode === "100"
-      ? 1
-      : zoomMode === "125"
-        ? 1.25
-        : Math.max(
-            0.55,
-            Math.min(1, (stageWidth - 48) / Math.max(1, naturalSheetWidth)),
-          );
-  const hasWallWarning = Boolean(
-    wallMeta &&
-    (wallMeta.cramped > 0 || (size === "fit" && wallMeta.spill > 0)),
-  );
-
-  const wallSummary =
-    wallMeta && preview && layoutMode === "wall_grid"
-      ? [
-          `${plural(wallMeta.pages, "page")}, ${paper}.`,
-          wallMeta.cramped > 0 &&
-            `${wallMeta.cramped} staff ${wallMeta.cramped === 1 ? "name wraps" : "names wrap"} onto multiple lines.`,
-          size === "fit" &&
-            wallMeta.spill > 0 &&
-            `${wallMeta.spill} ${wallMeta.spill === 1 ? "week needs" : "weeks need"} extra pages at minimum readable size.`,
-        ]
-          .filter(Boolean)
-          .join(" ")
-      : null;
-  useAnnouncement(wallSummary);
-  useAnnouncement(loading ? "Preparing print preview…" : null);
-  useAnnouncement(notice, "assertive");
-
-  function jumpToWeek(index: number) {
-    setActiveWeek(index);
-    const target = stageRef.current?.querySelector<HTMLElement>(
-      `[data-wall-week="${index}"]`,
-    );
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const [view, setView] = useState<"pages" | "layouts">("pages");
+  const [choice, setChoice] = useState<PagesChoice>(() => ({
+    kind: "wall",
+    weeks: wholeSchedule(schedule),
+    range: null,
+    paper: "letter",
+    week_start: weekStart,
+    people: null,
+  }));
+  const save = useFileSave<ExportFile>("Export");
+  const { busy, confirmation } = save;
+  const content = useRef<HTMLDivElement>(null);
+  useContentPlacement(content, (control) => {
+    if (busy) return;
+    // The navigation ignores the pointer until this dialog is gone.
+    flushSync(onClose);
+    control.click();
+  });
+  function show(next: "pages" | "layouts") {
+    flushSync(() => setView(next));
+    // The button that was pressed left with the other view.
+    content.current?.closest("dialog")?.focus({ preventScroll: true });
   }
-
   return (
-    <ModalDialog
-      portal
-      className="print-dialog"
-      aria-labelledby="print-title"
-      busy={false}
-      onClose={onClose}
-    >
-      <div className="print-studio-grid">
-        <aside
-          className="print-studio-rail export-controls"
-          aria-label="Print layout settings"
-        >
-          <div className="print-studio-rail-head">
-            <h2 id="print-title">Print</h2>
-            <Subject schedule={schedule} />
-          </div>
-
-          <div className="print-studio-rail-body">
-            <div className="print-studio-group">
-              <span className="out-config-label">Layout</span>
-              <div
-                className="segmented print-studio-seg"
-                role="group"
-                aria-label="Print layout"
-              >
-                <button
-                  type="button"
-                  aria-pressed={layoutMode === "wall_grid"}
-                  title="Staff copy · Breakroom wall grid"
-                  onClick={() => setLayoutMode("wall_grid")}
-                >
-                  Wall grid
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={layoutMode === "summary"}
-                  title="Compact summary table"
-                  onClick={() => setLayoutMode("summary")}
-                >
-                  Summary
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={layoutMode === "details"}
-                  title="Manager detail · Full shift log"
-                  onClick={() => setLayoutMode("details")}
-                >
-                  Full log
-                </button>
-              </div>
-              <p className="fine-print">
-                {layoutMode === "wall_grid"
-                  ? "Landscape staff-by-day grid formatted for breakroom posting."
-                  : layoutMode === "summary"
-                    ? "Compact chronological table of every scheduled shift."
-                    : "Complete manager record with schedule notes, shift notes, and IDs."}
-              </p>
-            </div>
-
-            {layoutMode === "wall_grid" && (
-              <>
-                <div className="print-studio-group">
-                  <span className="out-config-label">Landscape paper</span>
-                  <div
-                    className="segmented print-studio-seg"
-                    role="group"
-                    aria-label="Landscape paper"
-                  >
-                    {(["Letter", "A4"] as const).map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        aria-pressed={paper === option}
-                        onClick={() => setPaper(option)}
-                      >
-                        {option}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="print-studio-group">
-                  <span className="out-config-label">Text &amp; fit</span>
-                  <div
-                    className="segmented print-studio-seg"
-                    role="group"
-                    aria-label="Wall grid size"
-                  >
-                    {(
-                      [
-                        ["standard", "Standard"],
-                        ["large", "Larger"],
-                        ["fit", "Fit week"],
-                      ] as const
-                    ).map(([value, label]) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={size === value}
-                        onClick={() => setSize(value)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {wallMeta && preview && (
-                  <div className="print-studio-status">
-                    <div className="print-studio-status-top">
-                      <span
-                        className={`tag ${hasWallWarning ? "tag-warn" : "tag-ok"} display`}
-                      >
-                        {wallMeta.pages}{" "}
-                        {wallMeta.pages === 1 ? "page" : "pages"} · {paper}
-                      </span>
-                      <span className="fine-print">Print at 100%</span>
-                    </div>
-                    {wallMeta.sparse && (
-                      <p className="fine-print">
-                        Large roster: each week shows only staff scheduled that
-                        week.
-                      </p>
-                    )}
-                    {hasWallWarning && (
-                      <div className="notice notice-warn">
-                        {wallMeta.cramped > 0 && (
-                          <span>
-                            {wallMeta.cramped} staff{" "}
-                            {wallMeta.cramped === 1
-                              ? "name wraps"
-                              : "names wrap"}{" "}
-                            onto multiple lines.{" "}
-                          </span>
-                        )}
-                        {size === "fit" && wallMeta.spill > 0 && (
-                          <span>
-                            {wallMeta.spill}{" "}
-                            {wallMeta.spill === 1 ? "week needs" : "weeks need"}{" "}
-                            extra pages at minimum readable size.
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-
-            {layoutMode === "details" && (
-              <UnsavedNotesNotice count={unsavedNotes} />
-            )}
-
-            {preview && (
-              <Diagnostics
-                values={preview.diagnostics}
-                omitted={preview.omitted_diagnostic_count}
-              />
-            )}
-
-            <div className="print-studio-export-row">
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={onManagerPdf}
-              >
-                Export PDF / Excel…
-              </button>
-            </div>
-          </div>
-
-          <div className="print-studio-rail-foot">
-            <button type="button" className="btn btn-sm" onClick={onClose}>
-              Close
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={!preview}
-              onClick={() => window.print()}
-            >
-              Print…
-            </button>
-          </div>
-        </aside>
-
-        <div className="print-studio-canvas">
-          <div ref={stageRef} className="print-studio-stage">
-            {loading && <p className="status-line">Preparing print preview…</p>}
-            {changed && <ScheduleChanged onReload={onReload} />}
-            {failure && <Failure error={failure} onRetry={retry} />}
-            {notice && (
-              <div className="notice notice-error export-controls">
-                <p>{notice}</p>
-                <button type="button" className="btn btn-sm" onClick={retry}>
-                  Try again
-                </button>
-              </div>
-            )}
-            {preview && (
-              <div
-                className="print-studio-zoom-frame"
-                style={
-                  {
-                    "--preview-zoom": String(effectiveZoom),
-                  } as React.CSSProperties
-                }
-              >
-                <PrintPreview
-                  snapshot={preview}
-                  mode={layoutMode}
-                  weekStart={weekStart}
-                  paper={paper}
-                  size={size}
-                  previewZoom={effectiveZoom}
-                  onWallMetaChange={setWallMeta}
-                />
-              </div>
-            )}
-          </div>
-
-          {preview && (
-            <div
-              className="print-studio-dock export-controls"
-              role="toolbar"
-              aria-label="Preview navigation and zoom"
-            >
-              {layoutMode === "wall_grid" &&
-                wallMeta &&
-                wallMeta.weekCount > 1 && (
-                  <div
-                    className="segmented"
-                    role="group"
-                    aria-label="Jump to week"
-                  >
-                    {Array.from({ length: wallMeta.weekCount }, (_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        aria-pressed={activeWeek === idx}
-                        onClick={() => jumpToWeek(idx)}
-                      >
-                        Wk {idx + 1}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              <div className="segmented" role="group" aria-label="Preview zoom">
-                {(
-                  [
-                    ["fit", `Fit (${Math.round(effectiveZoom * 100)}%)`],
-                    ["100", "100%"],
-                    ["125", "125%"],
-                  ] as const
-                ).map(([val, lbl]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    aria-pressed={zoomMode === val}
-                    onClick={() => setZoomMode(val)}
-                  >
-                    {val === "fit" && zoomMode !== "fit" ? "Fit" : lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
+    <>
+      <ModalDialog
+        portal
+        className="print-dialog print-page"
+        aria-labelledby="print-title"
+        closedby="closerequest"
+        busy={busy}
+        onClose={onClose}
+      >
+        <div ref={content} className="print-page-content">
+          {view === "pages" ? (
+            <PrintPages
+              schedule={schedule}
+              choice={choice}
+              onChoose={setChoice}
+              save={save}
+              onReload={onReload}
+              onLayouts={() => {
+                save.clearResult();
+                show("layouts");
+              }}
+              onExport={onExport}
+              onClose={onClose}
+            />
+          ) : (
+            <PrintLayouts
+              schedule={schedule}
+              weekStart={weekStart}
+              unsavedNotes={unsavedNotes}
+              onReload={onReload}
+              onExport={onExport}
+              onBack={() => show("pages")}
+            />
           )}
         </div>
-      </div>
-    </ModalDialog>
+      </ModalDialog>
+      {confirmation && (
+        <RecordConfirmation
+          title="Replace this existing PDF file?"
+          confirmLabel="Replace PDF file"
+          danger
+          busy={busy}
+          onConfirm={() => void save.confirm()}
+          onCancel={save.cancel}
+        >
+          <p>Schedule: {schedule.name}</p>
+          <p className="literal">{confirmation.destination_path}</p>
+          <p>
+            This replaces the existing file once the new PDF passes its checks.
+            If the file changes first, you&rsquo;ll be asked to pick it again.
+          </p>
+        </RecordConfirmation>
+      )}
+    </>
   );
 }

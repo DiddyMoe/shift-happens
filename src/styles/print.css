@@ -72,7 +72,7 @@
   width: 7%;
 }
 
-/* ---------- Wall grid (by staff) breakroom printout ---------- */
+/* ---------- Weekly grid (by staff) ---------- */
 .wall-grid-week {
   margin-top: 16px;
 }
@@ -252,8 +252,53 @@
   }
   body:not(:has(dialog.help-dialog[open], dialog.print-dialog[open])) .sidebar,
   body:not(:has(dialog.help-dialog[open], dialog.print-dialog[open]))
+    :is(.app-rail, .setup-nav),
+  body:not(:has(dialog.help-dialog[open], dialog.print-dialog[open]))
     .dock-inspector {
     display: none;
+  }
+  /* Fixed elements repeat on every page. A skip link moved off the top of one
+     page would show at the foot of the page before it. */
+  .skip-link,
+  .shell-toast,
+  .dirty-bar,
+  .window-close-error,
+  .popover {
+    display: none;
+  }
+  /* The shell and the lists on each screen scroll inside the window. Printed
+     like that, only the part in view reaches the paper, so let them grow. */
+  .app-shell,
+  .setup-shell {
+    display: block;
+    height: auto;
+  }
+  .setup-pane {
+    overflow: visible;
+  }
+  .main-content {
+    margin: 0;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+  }
+  .main-content
+    :is(
+      .split-list,
+      .table-wrap,
+      .off-scroll,
+      .role-matrix-wrap,
+      .wn-grid-scroll,
+      .employee-shifts,
+      .people-table ul,
+      .people-sheet,
+      .about-notices-text
+    ) {
+    max-height: none;
+    overflow: visible;
+  }
+  .main-content .people-columns {
+    scrollbar-gutter: auto;
   }
   dialog.help-dialog,
   dialog.print-dialog[open] {
@@ -515,5 +560,63 @@
     ),
   .print-dialog[open] .wall-paper-A4 {
     page: schedule-a4;
+  }
+}
+
+/* The wall page and each person's calendar: the sheet is the whole page and
+   carries its own margins, exactly as in the PDF. */
+@page sheet-letter {
+  size: 11in 8.5in;
+  margin: 0;
+}
+@page sheet-a4 {
+  size: 297mm 210mm;
+  margin: 0;
+}
+@media print {
+  /* An open modal dialog stays absolutely positioned, even as "static". */
+  dialog.print-dialog.print-page[open] {
+    inset: 0 0 auto;
+  }
+  body:has(dialog.print-dialog[open] .wp-stage.is-letter):not(
+      :has(dialog.help-dialog[open])
+    ) {
+    page: sheet-letter;
+  }
+  body:has(dialog.print-dialog[open] .wp-stage.is-a4):not(
+      :has(dialog.help-dialog[open])
+    ) {
+    page: sheet-a4;
+  }
+  .wp-bar {
+    display: none;
+  }
+  .print-page-content,
+  .wp-body {
+    display: block;
+    container: none;
+  }
+  .wp-stage {
+    padding: 0;
+    overflow: visible;
+  }
+  .wp-stage .wp-sheet {
+    width: calc(var(--page-width) * 1pt);
+    max-width: none;
+    /* A hair under the page, so rounding can't push out an empty one. */
+    height: calc(var(--page-height) * 1pt - 0.5pt);
+    margin: 0;
+    overflow: hidden;
+    box-shadow: none;
+    opacity: 1;
+    break-inside: avoid;
+  }
+  .wp-sheet:not(:last-child) {
+    break-after: page;
+  }
+  .wp-sheet svg {
+    width: calc(var(--page-width) * 1pt);
+    height: calc(var(--page-height) * 1pt);
+    print-color-adjust: exact;
   }
 }

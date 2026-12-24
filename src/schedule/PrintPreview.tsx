@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { shortWeekdays, weekdayOffset } from "../lib/calendar";
 import {
   addLocalDays,
@@ -48,6 +48,33 @@ export interface WallPreviewMeta {
   readonly spill: number;
   readonly sparse: boolean;
   readonly weekCount: number;
+}
+
+/** Counts the pages of a week too tall for one. In print, WebView2 repeats the
+ * table's heading and totals on every page, so `perPage` is the height left for
+ * staff rows. It moves a row that doesn't fit to the next page and only splits
+ * one that is taller than a page. */
+function splitWeekPages(
+  rows: number[],
+  aboveTable: number,
+  belowTable: number,
+  perPage: number,
+) {
+  let pages = 1;
+  let used = aboveTable;
+  for (const row of rows) {
+    if (used > 0 && used + row > perPage) {
+      pages++;
+      used = 0;
+    }
+    used += row;
+    if (used > perPage) {
+      const filled = Math.ceil(used / perPage) - 1;
+      pages += filled;
+      used -= filled * perPage;
+    }
+  }
+  return used + belowTable > perPage ? pages + 1 : pages;
 }
 
 function WallGridPreview({
@@ -207,32 +234,42 @@ function WallGridPreview({
         ...container.querySelectorAll<HTMLElement>(".wall-grid-week"),
       ];
       for (const sheet of sheets) sheet.style.zoom = "1";
+      const zoom = Math.max(0.25, previewZoom);
+      // WebView2 rounds thin table and shift borders differently on paper
+      // and on scaled displays. Leave room per row for the accumulated
+      // difference so the legend doesn't spill onto a page of its own.
+      const rowAllowance = size === "fit" ? 2 : 0;
+      const rowHeight = (row: Element) =>
+        row.getBoundingClientRect().height / zoom + rowAllowance;
       const cramped = new Set<string>();
       let pages = 0,
         spill = 0;
       const scales = sheets.map((sheet) => {
+        // Measure the contents: the sheet's padding and border are screen-only.
+        const top = sheet.firstElementChild!.getBoundingClientRect().top;
+        const bottom = sheet.lastElementChild!.getBoundingClientRect().bottom;
         const height =
-          sheet.getBoundingClientRect().height / Math.max(0.25, previewZoom);
-        // WebView2 rounds thin table and shift borders differently on paper
-        // and on scaled displays. Leave room per row for the accumulated
-        // difference so the legend doesn't spill onto a page of its own.
-        const fitHeight =
-          size === "fit"
-            ? height + 2 * sheet.querySelectorAll("tr").length
-            : height;
+          (bottom - top) / zoom +
+          rowAllowance * sheet.querySelectorAll("tr").length;
         const scale =
           size === "fit"
-            ? Math.min(1, Math.max(0.75, availableHeight / fitHeight))
+            ? Math.min(1, Math.max(0.75, availableHeight / height))
             : 1;
         for (const name of sheet.querySelectorAll<HTMLElement>(
           ".wall-person",
         )) {
           if (name.getClientRects().length > 1) cramped.add(name.innerText);
         }
-        // Allow for repeated table headings and rows kept together.
-        const used = fitHeight * scale;
-        if (used > availableHeight + 0.5) spill++;
-        pages += Math.max(1, Math.ceil((used - 0.5) / availableHeight));
+        if (height * scale > availableHeight + 0.5) {
+          const { tHead, tFoot } = sheet.querySelector("table")!;
+          spill++;
+          pages += splitWeekPages(
+            [...sheet.querySelectorAll("tbody tr")].map(rowHeight),
+            (tHead!.getBoundingClientRect().top - top) / zoom,
+            (bottom - tFoot!.getBoundingClientRect().bottom) / zoom,
+            availableHeight / scale - rowHeight(tHead!) - rowHeight(tFoot!),
+          );
+        } else pages++;
         return scale;
       });
       sheets.forEach((sheet, i) => {
@@ -343,7 +380,7 @@ function WallGridPreview({
           </tbody>
           <tfoot>
             <tr className="wall-grid-totals">
-              <th scope="row">Daily totals</th>
+              <th scope="row">Shifts filled</th>
               {week.days.map((d) => {
                 if (!d.inRange) return <td key={d.date}>—</td>;
                 let filled = 0;
@@ -356,15 +393,11 @@ function WallGridPreview({
                 }
                 return (
                   <td key={d.date} className={d.weekendClass}>
-                    <strong>{filled}</strong>
-                    {open > 0 ? (
-                      <span className="wall-grid-totals-open">
-                        {" "}
-                        · {open} open
-                      </span>
-                    ) : (
-                      " filled"
-                    )}
+                    <strong
+                      className={open > 0 ? "wall-grid-totals-open" : undefined}
+                    >
+                      {filled}/{filled + open}
+                    </strong>
                   </td>
                 );
               })}
@@ -394,7 +427,7 @@ function WallGridPreview({
     <article
       ref={root}
       className={`schedule-print-preview wall-preview wall-paper-${paper} wall-size-${size}`}
-      aria-label="Breakroom wall grid print preview"
+      aria-label="Weekly grid print preview"
     >
       {weeks.length === 0 ? <p>No shifts in this schedule.</p> : sheets}
     </article>
@@ -429,7 +462,20 @@ export function PrintPreview({
         onMetaChange={onWallMetaChange}
       />
     );
-  const includeDetails = mode === "details";
+  return (
+    <ShiftListPreview snapshot={snapshot} includeDetails={mode === "details"} />
+  );
+}
+
+/** The summary table or full log. Memoized because zooming and resizing
+ * re-render the preview, and a full log can hold over a million elements. */
+const ShiftListPreview = memo(function ShiftListPreview({
+  snapshot,
+  includeDetails,
+}: {
+  snapshot: ExportSnapshot;
+  includeDetails: boolean;
+}) {
   return (
     <article
       className="schedule-print-preview"
@@ -520,4 +566,4 @@ export function PrintPreview({
       )}
     </article>
   );
-}
+});

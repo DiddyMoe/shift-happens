@@ -1,0 +1,33 @@
+/* The Setup list, with what each entry says about itself, and its pane. */
+@layer components {
+  /* Hidden labels are placed against the pane, so they scroll with it instead
+     of making the window behind it scroll as well. */
+  .setup-pane {
+    position: relative;
+  }
+  .setup-nav-item > span {
+    display: grid;
+    min-width: 0;
+    line-height: 1.35;
+  }
+  .setup-nav-item .setup-nav-label {
+    color: var(--ink);
+  }
+  .setup-nav-state {
+    min-height: 1.35em;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .setup-nav-state b {
+    color: var(--warn);
+    font-weight: 700;
+  }
+}
+
+@media (max-width: 720px) {
+  /* The list wraps above the page, where the lines keep each entry short. */
+  .setup-nav-state {
+    font-size: 12.5px;
+  }
+}

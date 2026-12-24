@@ -1,0 +1,448 @@
+/*
+ * Building a schedule: what goes in on the left, the board with the draft on
+ * the right. Locked shifts have an outline and a dot, shifts the last rebuild
+ * changed have the bright ring.
+ */
+@layer components {
+  .draft-page {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    container: draft / inline-size;
+  }
+  .draft-page > .notice {
+    margin: 0 0 8px;
+  }
+
+  /* Header */
+  .draft-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding-bottom: 10px;
+  }
+  .draft-top h1 {
+    margin: 0 4px 0 2px;
+    font-size: 21px;
+  }
+  .draft-top .btn {
+    min-height: 34px;
+    padding-block: 5px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .draft-pick b {
+    font-size: 15px;
+  }
+  .draft-which {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .draft-which b {
+    color: var(--ink);
+    font-size: 16px;
+  }
+  .draft-reason {
+    font-size: 13.5px;
+  }
+  @container draft (max-width: 1190px) {
+    .draft-reason {
+      flex-basis: 100%;
+      order: 1;
+    }
+  }
+  .draft-end {
+    display: flex;
+    gap: 8px;
+    margin-left: auto;
+  }
+  .draft-dates {
+    width: min(352px, calc(100vw - 24px));
+    padding: 12px;
+  }
+  .draft-dates:popover-open {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+  }
+  .draft-dates p {
+    margin: 0;
+  }
+  .draft-dates-fields {
+    display: grid;
+    gap: 10px;
+  }
+
+  /*
+   * What goes in stands beside the board, or above it where the board needs
+   * the whole width. The variables hold the difference.
+   */
+  .draft-body {
+    --draft-columns: minmax(0, 1fr);
+    --draft-rows: fit-content(44%) minmax(0, 1fr);
+    --draft-side-columns: minmax(0, 1fr) 300px;
+    --draft-items: repeat(auto-fit, minmax(180px, 1fr));
+    --draft-line: 0;
+    display: grid;
+    grid-template-columns: var(--draft-columns);
+    grid-template-rows: var(--draft-rows);
+    gap: 10px 12px;
+  }
+  .draft-body.is-setup {
+    --draft-side-columns: minmax(0, 1fr);
+  }
+  /* With no list to stand beside, the locks spread over the width. */
+  .draft-body.is-rebuild {
+    --draft-side-columns: minmax(0, 1fr);
+    --draft-side-gap: 10px;
+    --draft-locks: grid;
+  }
+  .draft-page > .draft-body {
+    flex: 1;
+    min-height: 0;
+  }
+  @container draft (min-width: 1130px) {
+    .draft-body:is(.is-w1, .is-w2) {
+      --draft-columns: 286px minmax(0, 1fr);
+      --draft-rows: minmax(0, 1fr);
+      --draft-side-columns: minmax(0, 1fr);
+      --draft-items: minmax(0, 1fr);
+      --draft-line: 1px solid var(--rule);
+      --draft-side-gap: 20px;
+      --draft-locks: block;
+    }
+  }
+  @container draft (min-width: 1280px) {
+    .draft-body.is-w4 {
+      --draft-columns: 286px minmax(0, 1fr);
+      --draft-rows: minmax(0, 1fr);
+      --draft-side-columns: minmax(0, 1fr);
+      --draft-items: minmax(0, 1fr);
+      --draft-line: 1px solid var(--rule);
+      --draft-side-gap: 20px;
+      --draft-locks: block;
+    }
+  }
+  .draft-side {
+    display: grid;
+    grid-template-columns: var(--draft-side-columns);
+    align-content: start;
+    gap: var(--draft-side-gap, 20px) 24px;
+    min-height: 0;
+    padding: 8px 8px 4px 2px;
+    overflow: auto;
+    font-size: 14px;
+  }
+  .draft-side p {
+    margin: 0;
+  }
+  .draft-side h2 {
+    margin: 0;
+  }
+  .draft-main,
+  .draft-board {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .draft-page .draft-board {
+    flex: 1;
+    margin: 0;
+  }
+
+  /* What goes in */
+  .draft-list {
+    display: grid;
+    grid-template-columns: var(--draft-items);
+    align-items: start;
+    gap: 0 14px;
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .draft-list > li {
+    display: flex;
+    gap: 10px;
+    padding: 9px 0;
+    border-top: var(--draft-line);
+  }
+  .draft-list > li > svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin-top: 3px;
+    color: var(--ok);
+  }
+  .draft-list > li > div {
+    min-width: 0;
+  }
+  .draft-list b {
+    display: block;
+    font-size: 14.5px;
+  }
+  .draft-list span,
+  .draft-list details {
+    color: var(--ink-2);
+    font-size: 13.5px;
+  }
+  .draft-list > :is(.is-check, .is-needed) {
+    margin: 0 -2px 6px;
+    padding: 8px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--warn-soft);
+  }
+  .draft-list > :is(.is-check, .is-needed) > svg {
+    color: var(--warn);
+  }
+  .draft-list > :is(.is-check, .is-needed) :is(span, details) {
+    color: var(--ink);
+  }
+  .draft-days {
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .draft-days li {
+    padding: 3px 0;
+  }
+
+  /* Locks and rebuilding */
+  .draft-locks {
+    display: var(--draft-locks, block);
+    grid-template-columns: minmax(0, 1.4fr) 240px minmax(0, 1fr);
+    grid-auto-flow: row dense;
+    align-items: start;
+    column-gap: 24px;
+  }
+  .draft-locks > * {
+    grid-column: 1;
+  }
+  .draft-locks > .draft-rebuild {
+    grid-area: 1 / 2 / span 2;
+  }
+  .draft-locks > :is(.draft-result, .status-line, .cluster) {
+    grid-column: 3;
+  }
+  .draft-locks > p {
+    margin: 4px 0 10px;
+    color: var(--ink-2);
+  }
+  .draft-locks > .notice {
+    margin: 0 0 10px;
+  }
+  .draft-rebuild {
+    width: 100%;
+    min-height: 40px;
+  }
+  .draft-rebuild ~ .notice {
+    margin-top: 10px;
+  }
+  .draft-locks > .draft-result {
+    display: flex;
+    gap: 9px;
+    margin: 11px 0 0;
+  }
+  .draft-swatch {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin: 4px 0 0 4px;
+    border-radius: 3px;
+    background: var(--cell);
+    box-shadow:
+      0 0 0 2.5px var(--highlight),
+      0 0 0 3.5px var(--ink-2);
+  }
+  .draft-locks > .cluster {
+    margin-top: 9px;
+  }
+  .draft-more {
+    margin-top: 12px;
+  }
+  .draft-lines {
+    margin: 6px 0 0;
+  }
+  .draft-lines li {
+    display: grid;
+    gap: 1px;
+    padding: 7px 0;
+  }
+  .draft-lines small {
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .draft-keep[open] > :not(summary) {
+    margin-top: 10px;
+  }
+  .draft-keep .fluent-row {
+    flex-wrap: nowrap;
+  }
+  .draft-keep .fluent-row > div {
+    display: grid;
+    gap: 2px;
+  }
+
+  /* Nothing is built yet */
+  .draft-empty {
+    display: grid;
+    flex: 1;
+    place-content: center;
+    min-height: 180px;
+    padding: 24px;
+    border: 1.5px dashed var(--rule-strong);
+    border-radius: 9px;
+    color: var(--ink-2);
+    text-align: center;
+  }
+  .draft-empty p {
+    max-width: 46ch;
+    margin: 0 0 4px;
+  }
+  .draft-empty strong {
+    color: var(--ink);
+    font-size: 16px;
+  }
+
+  /* Notes from building */
+  .draft-counts li {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 7px 0;
+    font-size: 13.5px;
+  }
+  .draft-note-details {
+    margin-top: 14px;
+  }
+  .draft-pager {
+    margin-top: 10px;
+  }
+
+  /* The board. A pressed card is a locked one here, not a selected one. */
+  .draft-board .sb-card.is-locked {
+    outline: 2px solid currentcolor;
+    outline-offset: -2px;
+  }
+  /* On a dark board a dark frame at the edge would only make a pale card look
+     smaller, so a rim of the card stays around it. */
+  :where(:root:not([data-color-scheme="light"]))
+    .draft-board
+    .sb-card.is-locked {
+    outline-offset: -3px;
+  }
+  .draft-board .sb-card.is-locked:not(.is-changed) {
+    box-shadow: none;
+  }
+  .draft-board .sb-card.is-locked::after {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentcolor;
+    content: "";
+  }
+  /* Six weeks leave little room around three letters. */
+  .draft-board .is-w6 .sb-card.is-locked {
+    outline-width: 1.5px;
+    outline-offset: -1.5px;
+  }
+  :where(:root:not([data-color-scheme="light"]))
+    .draft-board
+    .is-w6
+    .sb-card.is-locked {
+    outline-offset: -2.5px;
+  }
+  .draft-board .is-w6 .sb-card.is-locked::after {
+    width: 4px;
+    height: 4px;
+  }
+  /* The full text color would be a glaring frame on a dark card. */
+  .draft-board .sb-card.is-locked.tod-night {
+    outline-color: color-mix(in oklab, currentcolor 65%, transparent);
+  }
+  .draft-board .sb-card.is-locked:focus-visible {
+    outline: 3px solid var(--focus, var(--accent));
+    outline-offset: 1px;
+  }
+  .draft-board .sb-table {
+    --sb-name-w: 156px;
+  }
+  .draft-board .sb-table:is(.is-w4, .is-w6) {
+    --sb-name-w: 128px;
+  }
+
+  .draft-board .sb-table.is-w2 {
+    min-width: 740px;
+  }
+  /* The totals at the right leave the days a little less room. */
+  @container board (max-width: 1400px) {
+    .draft-board .is-w2 .sb-card {
+      padding-inline: 3px 0;
+    }
+    .draft-board .is-w2 .sb-card small {
+      font-size: 11px;
+      letter-spacing: -0.02em;
+    }
+  }
+  @container board (max-width: 1200px) {
+    .draft-board .is-w2 .sb-card {
+      align-items: center;
+      padding: 0 2px;
+      font-size: 13px;
+    }
+    .draft-board .is-w2 .sb-card small {
+      display: none;
+    }
+  }
+  @container board (max-width: 1130px) {
+    .draft-board .is-w1 :is(.sb-card, .sb-person) small {
+      letter-spacing: -0.03em;
+    }
+    .draft-board .is-w1 .sb-card {
+      column-gap: 4px;
+      padding-left: 6px;
+    }
+  }
+  @container board (max-width: 800px) {
+    .draft-board .sb-table.is-w1 {
+      min-width: 850px;
+    }
+    .draft-board .is-w2 .sb-day b {
+      display: block;
+      font-size: 14px;
+    }
+  }
+
+  /* A small window scrolls as a whole, with the board before the list. */
+  @media (max-width: 960px) {
+    .draft-page {
+      height: auto;
+      min-height: 100%;
+    }
+    .draft-body {
+      --draft-rows: auto;
+    }
+    .draft-body.is-rebuild {
+      --draft-locks: block;
+    }
+    .draft-side {
+      overflow: visible;
+    }
+    .draft-body:not(.is-setup) > .draft-side {
+      display: contents;
+    }
+    .draft-body:not(.is-setup) .draft-in {
+      order: 1;
+    }
+    .draft-body:not(.is-setup) > .draft-main {
+      height: calc(100dvh - 60px);
+      min-height: 320px;
+    }
+  }
+}

@@ -1,0 +1,235 @@
+/* "Type the change": the yellow field over the board. */
+@layer components {
+  .type-it {
+    --line: color-mix(in oklab, var(--highlight) 70%, var(--ink));
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+  }
+  .type-it-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 18px;
+  }
+
+  /* The field */
+  .type-it-find {
+    position: relative;
+    display: flex;
+    flex: 0 1 420px;
+    min-width: min(300px, 100%);
+    height: 50px;
+    border: 2px solid var(--accent);
+    border-radius: 9px;
+    background: var(--cell);
+  }
+  .type-it-find:focus-within {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .type-it-field {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding-left: 14px;
+    color: var(--ink-2);
+    cursor: text;
+  }
+  .type-it-field .icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  .type-it-field input {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--ink);
+    font: 600 19px var(--font-ui);
+  }
+  .type-it-field input::placeholder {
+    color: var(--ink-3);
+    font-weight: 400;
+    opacity: 1;
+  }
+  .type-it-more {
+    flex: none;
+    width: 38px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--ink-2);
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .type-it-more:hover,
+  .type-it-more[aria-expanded="true"] {
+    background: var(--highlight-soft);
+    color: var(--ink);
+  }
+  .type-it-more:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -4px;
+  }
+
+  /* Pages and actions under it */
+  .type-it-pages {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: -2px;
+    z-index: 39;
+    width: min(520px, 100vw - 40px);
+    overflow: hidden;
+    border: 1px solid var(--rule-strong);
+    border-radius: 9px;
+    background: var(--board);
+    color: var(--ink);
+    box-shadow: var(--overlay-shadow);
+  }
+  .type-it-pages .cmdk-list {
+    max-height: min(360px, 100vh - 260px);
+  }
+  .type-it-pages > p {
+    margin: 0;
+    padding: 6px 16px 10px;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+
+  /* What was understood, and what it does */
+  .type-it-result {
+    flex: 1 1 300px;
+    min-width: 0;
+  }
+  .type-it-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    margin: 0 0 3px;
+  }
+  .type-it-chips b {
+    padding: 2px 10px;
+    border-radius: 5px;
+    background: var(--cell);
+    box-shadow: inset 0 0 0 1px var(--line);
+    font-size: 14.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .type-it-text {
+    margin: 0;
+    font-size: 15px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .type-it-text.is-caution,
+  .type-it-text.is-off {
+    font-weight: 600;
+  }
+  .type-it-main > .btn {
+    flex: none;
+    min-height: 46px;
+    padding: 0 16px;
+    font-size: 15px;
+  }
+  .type-it-main kbd {
+    margin-left: 8px;
+    padding: 1px 7px;
+    border: 1px solid color-mix(in srgb, currentcolor 50%, transparent);
+    border-radius: 4px;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  /* Choices, or lines to try */
+  .type-it-try {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-height: 28px;
+    color: var(--ink-2);
+    font-size: 13.5px;
+  }
+  .type-it-try > span {
+    margin: 0 4px 0 2px;
+    line-height: 28px;
+    white-space: nowrap;
+  }
+  .type-it-try [role="listbox"] {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .type-it-try [role="option"] {
+    min-height: 28px;
+    padding: 3px 11px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--cell);
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .type-it-try [role="option"]:hover {
+    border-color: var(--ink-2);
+  }
+  .type-it-try [role="option"][aria-selected="true"] {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .type-it-try > .btn {
+    margin-left: auto;
+  }
+
+  @media (max-width: 900px) {
+    .type-it-find {
+      flex-grow: 1;
+    }
+  }
+  @media (max-height: 620px) {
+    .type-it {
+      gap: 6px;
+      padding: 8px;
+    }
+    .type-it-find {
+      height: 40px;
+    }
+    .type-it-field input {
+      height: 34px;
+      font-size: 16px;
+    }
+    .type-it-main > .btn {
+      min-height: 38px;
+    }
+    .type-it-chips b {
+      padding-block: 0;
+      font-size: 13.5px;
+    }
+    .type-it-text {
+      font-size: 14px;
+      line-height: 18px;
+    }
+  }
+
+  /* Over the board's last line, so that it does not cover the field. */
+  .ws-result-bar:has(+ .ws-tool-bar > .type-it) {
+    top: auto;
+    bottom: 12px;
+    position-try-fallbacks: none;
+  }
+}

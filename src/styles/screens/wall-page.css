@@ -1,0 +1,304 @@
+/* The font the PDF embeds, so a page has the same letters and widths on
+   screen, from the printer and in the file. */
+@font-face {
+  font-family: "Shift Happens Page";
+  src: url("../../../src-tauri/assets/fonts/NotoSans-Regular.ttf")
+    format("truetype");
+  font-display: block;
+}
+
+@layer components {
+  /* Print covers the page content and leaves the navigation in view. The
+     dialog's own script keeps these measurements up to date. */
+  .print-dialog.print-page {
+    inset: auto;
+    top: var(--content-top, 0);
+    left: var(--content-left, 0);
+    width: var(--content-width, 100vw);
+    height: var(--content-height, 100dvh);
+    margin: 0;
+    border-color: color-mix(in oklab, var(--rule) 72%, transparent);
+    background: var(--wall);
+    box-shadow: none;
+  }
+  .print-dialog.print-page::backdrop {
+    background: transparent;
+  }
+  :root[data-theme^="high-contrast"] .print-dialog.print-page {
+    border-color: var(--rule-strong);
+  }
+  .print-page-content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    container: print-page / inline-size;
+  }
+
+  .wp-bar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 9px 14px 8px;
+    background: var(--board);
+  }
+  .wp-bar .btn {
+    min-height: 34px;
+    white-space: nowrap;
+  }
+  .wp-bar h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .wp-bar p {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 13.5px;
+  }
+  .wp-bar-actions {
+    display: flex;
+    gap: 10px;
+    margin-left: auto;
+  }
+
+  .wp-notices {
+    flex: none;
+    max-height: 45%;
+    overflow: auto;
+    background: var(--board);
+  }
+  .wp-notices > .notice {
+    margin: 0 14px 8px;
+  }
+  .wp-saved {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+  }
+
+  .wp-body {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 256px minmax(0, 1fr);
+    min-height: 0;
+  }
+  .wp-options {
+    min-height: 0;
+    padding: 18px 4px 18px 18px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+  .wp-options fieldset {
+    display: grid;
+    gap: 22px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .wp-options section {
+    display: grid;
+    gap: 9px;
+    justify-items: start;
+  }
+  .wp-options h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .wp-options p {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 14.5px;
+  }
+  .wp-audiences {
+    display: grid;
+    gap: 9px;
+    width: 100%;
+  }
+  .wp-audience {
+    padding: 12px 14px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 9px;
+    background: var(--board);
+    color: var(--ink);
+    text-align: left;
+  }
+  .wp-audience b {
+    display: block;
+    font-size: 16px;
+  }
+  .wp-audience small {
+    color: var(--ink-2);
+    font-size: 14px;
+  }
+  .wp-audience:hover {
+    border-color: var(--ink-3);
+  }
+  .wp-options .period-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+  .wp-options .segmented button {
+    min-height: 28px;
+    font-size: 14px;
+  }
+  .wp-picks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    width: 100%;
+  }
+  .wp-picks button {
+    min-width: 0;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--board);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+  .wp-picks button:hover {
+    border-color: var(--ink-3);
+  }
+  .wp-picks .is-wide {
+    grid-column: 1 / -1;
+  }
+  .wp-audience[aria-pressed="true"],
+  .wp-picks button[aria-pressed="true"] {
+    border-color: var(--on-highlight);
+    background: var(--highlight);
+    color: var(--on-highlight);
+  }
+  .wp-picks button[aria-pressed="true"] {
+    font-weight: 700;
+  }
+  .wp-audience[aria-pressed="true"] small {
+    color: inherit;
+  }
+  @media (forced-colors: active) {
+    .wp-audience[aria-pressed="true"],
+    .wp-picks button[aria-pressed="true"] {
+      outline: 2px solid Highlight;
+    }
+  }
+  .wp-options fieldset:disabled button {
+    opacity: 0.6;
+  }
+  .wp-others .btn-link {
+    padding-block: 3px;
+    font-size: 14.5px;
+  }
+  /* Offered only where the paper has to shrink to fit. */
+  .wp-options .wp-size {
+    display: none;
+  }
+
+  .wp-stage {
+    min-width: 0;
+    padding: 4px 16px 10px 0;
+    overflow: auto;
+    overscroll-behavior: none;
+  }
+  .wp-stage > .notice,
+  .wp-stage > .status-line {
+    margin: 18px 0;
+  }
+  .wp-stage[aria-busy="true"] .wp-sheet {
+    opacity: 0.6;
+  }
+  /* The sheet itself is paper, black on white in every theme. */
+  .wp-sheet {
+    forced-color-adjust: none;
+    width: 100%;
+    max-width: calc(var(--page-width) * 1pt);
+    background: white;
+    box-shadow: 0 2px 14px rgb(15 24 32 / 0.2);
+  }
+  .is-actual .wp-sheet {
+    width: calc(var(--page-width) * 1pt);
+  }
+  .wp-sheet + .wp-sheet {
+    margin-top: 16px;
+  }
+  .wp-sheet svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    /* The PDF sets each letter at its own width, without pairs. */
+    font-family: "Shift Happens Page", sans-serif;
+    font-weight: 400;
+    font-kerning: none;
+    font-variant-ligatures: none;
+    letter-spacing: 0;
+    text-rendering: geometricPrecision;
+    stroke-linejoin: round;
+    white-space: pre;
+  }
+
+  @container print-page (max-width: 1327px) {
+    .wp-options .wp-size {
+      display: grid;
+    }
+    .wp-stage {
+      padding: 10px 16px 14px 8px;
+    }
+  }
+  /* Beside the paper there is no room left: the choices go above it and the
+     whole page scrolls. */
+  @container print-page (max-width: 760px) {
+    .wp-body {
+      display: block;
+      overflow: auto;
+      overscroll-behavior: none;
+    }
+    .wp-options {
+      padding: 12px 14px;
+      overflow: visible;
+      scrollbar-gutter: auto;
+    }
+    .wp-options fieldset {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px 28px;
+    }
+    .wp-options fieldset > * {
+      flex: 1 0 100%;
+    }
+    .wp-options fieldset > :is(.wp-paper, .wp-size) {
+      flex: none;
+    }
+    .wp-others {
+      gap: 2px;
+    }
+    .wp-options h2 {
+      font-size: 17px;
+    }
+    .wp-audiences {
+      grid-template-columns: 1fr 1fr;
+    }
+    .wp-options .period-switch {
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .wp-picks {
+      grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    }
+    .wp-stage {
+      padding: 2px 14px 14px;
+      overflow: visible;
+    }
+  }
+}

@@ -10,7 +10,7 @@ const PrintDialog = lazy(() =>
   import("./ScheduleDocuments").then((m) => ({ default: m.PrintDialog })),
 );
 
-export type OutputDialogKind = "export" | "print" | "manager-pdf";
+export type OutputDialogKind = "export" | "print";
 
 /** Export and Print for one explicit schedule. Export saves an Excel or PDF
  * file; Print opens a read-only preview that prints through the OS dialog.
@@ -24,6 +24,7 @@ export function ScheduleOutputActions({
   onOpenChange: setOpen,
   primary,
   compact = false,
+  dialogsOnly = false,
   unsavedNotes,
 }: {
   schedule: Schedule;
@@ -36,11 +37,13 @@ export function ScheduleOutputActions({
   primary?: "print" | undefined;
   /** Combines Print and Export into one dropdown menu when not primary. */
   compact?: boolean | undefined;
+  /** Leaves the buttons to the caller, for example as items of a menu. */
+  dialogsOnly?: boolean | undefined;
   unsavedNotes: number;
 }) {
   return (
     <>
-      {compact && primary !== "print" ? (
+      {dialogsOnly ? null : compact && primary !== "print" ? (
         <Popover
           label={
             <>
@@ -61,7 +64,7 @@ export function ScheduleOutputActions({
             aria-keyshortcuts="Control+P"
             onClick={() => setOpen("print")}
           >
-            <span className="menu-item-label">Print preview…</span>
+            <span className="menu-item-label">Print…</span>
             <kbd>Ctrl+P</kbd>
           </button>
           <button
@@ -90,7 +93,7 @@ export function ScheduleOutputActions({
             }
             disabled={disabled}
             aria-keyshortcuts="Control+P"
-            title="Print preview (Ctrl+P)"
+            title="Print (Ctrl+P)"
             onClick={() => setOpen("print")}
           >
             Print…
@@ -104,10 +107,9 @@ export function ScheduleOutputActions({
           </span>
         }
       >
-        {(open === "export" || open === "manager-pdf") && (
+        {open === "export" && (
           <ExportDialog
             onReload={onReload}
-            managerPdf={open === "manager-pdf"}
             unsavedNotes={unsavedNotes}
             key={JSON.stringify([schedule.id, schedule.revision])}
             schedule={schedule}
@@ -117,7 +119,7 @@ export function ScheduleOutputActions({
         {open === "print" && (
           <PrintDialog
             onReload={onReload}
-            onManagerPdf={() => setOpen("manager-pdf")}
+            onExport={() => setOpen("export")}
             unsavedNotes={unsavedNotes}
             key={JSON.stringify([schedule.id, schedule.revision])}
             weekStart={weekStart}

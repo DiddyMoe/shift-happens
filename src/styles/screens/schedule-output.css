@@ -61,7 +61,8 @@
     margin: 0;
   }
   .out-formats legend {
-    margin-bottom: 6px;
+    grid-column: 1 / -1;
+    margin-bottom: 0;
   }
   .out-format {
     display: flex;
@@ -146,6 +147,30 @@
   .print-dialog::backdrop {
     background: var(--backdrop);
   }
+  /* The changes and Record publication dialogs: the body scrolls, so the title
+     and buttons stay in view. */
+  .print-dialog-bar {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 11px 20px;
+    border-bottom: 1px solid var(--rule-alpha);
+    background: var(--board);
+  }
+  .print-dialog-bar h2 {
+    margin: 0;
+    font-size: 16.5px;
+  }
+  .print-dialog-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior-x: none;
+    padding: 0 24px 28px;
+  }
   .print-studio-grid {
     display: grid;
     grid-template-columns: 284px minmax(0, 1fr);
@@ -158,17 +183,6 @@
     min-height: 0;
     border-right: 1px solid var(--rule);
     background: var(--board);
-  }
-  .print-studio-rail-head {
-    flex: none;
-    display: grid;
-    gap: 4px;
-    padding: 14px 16px 12px;
-    border-bottom: 1px solid var(--rule-alpha);
-  }
-  .print-studio-rail-head h2 {
-    margin: 0;
-    font-size: 16.5px;
   }
   .print-studio-rail-body {
     flex: 1;
@@ -213,24 +227,6 @@
     padding: 7px 9px;
     font-size: 12px;
   }
-  .print-studio-export-row {
-    padding-top: 6px;
-    border-top: 1px solid var(--rule-alpha);
-  }
-  .print-studio-export-row .btn {
-    width: 100%;
-    justify-content: center;
-  }
-  .print-studio-rail-foot {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 11px 16px;
-    border-top: 1px solid var(--rule);
-    background: var(--board-2);
-  }
   .print-studio-canvas {
     position: relative;
     display: flex;
@@ -243,7 +239,9 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 24px 24px 72px;
+    /* Room to scroll the last sheet clear of the dock, also when its week
+       buttons take a line of their own. */
+    padding: 24px 24px 120px;
   }
   .print-studio-zoom-frame {
     zoom: var(--preview-zoom, 1);
@@ -265,6 +263,8 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
+    /* Centring from the left edge would otherwise limit it to half the stage. */
+    width: max-content;
     max-width: calc(100% - 28px);
     padding: 6px 8px;
     border: 1px solid var(--rule-strong);
@@ -272,6 +272,17 @@
     background: color-mix(in oklab, var(--board) 94%, transparent);
     box-shadow: var(--overlay-shadow);
     backdrop-filter: blur(8px);
+  }
+  /* A long schedule has more week buttons than fit, so they scroll sideways.
+     The padding keeps the focus ring inside the scroller. */
+  .print-studio-weeks {
+    padding: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: none;
+  }
+  .print-studio-weeks button {
+    flex: none;
+    white-space: nowrap;
   }
   @media (max-width: 860px) {
     .print-studio-grid {

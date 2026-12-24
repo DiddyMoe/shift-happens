@@ -1,0 +1,183 @@
+/* Stamping open shifts onto people: the bar above the board, the button that
+   starts it, and how its marks differ from other tools' marks. */
+@layer components {
+  .stamp-bar {
+    align-items: flex-start;
+    gap: 6px 10px;
+  }
+  .stamp-bar > b {
+    line-height: 32px;
+  }
+  /* Its size never depends on the words, so that the board stays put while the
+     pointer goes over it. */
+  .stamp-text {
+    display: flex;
+    flex: 1 1 280px;
+    align-items: center;
+    height: 32px;
+    margin: 0;
+    overflow: hidden;
+    font-size: 13.5px;
+    line-height: 16px;
+  }
+  .stamp-text.is-error {
+    height: auto;
+    min-height: 32px;
+  }
+  /* On one line, also when they do not fit beside the rest. */
+  .stamp-actions {
+    display: flex;
+    gap: 6px 10px;
+    margin-left: auto;
+  }
+  .stamp-actions > .btn {
+    min-height: 32px;
+  }
+  .stamp-list {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-width: 0;
+    /* Stays beside "Fill" */
+    max-width: calc(100% - 40px);
+    /* Two lines. The focus outline needs the space around them. */
+    max-height: 80px;
+    margin: -4px;
+    padding: 4px;
+    overflow-y: auto;
+    scroll-padding: 4px;
+  }
+  .stamp {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 32px;
+    padding: 3px 10px 3px 5px;
+    border: 1.5px dashed var(--open-line);
+    border-radius: 6px;
+    background: var(--cell);
+    color: var(--open-ink);
+    font: inherit;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .stamp b {
+    font-weight: 700;
+  }
+  .stamp:hover {
+    background: var(--open-fill);
+  }
+  .stamp[aria-pressed="true"] {
+    outline: 1px solid var(--on-highlight);
+    border: 1.5px solid var(--on-highlight);
+    background: var(--highlight);
+    color: var(--on-highlight);
+  }
+  .stamp.is-placed {
+    border: 1.5px solid var(--rule);
+    background: none;
+    color: var(--ink-2);
+    cursor: default;
+  }
+  .stamp.is-placed .icon {
+    width: 14px;
+    margin: 0 3px;
+  }
+  .stamp-key {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 4px;
+    background: var(--cell);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  /* Most checks are done before this would be read. */
+  .stamp-wait {
+    animation: stamp-wait 0s 0.5s both;
+  }
+  @keyframes stamp-wait {
+    from {
+      visibility: hidden;
+    }
+  }
+  @media (max-height: 620px) {
+    .stamp-bar {
+      min-height: 0;
+      padding-block: 5px;
+    }
+    .stamp-list {
+      max-height: 40px;
+    }
+  }
+
+  /* Over the board's last line, so that it hides nobody who is lit. */
+  .ws-result-bar:has(+ .ws-tool-bar > .stamp-bar) {
+    top: auto;
+    bottom: 12px;
+    position-try-fallbacks: none;
+  }
+
+  /* The marks */
+  .is-stamping .sb-mark {
+    padding: 0 1px;
+    letter-spacing: -0.01em;
+  }
+  .is-stamping .sb-mark.is-caution small {
+    color: var(--warn);
+  }
+  .is-stamping .sb-mark.is-ready small {
+    color: var(--ok);
+    font-weight: 700;
+  }
+  /* The bar names the shift they have that day where it matters. */
+  .is-stamping .has-both .sb-card-wrap {
+    display: none;
+  }
+  /* Rows keep their height from pick to pick. */
+  .is-stamping.is-w1 tbody td {
+    height: 42px;
+  }
+  .is-stamping:is(.is-w4, .is-w6) .sb-cell .sb-mark {
+    flex: 1 1 0;
+    min-height: 28px;
+  }
+  .is-stamping.is-w6 .sb-mark {
+    position: relative;
+    z-index: 1;
+    margin-inline: -3px;
+    font-size: 12px;
+    letter-spacing: -0.04em;
+  }
+  /* The bar says who is lit, and there can be many. */
+  .sb-table.is-stamping tbody tr.is-lit > .sb-name {
+    background-color: var(--cell);
+  }
+
+  /* On the "Open shifts" row's name */
+  .sb-stamp {
+    min-height: 24px;
+    padding: 0 8px;
+    border: 1.5px dashed var(--open-line);
+    border-radius: 5px;
+    background: var(--cell);
+    color: var(--open-ink);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .sb-stamp:hover {
+    background: var(--highlight);
+    color: var(--on-highlight);
+  }
+  .sb-stamp[aria-pressed="true"] {
+    border-style: solid;
+  }
+}

@@ -1,9 +1,11 @@
+import type { LayoutPreference } from "./layout";
 import type { MultiWeekLayout, ShiftCardStyle } from "./theme";
 import type { CommandResult } from "./ipc";
 
 interface AppEvents {
   "shift-cards": ShiftCardStyle;
   "multi-week-layout": MultiWeekLayout;
+  layout: LayoutPreference;
   "dock-state": boolean;
   "data-changed": { keepFindings: boolean };
   operation: {
