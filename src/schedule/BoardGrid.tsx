@@ -4,6 +4,7 @@ import { shortWeekdays, shortMonths } from "../lib/calendar";
 import { boardShiftClock, isOpen, weekLabel } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { employmentShortLabels } from "../lib/employees";
+import { displayFriendlyDate, displayLocalDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import type { Assignment } from "../lib/schedules";
 import type { StaffWindowMetrics } from "../lib/schedulingPolicy";
@@ -120,7 +121,7 @@ export function BoardHeader({
             idx === 0 || d.date.slice(0, 7) !== days[idx - 1]?.date.slice(0, 7);
           const monthLabel = shortMonths[Number(d.date.slice(5, 7)) - 1] ?? "";
           const headerTitle = [
-            `${shortWeekdays[d.weekday]} ${d.date}`,
+            displayFriendlyDate(d.date),
             holiday,
             coverage?.periodSummary,
             coverage?.shortfallHint,
@@ -149,7 +150,7 @@ export function BoardHeader({
                 .filter(Boolean)
                 .join(" ")}
               title={headerTitle}
-              aria-label={`${shortWeekdays[d.weekday]} ${d.date}${d.date === today ? ", today" : ""}${holiday ? `, ${holiday}` : ""}${coverage?.periodSummary ? `, ${coverage.periodSummary}` : ""}`}
+              aria-label={`${displayFriendlyDate(d.date)}${d.date === today ? ", today" : ""}${holiday ? `, ${holiday}` : ""}${coverage?.periodSummary ? `, ${coverage.periodSummary}` : ""}`}
             >
               <span className="board-day-eyebrow">
                 {showMonth ? (
@@ -247,7 +248,7 @@ export function BoardFooter({
             ok: "✓",
           }[state];
           const summary = [
-            d.date,
+            displayLocalDate(d.date),
             cov.filled + "/" + cov.total + " filled",
             cov.errors + " blocking",
             cov.open + " open",

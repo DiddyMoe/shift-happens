@@ -4,6 +4,7 @@ import { assignmentsInRange } from "../lib/board";
 import type { Weekday } from "../lib/ipc";
 import {
   addLocalDays,
+  displayLocalDate,
   moveDate,
   formatLocalDate,
   localDateOrdinal,
@@ -278,7 +279,10 @@ export function useBoardNavigation({
       );
       const a = firstDay.ok ? formatLocalDate(firstDay.value) : range.start;
       const b = lastDay.ok ? formatLocalDate(lastDay.value) : range.end;
-      list.push({ index: p, label: `${unit} ${p + 1} · ${a} to ${b}` });
+      list.push({
+        index: p,
+        label: `${unit} ${p + 1} · ${displayLocalDate(a)} to ${displayLocalDate(b)}`,
+      });
     }
     return list;
   }, [range, horizonDays]);
