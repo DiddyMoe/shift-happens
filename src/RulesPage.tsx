@@ -870,19 +870,32 @@ export function RulesPage({
       </div>
       {confirming && (
         <Confirmation
-          title="Change the pay-period start?"
+          title={
+            policy.twoWeekAnchorDate === null
+              ? "Remove the pay-period start?"
+              : "Change the pay-period start?"
+          }
           confirmLabel="Save changes"
           busyLabel="Saving…"
           busy={saving}
           onConfirm={() => void save(true)}
           onCancel={() => setConfirming(false)}
         >
-          <p>
-            Changing this date moves the boundaries for two-week limits and
-            minimums. Weekly overtime still follows the start of the work week.
-            Update it only to match a permanent change in your hospital&rsquo;s
-            pay calendar.
-          </p>
+          {policy.twoWeekAnchorDate === null ? (
+            <p>
+              Without this date, two-week limits and minimums are not checked,
+              and you can&rsquo;t generate or import a schedule while any active
+              employee has a two-week rule or set schedule. Weekly overtime
+              still follows the start of the work week.
+            </p>
+          ) : (
+            <p>
+              Changing this date moves the boundaries for two-week limits and
+              minimums. Weekly overtime still follows the start of the work
+              week. Update it only to match a permanent change in your
+              hospital&rsquo;s pay calendar.
+            </p>
+          )}
         </Confirmation>
       )}
     </form>
