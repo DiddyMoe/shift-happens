@@ -606,6 +606,15 @@ async fn load(
                     }
                 }
             }
+            // The weekly grid adds up hours from the actual start and end. In
+            // every other document people read them, as in the PDF's table.
+            if !wall_grid {
+                for cell in &mut row.cells[9..=10] {
+                    if let ExportCell::Text(value) = cell {
+                        *value = value[..16].replace('T', " ");
+                    }
+                }
+            }
             if row.cells.iter().any(
                 |c| matches!(c,ExportCell::Text(v) if v.encode_utf16().count()>XLSX_CELL_LIMIT),
             ) {
