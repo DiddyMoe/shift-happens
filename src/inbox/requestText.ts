@@ -65,9 +65,16 @@ export function firstShiftHref(shifts: readonly AffectedShift[]) {
   );
 }
 
+/** About ten years: longer than any real absence. A request with a mistyped
+ * year can last thousands, too many to go through day by day. */
+export const MAX_DAYS = 3660;
+
 /** When a coworker is off, measured against the request's own dates. */
 function offDuring(entry: PtoEntry, theirs: readonly PtoEntry[]) {
-  const length = daysBetween(entry.start_date, entry.end_date) + 1;
+  const length = Math.min(
+    daysBetween(entry.start_date, entry.end_date) + 1,
+    MAX_DAYS,
+  );
   if (!entry.is_full_day)
     return length === 1 ? "also off at that time" : "also off then";
   const full = theirs.filter((other) => other.is_full_day);
