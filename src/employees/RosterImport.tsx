@@ -80,12 +80,7 @@ function parseSheet(text: string) {
     new TextEncoder().encode(text).length > 2_000_000
   )
     throw new Error("Use a roster up to 2 MB.");
-  // Allow the header, 1,000 rows and a final line break. Keep one extra
-  // split so an oversized sheet can never look like a valid prefix.
-  const lines = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/, 1003);
-  if (lines.at(-1) === "") lines.pop();
-  if (lines.length > 1001)
-    throw new Error("Import up to 1,000 people at a time.");
+  const lines = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
   // Excel can use a semicolon as the regional list separator. Detect it
   // from the fixed header so punctuation in a person's name has no effect.
   const header = lines[0] ?? "";
@@ -94,6 +89,14 @@ function parseSheet(text: string) {
     : header.includes(";")
       ? ";"
       : ",";
+  // Excel saves formatted but empty rows below the list as delimiters only.
+  // They are not people, so they don't count toward the limit.
+  while (lines.at(-1)?.replaceAll(delimiter, "").trim() === "") lines.pop();
+  if (lines.length > 1001)
+    throw new Error("Import up to 1,000 people at a time.");
+  // Pasted cells hold quotation marks as typed: Excel adds its own only around
+  // a cell with a tab or line break.
+  const tabbed = delimiter === "\t";
   return lines.map((line, index) => {
     const cells: string[] = [];
     // Preserve the first nonblank extra value for Rust's column checks.
@@ -105,6 +108,7 @@ function parseSheet(text: string) {
         cells.push(value);
     }
     let value = "",
+      start = 0,
       quoted = false,
       closed = false;
     const invalid = () =>
@@ -123,9 +127,16 @@ function parseSheet(text: string) {
       } else if (ch === delimiter) {
         endCell();
         value = "";
+        start = i + 1;
         closed = false;
       } else if (ch === '"' && !value && !closed) quoted = true;
-      else if (closed || ch === '"') throw invalid();
+      else if (tabbed && closed) {
+        // The cell goes on after its closing mark, as in "Bob" Smith, so the
+        // marks are part of the text.
+        value = line.slice(start).split("\t", 1)[0]!;
+        i = start + value.length - 1;
+        closed = false;
+      } else if (closed || (ch === '"' && !tabbed)) throw invalid();
       else value += ch;
     }
     if (quoted) throw invalid();
