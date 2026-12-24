@@ -8,14 +8,17 @@ import {
 
 /** How often the weekly needs ask for one shift, and for whom. */
 export interface ShiftUse {
-  /** 0 when only a holiday's own needs ask for it. */
+  /** 0 when no normal week asks for it. */
   readonly perWeek: number;
   /** "T3, Mon to Fri" */
   readonly where: string;
+  /** Only plans a weekday doesn't use ask for it. New drafts leave it out, but
+   * it can't be archived while it is in one. */
+  readonly alternativesOnly?: boolean;
 }
 export interface WeeklyUsage {
   readonly total: number;
-  /** Has no entry for a shift that nothing asks for. */
+  /** Has no entry for a shift that no plan asks for. */
   readonly shifts: ReadonlyMap<string, ShiftUse>;
 }
 
@@ -58,29 +61,30 @@ export async function loadWeeklyUsage(): Promise<WeeklyUsage> {
     listPositions("all").then(readCommandResult),
   ]);
   const lists = await Promise.all(
-    templates
-      // A holiday may name any holiday list, a weekday only uses its default.
-      .filter((row) => row.is_default || row.day_type === "holiday_custom")
-      .map(async (row) => ({
-        day:
-          row.day_type === "holiday_custom"
-            ? -1
-            : mondayFirst.indexOf(row.day_type),
-        items: readCommandResult(await listCoverageItems(row.id, "active")),
-      })),
+    templates.map(async (plan) => ({
+      plan,
+      items: readCommandResult(await listCoverageItems(plan.id, "active")),
+    })),
   );
   let total = 0;
   const holidays = new Set<string>();
+  const alternatives = new Set<string>();
   const byShift = new Map<string, Map<string, number[]>>();
   const ordered = [...positions].sort((a, b) => a.sort_order - b.sort_order);
   for (const position of ordered) {
-    for (const { day, items } of lists) {
+    for (const { plan, items } of lists) {
       for (const item of items) {
         if (item.shift_position_id !== position.id) continue;
-        if (day < 0) {
+        // A holiday may name any holiday plan, a weekday only uses its default.
+        if (plan.day_type === "holiday_custom") {
           holidays.add(item.shift_template_id);
           continue;
         }
+        if (!plan.is_default) {
+          alternatives.add(item.shift_template_id);
+          continue;
+        }
+        const day = mondayFirst.indexOf(plan.day_type);
         total += item.required_count;
         const label =
           item.display_label ?? position.display_label ?? position.name;
@@ -93,7 +97,14 @@ export async function loadWeeklyUsage(): Promise<WeeklyUsage> {
       }
     }
   }
+  // Each later loop replaces the weaker use that an earlier one found.
   const shifts = new Map<string, ShiftUse>();
+  for (const id of alternatives)
+    shifts.set(id, {
+      perWeek: 0,
+      where: "Alternative plans only",
+      alternativesOnly: true,
+    });
   for (const id of holidays)
     shifts.set(id, { perWeek: 0, where: "Holidays only" });
   for (const [id, labels] of byShift)

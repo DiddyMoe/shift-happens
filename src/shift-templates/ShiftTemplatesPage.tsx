@@ -541,7 +541,9 @@ export function ShiftTemplates() {
             {shiftTitle(confirmation.row)} won&rsquo;t be offered for new
             schedules or restrictions.
             {neededBy(confirmation.row) &&
-              " Weekly needs still use it, so take it out there first."}
+              (neededBy(confirmation.row)?.alternativesOnly
+                ? " An alternative plan in Weekly needs still uses it, so take it out there first."
+                : " Weekly needs still use it, so take it out there first.")}
           </p>
           <p>
             {confirmation.kind === "archive"

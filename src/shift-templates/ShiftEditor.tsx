@@ -138,6 +138,11 @@ function ShiftSays({
         </>
       ) : use.perWeek > 0 ? (
         `is used by ${week(use.perWeek)}.`
+      ) : use.alternativesOnly ? (
+        <>
+          is only used in alternative plans, so new drafts leave it out. Choose
+          it in {weeklyNeeds} to use it.
+        </>
       ) : (
         "is only used on holidays."
       )}
