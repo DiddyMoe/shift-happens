@@ -333,6 +333,14 @@ export function SwapPicker({
             setSwapLimit(SWAP_PAGE_SIZE);
             setBlockedLimit(BLOCKED_PAGE_SIZE);
           }}
+          onKeyDown={(e) => {
+            // Escape clears the search first, and closes the panel after that.
+            if (e.key !== "Escape" || !swapSearch) return;
+            e.preventDefault();
+            setSwapSearch("");
+            setSwapLimit(SWAP_PAGE_SIZE);
+            setBlockedLimit(BLOCKED_PAGE_SIZE);
+          }}
         />
         <button
           type="button"
