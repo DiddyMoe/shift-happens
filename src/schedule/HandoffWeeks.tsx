@@ -96,7 +96,8 @@ export function HandoffWeeks({
   }
 
   // Bring the board's day into view when the weeks or that day change. A day
-  // that is already partly visible stays where it is.
+  // that is already partly visible stays where it is. Otherwise its week goes
+  // to the top of the box, or higher if the day would still be below the box.
   const firstShown = model.weeks[0]?.first;
   const placed = useRef("");
   useLayoutEffect(() => {
@@ -106,12 +107,19 @@ export function HandoffWeeks({
     const opening = placed.current !== shown;
     placed.current = shown;
     const day = root.querySelector<HTMLElement>(`[data-day="${date}"]`);
+    const days = day?.closest<HTMLElement>(".hw-days");
     const week = day?.closest<HTMLElement>("[data-week]");
-    if (!day || !week) return;
+    if (!day || !days || !week) return;
     const frame = root.getBoundingClientRect();
     const place = day.getBoundingClientRect();
-    if (opening || place.bottom <= frame.top || place.top >= frame.bottom)
-      root.scrollTop += week.getBoundingClientRect().top - frame.top;
+    const weekTop = week.getBoundingClientRect().top;
+    // The week's heading and clock stay over the top of the box.
+    const top = frame.top + days.getBoundingClientRect().top - weekTop;
+    if (opening || place.bottom <= top || place.top >= frame.bottom)
+      root.scrollTop += Math.max(
+        weekTop - frame.top,
+        Math.min(place.bottom - frame.bottom, place.top - top),
+      );
   }, [date, firstShown, weeks]);
 
   // Follow a shift chosen elsewhere, such as the next one to check.
