@@ -2,7 +2,6 @@
 name: push-all
 description: "Push one exact git refspec for Shift Happens, checking every outgoing commit and folding repairs of failing commits in as fixups until the push succeeds. Use only when the user explicitly requests this workflow; never rewrites pushed history."
 argument-hint: "Optional remote, refspec, or constraints"
-disable-model-invocation: true
 ---
 
 # Push All

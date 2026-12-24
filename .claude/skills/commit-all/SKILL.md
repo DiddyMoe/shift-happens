@@ -1,7 +1,6 @@
 ---
 name: commit-all
 description: "Use only when explicitly asked to commit all eligible Shift Happens changes as Conventional Commits holding one logical change each, repairing check failures until every gate passes; no push."
-disable-model-invocation: true
 ---
 
 # Commit All
