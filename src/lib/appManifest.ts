@@ -367,7 +367,7 @@ export const howTo = [
     title: "Print or export",
     text: [
       "Print opens on the wall page: everyone on one landscape page, in black and white, for 1, 2, 4 or 6 weeks. Choose Each person for a calendar for everyone or for the people you pick. Both come in Letter or A4. The preview shows the same pages the printer and the PDF get.",
-      "Other layouts has the weekly grid, a summary and the full shift log. For the weekly grid, choose Larger text or Fit week to one sheet, and check wrapped names and the estimated pages. Very long weeks continue on another sheet. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
+      "Other layouts has the weekly grid, a summary and the full shift log. For the weekly grid, choose Larger or Fit week under Text & fit, and check wrapped names and the estimated pages. Very long weeks continue on another sheet. Export saves an Excel workbook (.xlsx) or PDF using the schedule exactly as currently saved.",
       "Staff copy excludes notes and internal IDs. Choose Manager detail for internal records. Check the preview before sharing. Use Excel for names outside the PDF font’s supported Latin scripts.",
     ],
   },
