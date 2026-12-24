@@ -4,7 +4,7 @@ use super::{
     assignments::Assignments, revisions,
 };
 use crate::{
-    employees::{Employee, EmploymentType, RulePeriod},
+    employees::{Employee, EmploymentType, RulePeriod, WeekendPattern, weekend_is_on_rotation},
     error::AppResult,
     generation_inputs::Policy,
     local_values::{LocalDate, LocalDateTime, LocalInterval},
@@ -18,6 +18,8 @@ pub(super) struct Total {
     minutes: i64,
     count: i64,
     complete: bool,
+    /// Below the minimum only because of approved time off.
+    time_off: bool,
 }
 
 impl Total {
@@ -27,6 +29,7 @@ impl Total {
             minutes: 0,
             count: 0,
             complete,
+            time_off: false,
         }
     }
 }
@@ -188,6 +191,23 @@ fn minimum(e: &Employee, rule: RulePeriod) -> Option<(&'static str, i64)> {
         })
 }
 
+/// Taking off a weekend that the person never works, or that their rotation
+/// leaves free, costs no day of work.
+fn could_work(e: &Employee, date: LocalDate) -> bool {
+    if !scheduling_rules::is_weekend(date) {
+        return true;
+    }
+    let anchor = e
+        .data
+        .weekend_rotation_anchor_date
+        .as_deref()
+        .filter(|_| e.data.weekend_rotation_pattern == WeekendPattern::EveryOtherWeekend)
+        .and_then(|anchor| LocalDate::parse(anchor).ok());
+    let off_rotation = anchor
+        .is_some_and(|anchor| matches!(weekend_is_on_rotation(date, anchor), Ok(Some(false))));
+    e.data.can_work_weekends && !off_rotation
+}
+
 /// Days each employee works and days they have approved off, to recognize a
 /// low period that time off accounts for.
 struct TimeOff<'a> {
@@ -223,38 +243,45 @@ impl<'a> TimeOff<'a> {
         }
     }
 
-    /// Would the days off, worked as usual, have reached the minimum? Shifts
-    /// differ a little in length, so hours are compared in whole days of work.
-    /// A period with enough days of work is low for another reason.
+    /// Would the days off, worked as usual, have reached the minimum? Or did
+    /// they leave no other day to work? Shifts differ a little in length, so
+    /// hours are compared in whole days of work. A period with enough days of
+    /// work is low for another reason.
     fn explains(
         &self,
-        id: &str,
+        e: &Employee,
         first: LocalDate,
         total: &Total,
         (metric, required): (&str, i64),
     ) -> bool {
+        let id = e.id.as_str();
         let (Some(off), true) = (self.off.get(id), self.typical_minutes > 0) else {
             return false;
         };
         let worked = self.worked.get(id);
         let days = |set: &BTreeSet<LocalDate>| set.range(first..total.end).count() as i64;
-        let away = off
-            .range(first..total.end)
+        let (away, idle): (Vec<_>, Vec<_>) = (0..total.end.days_since(first))
+            .filter_map(|day| first.add_days(day).ok())
             .filter(|date| worked.is_none_or(|days| !days.contains(date)))
-            .count() as i64;
+            .filter(|date| could_work(e, *date))
+            .partition(|date| off.contains(date));
         let (reached, needed) = if metric == "assignment_count" {
             (total.count, required)
         } else {
             let needed = (required + self.typical_minutes / 2) / self.typical_minutes;
             (worked.map_or(0, days), needed.max(1))
         };
-        reached < needed && reached + away >= needed
+        reached < needed
+            && !away.is_empty()
+            && (idle.is_empty() || reached + away.len() as i64 >= needed)
     }
 }
 
 /// How many period totals were checked, and whether the shifts hold enough
 /// paid hours for every hour minimum. Two-week minimums set the days compared
 /// when there are any, so weekly minimums and shifts cover those same days.
+/// More shifts would not help someone who is off, so a period that is low
+/// because of time off asks only for the hours it holds.
 pub(super) fn balance(
     snapshot: &ValidationSnapshot,
     rows: &[Checked],
@@ -272,7 +299,12 @@ pub(super) fn balance(
         if let Some((metric, required)) = minimum(&snapshot.employees[*id], period_rule(label)) {
             facts.minimum_periods += 1;
             if metric == "paid_minutes" {
-                minimums.push((*id, *label, *first, total.end, required));
+                let asked = if total.time_off {
+                    total.minutes
+                } else {
+                    required
+                };
+                minimums.push((*id, *label, *first, total.end, asked));
             }
         }
     }
@@ -310,7 +342,7 @@ pub(super) fn period_warnings(
     rows: &[Checked],
     assignments: &Assignments,
     policy: &Policy,
-    periods: &Periods<'_>,
+    periods: &mut Periods<'_>,
 ) -> AppResult<bool> {
     let time_off = TimeOff::new(snapshot, rows);
     for ((id, kind, first), total) in periods {
@@ -401,10 +433,11 @@ pub(super) fn period_warnings(
             )? {
                 return Ok(false);
             }
-            if time_off.explains(id, *first, total, (metric, required))
+            if time_off.explains(e, *first, total, (metric, required))
                 && let Some(finding) = out.findings.last()
             {
                 out.time_off_findings.push(finding.id.clone());
+                total.time_off = true;
             }
         }
     }

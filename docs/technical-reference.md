@@ -1224,6 +1224,9 @@ Finalization loads the same facts inside its write transaction.
 - `validation/workload.rs` counts paid periods, sweeps for overlapping
   shifts, and checks workdays and rest. The sweep emits pairs directly in
   employee and assignment order and stops when the findings budget runs out.
+  Approved time off explains a missed minimum when the days off would have
+  reached it, or when they left no other day the person could work. The added-up
+  minimums then count only the hours that person has.
 
 Validation reads the five rule sources separately so it can report malformed
 rows as findings. Only malformed rows require a second read for their raw

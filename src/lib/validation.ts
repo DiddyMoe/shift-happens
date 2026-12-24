@@ -114,7 +114,8 @@ export interface Finding {
   readonly context: Readonly<Record<string, unknown>>;
 }
 /** Minimum and scheduled paid minutes over the same whole workweeks and the
- * same people, so the two can be compared. */
+ * same people, so the two can be compared. Where time off explains a missed
+ * minimum, only the hours the person has count. */
 export interface HoursBalance {
   readonly start_date: string;
   readonly end_date_exclusive: string;

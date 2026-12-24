@@ -179,7 +179,8 @@ pub struct CheckedFacts {
     pub time_off_findings: Vec<String>,
 }
 /// Every hour minimum checked in one run of whole periods, against all paid
-/// hours of the shifts on the same days. When the minimums are larger, the
+/// hours of the shifts on the same days. A period that time off explains counts
+/// with the hours it holds instead. When the minimums are larger, the
 /// difference stays short no matter who works which shift.
 #[derive(Serialize)]
 pub struct HoursBalance {
@@ -743,8 +744,9 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
     if !rules::warnings(&mut out, &snapshot, &rows, policy, indexes, evaluated)? {
         return out.finish();
     }
-    if let Some((policy, totals)) = periods {
-        if !workload::period_warnings(&mut out, &snapshot, &rows, &assignments, policy, &totals)?
+    if let Some((policy, mut totals)) = periods {
+        let totals = &mut totals;
+        if !workload::period_warnings(&mut out, &snapshot, &rows, &assignments, policy, totals)?
             || !workload::daily_warnings(&mut out, &snapshot, &rows, &assignments, policy)?
             || !workload::rest_warnings(&mut out, &snapshot, &rows, &chronological, policy)?
         {
@@ -764,7 +766,7 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
                 rest_minutes: policy.rest,
                 rest_after_every_shift: policy.quick,
                 time_off_findings: std::mem::take(&mut out.time_off_findings),
-                ..workload::balance(&snapshot, &rows, &totals)
+                ..workload::balance(&snapshot, &rows, totals)
             });
         }
     }
