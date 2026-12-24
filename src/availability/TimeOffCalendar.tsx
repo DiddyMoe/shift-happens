@@ -20,6 +20,7 @@ import type { Employee } from "../lib/employees";
 import type { Assignment } from "../lib/schedules";
 import { plural } from "../lib/text";
 import { timeOfDayClass, timeOfDayOf, TIMES_OF_DAY } from "../lib/timeOfDay";
+import { useStableHandler } from "../schedule/useStableHandler";
 import { entryHours, entryHoursOnDate } from "./intervalPreview";
 import {
   barWord,
@@ -156,20 +157,18 @@ export function TimeOffCalendar({
     if (target) select(target.employeeId, target.date);
   }
   const selection = dragRange ?? adding ?? keys.range;
-  const open = useCallback(
-    (bar: Bar) => {
-      const column = days.findIndex((day) => day.date === activeDate);
-      // Reached from one of its days with the keyboard: stay on that day.
-      if (
-        activeEmployee !== bar.entry.employee_id ||
-        column < bar.from ||
-        column > bar.to
-      )
-        select(bar.entry.employee_id, days[bar.from]?.date ?? null);
-      onOpen(bar.entry);
-    },
-    [activeEmployee, activeDate, days, select, onOpen],
-  );
+  // Stable, because it reads the cursor and every row gets it.
+  const open = useStableHandler((bar: Bar) => {
+    const column = days.findIndex((day) => day.date === activeDate);
+    // Reached from one of its days with the keyboard: stay on that day.
+    if (
+      activeEmployee !== bar.entry.employee_id ||
+      column < bar.from ||
+      column > bar.to
+    )
+      select(bar.entry.employee_id, days[bar.from]?.date ?? null);
+    onOpen(bar.entry);
+  });
 
   const [chosenDate, setChosenDate] = useState<string | null>(null);
   const chosen = days.findIndex((day) => day.date === chosenDate);
