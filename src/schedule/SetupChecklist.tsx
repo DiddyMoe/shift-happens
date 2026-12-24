@@ -4,7 +4,7 @@ import { useLocalToday } from "../hooks/useLocalToday";
 import { LoadError } from "../RecordControls";
 import { readPreference, writePreference } from "../lib/preferences";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
-import { loadSetupStatus, type SetupItem } from "../lib/setup";
+import { loadSetupStatus, nextSetupItem, type SetupItem } from "../lib/setup";
 import { createPosition } from "../lib/positionsCoverage";
 import { createShiftTemplate } from "../lib/shiftTemplates";
 import { readCommandResult } from "../lib/ipc";
@@ -154,10 +154,7 @@ function Items({
   onNavigate?: (() => void) | undefined;
   highlightNext?: boolean;
 }) {
-  const nextKey = highlightNext
-    ? (items.find((i) => i.state === "blocking")?.key ??
-      items.find((i) => i.state !== "ok")?.key)
-    : undefined;
+  const nextKey = highlightNext ? nextSetupItem(items)?.key : undefined;
   return (
     <ul className="setup-list">
       {items.map((item) => {
@@ -273,12 +270,12 @@ export function SetupChecklist({
         );
       }
       setBlueprintMsg({
-        text: `Applied "${bp.name}" starter positions and shift templates.`,
+        text: `Applied "${bp.name}" starter positions and shifts.`,
         failed: false,
       });
     } catch (cause) {
       setBlueprintMsg({
-        text: `${errorText(cause)} Starter items added before this were kept. Review Positions & coverage and Shift templates.`,
+        text: `${errorText(cause)} Starter items added before this were kept. Review Weekly needs and Shifts.`,
         failed: true,
       });
     } finally {
@@ -363,9 +360,9 @@ export function SetupChecklist({
             <p className="fine-print">
               {doneCount} of {items.length} complete
               {blockingCount > 0
-                ? ` · ${blockingCount} required before generating`
+                ? ` · ${blockingCount} required before building`
                 : unfinished.length === 0
-                  ? " · Ready to generate your first schedule"
+                  ? " · Ready to build your first schedule"
                   : ""}
             </p>
           )}
@@ -400,7 +397,7 @@ export function SetupChecklist({
           <div style={{ marginTop: 14 }}>
             <p className="fine-print" style={{ marginBottom: 8 }}>
               <strong>Quick-start with a clinical unit blueprint:</strong>{" "}
-              create standard roles and shift templates in one click.
+              create standard positions and shifts in one click.
             </p>
             <div className="blueprint-grid">
               {UNIT_BLUEPRINTS.map((bp) => (

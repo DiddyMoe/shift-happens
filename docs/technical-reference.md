@@ -30,16 +30,16 @@ the [README](../README.md).
 
 ### Where to make changes
 
-| Surface                   | Code and behavior to keep together                                                                                                                                                                                                                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Navigation and onboarding | Define routes and groups in `src/lib/appManifest.ts`. `App.tsx` loads the screen modules. `Sidebar.tsx` owns the live schedule badge. The Welcome Guide and setup checklist read the same readiness summary from `lib/setup.ts`.                                                                                               |
-| Reads and refreshes       | Use `hooks/useCommandQuery.ts` for a desktop command or its `useAsyncQuery` helper for a composite read. Include all input filters in the key. A null key suspends the read. Use `data` to preserve a view during refresh and `currentData` for actions and previews that require a fresh result.                              |
-| Writes and preferences    | `lib/records.ts` builds revision requests. `lib/operations.ts` decides which successful writes invalidate findings and refresh other screens. `lib/appEvents.ts` defines the event payloads. `lib/preferences.ts` handles optional browser storage.                                                                            |
-| Record editors            | `hooks/useRecordMutation.ts` handles feedback and concurrent submissions. Positions, shift templates and holidays use `hooks/useRecordSwitch.ts` for unsaved changes and focus. The availability list and timeline share `availability/useEntryEditor.ts` and `availability/EntryEditor.tsx`.                                  |
-| Employees and setup       | `components/restrictionTargets.ts` connects employee, template, and position views to the same restriction controls. In Rust, `target_restrictions.rs` handles revisions, duplicates, and archival. Each target module checks its own foreign key and source status. Time and shift-category restrictions have separate rules. |
-| Calendar and schedule     | `lib/localDate.ts` handles civil dates. `lib/calendar.ts` supplies labels and workweek offsets for the schedule, policy calculations, and print view. `lib/validation.ts` associates findings with both affected shifts.                                                                                                       |
-| Board and output          | `ScheduleBoard.tsx` coordinates the grid. `schedule/Magnet.tsx` renders each shift and `schedule/useAvailabilityOverlay.ts` ranks overlapping availability and leave entries. `schedule/PrintPreview.tsx` renders captured export data. File generation remains in Rust.                                                       |
-| Local commands            | `src-tauri/src/cli.rs` selects the operation and handles overwrite confirmation. Backup and export retry once using the exact path and token returned by the first attempt. Startup owns the instance and database locks.                                                                                                      |
+| Surface                   | Code and behavior to keep together                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Navigation and onboarding | Define routes and groups in `src/lib/appManifest.ts`. `App.tsx` loads the screen modules. `AppRail.tsx` (new layout) and `Sidebar.tsx` (classic layout) show the Inbox count from `lib/attentionSignals.ts`. The Welcome Guide and setup checklist read the same readiness summary from `lib/setup.ts`.                                                                    |
+| Reads and refreshes       | Use `hooks/useCommandQuery.ts` for a desktop command or its `useAsyncQuery` helper for a composite read. Include all input filters in the key. A null key suspends the read. Use `data` to preserve a view during refresh and `currentData` for actions and previews that require a fresh result.                                                                          |
+| Writes and preferences    | `lib/records.ts` builds revision requests. `lib/operations.ts` decides which successful writes invalidate findings and refresh other screens. `lib/appEvents.ts` defines the event payloads. `lib/preferences.ts` handles optional browser storage.                                                                                                                        |
+| Record editors            | `hooks/useRecordMutation.ts` handles feedback and concurrent submissions. Positions, shift templates and holidays use `hooks/useRecordSwitch.ts` for unsaved changes and focus. The Time off list and calendar share `availability/useEntryEditor.ts` and `availability/EntryEditor.tsx`.                                                                                  |
+| Employees and setup       | `components/restrictionTargets.ts` connects employee, template, and position views to the same restriction controls. In Rust, `target_restrictions.rs` handles revisions, duplicates, and archival. Each target module checks its own foreign key and source status. Time and shift-category restrictions have separate rules.                                             |
+| Calendar and schedule     | `lib/localDate.ts` handles civil dates. `lib/calendar.ts` supplies labels and workweek offsets for the schedule, policy calculations, and print view. `lib/validation.ts` associates findings with both affected shifts.                                                                                                                                                   |
+| Board and output          | `ScheduleBoard.tsx` coordinates the grid. `schedule/Magnet.tsx` renders each shift and `schedule/useAvailabilityOverlay.ts` ranks overlapping availability and leave entries. `schedule/PrintPages.tsx` draws the pages laid out by `print_pages.rs`, and `schedule/PrintPreview.tsx` renders captured export data for the other layouts. File generation remains in Rust. |
+| Local commands            | `src-tauri/src/cli.rs` selects the operation and handles overwrite confirmation. Backup and export retry once using the exact path and token returned by the first attempt. Startup owns the instance and database locks.                                                                                                                                                  |
 
 ### Shared screen behavior
 
@@ -54,82 +54,125 @@ the [README](../README.md).
   undo history. It keeps the prior board visible during refresh and suspends
   candidate reads until the new assignments, employees and policy arrive.
   `PlanWorkspace.tsx` owns shift selection, navigation and the inspector.
-  `schedule/PlanHeader.tsx` renders the schedule title, history controls and
-  issue count. `schedule/usePlanShortcuts.ts` handles window shortcuts.
-  `schedule/BoardToolbar.tsx` uses the board's navigation and filter state.
+  `schedule/BoardTopBar.tsx` is the row above the board, and in the classic
+  layout `schedule/PlanHeader.tsx` with `schedule/BoardToolbar.tsx`.
+  `schedule/usePlanShortcuts.ts` handles window shortcuts.
+- `lib/candidateRanking.ts` puts everyone who could take a shift in one order,
+  with the reasons shown beside each name. Every list of candidates uses it.
+- `schedule/boardFocus.ts` describes what a tool lights up on the board: who
+  stays lit, marks in cells, planned moves and sections. Stamping, open days,
+  causes, typed changes, call-offs and rebuilding pass one to the same grid.
   `schedule/SwapPicker.tsx` owns search and paging for unlocked swap targets.
 - `hooks/useFileSave.ts` handles backup and export results. While a replacement
   awaits confirmation, the hook holds the original write operation together
   with the destination and token returned by the desktop. Changing the schedule
   revision closes the old export dialog and invalidates its pending selection.
+  A backup still running when you leave Backup reports to a screen that is
+  gone. `App.tsx` shows its result on another screen, and `Backup.tsx` shows it
+  if you have come back, both from the `operation` event.
 - Screen styles live in `styles/screens/`, including the Welcome Guide,
   Help and Fairness. Shared controls live in `styles/components.css`.
   `styles/index.css` sets the import order and loads print styles last.
 
 ### Navigation
 
-All routes, sidebar groups, Welcome Guide tour cards, Help topics, and Quick
-Jump commands derive from a single source of truth (`src/lib/appManifest.ts`),
+All routes, menu groups, Welcome Guide tour cards, Help topics and **Find**
+commands derive from a single source of truth (`src/lib/appManifest.ts`),
 keeping onboarding and documentation aligned whenever features or layouts
 change.
 
-- **Collapsible sidebar & Quick Jump:** The left sidebar collapses to a compact
-  icon rail (`Ctrl+B`) to maximize space for wide schedules. **Quick Jump**
-  (`Ctrl+K`) searches screens, quick actions, and all 19 color themes from the
-  keyboard.
+- **Layouts:** `lib/layout.ts` keeps the choice between the new and the classic
+  layout and sets `data-layout` on the document. The new layout has a narrow
+  rail (Find, Inbox, Schedule, People, Setup, Theme and Help) and cards colored
+  by time of day. Classic has the full sidebar, which folds with `Ctrl+B`, the
+  earlier board toolbar and the card colors chosen for each shift. The choice
+  changes only the frame and the board. Every other screen is the same in both.
+- **Find (`Ctrl+K`):** With a schedule open in the new layout, opens a bar over
+  the board. Type a change ("name, day, shift"), a person or a date; the change
+  is drawn on the board and saves on Enter. It also finds screens, actions and
+  all 19 color themes. On other screens, and in Classic, it opens the searchable
+  list. `src/typeIt/` reads the text, checks it and draws it.
 - **Welcome Guide (`WelcomeModal`):** Automatically opens for first-time users
   (`welcome_completed = false`, as in a newly created database) with a curated
   starter theme picker, an auto-synced workspace tour, a live setup checklist,
-  and keyboard shortcuts. Managers can reopen it anytime from **Settings →
-  Welcome & System**, the sidebar footer, **Help**, or `Ctrl+K`.
+  and keyboard shortcuts. Managers can reopen it anytime from **Help**, the
+  bottom of **Appearance**, or `Ctrl+K`.
+- **Inbox (`/inbox`):** The screen the app opens on. Lists due drafts, finals
+  awaiting publication, time off requests and an overdue backup from
+  `lib/attentionSignals.ts`, which also gives the rail and sidebar their count.
+  **Where you stopped** shows the shifts changed last (`lib/recentChanges.ts`)
+  on a seven-day board. `Ctrl+I` switches to the Inbox and back. Up and Down,
+  or `K` and `J`, move between the items. The arrows scroll the page instead
+  past either end of the list and while a control outside it has the focus.
 - **Schedule (`/`):** Main workspace for viewing, editing, checking, exporting,
   printing, and finalizing a schedule.
   - Opens the saved **Current** schedule, or falls back to the most recent
     non-archived schedule (labeled **Most recent**) without modifying the saved
     setting. If the saved current schedule is missing or archived, a banner lets
     you clear it.
-  - **Board:** Offers 1, 2 and 4-week windows, day handoff and fairness views, a **Week jump** selector,
-    **Today** button, staff/position search filter, and **Hide unscheduled**
-    toggle. The **Open shifts** row appears automatically whenever open shifts
-    exist. Magnets show subtle badges for locks, notes, and validation issues.
-    Day handoff shows assigned slots in the day selector. Its timeline counts
-    each employee once per interval on that operational date and excludes
-    open slots and assignments with blocking findings. Coverage stays
-    provisional until the rule check completes without truncation.
-  - **Command bar & drawers:** Unified header and action bar with Undo/Redo
-    (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), **Issues** (tabbed Findings + Rule
-    Guide drawer with severity pills and manual **Recheck**), **Export…**,
-    **Print…** (`Ctrl+P`, with a wall grid, summary and full shift log),
-    pre-validated single-step **Finalize…**, direct **Reopen as draft…** on
-    final schedules, **More** menu, and **Generate…** (auto-suggests draft names
-    for calendar months).
-  - Clicking any shift opens the **Assignment Drawer** with searchable candidate
-    cards displaying availability status, weekly hours, and overtime before
-    clicking. The current assignee appears separately from replacement counts.
-- **All schedules (`/schedules`):** URL-synced status tabs (**Active**,
-  **Drafts**, **Final**, **Archived**, **All**), name search, clickable rows,
-  and inline **Open**, **Set current**, and **Archive** actions. Legacy routes
-  (`/schedule-editor`, `/validation`, `/generate-schedule`) redirect into `/`.
-- **People:** **Employees** (`/employees`, with **Profile &
-  hours**, **Eligibility & rotation**, **Restrictions** and **Schedule & time off**) and **Availability
-  & PTO** (`/availability-pto`, with a keyboard-accessible timeline, searchable staff filter, separate
-  **Availability** and **Time off (PTO)** tabs, inline archive, and a slide-over
-  entry drawer).
-- **Setup:** **Shift templates** (`/shift-templates`, tabbed with **Staff
-  template restrictions**, plus a 12-swatch curated magnet color palette and
-  reset button, a 24-hour bar beside paid time, and a 24-hour clock of active
-  templates when none is open), **Positions & coverage** (`/positions-coverage`,
-  separated into **Daily coverage**, **Positions**, and **Staff position
-  restrictions** tabs), and **Holidays** (`/holidays`, with year stepper, paired
-  yearly rotation summary, a 12-month strip of the year's active holidays, and
-  immediate live date preview that names the group working a Set A or Set B
-  holiday).
-- **Utilities:** **Backup** (`/backup`), **Settings** (`/settings`, tabbed into
-  **Appearance & Themes** with a 19-theme visual gallery, **Scheduling rules**,
-  and **Welcome & System**), **Quick Theme Switcher** popover, **Welcome
-  Guide**, searchable **Help** (`F1`, with a one-page printable quick
-  reference), and **About** (`/about`, with one-click copy path and copy support
-  info).
+  - **Board:** Shows 1, 2, 4 or 6 weeks by person or by position, with a week
+    jump selector, **Today**, a filter and **Hide unscheduled**. A window longer
+    than the schedule is completed with the neighboring weeks, read-only and
+    behind a divider, where the schedule's dates link to it. Pairs of weeks
+    follow the two-week pay period once Rules has its start date
+    (`schedule/boardWeeks.ts`). The **Open shifts** row appears whenever a shift is open.
+    **Shifts filled** along the bottom gives the filled and needed shifts of
+    each day, such as 5/6. Counts stay provisional until the rule check
+    completes without truncation.
+  - **Handoff** shows every shift of 1, 2, 4 or 6 weeks on one 0700 to 0700
+    clock. Select a name to see one person's shifts, or a day heading to open
+    that day. **Fairness** is one table of hours against the minimum, weekends,
+    evenings, nights and preferred time of day for the weeks shown.
+  - **Top row:** Undo/Redo (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), **Recent
+    edits**, **Call-off**, a status button (**N open** or **N to check**) that
+    opens the schedule check with findings grouped by cause, **Accept**, a rule
+    guide and **Recheck**, and **Review and finalize** (a full page). A final
+    schedule has **Reopen as draft…** and **Print…** instead. **More schedule
+    actions** holds the rest, including **Print…** (`Ctrl+P`, with a wall page,
+    calendars for each person, weekly grid, summary and full shift log) and
+    **Export…**.
+  - In the new layout's Staff view, clicking an open shift or an open day sorts
+    the board by who can take it (`src/gap/`). Elsewhere a click opens the assign
+    panel (`AssignmentSheet.tsx`), which also says why a shift is flagged. Both,
+    and **Free staff**, take their order and reasons from
+    `lib/candidateRanking.ts`. Rest, days in a row and nights count the shifts
+    of neighboring schedules within seven days (`schedule/besideShifts.ts`).
+    Weekly hours count only the open schedule. **Stamp** (`B`) picks up one open
+    shift after another (`src/stamps/useStamps.ts`).
+  - **Build a draft (`/?open=generate`):** A full page (`src/draft/`) that shows
+    what goes into the draft, builds it, and lets shifts be locked before
+    **Rebuild** plans the others again. It has the board's 1, 2, 4 and 6-week
+    views, and Undo takes back one click at a time, however many shifts it
+    locked. For a saved draft, **Lock and rebuild…**
+    in the **⋯** menu opens the same page.
+- **All schedules (`/schedules`):** One row for each schedule on an axis of
+  months, with the publish date, how late it is and the periods nobody has
+  started. **Older schedules** below it has status filters and a name search.
+  The chosen filter stays in the URL. **Tools** opens a new schedule for other
+  dates, import, comparison, week copy, fairness history and coverage history.
+  Legacy routes (`/schedule-editor`, `/validation`, `/generate-schedule`)
+  redirect into `/`.
+- **People:** **Staff** (`/employees`) is a list with one sheet per person,
+  where each fact has its own **Change**, including **Never works** and **Set
+  schedule**. **Who can work what** shows everyone in one table. **Time off**
+  (`/availability-pto`) is a keyboard-accessible calendar for 1, 2, 4 or 6
+  weeks with the requests that wait for an answer beside it, and a searchable
+  list of time off and availability.
+- **Setup:** **Shifts** (`/shift-templates`) draws every shift on one clock and
+  opens one shift at a time to edit. With none open, the bottom bar gives the
+  hours no shift covers, the hours in which more than one runs (**handoff
+  overlap**) and how many shifts are active. Only active shifts count. **Weekly needs** (`/positions-coverage`)
+  shows the normal week. **Change one date**, **Positions**, **Coverage plans
+  and holidays** and **Who can't work a position** open from it. **Rules**
+  (`/settings`) shows what a change does to the current schedule before it is
+  saved. **Holidays** (`/holidays`) has a year stepper, the paired yearly
+  rotation, a 12-month strip of the year's active holidays and a date preview
+  that names the group working a Set A or Set B holiday. **Backup**
+  (`/backup`), **Appearance** (`/settings?tab=appearance`, with 19 themes and
+  the layout choice) and **About** (`/about`, with one-click copy of the data
+  path and support info) complete the list.
+- **Help (`F1`):** Searchable, with a one-page printable quick reference.
+  **Theme** in the rail or sidebar switches themes without leaving the screen.
 
 ### UI conventions
 

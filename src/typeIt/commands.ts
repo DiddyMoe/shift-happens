@@ -26,6 +26,7 @@ import type { CommandActions } from "./commandActions";
 
 /** Earlier screen names and other words people search for. */
 const screenKeywords: Partial<Record<ManagerRouteKey, string>> = {
+  inbox: "attention triage pto overdue publish morning home",
   employees: "employees people roster",
   availability_pto: "availability pto vacation leave",
   shift_templates: "shift templates setup",
@@ -232,6 +233,7 @@ export function useCommandItems(
         label,
         detail,
         keywords: `open go to show ${route.label} ${route.path} ${screenKeywords[route.key] ?? ""}`,
+        shortcut: route.key === "inbox" ? "Ctrl+I" : undefined,
         run: go(path),
       };
     });

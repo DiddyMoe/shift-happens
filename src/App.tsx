@@ -5,11 +5,20 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { Link, Navigate, Route, Routes, useLocation } from "react-router";
+import {
+  Link,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router";
+import { AppRail } from "./AppRail";
 import { Sidebar } from "./Sidebar";
 import { onAppEvent } from "./lib/appEvents";
 import { readPreference, writePreference } from "./lib/preferences";
@@ -32,13 +41,22 @@ import { Backup } from "./Backup";
 import { ScheduleWorkspace } from "./schedule/ScheduleWorkspace";
 import { WelcomeModal } from "./WelcomeModal";
 import { CommandPalette } from "./CommandPalette";
-import { MorningTriage } from "./MorningTriage";
+import {
+  CommandActionsContext,
+  type CommandActions,
+} from "./typeIt/commandActions";
+import { openTypeIt } from "./typeIt/opener";
+import { InboxPage } from "./InboxPage";
+import { LoadingLine } from "./components/LoadingLine";
 import { ShortcutHud } from "./components/ShortcutHud";
+import { ThemeDialog } from "./components/ThemeDialog";
+import { useLayoutPreference } from "./lib/layout";
 import {
   EMPTY_ATTENTION,
   loadAttentionSummary,
   type AttentionSummary,
 } from "./lib/attentionSignals";
+import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useLocalToday } from "./hooks/useLocalToday";
 import {
   getSettings,
@@ -49,8 +67,10 @@ import {
 import {
   legacyRoutes,
   managerRoutes,
+  routeByKey,
   type ManagerRoute,
 } from "./lib/appManifest";
+import { SetupLayout } from "./setup/SetupLayout";
 import type { StartupReport } from "./lib/startup";
 
 const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
@@ -109,7 +129,7 @@ function NotFoundPage() {
         <div className="page-heading">
           <h1 id="page-title">This screen does not exist</h1>
           <p className="page-lede">
-            Choose a screen from the navigation sidebar or return to Schedule.
+            Choose a screen from the navigation or return to Schedule.
           </p>
         </div>
       </header>
@@ -187,8 +207,13 @@ function preferenceWriter(key: "theme_preference" | "welcome_completed") {
 
 export function App({ startup }: { startup: StartupReport }) {
   const main = useRef<HTMLElement>(null);
+  /** performance.now() when the current screen opened. */
+  const screenOpened = useRef(0);
   const help = useRef<HTMLDialogElement>(null);
-  const { pathname } = useLocation();
+  const themeDialog = useRef<HTMLDialogElement>(null);
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const layout = useLayoutPreference();
 
   const [themeError, setThemeError] = useState("");
   const [theme, setTheme] = useState<ThemePreference>(rememberedTheme);
@@ -249,19 +274,22 @@ export function App({ startup }: { startup: StartupReport }) {
     };
   }, []);
   const [cmdkOpen, setCmdkOpen] = useState(false);
-  const [triageOpen, setTriageOpen] = useState(false);
   const [attention, setAttention] = useState<AttentionSummary>(EMPTY_ATTENTION);
   const [attentionLoading, setAttentionLoading] = useState(false);
   const today = useLocalToday();
   const attentionRequest = useRef(0);
+  // The last summary shown, for the sections a later load can't read.
+  const latestAttention = useRef(EMPTY_ATTENTION);
   const attentionTimer = useRef(0);
   // Only the newest load may update the summary or end the loading state.
   const loadAttention = useCallback(() => {
     window.clearTimeout(attentionTimer.current);
     const request = ++attentionRequest.current;
-    void loadAttentionSummary(today)
+    void loadAttentionSummary(today, latestAttention.current)
       .then((next) => {
-        if (request === attentionRequest.current) setAttention(next);
+        if (request !== attentionRequest.current) return;
+        latestAttention.current = next;
+        setAttention(next);
       })
       .catch(() => {})
       .finally(() => {
@@ -272,10 +300,12 @@ export function App({ startup }: { startup: StartupReport }) {
     setAttentionLoading(true);
     loadAttention();
   }, [loadAttention]);
-  const openTriage = useCallback(() => {
-    refreshAttention();
-    setTriageOpen(true);
-  }, [refreshAttention]);
+  // Where Ctrl+I goes back to from the Inbox.
+  const beforeInbox = useRef<string>(routeByKey.schedule.path);
+  useEffect(() => {
+    if (pathname !== routeByKey.inbox.path)
+      beforeInbox.current = pathname + search;
+  }, [pathname, search]);
 
   useEffect(() => {
     loadAttention();
@@ -439,23 +469,51 @@ export function App({ startup }: { startup: StartupReport }) {
   );
 
   useEffect(() => {
-    return onAppEvent("operation", ({ origin, status, message }) => {
-      // A change finished after you moved to another screen: say how it went.
-      // The part after "?" is a tab or filter of the same screen.
-      const screen = (hash: string) => hash.split("?")[0];
-      if (screen(origin) === screen(window.location.hash)) return;
-      if (status === "success")
-        setOperationNotice("A change you started on another screen was saved.");
-      else if (
-        status === "failure" ||
-        status === "blocked" ||
-        status === "validation_error" ||
-        status === "stale_revision"
-      )
-        setOperationNotice(
-          `A change you started on another screen wasn't saved.${message ? ` ${message}` : ""}`,
-        );
-    });
+    return onAppEvent(
+      "operation",
+      ({ command, id, origin, started, status, message }) => {
+        // Theme and Welcome Guide choices are saved here, not by a screen, and
+        // a failure to save one is reported above.
+        if (
+          command === "update_manager_setting" &&
+          (id === "theme_preference" || id === "welcome_completed")
+        )
+          return;
+        // A change finished after you left its screen: say how it went, even if
+        // you have come back, because the screen that started it is gone.
+        // The part after "?" is a tab or filter of the same screen.
+        const screen = (hash: string) => hash.split("?")[0];
+        if (
+          screen(origin) === screen(window.location.hash) &&
+          // Backup reports its own earlier backups.
+          (started >= screenOpened.current ||
+            command === "create_manual_backup")
+        )
+          return;
+        const exporting = command.startsWith("export_");
+        const subject = exporting
+          ? "An export"
+          : command === "create_manual_backup"
+            ? "A backup"
+            : "A change";
+        if (status === "success")
+          setOperationNotice(`${subject} you started earlier was saved.`);
+        // Only a backup or an export writes a file you chose.
+        else if (status === "requires_overwrite")
+          setOperationNotice(
+            `${subject} you started earlier stopped because the file you chose already exists. No file was written. ${exporting ? "Export the schedule" : "Start the backup"} again to replace the file or choose another name.`,
+          );
+        else if (
+          status === "failure" ||
+          status === "blocked" ||
+          status === "validation_error" ||
+          status === "stale_revision"
+        )
+          setOperationNotice(
+            `${subject} you started earlier wasn't saved.${message ? ` ${message}` : ""}`,
+          );
+      },
+    );
   }, []);
 
   useLayoutEffect(() => {
@@ -465,6 +523,7 @@ export function App({ startup }: { startup: StartupReport }) {
     document.title = `${route?.label ?? (legacy ? "Schedule" : "Page not found")} · Shift Happens`;
     main.current?.focus({ preventScroll: true });
     if (main.current) main.current.scrollTop = 0;
+    screenOpened.current = performance.now();
   }, [pathname]);
 
   const [helpOpen, setHelpOpen] = useState(false);
@@ -481,6 +540,42 @@ export function App({ startup }: { startup: StartupReport }) {
     setCmdkOpen(false);
     setWelcomeOpen(true);
   }, []);
+
+  const focusAfterRender = useFocusAfterRender();
+  // These dialogs stay open when the screen changes, so a jump closes them.
+  const closeShellDialogs = useCallback(() => {
+    help.current?.close();
+    themeDialog.current?.close();
+    setShortcutsOpen(false);
+    setCmdkOpen(false);
+    setWelcomeOpen(false);
+    // A dialog opened over another one returns focus into that one, which has
+    // closed too. A jump within the same screen would leave focus nowhere.
+    focusAfterRender(() => main.current, true);
+  }, [focusAfterRender]);
+  const commandActions = useMemo<CommandActions>(
+    () => ({
+      onNavigate: closeShellDialogs,
+      onOpenWelcome: openWelcome,
+      onOpenHelp: openHelp,
+      onToggleSidebar: layout === "classic" ? toggleSidebar : null,
+      onSelectTheme: selectTheme,
+      currentTheme: theme,
+    }),
+    [
+      closeShellDialogs,
+      openWelcome,
+      openHelp,
+      layout,
+      toggleSidebar,
+      selectTheme,
+      theme,
+    ],
+  );
+  const openInbox = useCallback(
+    () => void navigate(routeByKey.inbox.path),
+    [navigate],
+  );
 
   const onGlobalKeydown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
@@ -504,24 +599,21 @@ export function App({ startup }: { startup: StartupReport }) {
       const key = event.key.toLowerCase();
       if (key === "k") {
         event.preventDefault();
-        setCmdkOpen((open) => !open);
+        if (!openTypeIt()) setCmdkOpen((open) => !open);
       } else if (key === "i") {
-        const dialog =
-          event.target instanceof Element
-            ? event.target.closest("dialog[open]")
-            : null;
-        // Inside the triage sheet, Ctrl+I closes it the way Escape does.
-        if (dialog?.classList.contains("triage-sheet")) {
-          event.preventDefault();
-          dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+        // A dialog keeps its own keys, and leaving would drop what it holds.
+        if (
+          isTypingTarget(event.target) ||
+          (event.target instanceof Element &&
+            event.target.closest("dialog[open]"))
+        )
           return;
-        }
-        if (isTypingTarget(event.target)) return;
         event.preventDefault();
-        if (triageOpen) setTriageOpen(false);
-        else openTriage();
+        if (pathname === routeByKey.inbox.path)
+          void navigate(beforeInbox.current);
+        else openInbox();
       } else if (key === "b") {
-        if (isTypingTarget(event.target)) return;
+        if (layout !== "classic" || isTypingTarget(event.target)) return;
         event.preventDefault();
         toggleSidebar();
       }
@@ -533,32 +625,73 @@ export function App({ startup }: { startup: StartupReport }) {
   }, []);
 
   const screens: Record<ManagerRoute["key"], ReactNode> = {
-    schedule: <ScheduleWorkspace />,
+    schedule: (
+      <CommandActionsContext value={commandActions}>
+        <ScheduleWorkspace />
+      </CommandActionsContext>
+    ),
+    inbox: (
+      <InboxPage
+        summary={attention}
+        loading={attentionLoading}
+        onRefresh={refreshAttention}
+      />
+    ),
     schedules: <AllSchedules />,
     employees: <Employees />,
     availability_pto: <AvailabilityPto />,
-    shift_templates: <ShiftTemplates />,
-    positions_coverage: <PositionsCoverage />,
-    holidays: <Holidays />,
-    backup: <Backup startup={startup} />,
-    settings: (
-      <Settings
-        theme={theme}
-        onSelectTheme={selectTheme}
-        welcomeCompleted={welcomeCompleted}
-        onToggleWelcomeOnStartup={(showOnStartup) =>
-          void persistWelcomeCompleted(!showOnStartup)
-        }
-        onOpenWelcome={openWelcome}
-      />
+    shift_templates: (
+      <SetupLayout>
+        <ShiftTemplates />
+      </SetupLayout>
     ),
-    about: <About startup={startup} />,
+    positions_coverage: <PositionsCoverage />,
+    holidays: (
+      <SetupLayout>
+        <Holidays />
+      </SetupLayout>
+    ),
+    backup: (
+      <SetupLayout>
+        <Backup startup={startup} />
+      </SetupLayout>
+    ),
+    settings: (
+      <SetupLayout>
+        <Settings
+          theme={theme}
+          onSelectTheme={selectTheme}
+          welcomeCompleted={welcomeCompleted}
+          onToggleWelcomeOnStartup={(showOnStartup) =>
+            void persistWelcomeCompleted(!showOnStartup)
+          }
+          onOpenWelcome={openWelcome}
+        />
+      </SetupLayout>
+    ),
+    about: (
+      <SetupLayout>
+        <About startup={startup} />
+      </SetupLayout>
+    ),
+  };
+  const shellActions = {
+    openQuickJump: () => {
+      if (!openTypeIt()) setCmdkOpen(true);
+    },
+    attention,
+    openHelp,
+    openShortcuts: () => setShortcutsOpen(true),
+    openWelcome,
+    openTheme: () => themeDialog.current?.showModal(),
+    theme,
+    circadianAuto,
   };
 
   return (
     <>
       <div
-        className={`app-shell${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
+        className={`app-shell${layout === "new" ? " is-rail" : sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
       >
         <button
           type="button"
@@ -567,20 +700,16 @@ export function App({ startup }: { startup: StartupReport }) {
         >
           Skip to main content
         </button>
-        <Sidebar
-          sidebarCollapsed={sidebarCollapsed}
-          toggleSidebar={toggleSidebar}
-          openQuickJump={() => setCmdkOpen(true)}
-          openTriage={openTriage}
-          attention={attention}
-          openHelp={openHelp}
-          openShortcuts={() => setShortcutsOpen(true)}
-          openWelcome={openWelcome}
-          theme={theme}
-          circadianAuto={circadianAuto}
-          onToggleCircadianAuto={toggleCircadianAuto}
-          selectTheme={selectTheme}
-        />
+        {layout === "new" ? (
+          <AppRail {...shellActions} />
+        ) : (
+          <Sidebar
+            {...shellActions}
+            sidebarCollapsed={sidebarCollapsed}
+            toggleSidebar={toggleSidebar}
+            openInbox={openInbox}
+          />
+        )}
 
         <main
           id="main-content"
@@ -622,9 +751,7 @@ export function App({ startup }: { startup: StartupReport }) {
                     key={route.key}
                     fallback={
                       <div className="page">
-                        <p className="status-line" role="status">
-                          Loading {route.label}…
-                        </p>
+                        <LoadingLine text={`Loading ${route.label}…`} />
                       </div>
                     }
                   >
@@ -650,26 +777,22 @@ export function App({ startup }: { startup: StartupReport }) {
         open={welcomeOpen}
         theme={theme}
         onSelectTheme={selectTheme}
+        onNavigate={closeShellDialogs}
         onClose={handleCloseWelcome}
       />
 
       <CommandPalette
         open={cmdkOpen}
         onClose={closeCommandPalette}
-        onOpenTriage={openTriage}
-        onOpenWelcome={openWelcome}
-        onOpenHelp={openHelp}
-        onToggleSidebar={toggleSidebar}
-        onSelectTheme={selectTheme}
-        currentTheme={theme}
+        actions={commandActions}
       />
 
-      <MorningTriage
-        open={triageOpen}
-        summary={attention}
-        loading={attentionLoading}
-        onRefresh={refreshAttention}
-        onClose={() => setTriageOpen(false)}
+      <ThemeDialog
+        dialogRef={themeDialog}
+        theme={theme}
+        circadianAuto={circadianAuto}
+        onToggleCircadianAuto={toggleCircadianAuto}
+        selectTheme={selectTheme}
       />
 
       {shortcutsOpen && <ShortcutHud onClose={() => setShortcutsOpen(false)} />}
@@ -708,7 +831,7 @@ export function App({ startup }: { startup: StartupReport }) {
             </button>
           </div>
         </header>
-        {helpOpen && <HelpContent onNavigate={() => help.current?.close()} />}
+        {helpOpen && <HelpContent onNavigate={closeShellDialogs} />}
         <HelpQuickReference />
       </dialog>
     </>

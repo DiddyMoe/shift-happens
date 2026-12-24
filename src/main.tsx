@@ -3,6 +3,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createHashRouter, RouterProvider } from "react-router";
 import { StartupGate } from "./StartupGate";
+import { openOnInbox } from "./lib/launch";
+import { applyLayout, rememberedLayout } from "./lib/layout";
 import {
   applyShiftCardStyle,
   applyTheme,
@@ -19,6 +21,7 @@ if (!root) {
 // Before a database has supplied a theme, the startup screens follow Windows.
 applyTheme(rememberedTheme("system"));
 applyShiftCardStyle(rememberedShiftCardStyle());
+applyLayout(rememberedLayout());
 // WebView2 handles HTML drag-and-drop for shift cards. Refuse files and links
 // dragged in from outside: unless dragover is canceled the drop event never
 // fires, and WebView2 navigates to the file, discarding any open draft.
@@ -37,8 +40,9 @@ function refuseOutsideDrop(event: DragEvent) {
 }
 window.addEventListener("dragover", refuseOutsideDrop, true);
 window.addEventListener("drop", refuseOutsideDrop, true);
+if (rememberedLayout() === "new") openOnInbox();
 // Keep desktop hash URLs while allowing editors to block navigation,
-// including Back and Quick Jump, before their draft is unmounted.
+// including Back and Find, before their draft is unmounted.
 const router = createHashRouter([{ path: "*", element: <StartupGate /> }]);
 createRoot(root).render(
   <>

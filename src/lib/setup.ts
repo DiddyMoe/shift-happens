@@ -1,4 +1,4 @@
-import { mondayFirst as weekdays } from "./calendar";
+import { mondayFirst as weekdays, shortMonths } from "./calendar";
 import { listEmployees } from "./employees";
 import { describeError } from "./errors";
 import { commandOutcome, getGenerationReadiness } from "./generation";
@@ -25,9 +25,14 @@ export interface SetupItem {
   readonly tag: string;
 }
 
+/** What to do next: what blocks a draft first, then the rest in order. */
+export const nextSetupItem = (items: readonly SetupItem[]) =>
+  items.find((item) => item.state === "blocking") ??
+  items.find((item) => item.state !== "ok");
+
 /**
- * What a manager still needs before generating a useful draft. Readiness is
- * checked for the current calendar month, the default generation range;
+ * What a manager still needs before building a useful draft. Readiness is
+ * checked for the current calendar month, whatever dates the draft gets;
  * include the entire month in the holiday check, even after it has started.
  */
 export async function loadSetupStatus(
@@ -80,17 +85,18 @@ export async function loadSetupStatus(
   // Only blocked previews lack those details.
   const { active_employee_count: employeeCount, two_week_anchor_date: anchor } =
     ready.data ?? (await blockedSetupDetails());
-  const windowLabel = `from ${month.value.start_date} through ${formatLocalDate(yearAhead.value)}`;
+  const { year, month: lastMonth, day } = yearAhead.value;
+  const windowLabel = `from this month through ${shortMonths[lastMonth - 1]} ${day}, ${year}`;
   return [
     {
       key: "settings",
-      title: "Settings",
+      title: "Rules",
       path: "/settings",
       detail: anchor
-        ? "Workweek and two-week pay period start are configured."
+        ? "The start of the work week and of the pay period are set."
         : anchorRequired
-          ? "Set your two-week pay period start date before generating."
-          : "Choose your workweek start and two-week pay period date.",
+          ? "Set the first day of a pay period before you build a draft."
+          : "Set the day your work week starts and the first day of a pay period.",
       state: anchor ? "ok" : anchorRequired ? "blocking" : "warn",
       tag: anchor
         ? "Ready"
@@ -100,36 +106,36 @@ export async function loadSetupStatus(
     },
     {
       key: "employees",
-      title: "Employees",
+      title: "People",
       path: "/employees",
       detail:
         employeeCount > 0
-          ? `${employeeCount} active ${employeeCount === 1 ? "employee" : "employees"} on file.`
-          : "Add your staff so generated drafts can assign shifts automatically.",
+          ? `${employeeCount} active ${employeeCount === 1 ? "person" : "people"}.`
+          : "Add your people so a new draft can give them shifts.",
       state: employeeCount > 0 ? "ok" : "warn",
       tag: employeeCount > 0 ? "Configured" : "Add staff",
     },
     {
       key: "shift_templates",
-      title: "Shift templates",
+      title: "Shifts",
       path: "/shift-templates",
       detail:
         templateCount > 0
-          ? `${templateCount} active shift ${templateCount === 1 ? "template" : "templates"} ready.`
+          ? `${templateCount} active ${templateCount === 1 ? "shift" : "shifts"} ready.`
           : "Add the shift times your department schedules.",
       state: templateCount > 0 ? "ok" : "warn",
       tag: templateCount > 0 ? "Configured" : "None active",
     },
     {
       key: "coverage",
-      title: "Coverage defaults",
+      title: "Weekly needs",
       path:
         coverageDate && parseLocalDate(coverageDate).ok
           ? `/positions-coverage?date=${coverageDate}`
           : "/positions-coverage",
       detail: coverageBlocked
-        ? (ready.error?.message ?? "Review daily coverage settings.")
-        : `${defaultCount} of 7 weekdays have default staffing coverage.`,
+        ? (ready.error?.message ?? "Review how many people each day needs.")
+        : `${defaultCount} of 7 weekdays say how many people they need.`,
       state: coverageBlocked ? "blocking" : defaultCount < 7 ? "warn" : "ok",
       tag: coverageBlocked ? "Required" : `${defaultCount}/7 days`,
     },

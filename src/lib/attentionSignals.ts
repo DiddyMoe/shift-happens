@@ -1,10 +1,18 @@
 import { listPto, type PtoEntry } from "./availabilityPto";
 import { BACKUP_STALE_DAYS, backupAgeDays, getBackupScreen } from "./backup";
 import { listEmployees } from "./employees";
-import { getSettings, readCommandResult } from "./ipc";
+import {
+  getSettings,
+  readCommandResult,
+  type CommandResult,
+  type SettingView,
+} from "./ipc";
 import { moveDate } from "./localDate";
 import { isActive } from "./records";
 import { listSchedules, type Schedule } from "./schedules";
+import { loadSetupStatus, type SetupItem } from "./setup";
+import { shortNames } from "./shortNames";
+import { staffLabels } from "./staffLabels";
 
 interface PendingPtoItem {
   readonly entry: PtoEntry;
@@ -18,6 +26,10 @@ interface DueDraftItem {
 }
 
 export interface AttentionSummary {
+  /** At least one read failed, so items may be missing or out of date. */
+  readonly incomplete: boolean;
+  /** What to call each active employee in a sentence, by id. */
+  readonly staff: ReadonlyMap<string, string>;
   readonly pendingPto: readonly PendingPtoItem[];
   readonly dueDrafts: readonly DueDraftItem[];
   readonly awaitingPublication: readonly Schedule[];
@@ -26,10 +38,14 @@ export interface AttentionSummary {
   readonly backupNeverSaved: boolean;
   readonly backupLastFailed: boolean;
   readonly backupStale: boolean;
+  /** The setup checklist, while no schedule is planned; null otherwise. */
+  readonly setup: readonly SetupItem[] | null;
   readonly totalCount: number;
 }
 
 export const EMPTY_ATTENTION: AttentionSummary = {
+  incomplete: false,
+  staff: new Map(),
   pendingPto: [],
   dueDrafts: [],
   awaitingPublication: [],
@@ -37,19 +53,51 @@ export const EMPTY_ATTENTION: AttentionSummary = {
   backupNeverSaved: false,
   backupLastFailed: false,
   backupStale: false,
+  setup: null,
   totalCount: 0,
 };
 
+function findDueDrafts(
+  schedules: readonly Schedule[],
+  settings: readonly SettingView[],
+  today: string,
+): readonly DueDraftItem[] {
+  const leadSetting = settings.find(
+    (s) => s.key === "publication_lead_days",
+  )?.value;
+  if (leadSetting?.kind !== "integer") return [];
+  const through = moveDate(today, 7) || "9999-12-31";
+
+  const dueDrafts: DueDraftItem[] = [];
+  for (const s of schedules) {
+    if (s.status !== "draft") continue;
+    const deadline = moveDate(s.start_date, -leadSetting.value);
+    if (deadline && deadline <= through && s.end_date >= today) {
+      dueDrafts.push({
+        schedule: s,
+        deadline,
+        overdue: deadline < today,
+      });
+    }
+  }
+  return dueDrafts.sort((a, b) => a.deadline.localeCompare(b.deadline));
+}
+
+/** Null when the read failed. */
+const readOrNull = <T>(request: Promise<CommandResult<T>>) =>
+  request.then(readCommandResult).catch(() => null);
+
 /**
- * Aggregates cross-app operational signals (pending PTO, due/unpublished
- * schedules, and backup freshness) using existing local IPC reads so managers
- * have peripheral vision without leaving the Schedule board.
+ * Everything that waits for the manager, for the Inbox and the count on its
+ * link. A section whose reads failed keeps what `previous` had, and the
+ * summary is `incomplete`.
  */
 export async function loadAttentionSummary(
   today: string,
+  previous: AttentionSummary,
 ): Promise<AttentionSummary> {
-  const [ptoRes, empRes, schedRes, settingsRes, backupRes] =
-    await Promise.allSettled([
+  const [requests, employees, schedules, settings, screen] = await Promise.all([
+    readOrNull(
       // Keep notes: approve, deny and undo send the whole entry back.
       listPto(
         {
@@ -59,23 +107,25 @@ export async function loadAttentionSummary(
           end_date: null,
         },
         "requested",
-      ).then(readCommandResult),
-      listEmployees("active", null, "", { omit_notes: true }).then(
-        readCommandResult,
       ),
-      listSchedules("non_archived").then(readCommandResult),
-      getSettings().then(readCommandResult),
-      getBackupScreen().then(readCommandResult),
-    ]);
+    ),
+    // All of them, so a shared name gets the same label as on Time off.
+    readOrNull(listEmployees("all", null, "", { omit_notes: true })),
+    readOrNull(listSchedules("non_archived")),
+    readOrNull(getSettings()),
+    readOrNull(getBackupScreen()),
+  ]);
 
-  const activeEmployees = empRes.status === "fulfilled" ? empRes.value : [];
-  const empNameById = new Map(
-    activeEmployees.filter(isActive).map((e) => [e.id, e.display_name]),
-  );
+  // The backup screen still loads when its history can't be read.
+  const backup = screen?.history_available ? screen : null;
 
-  const pendingPto: PendingPtoItem[] =
-    ptoRes.status === "fulfilled"
-      ? ptoRes.value
+  const active = staffLabels(employees ?? [])
+    .employees()
+    .filter(isActive);
+  const empNameById = new Map(active.map((e) => [e.id, e.display_name]));
+  const pendingPto =
+    requests && employees
+      ? requests
           .filter(
             (entry) =>
               entry.status === "requested" &&
@@ -86,62 +136,59 @@ export async function loadAttentionSummary(
             entry,
             employeeName: empNameById.get(entry.employee_id) ?? "Employee",
           }))
-      : [];
+      : previous.pendingPto;
 
-  const schedules = schedRes.status === "fulfilled" ? schedRes.value : [];
-  const leadSetting =
-    settingsRes.status === "fulfilled"
-      ? settingsRes.value.find((s) => s.key === "publication_lead_days")?.value
-      : null;
-  const leadDays = leadSetting?.kind === "integer" ? leadSetting.value : null;
-  const through = moveDate(today, 7) || "9999-12-31";
-
-  const dueDrafts: DueDraftItem[] = [];
-  const awaitingPublication: Schedule[] = [];
-
-  for (const s of schedules) {
-    if (s.archived_at) continue;
-    if (s.status === "draft" && leadDays !== null) {
-      const deadline = moveDate(s.start_date, -leadDays);
-      if (deadline && deadline <= through && s.end_date >= today) {
-        dueDrafts.push({
-          schedule: s,
-          deadline,
-          overdue: deadline < today,
-        });
-      }
-    } else if (s.status === "final" && !s.published_on) {
-      awaitingPublication.push(s);
-    }
+  let { dueDrafts, awaitingPublication } = previous;
+  if (schedules) {
+    const current = schedules.filter((s) => !s.archived_at);
+    awaitingPublication = current.filter(
+      (s) => s.status === "final" && !s.published_on,
+    );
+    if (settings) dueDrafts = findDueDrafts(current, settings, today);
   }
-  dueDrafts.sort((a, b) => a.deadline.localeCompare(b.deadline));
 
-  let ageDays: number | null = null;
-  let backupNeverSaved = false;
-  let backupLastFailed = false;
-  let backupStale = false;
-  if (backupRes.status === "fulfilled") {
-    const screen = backupRes.value;
-    const saved = screen.last_successful_backup;
-    backupLastFailed = screen.last_manual_backup?.status === "failed";
-    if (saved) {
-      // A failed attempt still needs a retry, even after an earlier save.
-      ageDays = backupAgeDays(saved.completed_at);
-      backupStale =
-        backupLastFailed || (ageDays !== null && ageDays > BACKUP_STALE_DAYS);
-    } else if (screen.history_available && schedules.length > 0) {
-      backupNeverSaved = true;
-      backupStale = true;
-    }
+  let {
+    backupAgeDays: ageDays,
+    backupNeverSaved,
+    backupLastFailed,
+    backupStale,
+  } = previous;
+  if (backup && schedules) {
+    const saved = backup.last_successful_backup;
+    ageDays = saved ? backupAgeDays(saved.completed_at) : null;
+    backupLastFailed = backup.last_manual_backup?.status === "failed";
+    // Without a schedule there is nothing to back up yet.
+    backupNeverSaved = !saved && schedules.length > 0;
+    // A failed attempt still needs a retry, even after an earlier save.
+    backupStale = saved
+      ? backupLastFailed || (ageDays !== null && ageDays > BACKUP_STALE_DAYS)
+      : backupNeverSaved;
+  }
+
+  let setup = schedules?.length ? null : previous.setup;
+  let setupFailed = false;
+  if (schedules?.length === 0) {
+    const status = await loadSetupStatus(today).catch(() => null);
+    if (status) setup = status;
+    else setupFailed = true;
   }
 
   const totalCount =
     pendingPto.length +
     dueDrafts.length +
     awaitingPublication.length +
-    (backupStale ? 1 : 0);
+    (backupStale ? 1 : 0) +
+    (setup ? 1 : 0);
 
   return {
+    incomplete:
+      !requests ||
+      !employees ||
+      !schedules ||
+      !settings ||
+      !backup ||
+      setupFailed,
+    staff: employees ? shortNames(active) : previous.staff,
     pendingPto,
     dueDrafts,
     awaitingPublication,
@@ -149,6 +196,7 @@ export async function loadAttentionSummary(
     backupNeverSaved,
     backupLastFailed,
     backupStale,
+    setup,
     totalCount,
   };
 }

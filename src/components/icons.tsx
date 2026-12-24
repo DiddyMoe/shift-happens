@@ -2,6 +2,8 @@ import type { ManagerRouteKey } from "../lib/appManifest";
 
 export function NavIcon({ routeKey }: { routeKey: ManagerRouteKey }) {
   switch (routeKey) {
+    case "inbox":
+      return <InboxIcon />;
     case "schedule":
       return (
         <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">

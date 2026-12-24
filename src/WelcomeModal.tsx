@@ -3,6 +3,7 @@ import { ThemeCard } from "./components/ThemeCard";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { routeByKey, shortcuts, welcomeTourAreas } from "./lib/appManifest";
+import { useAnnouncement } from "./lib/announce";
 import { trapDialogFocus } from "./lib/dialogFocus";
 import { useAsyncQuery } from "./hooks/useCommandQuery";
 import { loadSetupStatus } from "./lib/setup";
@@ -17,6 +18,7 @@ interface WelcomeModalProps {
   open: boolean;
   theme: ThemePreference;
   onSelectTheme: (theme: ThemePreference) => void;
+  onNavigate: () => void;
   onClose: (markCompleted: boolean) => void;
 }
 
@@ -31,6 +33,7 @@ export function WelcomeModal({
   open,
   theme,
   onSelectTheme,
+  onNavigate,
   onClose,
 }: WelcomeModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -43,6 +46,11 @@ export function WelcomeModal({
     error: setupError,
     reload,
   } = useAsyncQuery(open ? "setup" : null, loadSetupStatus);
+  useAnnouncement(
+    open && step === 3 && !setupError && setupItems === null
+      ? "Checking setup progress…"
+      : null,
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -61,13 +69,10 @@ export function WelcomeModal({
       dialogRef.current?.querySelector<HTMLElement>("#welcome-title");
     titleEl?.focus();
   }, [step, open]);
-  function finishAndClose(markCompleted = true) {
-    setStep(1);
-    onClose(markCompleted);
-  }
 
   function jumpTo(path: string) {
-    finishAndClose();
+    onClose(true);
+    onNavigate();
     void navigate(path);
   }
 
@@ -88,8 +93,10 @@ export function WelcomeModal({
       onKeyDown={trapDialogFocus}
       onCancel={(event) => {
         event.preventDefault();
-        finishAndClose(false);
+        onClose(false);
       }}
+      // However the guide was closed, it opens on the first step next time.
+      onClose={() => setStep(1)}
     >
       {open && (
         <div className="welcome-shell">
@@ -111,7 +118,7 @@ export function WelcomeModal({
             <button
               type="button"
               className="btn btn-quiet btn-sm"
-              onClick={() => finishAndClose(true)}
+              onClick={() => onClose(true)}
             >
               Skip intro
             </button>
@@ -135,8 +142,8 @@ export function WelcomeModal({
                     <p className="welcome-lede">
                       Build clear, fair hospital staff schedules right on this
                       computer. Everything stays private and offline, with no
-                      cloud accounts. Ready-to-use shift templates, positions,
-                      and holidays are already loaded for you.
+                      cloud accounts. Ready-to-use shifts, positions, and
+                      holidays are already loaded for you.
                     </p>
                   </div>
                 </div>
@@ -153,7 +160,8 @@ export function WelcomeModal({
                       Click any theme below to preview and save it immediately.
                       All {THEMES.length} themes—including high-contrast and
                       additional dark and light palettes—are available anytime
-                      in <strong>Settings</strong>.
+                      from the theme button at the bottom of the menu on the
+                      left.
                     </p>
                   </div>
                   <div className="welcome-theme-grid">
@@ -177,8 +185,8 @@ export function WelcomeModal({
                     How Shift Happens is organized
                   </h2>
                   <p className="welcome-lede">
-                    Every area below matches your current navigation sidebar so
-                    you always know where to manage staff, rules, and schedules.
+                    Four areas, in the order they appear in the menu on the
+                    left. Choose a page to open it.
                   </p>
                 </div>
                 <div className="welcome-tour-grid">
@@ -211,18 +219,16 @@ export function WelcomeModal({
                     Your live setup checklist
                   </h2>
                   <p className="welcome-lede">
-                    Shift Happens pre-loads common shift templates, positions,
-                    daily coverage, and holidays. Finish any remaining items
-                    below before generating your first draft.
+                    Common shifts, positions, weekly needs, and holidays are
+                    already filled in. Finish what is left below before you
+                    build your first draft.
                   </p>
                 </div>
 
                 {setupError ? (
                   <LoadError message={setupError} onRetry={reload} />
                 ) : setupItems === null ? (
-                  <p className="status-line" role="status">
-                    Checking setup progress…
-                  </p>
+                  <p className="status-line">Checking setup progress…</p>
                 ) : (
                   <>
                     <div className="welcome-progress">
@@ -283,9 +289,8 @@ export function WelcomeModal({
                   </h2>
                   <p className="welcome-lede">
                     Keep these keyboard shortcuts nearby to move quickly. You
-                    can reopen this welcome guide anytime from{" "}
-                    <strong>Settings → Welcome &amp; system</strong> or the
-                    sidebar footer.
+                    can open this welcome guide again anytime from{" "}
+                    <strong>Help</strong>.
                   </p>
                 </div>
 
@@ -343,7 +348,7 @@ export function WelcomeModal({
 
           <footer className="welcome-footer">
             <span className="fine-print">
-              Step {step} of {STEPS.length} · Reopen anytime in Settings
+              Step {step} of {STEPS.length} · Open again anytime from Help
             </span>
             <div className="cluster">
               {step > 1 && (
@@ -367,7 +372,7 @@ export function WelcomeModal({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() => finishAndClose(true)}
+                  onClick={() => onClose(true)}
                 >
                   Finish
                 </button>
