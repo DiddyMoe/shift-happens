@@ -1,7 +1,7 @@
 // The rule check lists one finding per shift, person or week. Many of them can
 // come from one fact, so the panel and the review read them by cause instead.
 import { positionLabel, shiftClock, type AssignmentIndex } from "../lib/board";
-import { formatHours } from "../lib/duration";
+import { formatHours, hoursText } from "../lib/duration";
 import { dayTitle } from "../lib/handoffWeeks";
 import { moveDate } from "../lib/localDate";
 import type { Assignment } from "../lib/schedules";
@@ -429,8 +429,8 @@ export function hoursShortage(result: ValidationResult) {
     minimum,
     shifts,
     short,
-    /** "33" or, for small amounts, "2.5". */
-    about: short >= 600 ? String(Math.round(short / 60)) : null,
+    /** The whole hours, "33". Null for small amounts. */
+    about: short >= 600 ? hoursText(Math.round(short / 60) * 60) : null,
   };
 }
 
