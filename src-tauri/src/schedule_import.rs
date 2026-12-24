@@ -1264,6 +1264,7 @@ struct Placed {
     date: LocalDate,
     /// One of several positions in one cell, such as T1/T4.
     double: bool,
+    interval: LocalInterval,
 }
 struct TimeOff {
     employee: usize,
@@ -1271,8 +1272,9 @@ struct TimeOff {
     kind: DayKind,
     start: LocalDate,
     end: LocalDate,
-    /// Partial day: the hours left free by a shift that runs into the day.
+    /// Partial day: hours left free before or after a shift.
     times: Option<(String, String)>,
+    /// A day in two parts counts once, on its first part.
     days: usize,
 }
 struct Draft {
@@ -1282,7 +1284,9 @@ struct Draft {
     employees: Vec<Employee>,
     coverage: Vec<(ValidatedCoverageSlot, Option<Placed>)>,
     extras: Vec<(ValidatedCoverageSlot, Placed)>,
-    time_off: Vec<TimeOff>,
+    /// Days off and unavailable days, in sheet order: (employee, person,
+    /// kind, date).
+    marked_days: Vec<(usize, usize, DayKind, LocalDate)>,
     /// Shifts that could not be added: (person, date, position, no coverage).
     no_time: Vec<(usize, LocalDate, String, bool)>,
 }
@@ -1352,7 +1356,6 @@ fn place(
     jobs: &[Job],
     positions: &[Position],
     templates: &[ShiftTemplate],
-    existing: &BTreeMap<(String, LocalDate), bool>,
     start: LocalDate,
     end: LocalDate,
 ) -> AppResult<Draft> {
@@ -1364,44 +1367,45 @@ fn place(
         .collect();
     let mut free: BTreeMap<(LocalDate, &str), VecDeque<usize>> = BTreeMap::new();
     let mut first_of_day: BTreeMap<LocalDate, usize> = BTreeMap::new();
-    let mut day_shift: BTreeMap<(LocalDate, &str), &str> = BTreeMap::new();
-    let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    // A shift template and its start day offset: 1 starts the next day.
+    let mut day_shift: BTreeMap<(LocalDate, &str), (&str, i64)> = BTreeMap::new();
+    let mut counts: BTreeMap<(&str, (&str, i64)), usize> = BTreeMap::new();
     for (i, slot) in inputs.slots.iter().enumerate() {
         let s = slot.slot.structure();
         let position = s.shift_position_id.as_str();
+        let shift = (
+            s.shift_template_id.as_str(),
+            s.coverage_start_offset_snapshot,
+        );
         free.entry((slot.date, position)).or_default().push_back(i);
         first_of_day.entry(slot.date).or_insert(i);
-        day_shift
-            .entry((slot.date, position))
-            .or_insert(s.shift_template_id.as_str());
-        *counts
-            .entry((position, s.shift_template_id.as_str()))
-            .or_default() += 1;
+        day_shift.entry((slot.date, position)).or_insert(shift);
+        *counts.entry((position, shift)).or_default() += 1;
     }
-    let mut common: BTreeMap<&str, (&str, usize)> = BTreeMap::new();
-    for (&(position, template), &n) in &counts {
-        let best = common.entry(position).or_insert((template, n));
+    let mut common: BTreeMap<&str, ((&str, i64), usize)> = BTreeMap::new();
+    for (&(position, shift), &n) in &counts {
+        let best = common.entry(position).or_insert((shift, n));
         if n > best.1 {
-            *best = (template, n);
+            *best = (shift, n);
         }
     }
     let usable = |id: &str| templates.iter().find(|t| t.id == id && usable_template(t));
     let mut coverage: Vec<Option<Placed>> = vec![None; inputs.slots.len()];
     let mut extras = Vec::new();
     let mut no_time = Vec::new();
-    let mut busy: HashMap<usize, Vec<LocalInterval>> = HashMap::new();
-    let mut requests = Vec::new();
+    let mut marked_days = Vec::new();
     for job in jobs {
         let employee = *staff.get(job.employee.as_str()).ok_or_else(stale)?;
         match job.kind {
             DayKind::Shift => {
                 for &p in &job.positions {
                     let position = &positions[p];
-                    let placed = Placed {
+                    let placed = |interval| Placed {
                         employee,
                         person: job.person,
                         date: job.date,
                         double: job.positions.len() > 1,
+                        interval,
                     };
                     let key = (job.date, position.id.as_str());
                     let slot = if position.seed_key.as_deref() == Some(PROJECT_SEED) {
@@ -1410,23 +1414,24 @@ fn place(
                         free.get_mut(&key).and_then(VecDeque::pop_front)
                     };
                     if let Some(i) = slot {
-                        coverage[i] = Some(placed);
-                        busy.entry(employee)
-                            .or_default()
-                            .push(inputs.slots[i].interval);
+                        coverage[i] = Some(placed(inputs.slots[i].interval));
                         continue;
                     }
                     let name = position.data.name.to_lowercase();
-                    let template = day_shift
+                    let shift = day_shift
                         .get(&key)
-                        .and_then(|id| usable(id))
-                        .or_else(|| common.get(key.1).and_then(|(id, _)| usable(id)))
+                        .and_then(|&(id, offset)| Some((usable(id)?, offset)))
                         .or_else(|| {
-                            templates.iter().find(|t| {
+                            let &((id, offset), _) = common.get(key.1)?;
+                            Some((usable(id)?, offset))
+                        })
+                        .or_else(|| {
+                            let named = templates.iter().find(|t| {
                                 usable_template(t) && t.data.name.to_lowercase().starts_with(&name)
-                            })
+                            })?;
+                            Some((named, 0))
                         });
-                    let Some(template) = template else {
+                    let Some((template, start_offset)) = shift else {
                         no_time.push((job.person, job.date, position_label(position), false));
                         continue;
                     };
@@ -1436,91 +1441,20 @@ fn place(
                         no_time.push((job.person, job.date, position_label(position), true));
                         continue;
                     };
-                    let start_offset = 0;
                     let (slot, interval) = ValidatedCoverageSlot::extra(
                         &inputs.slots[*base].slot,
                         position,
                         template,
                         start_offset,
                     )?;
-                    busy.entry(employee).or_default().push(interval);
-                    extras.push((slot, placed));
+                    extras.push((slot, placed(interval)));
                 }
             }
             DayKind::DayOff | DayKind::Unavailable => {
-                requests.push((employee, job.person, job.kind, job.date));
+                marked_days.push((employee, job.person, job.kind, job.date));
             }
             DayKind::Off | DayKind::Unknown => {}
         }
-    }
-    requests.sort_unstable();
-    let mut time_off: Vec<TimeOff> = Vec::new();
-    // Two sheet rows connected to one person can both mark the same day.
-    // Record it once, from the first row.
-    let mut marked: BTreeSet<(usize, LocalDate)> = BTreeSet::new();
-    for (employee, person, kind, date) in requests {
-        if !marked.insert((employee, date)) {
-            continue;
-        }
-        let held = existing
-            .get(&(inputs.employees[employee].id.clone(), date))
-            .copied();
-        if held == Some(true) {
-            continue;
-        }
-        // A night shift can run into the morning of a day off. Record only
-        // the hours that no imported shift covers.
-        let day_start = date.midnight();
-        let day_end = date.add_days(1)?.midnight();
-        let shifts = busy.get(&employee).map_or(&[][..], Vec::as_slice);
-        let lead = shifts
-            .iter()
-            .filter(|s| s.start() <= day_start && s.end() > day_start)
-            .map(|s| s.end())
-            .max()
-            .unwrap_or(day_start);
-        let trail = shifts
-            .iter()
-            .filter(|s| s.start() >= lead && s.start() < day_end)
-            .map(|s| s.start())
-            .min()
-            .unwrap_or(day_end);
-        // Part of a day off, next to a shift, is not added to a day that
-        // already holds part of one.
-        if lead >= trail || (held.is_some() && (lead != day_start || trail != day_end)) {
-            continue;
-        }
-        if lead == day_start
-            && trail == day_end
-            && let Some(last) = time_off.last_mut().filter(|t| {
-                t.employee == employee
-                    && t.person == person
-                    && t.kind == kind
-                    && t.times.is_none()
-                    && t.end.add_days(1).ok() == Some(date)
-            })
-        {
-            last.end = date;
-            last.days += 1;
-            continue;
-        }
-        let times = (lead != day_start || trail != day_end).then(|| {
-            let until = if trail == day_end {
-                "0000".to_owned()
-            } else {
-                hhmm(trail)
-            };
-            (hhmm(lead), until)
-        });
-        time_off.push(TimeOff {
-            employee,
-            person,
-            kind,
-            start: date,
-            end: date,
-            times,
-            days: 1,
-        });
     }
     let Inputs {
         rules, snapshot, ..
@@ -1537,9 +1471,89 @@ fn place(
             .collect(),
         employees: rules.employees,
         extras,
-        time_off,
+        marked_days,
         no_time,
     })
+}
+
+/// The marked days off and unavailable days, without the hours covered by the
+/// shifts that are kept.
+fn time_off(
+    draft: &Draft,
+    kept: &[Placed],
+    existing: &BTreeMap<(String, LocalDate), bool>,
+) -> AppResult<Vec<TimeOff>> {
+    let mut busy: HashMap<usize, Vec<LocalInterval>> = HashMap::new();
+    for p in kept {
+        busy.entry(p.employee).or_default().push(p.interval);
+    }
+    for shifts in busy.values_mut() {
+        shifts.sort_by_key(|s| s.start());
+    }
+    let mut time_off: Vec<TimeOff> = Vec::new();
+    // Two sheet rows connected to one person can both mark the same day.
+    // Record it once, from the first row.
+    let mut marked: BTreeSet<(usize, LocalDate)> = BTreeSet::new();
+    for &(employee, person, kind, date) in &draft.marked_days {
+        if !marked.insert((employee, date)) {
+            continue;
+        }
+        let held = existing
+            .get(&(draft.employees[employee].id.clone(), date))
+            .copied();
+        if held == Some(true) {
+            continue;
+        }
+        // A night shift can run into the morning of a day off. Record only
+        // the hours that no imported shift covers.
+        let day_start = date.midnight();
+        let day_end = date.add_days(1)?.midnight();
+        let mut free = Vec::new();
+        let mut from = day_start;
+        for s in busy.get(&employee).map_or(&[][..], Vec::as_slice) {
+            if s.start() >= day_end {
+                break;
+            }
+            if s.start() > from {
+                free.push((from, s.start()));
+            }
+            from = from.max(s.end());
+        }
+        if from < day_end {
+            free.push((from, day_end));
+        }
+        let whole = free == [(day_start, day_end)];
+        // Part of a day off, next to a shift, is not added to a day that
+        // already holds part of one.
+        if held.is_some() && !whole {
+            continue;
+        }
+        if whole
+            && let Some(last) = time_off.last_mut().filter(|t| {
+                t.employee == employee
+                    && t.person == person
+                    && t.kind == kind
+                    && t.times.is_none()
+                    && t.end.add_days(1).ok() == Some(date)
+            })
+        {
+            last.end = date;
+            last.days += 1;
+            continue;
+        }
+        for (i, (from, until)) in free.into_iter().enumerate() {
+            time_off.push(TimeOff {
+                employee,
+                person,
+                kind,
+                start: date,
+                end: date,
+                times: (!whole).then(|| (hhmm(from), hhmm(until))),
+                days: usize::from(i == 0),
+            });
+        }
+    }
+    Ok(time_off)
 }
 
 #[derive(Default)]
@@ -1575,9 +1589,7 @@ async fn review(
     let mut savepoint = sqlx::Acquire::begin(&mut **tx).await?;
     let schedule: Schedule =
         store_imported_plan(&mut savepoint, clock, draft.plan(name, &[], &[])?).await?;
-    let checks = editor_analysis::load_assigned(&mut savepoint, &schedule)
-        .await?
-        .review_import(&schedule)?;
+    let sources = editor_analysis::load_assigned(&mut savepoint, &schedule).await?;
     let rows = sqlx::query_as::<_, RowKey>(
         "SELECT id,schedule_date,coverage_item_id,coverage_slot_index_snapshot,shift_position_id,
                 shift_template_id,assigned_employee_id
@@ -1587,6 +1599,9 @@ async fn review(
     .fetch_all(&mut *savepoint)
     .await?;
     savepoint.rollback().await?;
+    let checks = tauri::async_runtime::spawn_blocking(move || sources.review_import(&schedule))
+        .await
+        .map_err(|_| arithmetic_error())??;
     let slot_of: BTreeMap<(&str, &str, i64), usize> = draft
         .coverage
         .iter()
@@ -1843,15 +1858,7 @@ async fn prepare(
         .await
         .map_err(generation_inputs::generation_error)?;
     let draft = tauri::async_runtime::spawn_blocking(move || {
-        place(
-            inputs.expand()?,
-            &jobs,
-            &positions,
-            &templates,
-            &existing,
-            start,
-            end,
-        )
+        place(inputs.expand()?, &jobs, &positions, &templates, start, end)
     })
     .await
     .map_err(|_| arithmetic_error())??;
@@ -1873,8 +1880,33 @@ async fn prepare(
         }
     }
 
+    let (coverage_checks, extra_checks) = review(tx, clock, &draft, &name).await?;
+    let coverage_blocked: Vec<bool> = coverage_checks
+        .iter()
+        .map(|o| !o.blocked.is_empty())
+        .collect();
+    let extra_blocked: Vec<bool> = extra_checks.iter().map(|o| !o.blocked.is_empty()).collect();
+    let mut kept: Vec<Placed> = draft
+        .coverage
+        .iter()
+        .zip(&coverage_blocked)
+        .filter_map(|((_, p), blocked)| p.filter(|_| !blocked))
+        .collect();
+    let kept_coverage = kept.len();
+    kept.extend(
+        draft
+            .extras
+            .iter()
+            .zip(&extra_blocked)
+            .filter(|(_, blocked)| !**blocked)
+            .map(|((_, p), _)| *p),
+    );
+
+    // Time off depends on which shifts were kept, so it comes after the checks.
+    // It never overlaps a kept shift, so it cannot change their result.
+    let time_off = time_off(&draft, &kept, &existing)?;
     let note = Some(format!("Imported with the schedule {name}"));
-    for t in &draft.time_off {
+    for t in &time_off {
         let employee_id = draft.employees[t.employee].id.clone();
         let (start_time, end_time) = t.times.clone().unzip();
         let (start_date, end_date) = (t.start.format(), t.end.format());
@@ -1915,13 +1947,6 @@ async fn prepare(
             .await?;
         }
     }
-
-    let (coverage_checks, extra_checks) = review(tx, clock, &draft, &name).await?;
-    let coverage_blocked: Vec<bool> = coverage_checks
-        .iter()
-        .map(|o| !o.blocked.is_empty())
-        .collect();
-    let extra_blocked: Vec<bool> = extra_checks.iter().map(|o| !o.blocked.is_empty()).collect();
 
     // Issues, in sheet order.
     let label = |p: usize| parsed.people[p].label.clone();
@@ -2070,30 +2095,13 @@ async fn prepare(
             },
         );
     }
-    let kept_coverage = draft
-        .coverage
-        .iter()
-        .zip(&coverage_blocked)
-        .filter_map(|((_, p), blocked)| p.filter(|_| !blocked));
-    let kept_extras = draft
-        .extras
-        .iter()
-        .zip(&extra_blocked)
-        .filter(|(_, blocked)| !**blocked)
-        .map(|((_, p), _)| *p);
-    let (mut assigned, mut extras) = (0, 0);
-    for (p, extra) in kept_coverage
-        .map(|p| (p, false))
-        .chain(kept_extras.map(|p| (p, true)))
-    {
-        assigned += 1;
-        extras += usize::from(extra);
+    for p in &kept {
         if let Some(s) = summaries.get_mut(&p.person) {
             s.shifts += 1;
         }
     }
     let (mut days_off, mut unavailable) = (0, 0);
-    for t in &draft.time_off {
+    for t in &time_off {
         let summary = summaries.get_mut(&t.person);
         if t.kind == DayKind::DayOff {
             days_off += t.days;
@@ -2108,25 +2116,38 @@ async fn prepare(
         }
     }
 
-    // Remember a sheet name connected to someone whose name differs.
+    // Remember a name that would not match the right person on its own: their
+    // name differs, or the name is saved for someone else.
     let mut named: Vec<Named> = staff.iter().map(Named::new).collect();
     named.extend(new_rows.iter().map(Named::new));
     let stamp = clock_timestamp(clock)?;
     let mut remembered = Vec::new();
-    for choice in &request.people {
-        let mut targets = choice
-            .parts
-            .iter()
-            .filter(|p| !p.dates.is_empty())
-            .map(|p| target_id(&p.target))
-            .collect::<BTreeSet<String>>()
-            .into_iter();
-        let (Some(id), None) = (targets.next(), targets.next()) else {
+    let mut rows_of: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for &row in targets.keys() {
+        rows_of
+            .entry(name_key(&parsed.people[row].label))
+            .or_default()
+            .push(row);
+    }
+    for (key, rows) in rows_of {
+        let ids: BTreeSet<&String> = rows.iter().flat_map(|row| &targets[row]).collect();
+        let (Some(&id), 1) = (ids.first(), ids.len()) else {
+            // Rows with one name were connected to different people. A saved
+            // match would connect all of them to one person next time.
+            if rows.len() > 1 {
+                sqlx::query("DELETE FROM import_name_links WHERE label_key=?")
+                    .bind(&key)
+                    .execute(&mut **tx)
+                    .await?;
+            }
             continue;
         };
-        let label = &parsed.people[choice.person].label;
-        let key = name_key(label);
-        if links.get(&key) == Some(&id) || same_name(label, &named) == Some(id.as_str()) {
+        let label = &parsed.people[rows[0]].label;
+        let known = match links.get(&key) {
+            Some(saved) => saved == id,
+            None => same_name(label, &named) == Some(id.as_str()),
+        };
+        if known {
             continue;
         }
         sqlx::query(
@@ -2137,12 +2158,12 @@ async fn prepare(
         )
         .bind(&key)
         .bind(label)
-        .bind(&id)
+        .bind(id)
         .bind(&stamp)
         .bind(&stamp)
         .execute(&mut **tx)
         .await?;
-        let employee = display_of(&id).ok_or_else(stale)?;
+        let employee = display_of(id).ok_or_else(stale)?;
         remembered.push(Remembered {
             label: label.clone(),
             employee,
@@ -2176,7 +2197,7 @@ async fn prepare(
         facts.text(&key(placed.employee));
         facts.text(&format!("{blocked}{:?}", outcome.warnings));
     }
-    for t in &draft.time_off {
+    for t in &time_off {
         facts.text(&format!(
             "{}|{:?}|{}|{}|{:?}",
             key(t.employee),
@@ -2200,9 +2221,9 @@ async fn prepare(
             token: facts.finish(),
             start_date: start.format(),
             end_date: end.format(),
-            assigned,
+            assigned: kept.len(),
             open,
-            extras,
+            extras: kept.len() - kept_coverage,
             days_off,
             unavailable,
             new_employees: new_rows.len(),

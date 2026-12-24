@@ -1,5 +1,12 @@
-import { useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type RefObject,
+} from "react";
 import { Navigate } from "react-router";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { useAnnouncement } from "../lib/announce";
 import { DirtySwitchDialog } from "../RecordControls";
@@ -16,6 +23,7 @@ import {
   parseLocalDate,
 } from "../lib/localDate";
 import { scheduleHref, type Schedule } from "../lib/schedules";
+import { staffLabels } from "../lib/staffLabels";
 import { plural } from "../lib/text";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
@@ -110,6 +118,12 @@ interface ImportRequest {
 /** Each sheet row's dates, keyed to "e:<employee id>", "n:<new person>" or "skip". */
 type Targets = Record<string, string>[];
 const SKIP = "skip";
+interface RowStatus {
+  days: number;
+  open: number;
+  /** The target of each person the row's days go to, without "skip". */
+  chosen: string[];
+}
 
 const reasons: Record<Reason, string> = {
   saved: "Remembered from an earlier import",
@@ -210,22 +224,43 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
     "the schedule import",
     onClose,
   );
+  /** A change to another sheet, or to another file when `sheet` is null, that
+   * waits for the user to agree to lose their matches. */
+  const [switching, setSwitching] = useState<{ sheet: string | null } | null>(
+    null,
+  );
+  const stepStrip = useRef<HTMLOListElement>(null);
+  const sheetPicker = useRef<HTMLSelectElement>(null);
+  const staffPicker = useRef<HTMLSelectElement>(null);
+  const selectAllButton = useRef<HTMLButtonElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+  // Keeps focus in the dialog when the pressed button goes with its step.
+  const focusDialog = () =>
+    focusAfterRender(() => stepStrip.current?.closest("dialog"), true);
 
-  const staff = useMemo(
-    () => new Map(book?.employees.map((e) => [e.id, e]) ?? []),
+  // Named as on the board, so staff who share a display name can be told apart.
+  const staffNames = useMemo(
+    () =>
+      new Map(
+        staffLabels(book?.employees ?? [])
+          .employees()
+          .map((e) => [e.id, e.display_name]),
+      ),
     [book],
   );
+  const personName = (key: string) => {
+    const added = newPeople[key];
+    return added
+      ? `${added.first_name} ${added.last_name}`
+      : (staffNames.get(key.slice(2)) ?? "Unknown");
+  };
   const targetName = (key: string) =>
     key === SKIP
       ? "Skipped"
-      : key.startsWith("e:")
-        ? (staff.get(key.slice(2))?.display_name ?? "Unknown")
-        : (() => {
-            const p = newPeople[key];
-            return p ? `${p.first_name} ${p.last_name} (new)` : "Unknown";
-          })();
+      : personName(key) + (key.startsWith("n:") ? " (new)" : "");
 
-  const statuses = useMemo(
+  const statuses = useMemo<RowStatus[]>(
     () =>
       book?.people.map((person, i) => {
         const own = targets[i] ?? {};
@@ -276,7 +311,34 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       setError(errorText(e));
     } finally {
       setBusy("");
+      if (file) focusDialog();
+      else focusAfterRender(() => sheetPicker.current, true);
     }
+  }
+
+  function requestSwitch(sheet: string | null) {
+    const first = book ? startingTargets(book) : [];
+    const changed = targets.some((own, i) =>
+      Object.entries(own).some(([date, key]) => first[i]?.[date] !== key),
+    );
+    if (changed) setSwitching({ sheet });
+    else switchTo(sheet);
+  }
+
+  function switchTo(sheet: string | null) {
+    setSwitching(null);
+    if (sheet !== null) {
+      void load(null, sheet);
+      return;
+    }
+    setBytes(null);
+    setBook(null);
+    setTargets([]);
+    setNewPeople({});
+    setPreview(null);
+    setRequest(null);
+    setError("");
+    focusDialog();
   }
 
   function choosePerson(index: number, from = book, own = targets) {
@@ -303,6 +365,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
     });
     setTargets(next);
     setSelected(new Set());
+    focusDialog();
   }
 
   function clickDay(date: string, e: MouseEvent) {
@@ -334,6 +397,9 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       Object.fromEntries(Object.entries(all).filter(([k]) => used.has(k))),
     );
     setTargets(next);
+    // The pressed button usually leaves or turns off here, so move on to the
+    // next choice.
+    focusAfterRender(() => staffPicker.current);
     const left = undecided(person, next[current] ?? {});
     if (left.length) {
       setSelected(new Set(left.map((d) => d.date)));
@@ -410,8 +476,10 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       );
       setRequest(next);
       setPreview(result);
+      focusDialog();
     } catch (e) {
       setError(errorText(e));
+      focusAfterRender(() => reviewButton.current, true);
     } finally {
       setBusy("");
     }
@@ -433,6 +501,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       setError(errorText(e));
       setPreview(null);
       setRequest(null);
+      focusAfterRender(() => reviewButton.current, true);
     } finally {
       setBusy("");
     }
@@ -456,12 +525,14 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
   const person = book?.people[current];
   const matchedCount = book ? book.people.length - waiting : 0;
   const step: 1 | 2 | 3 = !book ? 1 : preview ? 3 : 2;
+  const errorNotice = error && <p className="notice notice-error">{error}</p>;
   const footer = (
     <div className="import-footer-bar">
       {book && !preview && (
         <>
           <div className="cluster">
             <button
+              ref={reviewButton}
               type="button"
               className="btn btn-primary"
               disabled={!!busy || waiting > 0 || !connected}
@@ -473,15 +544,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
               type="button"
               className="btn btn-quiet"
               disabled={!!busy}
-              onClick={() => {
-                setBytes(null);
-                setBook(null);
-                setTargets([]);
-                setNewPeople({});
-                setPreview(null);
-                setRequest(null);
-                setError("");
-              }}
+              onClick={() => requestSwitch(null)}
             >
               Choose another file…
             </button>
@@ -514,6 +577,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
               onClick={() => {
                 setPreview(null);
                 setRequest(null);
+                focusDialog();
               }}
             >
               Back to names
@@ -530,11 +594,31 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       title="Import a schedule"
       className="schedule-import"
       busy={!!busy}
-      footer={book || busy ? footer : undefined}
+      footer={
+        book || busy ? (
+          <>
+            {/* The names and calendar scroll, so an error below them could be
+                out of sight. */}
+            {book && errorNotice}
+            {footer}
+          </>
+        ) : undefined
+      }
       onClose={requestClose}
     >
       {confirmation && <DirtySwitchDialog {...confirmation} />}
-      <ol className="import-step-strip" aria-label="Import steps">
+      {switching && (
+        <DirtySwitchDialog
+          subject="the name matches on this sheet"
+          onCancel={() => setSwitching(null)}
+          onDiscard={() => switchTo(switching.sheet)}
+        />
+      )}
+      <ol
+        className="import-step-strip"
+        aria-label="Import steps"
+        ref={stepStrip}
+      >
         <li
           className={step === 1 ? "is-current" : "is-done"}
           aria-current={step === 1 ? "step" : undefined}
@@ -597,7 +681,12 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
           </div>
         </>
       ) : preview ? (
-        <ReviewStep preview={preview} />
+        <ReviewStep
+          preview={preview}
+          targets={targets}
+          statuses={statuses}
+          personName={personName}
+        />
       ) : (
         <>
           <fieldset className="review-fields" disabled={!!busy}>
@@ -605,8 +694,9 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
               <label>
                 Sheet
                 <select
+                  ref={sheetPicker}
                   value={book.sheet}
-                  onChange={(e) => void load(null, e.target.value)}
+                  onChange={(e) => requestSwitch(e.target.value)}
                 >
                   {book.sheets.map((s) => (
                     <option key={s} value={s}>
@@ -650,7 +740,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
               </span>
             </p>
           )}
-          <div className="import-match">
+          <div className="import-match" inert={!!busy}>
             <div className="import-names-col">
               <div className="import-names-head">
                 <span className="display">
@@ -714,6 +804,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
                 <div className="cluster">
                   <span>{plural(selected.size, "day")} selected</span>
                   <button
+                    ref={selectAllButton}
                     type="button"
                     className="btn btn-sm"
                     onClick={() =>
@@ -730,7 +821,10 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
                     type="button"
                     className="btn btn-sm"
                     disabled={!selected.size}
-                    onClick={() => setSelected(new Set())}
+                    onClick={() => {
+                      setSelected(new Set());
+                      focusAfterRender(() => selectAllButton.current);
+                    }}
                   >
                     Clear selection
                   </button>
@@ -740,7 +834,9 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
                     key={`${current}:${book.sheet}`}
                     person={person}
                     book={book}
+                    staffNames={staffNames}
                     newPeople={newPeople}
+                    picker={staffPicker}
                     onConnect={connect}
                     onAdd={addPerson}
                   />
@@ -750,7 +846,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
           </div>
         </>
       )}
-      {error && <p className="notice notice-error">{error}</p>}
+      {!book && errorNotice}
     </ReviewDialog>
   );
 }
@@ -759,7 +855,7 @@ function PersonStatus({
   status,
   name,
 }: {
-  status: { days: number; open: number; chosen: string[] } | undefined;
+  status: RowStatus | undefined;
   name: (key: string) => string;
 }) {
   if (!status) return null;
@@ -891,13 +987,17 @@ function Calendar({
 function Connect({
   person,
   book,
+  staffNames,
   newPeople,
+  picker,
   onConnect,
   onAdd,
 }: {
   person: Person;
   book: Workbook;
+  staffNames: ReadonlyMap<string, string>;
   newPeople: Record<string, NewPerson>;
+  picker: RefObject<HTMLSelectElement | null>;
   onConnect: (key: string) => void;
   onAdd: (person: NewPerson) => void;
 }) {
@@ -915,9 +1015,8 @@ function Connect({
     last_name: last,
     employment_type: "full_time",
   });
-  const byId = new Map(book.employees.map((e) => [e.id, e]));
   const suggestions = person.matched.suggestions.filter((s) =>
-    byId.has(s.employee_id),
+    staffNames.has(s.employee_id),
   );
   const taken =
     book.employees.some(
@@ -933,7 +1032,10 @@ function Connect({
         nameKey(p.last_name) === nameKey(draft.last_name),
     );
   return (
-    <section className="import-connect" aria-label="Connect the selected days">
+    <section
+      className="import-connect"
+      aria-label={`Connect the selected days for ${person.label}`}
+    >
       {suggestions.length > 0 && (
         <div className="import-suggestions">
           <span>Possible matches (click to pre-fill picker)</span>
@@ -947,7 +1049,7 @@ function Connect({
                 aria-pressed={choice === key}
                 onClick={() => setChoice(key)}
               >
-                {byId.get(s.employee_id)?.display_name}
+                {staffNames.get(s.employee_id)}
                 <small>{reasons[s.reason]}</small>
               </button>
             );
@@ -957,7 +1059,11 @@ function Connect({
       <div className="cluster">
         <label>
           Manual staff link{" "}
-          <select value={choice} onChange={(e) => setChoice(e.target.value)}>
+          <select
+            ref={picker}
+            value={choice}
+            onChange={(e) => setChoice(e.target.value)}
+          >
             <option value="">Choose staff member…</option>
             {Object.keys(newPeople).length > 0 && (
               <optgroup label="New in this import">
@@ -969,9 +1075,9 @@ function Connect({
               </optgroup>
             )}
             <optgroup label="Staff list">
-              {book.employees.map((e) => (
-                <option key={e.id} value={"e:" + e.id}>
-                  {e.display_name}
+              {[...staffNames].map(([id, name]) => (
+                <option key={id} value={"e:" + id}>
+                  {name}
                 </option>
               ))}
             </optgroup>
@@ -1085,7 +1191,20 @@ function issueText(issue: Issue) {
   }
 }
 
-function ReviewStep({ preview }: { preview: Preview }) {
+function ReviewStep({
+  preview,
+  targets,
+  statuses,
+  personName,
+}: {
+  preview: Preview;
+  targets: Targets;
+  statuses: RowStatus[];
+  personName: (key: string) => string;
+}) {
+  // The preview's own names are display names, which two people can share.
+  const importedAs = (row: number) =>
+    (statuses[row]?.chosen ?? []).map(personName).join(", ");
   return (
     <>
       <p className="import-review-range">
@@ -1136,7 +1255,7 @@ function ReviewStep({ preview }: { preview: Preview }) {
         render={(p) => (
           <>
             <td>{p.label}</td>
-            <td>{p.employees.join(", ")}</td>
+            <td>{importedAs(p.person)}</td>
             <td>{p.shifts}</td>
             <td>{p.days_off}</td>
             <td>{p.unavailable}</td>
@@ -1145,7 +1264,7 @@ function ReviewStep({ preview }: { preview: Preview }) {
       />
       {preview.issues.length > 0 && (
         <details open>
-          <summary>{plural(preview.issues.length, "day")} to look at</summary>
+          <summary>{plural(preview.issues.length, "issue")} to look at</summary>
           <ReviewTable
             headers={["Sheet name", "Date", "Cell", "What happens"]}
             rows={preview.issues}
@@ -1153,7 +1272,8 @@ function ReviewStep({ preview }: { preview: Preview }) {
               <>
                 <td>
                   {i.label}
-                  {i.employee && ` (${i.employee})`}
+                  {i.employee &&
+                    ` (${personName(targets[i.person]?.[i.date] ?? "")})`}
                 </td>
                 <td>{shortDate(i.date)}</td>
                 <td>{i.text}</td>
@@ -1178,14 +1298,18 @@ function ReviewStep({ preview }: { preview: Preview }) {
         <p className="fine-print">
           Next time, these names will match on their own:{" "}
           {preview.remembered
-            .map((r) => `${r.label} as ${r.employee}`)
+            .map((r) => {
+              // A name is remembered only when all its rows went to one person.
+              const row = preview.people.find((p) => p.label === r.label);
+              return `${r.label} as ${row ? importedAs(row.person) : r.employee}`;
+            })
             .join(", ")}
           .
         </p>
       )}
       <p className="fine-print">
-        Days off become approved PTO and unavailable days become availability
-        entries. Slots nobody could take stay open.
+        Days off become approved time off and unavailable days become
+        availability entries. Slots nobody could take stay open.
       </p>
     </>
   );

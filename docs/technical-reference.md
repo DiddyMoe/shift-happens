@@ -865,18 +865,23 @@ the workbook are never opened, because they can hold private details.
   up to five people: first a name that matches once notes in parentheses and
   a suffix such as `-PRN` are dropped, then initials, name prefix or
   Jaro-Winkler similarity (0.9 or more). Saved and same-name matches start
-  connected; every other name waits for a decision. The manager can split a
+  connected; every other name waits for a decision. Staff who share a display
+  name are told apart as on the board. The manager can split a
   row's dates between people, connect dates to a new employee, or skip them.
+  Changing the sheet or the file asks before discarding matches made by hand.
 - **Placing shifts:** Each shift fills a free coverage slot for its position
   and date first. Project days always become extra shifts, and so does a
   shift with no free coverage line. An extra shift is timed by that day's
   coverage for the position, else the position's most common coverage shift,
-  else a shift template named after it. A day with no coverage slots cannot
+  else a shift template named after it. Coverage timing includes its start day,
+  so an extra Wednesday Midnight starts on Thursday. A day with no coverage slots cannot
   take an extra shift. Days off become approved PTO and unavailable days
   become availability entries, except days that requested or approved PTO or
   a full-day unavailable entry already covers. When an imported shift covers
   part of the day, only the rest is recorded, and nothing if the day already
-  holds any time off, so importing a sheet again adds nothing twice. When two
+  holds any time off, so importing a sheet again adds nothing twice. A shift
+  in the middle of the day leaves two entries that count as one day, and a
+  shift the review blocks does not shorten the day. When two
   rows connected to one person both mark a day off or unavailable, the
   first row's mark is recorded once. Slots nobody fills stay open.
 - **Review:** `preview_schedule_import` runs the whole import in a
@@ -896,7 +901,10 @@ the workbook are never opened, because they can hold private details.
   availability, and with night or ORTHO & OR when the sheet has them working
   those positions. A new employee given a night shift template also gets
   night. A sheet name connected to someone with a different name is saved in
-  `import_name_links`. The employee profile lists these names and **Forget**
+  `import_name_links`. Connecting a remembered name to someone else replaces
+  the saved link, even when that person's own name matches. A name used on
+  several rows for different people is not saved, and any link it had is
+  removed. The employee profile lists these names and **Forget**
   removes one (`list_import_names`, `remove_import_name`).
 
 ### Lifecycle rules

@@ -242,7 +242,9 @@ async fn load(
             count as usize,
         ));
     }
-    let rows = sqlx::query_as::<_, Assignment>("SELECT * FROM schedule_assignments WHERE schedule_id=? ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,id").bind(&schedule.id).fetch_all(&mut **tx).await?;
+    // Extra shifts can share a day, slot and start. An import is checked in this
+    // order twice and must give one result, so the random row id comes last.
+    let rows = sqlx::query_as::<_, Assignment>("SELECT * FROM schedule_assignments WHERE schedule_id=? ORDER BY schedule_date,coverage_sort_order_snapshot,coverage_slot_index_snapshot,actual_start_datetime,shift_position_id,shift_template_id,coverage_item_id,assigned_employee_id,id").bind(&schedule.id).fetch_all(&mut **tx).await?;
     // Check each distinct retained ID once using the rows already loaded for
     // analysis. Archived or subsequently edited sources are still valid.
     let shift_ids = json_ids(rows.iter().map(|r| r.structure.shift_template_id.as_str()))?;
