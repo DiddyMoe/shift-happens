@@ -44,6 +44,7 @@ import {
   limits,
   openRules,
   parseRule,
+  PARTIAL_DATE,
   REMINDERS_OFF,
   ruleNames,
   ruleText,
@@ -176,6 +177,9 @@ export function RulesPage({
   const [lastEdit, setLastEdit] = useState<RuleKey | null>(null);
   /** The days to go back to when reminders are turned on again. */
   const [lastLead, setLastLead] = useState("14");
+  /** Changes to give the date field a fresh start. Its value does not show a
+   * part that is still in it, so setting the value cannot clear that part. */
+  const [dateField, setDateField] = useState(0);
   const inFlight = useRef(false);
   const saveButton = useRef<HTMLButtonElement>(null);
   const focusAfterRender = useFocusAfterRender();
@@ -298,17 +302,27 @@ export function RulesPage({
   }
 
   /** On leaving a field: tidy what was typed, or say what is wrong with it. */
-  function finish(key: RuleKey) {
-    const draft = drafts.get(key);
-    if (!draft || inFlight.current) return;
-    const parsed = parseRule(key, draft.text);
+  function finish(key: RuleKey, typed = drafts.get(key)?.text) {
+    if (typed === undefined || inFlight.current) return;
+    const parsed = parseRule(key, typed);
     if (!parsed.ok) return setShown((previous) => new Set(previous).add(key));
     const tidy = ruleText(key, parsed.value);
-    onDrafts((previous) =>
-      sameValue(parsed.value, savedValue(key))
+    onDrafts((previous) => {
+      const draft = previous.get(key);
+      if (!draft) return previous;
+      return sameValue(parsed.value, savedValue(key))
         ? without(previous, key)
-        : new Map(previous).set(key, { ...draft, text: tidy }),
-    );
+        : new Map(previous).set(key, { ...draft, text: tidy });
+    });
+  }
+
+  /** Reads the date field into its draft, and returns what it holds. Filling or
+   * erasing a part can leave the value empty, which is no change event, so
+   * this runs after each key and on leaving the field too. */
+  function readDate(input: HTMLInputElement) {
+    const typed = input.validity.badInput ? PARTIAL_DATE : input.value;
+    if (typed !== text(PERIOD)) edit(PERIOD, typed, false);
+    return typed;
   }
 
   const numberOf = (key: NumberRule) => {
@@ -340,6 +354,7 @@ export function RulesPage({
     setShown(new Set());
     setFailures(new Map());
     setLastEdit(null);
+    setDateField((count) => count + 1);
     setOutcome({
       text: "Every rule is back to what was saved.",
       failed: false,
@@ -354,6 +369,7 @@ export function RulesPage({
         ? new Map(previous).set(key, { ...draft, revision: row.revision })
         : without(previous, key),
     );
+    if (key === PERIOD && !keep) setDateField((count) => count + 1);
     setFailures((previous) => without(previous, key));
     setShown((previous) => new Set([...previous].filter((k) => k !== key)));
     setOutcome(null);
@@ -681,13 +697,16 @@ export function RulesPage({
         <p className="rules-sentence">
           Pay periods are two weeks, counted from{" "}
           <input
+            key={dateField}
             {...control(PERIOD)}
             type="date"
             min="0001-01-01"
             max="9999-12-31"
-            value={text(PERIOD)}
-            onChange={(event) => edit(PERIOD, event.target.value, false)}
-            onBlur={() => finish(PERIOD)}
+            aria-invalid={(!parse(PERIOD).ok && shown.has(PERIOD)) || undefined}
+            value={text(PERIOD) === PARTIAL_DATE ? "" : text(PERIOD)}
+            onChange={(event) => readDate(event.currentTarget)}
+            onKeyUp={(event) => readDate(event.currentTarget)}
+            onBlur={(event) => finish(PERIOD, readDate(event.currentTarget))}
           />
           .
         </p>

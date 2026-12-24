@@ -49,6 +49,10 @@ export const limits = {
 /** Text for "no reminders", so an emptied field stays a field to fill in. */
 export const REMINDERS_OFF = "off";
 
+/** Text for a date with a part missing or a day that does not exist, so it is
+ * never taken for "no date". The browser gives both the same empty value. */
+export const PARTIAL_DATE = "partial";
+
 export function ruleText(key: RuleKey, value: SettingValue | null): string {
   if (value === null)
     return key === "publication_lead_days" ? REMINDERS_OFF : "";
@@ -125,7 +129,10 @@ export function parseRule(key: RuleKey, typed: string): Parsed {
       if (text === "") return { ok: true, value: null };
       return parseLocalDate(text).ok
         ? { ok: true, value: { kind: "date", value: text } }
-        : { ok: false, message: "Enter a date." };
+        : {
+            ok: false,
+            message: "Enter a complete date or clear all the date fields.",
+          };
   }
 }
 

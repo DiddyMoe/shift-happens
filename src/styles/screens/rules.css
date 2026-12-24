@@ -116,7 +116,8 @@
     outline: 2px solid var(--focus);
     outline-offset: -3px;
   }
-  .rules-stepper[data-invalid] {
+  .rules-stepper[data-invalid],
+  .rules-sentence > input[aria-invalid="true"] {
     border-color: var(--danger);
   }
   .rules-step {
