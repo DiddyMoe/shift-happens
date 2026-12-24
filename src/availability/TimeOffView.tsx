@@ -458,16 +458,21 @@ export function TimeOffView({
   }, [highlightedId]);
   function show(row: RequestRow) {
     const { entry } = row;
-    if (entry.id === selectedId) {
+    const inWeeks = touches(
+      entry,
+      days[0]?.date ?? "",
+      days.at(-1)?.date ?? "",
+    );
+    // Other weeks or a search can hide a selected request. Then show it again.
+    if (
+      entry.id === selectedId &&
+      inWeeks &&
+      visible.some((e) => e.id === entry.employee_id)
+    ) {
       setSelectedId(null);
       return;
     }
-    const start = days[0]?.date ?? "";
-    const end = days.at(-1)?.date ?? "";
-    onShow(
-      entry.employee_id,
-      touches(entry, start, end) ? null : entry.start_date,
-    );
+    onShow(entry.employee_id, inWeeks ? null : entry.start_date);
     setSelectedId(entry.id);
     setReveal({ entryId: entry.id, employeeId: entry.employee_id });
   }
