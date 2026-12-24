@@ -1,9 +1,13 @@
 import { positionLabel } from "./board";
 import type { TimeOfDay } from "./employees";
-import type { CommandResult } from "./ipc";
+import { readCommandResult, type CommandResult } from "./ipc";
 import { readPreference, writePreference } from "./preferences";
-import type { EditorAction, EditorOutcome } from "./scheduleEditor";
-import type { Assignment } from "./schedules";
+import {
+  savedKind,
+  type EditorAction,
+  type EditorOutcome,
+} from "./scheduleEditor";
+import { listSchedules, type Assignment, type Schedule } from "./schedules";
 import { TIMES_OF_DAY, timeOfDayOf } from "./timeOfDay";
 
 /** The last edits made to a schedule, kept on this computer so the Inbox can
@@ -41,7 +45,8 @@ export interface RecentChange {
   readonly other: ChangedShift | null;
   /** Who a shift was taken from when it was marked open. */
   readonly takenFrom: string | null;
-  /** When it was saved, in milliseconds. */
+  /** When it was saved, in milliseconds: the time the save gave its schedule,
+   * so the two can be compared. */
   readonly at: number;
 }
 
@@ -115,13 +120,15 @@ function keep(change: RecentChange) {
   );
 }
 
-/** Remembers a saved edit. A note and a save that changed nothing are skipped. */
+/** Remembers a saved edit. A note, also one that Undo or Redo stepped through,
+ * and a save that changed nothing are skipped. */
 export function rememberChange(
   command: SavedCommand,
   result: CommandResult<EditorOutcome>,
 ) {
   const kind = changeKind(command);
   if (!kind || result.status !== "success") return;
+  if (savedKind(result.data) === "note") return;
   const { schedule, assignment, secondary_assignment } = result.data;
   keep({
     kind,
@@ -130,18 +137,19 @@ export function rememberChange(
     other: secondary_assignment && changedShift(secondary_assignment),
     takenFrom:
       command.kind === "edit" && kind === "opened" ? command.previousId : null,
-    at: Date.now(),
+    at: Date.parse(schedule.updated_at),
   });
 }
 
-export function rememberRemoval(row: Assignment) {
+/** `schedule` is the one the removal returned. */
+export function rememberRemoval(row: Assignment, schedule: Schedule) {
   keep({
     kind: "removed",
-    scheduleId: row.schedule_id,
+    scheduleId: schedule.id,
     shift: changedShift(row),
     other: null,
     takenFrom: null,
-    at: Date.now(),
+    at: Date.parse(schedule.updated_at),
   });
 }
 
@@ -170,6 +178,23 @@ function isRecentChange(value: unknown): value is RecentChange {
     (value.other === null || isChangedShift(value.other)) &&
     (value.takenFrom === null || typeof value.takenFrom === "string")
   );
+}
+
+/** After a restore, forgets the edits that the restored schedules don't hold.
+ * Every edit moves its schedule's time on, so an edit later than that time is
+ * not in the schedule. */
+export async function forgetLostChanges() {
+  const changes = readRecentChanges();
+  if (!changes.length) return;
+  const schedules = readCommandResult(await listSchedules("all"));
+  const times = new Map(
+    schedules.map(({ id, updated_at }) => [id, Date.parse(updated_at)]),
+  );
+  const kept = changes.filter(
+    ({ scheduleId, at }) => at <= (times.get(scheduleId) ?? at),
+  );
+  if (kept.length < changes.length)
+    writePreference(STORAGE_KEY, JSON.stringify(kept));
 }
 
 /** Newest first, one per shift. Anything unreadable is left out. */

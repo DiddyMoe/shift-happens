@@ -482,7 +482,8 @@ export function useAssignmentEdits({
       cancelPending();
       try {
         const result = await removeShift(request);
-        if (result.status === "success") rememberRemoval(targetRow);
+        if (result.status === "success")
+          rememberRemoval(targetRow, result.data.schedule);
         if (!isCurrent()) {
           if (result.status === "success") onOutdated();
           return;

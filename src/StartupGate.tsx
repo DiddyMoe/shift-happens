@@ -7,18 +7,33 @@ import { FirstLaunch } from "./FirstLaunch";
 import { useNavigate } from "react-router";
 import { useAnnouncement } from "./lib/announce";
 import { focusNearestHeading } from "./lib/focusNearestHeading";
+import { forgetLostChanges } from "./lib/recentChanges";
 import {
   classificationLabels,
   getStartupStatus,
   type StartupReport,
 } from "./lib/startup";
 
+/** The last edits are kept outside the database, so a restore leaves them. Any
+ * it took away are forgotten before a screen can show them. */
+async function openWorkspace() {
+  const result = await getStartupStatus();
+  if (
+    result.status === "success" &&
+    result.data.ready &&
+    result.data.restore?.status === "applied"
+  )
+    // The list only helps to carry on, so a failure must not stop the app.
+    await forgetLostChanges().catch(() => undefined);
+  return result;
+}
+
 export function StartupGate() {
   const navigate = useNavigate();
   const [created, setCreated] = useState<StartupReport | null>(null);
   const { currentData, error, reload } = useCommandQuery(
     created ? null : "startup",
-    getStartupStatus,
+    openWorkspace,
   );
   const report = created ?? currentData;
   const [showLoading, setShowLoading] = useState(false);

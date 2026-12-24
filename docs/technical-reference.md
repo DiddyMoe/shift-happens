@@ -100,11 +100,14 @@ change.
   starter theme picker, an auto-synced workspace tour, a live setup checklist,
   and keyboard shortcuts. Managers can reopen it anytime from **Help**, the
   bottom of **Appearance**, or `Ctrl+K`.
-- **Inbox (`/inbox`):** The screen the app opens on. Lists due drafts, finals
-  awaiting publication, time off requests and an overdue backup from
-  `lib/attentionSignals.ts`, which also gives the rail and sidebar their count.
+- **Inbox (`/inbox`):** The screen the app opens on in the new layout. Classic
+  opens on **Schedule**. Lists due drafts, finals awaiting publication, time off
+  requests and an overdue backup from `lib/attentionSignals.ts`, which also
+  gives the rail and sidebar their count.
   **Where you stopped** shows the shifts changed last (`lib/recentChanges.ts`)
-  on a seven-day board. `Ctrl+I` switches to the Inbox and back. Up and Down,
+  on a seven-day board. They are kept outside the database, so after a restore
+  the ones the restored schedules don't hold are forgotten.
+  `Ctrl+I` switches to the Inbox and back. Up and Down,
   or `K` and `J`, move between the items. The arrows scroll the page instead
   past either end of the list and while a control outside it has the focus.
 - **Schedule (`/`):** Main workspace for viewing, editing, checking, exporting,

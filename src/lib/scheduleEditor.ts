@@ -168,15 +168,20 @@ export const getHistory = (scheduleId: string) =>
       request: { schedule_id: scheduleId },
     },
   );
-// Notes and locks do not affect staffing or rule inputs. After replay the
-// entry just applied is at the head of the opposite stack.
-function keepsFindings({ action, replay, history }: EditorOutcome) {
-  let kind: EditorActionKind | undefined = action?.kind;
-  if (replay) {
-    const head = replay.direction === "undo" ? history.redo : history.undo;
-    if (head?.entry_id !== replay.entry_id) return false;
-    kind = head.action;
-  }
+/** The kind of edit that was saved, or that Undo or Redo stepped through. */
+export function savedKind({
+  action,
+  replay,
+  history,
+}: EditorOutcome): EditorActionKind | undefined {
+  if (!replay) return action?.kind;
+  // The entry just applied is at the head of the opposite stack.
+  const head = replay.direction === "undo" ? history.redo : history.undo;
+  return head?.entry_id === replay.entry_id ? head.action : undefined;
+}
+// Notes and locks do not affect staffing or rule inputs.
+function keepsFindings(outcome: EditorOutcome) {
+  const kind = savedKind(outcome);
   return kind === "note" || kind === "lock" || kind === "unlock";
 }
 
