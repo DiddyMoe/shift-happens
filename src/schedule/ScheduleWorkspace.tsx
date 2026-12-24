@@ -120,16 +120,36 @@ export function ScheduleWorkspace() {
   }, [drafting, reload]);
   // After switching plans, focus moves to the new plan's name. After a plan
   // is deleted, it moves to the heading of whatever replaces it.
+  const opensPanel = params.has("open") || params.has("assignment");
+  const openedId = useRef<string | null>(null);
   useEffect(() => {
+    if (drafting) return;
+    const before = openedId.current;
+    openedId.current = resolvedId;
+    // A link to another plan went away with the old one, and focus with it.
+    // A panel that the address opens takes focus itself.
+    if (
+      pendingFocus.current === null &&
+      before &&
+      resolvedId &&
+      before !== resolvedId &&
+      !opensPanel &&
+      document.activeElement === document.body
+    )
+      pendingFocus.current = "lost";
     const pending = pendingFocus.current;
-    if (drafting || pending === null) return;
+    if (pending === null) return;
     if (!loaded && (pending === "removed" || !resolvedId)) return;
-    pendingFocus.current = null;
     const heading = document.getElementById("page-title");
+    // A draft that was just added has no title until the list is read again.
+    if (!heading && loading) return;
+    pendingFocus.current = null;
+    // The user may have moved on while the list was read.
+    if (pending === "lost" && document.activeElement !== document.body) return;
     heading?.focus();
-    if (pending === "switch" && live.current)
+    if (pending !== "removed" && live.current)
       live.current.textContent = `Opened ${heading?.textContent ?? "schedule"}`;
-  }, [drafting, resolvedId, loaded]);
+  }, [drafting, resolvedId, loaded, loading, opensPanel]);
   const selection = useCurrentSelection(
     current?.setting_revision ?? null,
     (result, changed) => {
