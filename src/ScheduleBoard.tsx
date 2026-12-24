@@ -375,6 +375,8 @@ export function ScheduleBoard({
     setAnchor,
     clockMode,
     setClockMode,
+    dayOpen,
+    setDayOpen,
     days,
     firstVisible,
     lastVisible,
@@ -1159,8 +1161,6 @@ export function ScheduleBoard({
           benchOpen={benchOpen}
           onToggleBench={onToggleBench}
           onOpenCallOff={onOpenCallOff}
-          handoffClockMode={clockMode}
-          onHandoffClockMode={setClockMode}
         />
       )}
 
@@ -1193,6 +1193,8 @@ export function ScheduleBoard({
             positionRank={positionRank}
             clockMode={clockMode}
             onClockMode={setClockMode}
+            dayOpen={dayOpen}
+            onDayOpen={setDayOpen}
             startDate={startDate}
             endDate={endDate}
             today={today}

@@ -88,6 +88,9 @@ type HandoffProps = {
   schedules: readonly Schedule[];
   clockMode: boolean;
   onClockMode: (clock: boolean) => void;
+  /** One day is shown hour by hour and not the calendar. */
+  dayOpen: boolean;
+  onDayOpen: (open: boolean) => void;
   days: readonly { date: string; weekday: number; inRange: boolean }[];
   date: string;
   assignments: readonly Assignment[];
@@ -122,26 +125,29 @@ export function DayHandoffView({
     coverageNotice,
     clockMode,
     onClockMode,
+    dayOpen,
+    onDayOpen,
     onDate,
   } = props;
-  const [dayOpen, setDayOpen] = useState(false);
   const inDay = dayOpen || clockMode;
   const back = useRef<HTMLButtonElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const focusAfterRender = useFocusAfterRender();
 
+  // The days are new objects whenever the chosen date moves. Dates that are
+  // given stay the same, and so do all the drawn days.
+  const ownDays = firstDate && lastDate ? null : days;
   const dates = useMemo(() => {
-    const shown = days.map((d) => d.date);
-    if (!firstDate || !lastDate) return shown;
+    if (ownDays) return ownDays.map((d) => d.date);
     const range: string[] = [];
     for (
-      let at: string | null = firstDate;
-      at && at <= lastDate && range.length < 42;
+      let at: string | null | undefined = firstDate;
+      at && lastDate && at <= lastDate && range.length < 42;
       at = moveDate(at, 1)
     )
       range.push(at);
     return range;
-  }, [days, firstDate, lastDate]);
+  }, [ownDays, firstDate, lastDate]);
   const model = useMemo(
     () =>
       inDay
@@ -159,18 +165,24 @@ export function DayHandoffView({
   const openDay = useCallback(
     (day: string) => {
       onDate(day);
-      setDayOpen(true);
+      onDayOpen(true);
       focusAfterRender(() => back.current);
     },
-    [onDate, focusAfterRender],
+    [onDate, onDayOpen, focusAfterRender],
   );
   function showWeeks() {
-    setDayOpen(false);
+    onDayOpen(false);
     if (clockMode) onClockMode(false);
-    focusAfterRender(() =>
-      shell.current?.querySelector<HTMLElement>(
-        `[data-day="${date}"] h3 button`,
-      ),
+    // The day can be the morning after the last one, or a neighboring
+    // schedule's. Its heading is then missing or disabled.
+    const day = date < startDate ? startDate : date > endDate ? endDate : date;
+    const find = (selector: string) =>
+      shell.current?.querySelector<HTMLElement>(selector);
+    focusAfterRender(
+      () =>
+        find(`[data-day="${day}"] h3 button:enabled`) ??
+        find("[data-day] h3 button:enabled") ??
+        find("[data-day] button:enabled"),
     );
   }
 
@@ -189,7 +201,7 @@ export function DayHandoffView({
               type="button"
               aria-pressed={!clockMode}
               onClick={() => {
-                setDayOpen(true);
+                onDayOpen(true);
                 onClockMode(false);
               }}
             >
@@ -199,7 +211,7 @@ export function DayHandoffView({
               type="button"
               aria-pressed={clockMode}
               onClick={() => {
-                setDayOpen(true);
+                onDayOpen(true);
                 onClockMode(true);
               }}
             >

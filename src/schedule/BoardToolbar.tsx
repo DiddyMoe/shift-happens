@@ -129,8 +129,6 @@ interface ToolbarProps extends PeriodProps {
   benchOpen?: boolean | undefined;
   onToggleBench?: (() => void) | undefined;
   onOpenCallOff?: (() => void) | undefined;
-  handoffClockMode?: boolean | undefined;
-  onHandoffClockMode?: ((clock: boolean) => void) | undefined;
 }
 
 function StampIcon() {
@@ -177,9 +175,8 @@ export function BoardToolbar({
   benchOpen = false,
   onToggleBench,
   onOpenCallOff,
-  handoffClockMode = false,
-  onHandoffClockMode,
 }: ToolbarProps) {
+  const { clockMode, setClockMode, dayOpen, setDayOpen } = navigation;
   const {
     view,
     horizon,
@@ -224,7 +221,7 @@ export function BoardToolbar({
       </div>
 
       <div className="board-controls">
-        {view === "handoff" && onHandoffClockMode && (
+        {view === "handoff" && (
           <div
             className="segmented handoff-mode"
             role="group"
@@ -232,15 +229,18 @@ export function BoardToolbar({
           >
             <button
               type="button"
-              aria-pressed={!handoffClockMode}
-              onClick={() => onHandoffClockMode(false)}
+              aria-pressed={!clockMode && !dayOpen}
+              onClick={() => {
+                setClockMode(false);
+                setDayOpen(false);
+              }}
             >
               All shifts
             </button>
             <button
               type="button"
-              aria-pressed={handoffClockMode}
-              onClick={() => onHandoffClockMode(true)}
+              aria-pressed={clockMode}
+              onClick={() => setClockMode(true)}
             >
               On duty
             </button>

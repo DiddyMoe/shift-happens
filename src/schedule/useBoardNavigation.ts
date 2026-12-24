@@ -82,6 +82,10 @@ export function useBoardNavigation({
           : 42;
 
   const [clockMode, setClockMode] = useState(false);
+  /** Whether Handoff shows one day and not the calendar of all shifts. */
+  const [dayOpen, setDayOpen] = useState(false);
+  // A day left open closes when Handoff is left. On duty stays chosen.
+  if (view !== "handoff" && dayOpen) setDayOpen(false);
   const onClock = view === "handoff" && clockMode;
   const visibleEnd = useMemo(() => {
     if (!onClock) return endDate;
@@ -349,6 +353,8 @@ export function useBoardNavigation({
     showWeek,
     clockMode,
     setClockMode,
+    dayOpen,
+    setDayOpen,
     days,
     firstVisible,
     lastVisible,
