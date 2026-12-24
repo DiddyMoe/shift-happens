@@ -89,7 +89,8 @@
     padding-left: 34px;
   }
   .people-head .btn.is-on,
-  .people-matrix .btn.is-on {
+  .people-matrix .btn.is-on,
+  .off-tools .btn.is-on {
     border-color: var(--ink-2);
     background: var(--highlight-soft);
   }
