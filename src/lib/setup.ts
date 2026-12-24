@@ -73,9 +73,15 @@ export async function loadSetupStatus(
     blocker === "invalid_required_count" ||
     blocker === "duplicate_planned_slot";
   const coverageDate = coverageBlocked && ready.error?.context.key;
+  // These limit the size of one draft. A shorter one can still be built, so
+  // nothing is missing in the setup.
+  const limit = ready.error?.context.limit_kind;
+  const monthTooLarge =
+    limit === "candidate_evaluations" || limit === "planned_slots";
   if (
     ready.error &&
     !coverageBlocked &&
+    !monthTooLarge &&
     blocker !== "holiday_collision" &&
     blocker !== "two_week_anchor_required"
   ) {
