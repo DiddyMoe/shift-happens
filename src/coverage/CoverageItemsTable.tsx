@@ -33,6 +33,7 @@ import { timingFor } from "./timings";
 export function CoverageItemsTable({
   edits,
   onSavingChange,
+  onItemsSaved,
   template,
   positions,
   templates,
@@ -43,6 +44,8 @@ export function CoverageItemsTable({
 }: {
   edits: DraftSwitch;
   onSavingChange: (saving: boolean) => void;
+  /** Weekly needs holds the same items, so it has to read them again. */
+  onItemsSaved: () => void;
   template: CoverageTemplate;
   positions: readonly Position[];
   templates: readonly CoverageTemplate[];
@@ -104,6 +107,7 @@ export function CoverageItemsTable({
     }
     setDraft(null);
     items.reload();
+    onItemsSaved();
   }
   function savedMessage(row: CoverageItem) {
     if (row.coverage_template_id !== template.id) {

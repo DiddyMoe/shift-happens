@@ -1,5 +1,5 @@
 import { positionRestrictions } from "./components/restrictionTargets";
-import { Activity, useState } from "react";
+import { Activity, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { MenuChevron, Popover } from "./Popover";
 import { DirtyPageGuard, DirtySwitchDialog, LoadError } from "./RecordControls";
@@ -53,15 +53,23 @@ export function PositionsCoverage() {
   const [params, setParams] = useSearchParams();
   const employeeParam = params.get("employee");
   const dateParam = params.get("date");
-  const [view, setView] = useState<View>(
-    employeeParam ? "restrictions" : dateParam ? "date" : "week",
-  );
-  const [seen, setSeen] = useState({ employeeParam, dateParam });
-  if (employeeParam !== seen.employeeParam || dateParam !== seen.dateParam) {
-    setSeen({ employeeParam, dateParam });
+  /** "holiday" opens the plans that holidays use. */
+  const plansParam = params.get("plans");
+  const linked: View = employeeParam
+    ? "restrictions"
+    : dateParam
+      ? "date"
+      : plansParam
+        ? "plans"
+        : "week";
+  const [view, setView] = useState<View>(linked);
+  const [seen, setSeen] = useState({ employeeParam, dateParam, plansParam });
+  const otherView =
+    dateParam !== seen.dateParam || plansParam !== seen.plansParam;
+  if (employeeParam !== seen.employeeParam || otherView) {
+    setSeen({ employeeParam, dateParam, plansParam });
     // Clearing the employee picker leaves the restrictions open.
-    if (employeeParam) setView("restrictions");
-    else if (dateParam !== seen.dateParam) setView(dateParam ? "date" : "week");
+    if (employeeParam || otherView) setView(linked);
   }
   // Changes to linked records invalidate the coverage views together.
   const [version, setVersion] = useState(0);
@@ -88,15 +96,18 @@ export function PositionsCoverage() {
 
   const focusAfterRender = useFocusAfterRender();
   function open(next: View) {
-    if (savingCoverage) return;
+    if (savingCoverage || needs.saving) return;
     edits.change(() => {
       setView(next);
-      // Leaves the date or person of a link behind, so the link works again.
-      if (next === "week" && params.size && !edits.dirty)
-        setParams({}, { replace: true });
       focusAfterRender(() => document.getElementById("page-title"));
     });
   }
+  // Leaves the date, person or plans of a link behind, so the link works again.
+  // Discarded edits count as unsaved until their view has left the screen.
+  useEffect(() => {
+    if (view === "week" && params.size && !edits.dirty)
+      setParams({}, { replace: true });
+  }, [view, params, edits.dirty, setParams]);
   const unsaved = [
     weekDirty && "the week's numbers",
     positionDirty && "this position",
@@ -154,6 +165,7 @@ export function PositionsCoverage() {
                       key={item}
                       type="button"
                       className="menu-item"
+                      aria-disabled={needs.saving}
                       onClick={() => open(item)}
                     >
                       <span className="menu-item-label">{titles[item]}</span>
@@ -164,6 +176,7 @@ export function PositionsCoverage() {
               <button
                 type="button"
                 className="btn"
+                aria-disabled={needs.saving}
                 onClick={() => open("date")}
               >
                 {titles.date}
@@ -222,10 +235,13 @@ export function PositionsCoverage() {
       )}
       {view === "plans" && positions.data && templates.data && shifts.data && (
         <CoverageTemplates
+          key={plansParam}
+          initialDay={plansParam === "holiday" ? "holiday_custom" : "monday"}
           edits={edits}
           positions={positions.data}
           saving={savingCoverage}
           onSavingChange={setSavingCoverage}
+          onItemsSaved={needs.reload}
           templates={templates.data}
           shifts={shifts.data}
           sourceRefresh={version}

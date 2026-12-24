@@ -33,6 +33,7 @@ type Sources = {
   edits: DraftSwitch;
   saving: boolean;
   onSavingChange: (saving: boolean) => void;
+  onItemsSaved: () => void;
   positions: readonly Position[];
   templates: readonly CoverageTemplate[];
   shifts: readonly ShiftTemplate[];
@@ -40,8 +41,11 @@ type Sources = {
   refreshSources: () => void;
 };
 /** Every plan of each weekday, and the plans holidays can use. */
-export function CoverageTemplates(props: Sources) {
-  const [day, setDay] = useState<DayType>("monday");
+export function CoverageTemplates({
+  initialDay,
+  ...props
+}: Sources & { initialDay: DayType }) {
+  const [day, setDay] = useState(initialDay);
   return (
     <section className="section" aria-label="Coverage plans">
       <HowItWorks label="How coverage plans work">
@@ -93,6 +97,7 @@ function DayCoverage({
   edits,
   saving: busy,
   onSavingChange,
+  onItemsSaved,
   day,
   setDay,
   positions,
@@ -424,6 +429,7 @@ function DayCoverage({
           <CoverageItemsTable
             edits={edits}
             onSavingChange={onSavingChange}
+            onItemsSaved={onItemsSaved}
             reloadToken={epoch}
             template={selected}
             positions={positions}

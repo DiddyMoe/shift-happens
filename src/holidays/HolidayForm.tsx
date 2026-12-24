@@ -197,7 +197,7 @@ export function HolidayForm({
                     value={data.custom_coverage_template_id ?? ""}
                     disabled
                   >
-                    Previous template (no longer available)
+                    Previous plan (no longer available)
                   </option>
                 )}
                 {templates?.map((t) => (
@@ -214,8 +214,11 @@ export function HolidayForm({
         )}
         {custom && templates?.length === 0 && (
           <p className="field-help">
-            No holiday custom templates with items yet. Add one in{" "}
-            <Link to="/positions-coverage">Weekly needs</Link>.
+            No holiday plan has any shifts yet. Add one under{" "}
+            <Link to="/positions-coverage?plans=holiday">
+              Coverage plans and holidays
+            </Link>
+            .
           </p>
         )}
         {custom && previousTemplate && (
