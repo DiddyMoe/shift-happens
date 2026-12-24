@@ -21,6 +21,15 @@ impl Totals {
             assignments: add(self.assignments, 1)?,
         })
     }
+    fn less(self, paid: i64, assignments: i64) -> AppResult<Self> {
+        Ok(Self {
+            paid: self.paid.checked_sub(paid).ok_or_else(arithmetic_error)?,
+            assignments: self
+                .assignments
+                .checked_sub(assignments)
+                .ok_or_else(arithmetic_error)?,
+        })
+    }
 }
 /// What adding a slot does to a person's paid minutes: for the whole
 /// schedule, and for the slot's own workweek and two-week period. Time the
@@ -276,6 +285,39 @@ impl Workload {
                 two_week: slot.two_week.as_ref().map(|period| period.start),
             },
         );
+        Ok(())
+    }
+    /// Takes a selected slot out again, leaving every total and run as if it
+    /// had never been selected.
+    pub(super) fn unselect(&mut self, slot: &PlannedSlot, index: usize) -> AppResult<()> {
+        self.intervals.remove(&(slot.interval.start(), index));
+        // What the slot adds to the others is what they lose with it.
+        for (place, change) in self.changes(slot, index).into_iter().enumerate() {
+            let own = i64::from(place == 0);
+            let week = self.weeks.entry(change.week).or_default();
+            *week = week.less(change.minutes, own)?;
+            if let Some(start) = change.two_week {
+                let total = self.two_weeks.entry(start).or_default();
+                *total = total.less(change.minutes, own)?;
+            }
+            self.whole = self.whole.less(change.minutes, own)?;
+        }
+        let day = self.days.entry(slot.date).or_default();
+        day.retain(|other| *other != index);
+        if !day.is_empty() {
+            return Ok(());
+        }
+        self.days.remove(&slot.date);
+        let run = self.runs.range(..=slot.date).next_back();
+        if let Some((&first, &last)) = run {
+            self.runs.remove(&first);
+            if first < slot.date {
+                self.runs.insert(first, slot.date.subtract_days(1)?);
+            }
+            if last > slot.date {
+                self.runs.insert(slot.date.add_days(1)?, last);
+            }
+        }
         Ok(())
     }
 }

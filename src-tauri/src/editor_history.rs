@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, Transaction};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -37,6 +37,8 @@ pub(crate) struct Change {
     pub assignment_id: String,
     pub before: EditableAssignmentState,
     pub after: EditableAssignmentState,
+    /// Its person on one side is gone, so that side is an open shift.
+    pub left_open: bool,
 }
 impl Change {
     fn capture(before: &Assignment, after: &Assignment) -> Self {
@@ -44,7 +46,18 @@ impl Change {
             assignment_id: after.id.clone(),
             before: EditableAssignmentState::capture(before),
             after: EditableAssignmentState::capture(after),
+            left_open: false,
         }
+    }
+    /// Whether replaying this puts one of these employees back on the shift.
+    fn restores(&self, direction: Direction, employees: &[String]) -> bool {
+        let (from, to) = match direction {
+            Direction::Undo => (&self.after, &self.before),
+            Direction::Redo => (&self.before, &self.after),
+        };
+        let target = &to.state().assigned_employee_id;
+        *target != from.state().assigned_employee_id
+            && target.as_ref().is_some_and(|id| employees.contains(id))
     }
 }
 #[derive(Clone)]
@@ -53,7 +66,47 @@ pub(crate) struct Entry {
     pub kind: ActionKind,
     pub primary: Change,
     pub secondary: Option<Change>,
+    /// The other shifts of a rebuild, which is one step however many it changed.
+    pub others: Vec<Change>,
     pub summary: Option<String>,
+}
+impl Entry {
+    pub(crate) fn changes(&self) -> impl Iterator<Item = &Change> {
+        std::iter::once(&self.primary)
+            .chain(&self.secondary)
+            .chain(&self.others)
+    }
+    /// Make this step do without these employees. False when it can't be taken
+    /// any more. A rebuild leaves their shifts open and puts back the rest.
+    /// `opened` collects those shifts, whose older steps no longer fit.
+    fn do_without(
+        &mut self,
+        direction: Direction,
+        employees: &[String],
+        opened: &mut BTreeSet<String>,
+    ) -> bool {
+        if self.changes().any(|c| opened.contains(&c.assignment_id)) {
+            return false;
+        }
+        if !self.changes().any(|c| c.restores(direction, employees)) {
+            return true;
+        }
+        if !matches!(self.kind, ActionKind::Rebuild) {
+            return false;
+        }
+        for change in std::iter::once(&mut self.primary).chain(&mut self.others) {
+            if !change.restores(direction, employees) {
+                continue;
+            }
+            match direction {
+                Direction::Undo => change.before.open(),
+                Direction::Redo => change.after.open(),
+            }
+            change.left_open = true;
+            opened.insert(change.assignment_id.clone());
+        }
+        self.changes().any(|c| c.before.state() != c.after.state())
+    }
 }
 #[derive(Clone)]
 struct Baseline {
@@ -103,6 +156,45 @@ impl History {
                 state: row.editable.clone(),
             },
         );
+    }
+    /// Add the newest step, in place of any that were undone.
+    fn push(&mut self, schedule: &Schedule, entry: Entry) {
+        self.entries.truncate(self.cursor);
+        self.entries.push(entry);
+        if self.entries.len() > HISTORY_LIMIT {
+            self.entries.remove(0);
+        }
+        self.cursor = self.entries.len();
+        self.schedule_revision = schedule.revision;
+    }
+    fn forget_unused_rows(&mut self) {
+        let used: BTreeSet<_> = self
+            .entries
+            .iter()
+            .flat_map(Entry::changes)
+            .map(|change| &change.assignment_id)
+            .collect();
+        self.rows.retain(|id, _| used.contains(id));
+    }
+    /// Leave out these employees, who are gone for good. A rebuild keeps their
+    /// shifts open. Any other step that would put one of them back is dropped,
+    /// with the steps that can only be reached through it.
+    fn do_without(&mut self, employees: &[String]) {
+        let (done, undone) = self.entries.split_at_mut(self.cursor);
+        let mut opened = BTreeSet::new();
+        let first = done
+            .iter_mut()
+            .rposition(|e| !e.do_without(Direction::Undo, employees, &mut opened))
+            .map_or(0, |i| i + 1);
+        opened.clear();
+        let redos = undone
+            .iter_mut()
+            .position(|e| !e.do_without(Direction::Redo, employees, &mut opened))
+            .unwrap_or(undone.len());
+        self.entries.truncate(self.cursor + redos);
+        self.entries.drain(..first);
+        self.cursor -= first;
+        self.forget_unused_rows();
     }
     fn head(&self, direction: Direction) -> Option<Head> {
         let entry = self.entry(direction)?;
@@ -206,10 +298,17 @@ pub(crate) async fn verify_live(
     let saved = STORE
         .maintain(|data| {
             let history = data.get(&schedule.id)?;
-            Some((history.schedule_revision, history.rows.clone()))
+            let employees: BTreeSet<String> = history
+                .entries
+                .iter()
+                .flat_map(Entry::changes)
+                .flat_map(|change| [&change.before, &change.after])
+                .filter_map(|side| side.state().assigned_employee_id.clone())
+                .collect();
+            Some((history.schedule_revision, history.rows.clone(), employees))
         })
         .flatten();
-    let Some((revision, rows)) = saved else {
+    let Some((revision, rows, employees)) = saved else {
         return Ok(true);
     };
     let current = if revision != schedule.revision {
@@ -242,8 +341,36 @@ pub(crate) async fn verify_live(
     };
     if !current {
         invalidate_after_commit(&schedule.id);
+        return Ok(false);
     }
-    Ok(current)
+    let gone = gone_employees(tx, employees.iter().map(String::as_str)).await?;
+    do_without(&schedule.id, &gone);
+    Ok(true)
+}
+/// The ones who were deleted or archived. Both are permanent, so no step can put
+/// that person back. An inactive employee can be made active again, so their
+/// steps stay as they are.
+pub(crate) async fn gone_employees(
+    tx: &mut Transaction<'_, Sqlite>,
+    employees: impl Iterator<Item = &str>,
+) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT ids.value FROM json_each(?) ids
+         WHERE NOT EXISTS (SELECT 1 FROM employees WHERE id = ids.value AND archived_at IS NULL)",
+    )
+    .bind(crate::schedule_sources::json_ids(employees)?)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+pub(crate) fn do_without(schedule_id: &str, gone: &[String]) {
+    if gone.is_empty() {
+        return;
+    }
+    STORE.maintain(|data| {
+        if let Some(history) = data.get_mut(schedule_id) {
+            history.do_without(gone);
+        }
+    });
 }
 pub(crate) fn expected_entry(
     schedule_id: &str,
@@ -261,23 +388,25 @@ pub(crate) fn expected_entry(
         })
         .flatten();
     entry.ok_or_else(|| {
-        AppError::new(
-            if STORE.disabled.load(Ordering::SeqCst) {
-                ErrorCode::HistoryUnavailable
-            } else {
-                ErrorCode::HistoryStale
-            },
-            "This history head is no longer current. Reload undo and redo before trying again.",
-        )
+        if STORE.disabled.load(Ordering::SeqCst) {
+            AppError::new(
+                ErrorCode::HistoryUnavailable,
+                "Undo and redo are unavailable. Reload the schedule.",
+            )
+        } else {
+            AppError::new(
+                ErrorCode::HistoryStale,
+                "This step can no longer be undone or redone. Its employee may have been archived or deleted. Reload the schedule to refresh Undo and Redo.",
+            )
+        }
     })
 }
 fn slot(row: &Assignment) -> String {
-    let pos = row
-        .structure
-        .position_display_snapshot
-        .as_deref()
-        .unwrap_or(&row.structure.position_name_snapshot);
-    format!("{pos} ({})", row.structure.schedule_date)
+    format!(
+        "{} ({})",
+        row.structure.position_label(),
+        row.structure.schedule_date
+    )
 }
 fn assignee(row: &Assignment) -> &str {
     row.editable
@@ -296,6 +425,7 @@ fn single_summary(kind: ActionKind, after: &Assignment) -> String {
         ActionKind::Lock => format!("Lock {slot}"),
         ActionKind::Unlock => format!("Unlock {slot}"),
         ActionKind::Swap => format!("Swap {slot}"),
+        ActionKind::Rebuild => format!("Rebuild {slot}"),
     }
 }
 fn pair_summary(after_first: &Assignment, after_second: &Assignment) -> String {
@@ -326,16 +456,17 @@ pub(crate) fn record_after_commit(
     after: &Assignment,
     kind: ActionKind,
     partner: Option<(&Assignment, &Assignment)>,
-) -> HistoryState {
-    STORE
-        .maintain(|data| {
-            let history = data.entry(schedule.id.clone()).or_default();
-            history.entries.truncate(history.cursor);
-            history.entries.push(Entry {
+) {
+    STORE.maintain(|data| {
+        let history = data.entry(schedule.id.clone()).or_default();
+        history.push(
+            schedule,
+            Entry {
                 id: uuid::Uuid::new_v4().to_string(),
                 kind,
                 primary: Change::capture(before, after),
                 secondary: partner.map(|(before, after)| Change::capture(before, after)),
+                others: Vec::new(),
                 summary: Some(match partner {
                     Some((_, other_after)) if matches!(kind, ActionKind::AssignPair) => {
                         pair_summary(after, other_after)
@@ -343,54 +474,75 @@ pub(crate) fn record_after_commit(
                     Some((other, _)) => swap_summary(before, other),
                     None => single_summary(kind, after),
                 }),
-            });
-            if history.entries.len() > HISTORY_LIMIT {
-                history.entries.remove(0);
-            }
-            history.cursor = history.entries.len();
-            history.schedule_revision = schedule.revision;
-            history.track(after);
-            if let Some((_, other)) = partner {
-                history.track(other);
-            }
-            history.rows.retain(|id, _| {
-                history.entries.iter().any(|e| {
-                    &e.primary.assignment_id == id
-                        || e.secondary.as_ref().is_some_and(|s| &s.assignment_id == id)
-                })
-            });
-            history.state()
-        })
-        .unwrap_or_else(disabled)
+            },
+        );
+        history.track(after);
+        if let Some((_, other)) = partner {
+            history.track(other);
+        }
+        history.forget_unused_rows();
+    });
 }
-pub(crate) fn replay_after_commit(
+/// One step for a whole rebuild. Both lists hold the same shifts in one order.
+pub(crate) fn record_rebuild_after_commit(
+    schedule: &Schedule,
+    before: &[Assignment],
+    after: &[Assignment],
+) {
+    let mut changes = before.iter().zip(after).map(|(b, a)| Change::capture(b, a));
+    let Some(primary) = changes.next() else {
+        return;
+    };
+    let others: Vec<_> = changes.collect();
+    let summary = match (after, others.len()) {
+        ([only], _) => single_summary(ActionKind::Rebuild, only),
+        (_, others) => format!("Rebuild {} shifts", others + 1),
+    };
+    STORE.maintain(|data| {
+        let history = data.entry(schedule.id.clone()).or_default();
+        history.push(
+            schedule,
+            Entry {
+                id: uuid::Uuid::new_v4().to_string(),
+                kind: ActionKind::Rebuild,
+                primary,
+                secondary: None,
+                others,
+                summary: Some(summary),
+            },
+        );
+        for row in after {
+            history.track(row);
+        }
+        history.forget_unused_rows();
+    });
+}
+pub(crate) fn replay_after_commit<'a>(
     schedule: &Schedule,
     after: &Assignment,
-    partner: Option<&Assignment>,
+    others: impl IntoIterator<Item = &'a Assignment>,
     direction: Direction,
     entry_id: &str,
-) -> HistoryState {
-    STORE
-        .maintain(|data| {
-            let history = data.get_mut(&schedule.id)?;
-            if history
-                .head(direction)
-                .is_none_or(|h| h.entry_id != entry_id)
-            {
-                data.remove(&schedule.id);
-                return None;
-            }
-            match direction {
-                Direction::Undo => history.cursor -= 1,
-                Direction::Redo => history.cursor += 1,
-            }
-            history.schedule_revision = schedule.revision;
-            history.track(after);
-            if let Some(other) = partner {
-                history.track(other);
-            }
-            Some(history.state())
-        })
-        // A dropped history starts over empty; only a failed store is unavailable.
-        .map_or_else(disabled, Option::unwrap_or_default)
+) {
+    STORE.maintain(|data| {
+        let Some(history) = data.get_mut(&schedule.id) else {
+            return;
+        };
+        if history
+            .head(direction)
+            .is_none_or(|h| h.entry_id != entry_id)
+        {
+            data.remove(&schedule.id);
+            return;
+        }
+        match direction {
+            Direction::Undo => history.cursor -= 1,
+            Direction::Redo => history.cursor += 1,
+        }
+        history.schedule_revision = schedule.revision;
+        history.track(after);
+        for other in others {
+            history.track(other);
+        }
+    });
 }

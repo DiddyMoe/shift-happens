@@ -1,5 +1,8 @@
 //! Paid periods, overlapping assignments, operational days and rest.
-use super::{C, Checked, Output, Target, ValidationSnapshot, assignments::Assignments, revisions};
+use super::{
+    C, Checked, CheckedFacts, HoursBalance, Output, Target, ValidationSnapshot,
+    assignments::Assignments, revisions,
+};
 use crate::{
     employees::{Employee, EmploymentType, RulePeriod},
     error::AppResult,
@@ -162,24 +165,161 @@ pub(super) fn totals<'a>(
     Ok(Some(periods))
 }
 
+fn period_rule(label: &str) -> RulePeriod {
+    if label == "week" {
+        RulePeriod::Week
+    } else {
+        RulePeriod::TwoWeek
+    }
+}
+
+/// The minimum an employee's own settings ask for in this kind of period.
+fn minimum(e: &Employee, rule: RulePeriod) -> Option<(&'static str, i64)> {
+    if e.data.minimum_period != rule {
+        return None;
+    }
+    e.data
+        .minimum_paid_minutes
+        .map(|n| ("paid_minutes", n))
+        .or_else(|| {
+            e.data
+                .minimum_assignment_count
+                .map(|n| ("assignment_count", n))
+        })
+}
+
+/// Days each employee works and days they have approved off, to recognize a
+/// low period that time off accounts for.
+struct TimeOff<'a> {
+    worked: BTreeMap<&'a str, BTreeSet<LocalDate>>,
+    off: BTreeMap<&'a str, BTreeSet<LocalDate>>,
+    typical_minutes: i64,
+}
+
+impl<'a> TimeOff<'a> {
+    fn new(snapshot: &'a ValidationSnapshot, rows: &'a [Checked]) -> Self {
+        let mut worked = BTreeMap::<&str, BTreeSet<_>>::new();
+        for row in rows {
+            if let (Some(id), Some(date)) = (&row.employee, row.date) {
+                worked.entry(id).or_default().insert(date);
+            }
+        }
+        let mut off = BTreeMap::<&str, BTreeSet<_>>::new();
+        for (id, first, last) in &snapshot.time_off {
+            let days = off.entry(id).or_default();
+            let mut date = *first;
+            while date <= *last {
+                days.insert(date);
+                let Ok(next) = date.add_days(1) else { break };
+                date = next;
+            }
+        }
+        let mut lengths: Vec<_> = rows.iter().filter_map(|row| row.paid).collect();
+        lengths.sort_unstable();
+        Self {
+            worked,
+            off,
+            typical_minutes: lengths.get(lengths.len() / 2).copied().unwrap_or(0),
+        }
+    }
+
+    /// Would the days off, worked as usual, have reached the minimum? Shifts
+    /// differ a little in length, so hours are compared in whole days of work.
+    /// A period with enough days of work is low for another reason.
+    fn explains(
+        &self,
+        id: &str,
+        first: LocalDate,
+        total: &Total,
+        (metric, required): (&str, i64),
+    ) -> bool {
+        let (Some(off), true) = (self.off.get(id), self.typical_minutes > 0) else {
+            return false;
+        };
+        let worked = self.worked.get(id);
+        let days = |set: &BTreeSet<LocalDate>| set.range(first..total.end).count() as i64;
+        let away = off
+            .range(first..total.end)
+            .filter(|date| worked.is_none_or(|days| !days.contains(date)))
+            .count() as i64;
+        let (reached, needed) = if metric == "assignment_count" {
+            (total.count, required)
+        } else {
+            let needed = (required + self.typical_minutes / 2) / self.typical_minutes;
+            (worked.map_or(0, days), needed.max(1))
+        };
+        reached < needed && reached + away >= needed
+    }
+}
+
+/// How many period totals were checked, and whether the shifts hold enough
+/// paid hours for every hour minimum. Two-week minimums set the days compared
+/// when there are any, so weekly minimums and shifts cover those same days.
+pub(super) fn balance(
+    snapshot: &ValidationSnapshot,
+    rows: &[Checked],
+    periods: &Periods<'_>,
+) -> CheckedFacts {
+    let mut facts = CheckedFacts::default();
+    let mut minimums = Vec::new();
+    for ((id, label, first), total) in periods {
+        if *label == "week" && total.count > 0 {
+            facts.workweeks += 1;
+        }
+        if !total.complete || snapshot.employee_states.get(*id) != Some(&true) {
+            continue;
+        }
+        if let Some((metric, required)) = minimum(&snapshot.employees[*id], period_rule(label)) {
+            facts.minimum_periods += 1;
+            if metric == "paid_minutes" {
+                minimums.push((*id, *label, *first, total.end, required));
+            }
+        }
+    }
+    let two_week = minimums.iter().any(|m| m.1 == "two_week");
+    let window = minimums
+        .iter()
+        .filter(|m| !two_week || m.1 == "two_week")
+        .map(|m| (m.2, m.3))
+        .reduce(|(first, end), (a, b)| (first.min(a), end.max(b)));
+    facts.hours = window.map(|(first, end)| {
+        let inside = || minimums.iter().filter(|m| m.2 >= first && m.3 <= end);
+        let minutes = |open: bool| {
+            rows.iter()
+                .filter(|row| row.date.is_some_and(|date| date >= first && date < end))
+                .filter(|row| !open || row.employee.is_none())
+                .filter_map(|row| row.paid)
+                .sum()
+        };
+        HoursBalance {
+            start_date: first.format(),
+            end_date_exclusive: end.format(),
+            days: end.days_since(first),
+            employees: inside().map(|m| m.0).collect::<BTreeSet<_>>().len(),
+            minimum_minutes: inside().fold(0, |sum, m| sum.saturating_add(m.4)),
+            shift_minutes: minutes(false),
+            open_minutes: minutes(true),
+        }
+    });
+    facts
+}
+
 pub(super) fn period_warnings(
     out: &mut Output,
     snapshot: &ValidationSnapshot,
+    rows: &[Checked],
     assignments: &Assignments,
     policy: &Policy,
     periods: &Periods<'_>,
 ) -> AppResult<bool> {
+    let time_off = TimeOff::new(snapshot, rows);
     for ((id, kind, first), total) in periods {
         let id = *id;
         let e = &snapshot.employees[id];
         if assignments.tainted.contains(id) {
             continue;
         }
-        let rule = if *kind == "week" {
-            RulePeriod::Week
-        } else {
-            RulePeriod::TwoWeek
-        };
+        let rule = period_rule(kind);
         let target = || Target {
             date: Some(first.format()),
             ..Target::employee(id)
@@ -224,16 +364,16 @@ pub(super) fn period_warnings(
         if snapshot.employee_states.get(id) != Some(&true)
             || !total.complete
             || assignments.incomplete_slots
-            || e.data.minimum_period != rule
         {
             continue;
         }
-        let (metric, amount, required) = if let Some(n) = e.data.minimum_paid_minutes {
-            ("paid_minutes", total.minutes, n)
-        } else if let Some(n) = e.data.minimum_assignment_count {
-            ("assignment_count", total.count, n)
-        } else {
+        let Some((metric, required)) = minimum(e, rule) else {
             continue;
+        };
+        let amount = if metric == "paid_minutes" {
+            total.minutes
+        } else {
+            total.count
         };
         if amount < required {
             let code = match (e.data.employment_type, metric, rule, required) {
@@ -261,6 +401,11 @@ pub(super) fn period_warnings(
             )? {
                 return Ok(false);
             }
+            if time_off.explains(id, *first, total, (metric, required))
+                && let Some(finding) = out.findings.last()
+            {
+                out.time_off_findings.push(finding.id.clone());
+            }
         }
     }
     Ok(true)
@@ -285,7 +430,7 @@ pub(super) fn overlaps(
                 rows[*i].start,
                 // Check the gap before a simultaneous double against the
                 // generated shift, even when the manual shift ends earlier.
-                rows[*i].raw.s("assignment_source") == Some("manual"),
+                rows[*i].manual(),
                 rows[*i].interval.map(|v| v.end()),
                 rows[*i].raw.id(),
             )
@@ -417,7 +562,7 @@ pub(super) fn rest_warnings(
             };
             // Manual cover is exempt. It must neither trigger a rest
             // warning nor hide a short gap between generated shifts.
-            if b.raw.s("assignment_source") == Some("manual") {
+            if b.manual() {
                 continue;
             }
             let prior = latest;
@@ -438,6 +583,9 @@ pub(super) fn rest_warnings(
             };
             if bi.start() < ai.end() {
                 continue;
+            }
+            if recovery || policy.quick {
+                out.rest_gaps += 1;
             }
             let Some(violation) = scheduling_rules::rest_violation(ai, bi, recovery, policy)?
             else {

@@ -304,6 +304,35 @@ pub async fn read_assignment(
         .map_err(|_| stored_invalid())?;
     Ok(row)
 }
+/// These shifts of one schedule, in the order asked for.
+pub(crate) async fn read_assignments(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+    ids: &[&str],
+) -> AppResult<Vec<Assignment>> {
+    let rows = sqlx::query_as::<_, Assignment>(
+        "SELECT a.* FROM json_each(?) ids CROSS JOIN schedule_assignments a
+         WHERE a.id = ids.value AND a.schedule_id = ?",
+    )
+    .bind(crate::schedule_sources::json_ids(ids.iter().copied())?)
+    .bind(&schedule.id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut rows: std::collections::BTreeMap<_, _> =
+        rows.into_iter().map(|row| (row.id.clone(), row)).collect();
+    ids.iter()
+        .map(|id| {
+            let row = rows.remove(*id).ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::NotFound,
+                    "The schedule assignment could not be found.",
+                )
+            })?;
+            verify_assignment(&row, schedule).map_err(|_| stored_invalid())?;
+            Ok(row)
+        })
+        .collect()
+}
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssignmentListRequest {
@@ -688,6 +717,47 @@ impl EditableAssignmentState {
     pub(crate) fn state(&self) -> &AssignmentEditable {
         &self.state
     }
+    /// The same shift without its person.
+    pub(crate) fn open(&mut self) {
+        let row = &mut self.state;
+        row.assigned_employee_id = None;
+        row.employee_first_name_snapshot = None;
+        row.employee_last_name_snapshot = None;
+        row.employee_display_name_snapshot = None;
+        row.open_shift = true;
+        row.manually_edited = true;
+        row.assignment_source = AssignmentSource::Manual;
+    }
+}
+impl Assignment {
+    /// Give the shift to the person a rebuild chose. Its note stays with the
+    /// shift, as it does when a manager reassigns it.
+    pub(crate) fn rebuild_for(&mut self, employee: &employees::Employee) -> AppResult<()> {
+        if self.editable.locked {
+            return Err(AppError::new(
+                ErrorCode::AssignmentLocked,
+                "Unlock this assignment before changing it.",
+            ));
+        }
+        let employee = GeneratedEmployee::from_employee(employee)?;
+        let row = &mut self.editable;
+        row.assigned_employee_id = Some(employee.id);
+        row.employee_first_name_snapshot = Some(employee.first_name);
+        row.employee_last_name_snapshot = Some(employee.last_name);
+        row.employee_display_name_snapshot = Some(employee.display_name);
+        row.open_shift = false;
+        row.assignment_source = AssignmentSource::Generated;
+        row.manually_edited = row.notes.is_some();
+        Ok(())
+    }
+    /// Put back exactly what history captured for this shift.
+    pub(crate) fn restore(&mut self, captured: &EditableAssignmentState) -> AppResult<()> {
+        if captured.schedule_id != self.schedule_id || captured.assignment_id != self.id {
+            return Err(invalid());
+        }
+        self.editable = captured.state.clone();
+        Ok(())
+    }
 }
 pub(crate) enum AssignmentWriteIntent<'a> {
     Edit {
@@ -830,12 +900,13 @@ async fn editable_assignment(
     check_revision(&row.id, row.revision, expected_assignment_revision)?;
     Ok((schedule, row))
 }
-// One transaction, timestamp and schedule revision for a single edit or a swap.
-async fn persist_edits<const N: usize>(
+// One transaction, timestamp and schedule revision for a single edit, a swap or
+// a rebuild.
+async fn persist_edits<'a>(
     tx: &mut Transaction<'_, Sqlite>,
     clock: &dyn MetadataClock,
     schedule: &mut Schedule,
-    rows: [&mut Assignment; N],
+    rows: impl IntoIterator<Item = &'a mut Assignment, IntoIter: Send> + Send,
 ) -> AppResult<()> {
     let previous_schedule = schedule.revision;
     advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
@@ -874,8 +945,21 @@ async fn persist_edits<const N: usize>(
                 "Reload the assignment before editing.",
             ));
         }
+        if !row.editable.open_shift {
+            crate::accepted_findings::filled(tx, row).await?;
+        }
     }
     touch_schedule(tx, schedule, previous_schedule).await
+}
+/// Write the rows of one rebuild, or of a step through it. The caller read them
+/// in this transaction, holds the coordinator, and checked the schedule.
+pub(crate) async fn write_rows(
+    tx: &mut Transaction<'_, Sqlite>,
+    clock: &dyn MetadataClock,
+    schedule: &mut Schedule,
+    rows: &mut [Assignment],
+) -> AppResult<()> {
+    persist_edits(tx, clock, schedule, rows).await
 }
 // Store the schedule's advanced revision, only if no other write moved it.
 async fn touch_schedule(

@@ -60,6 +60,8 @@ export function reportOperation<T>(
     command === "set_current_schedule" ||
     command === "clear_current_schedule" ||
     command === "update_roster_publication" ||
+    command === "save_accepted_findings" ||
+    command === "remove_accepted_findings" ||
     (command === "update_manager_setting" &&
       record.key === "publication_lead_days");
   if (result.status === "success" && changesRecords && !preference)

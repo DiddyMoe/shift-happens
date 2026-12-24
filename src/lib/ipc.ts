@@ -266,6 +266,7 @@ const shareable = new Set([
   "get_shortfall_matches",
   "preview_availability_series",
   "build_print_dto",
+  "build_print_pages",
   "list_availability_entries",
   "upcoming_entries",
   "list_pto_entries",
@@ -290,7 +291,7 @@ export function desktopInvoke<T>(
   // reads with get, list, preview, read, validate, build or upcoming. A write
   // named with a new verb needs that verb added here.
   const mutation =
-    /^(create|update|archive|delete|reset|set|clear|edit|swap|copy|replay|generate|finalize|reopen|export|add|remove|save|stage|apply)_/.test(
+    /^(create|update|archive|delete|reset|set|clear|edit|swap|copy|replay|generate|rebuild|finalize|reopen|export|add|remove|save|stage|apply)_/.test(
       command,
     );
   if (mutation) sharedReads.clear();

@@ -5,6 +5,7 @@ import {
   type CommandResult,
 } from "./ipc";
 import { editorFindingLabels } from "./editorText";
+import type { HistoryState } from "./scheduleEditor";
 import type { Schedule } from "./schedules";
 
 /** A read or generation result as either its data or the error to show. */
@@ -42,7 +43,68 @@ export interface PartialMinimumPeriod {
   readonly end_exclusive: string;
   readonly employee_count: number;
 }
+interface Person {
+  readonly id: string;
+  readonly display_name: string;
+}
+/** The planned openings of one workweek, limited to the chosen dates. */
+export interface WeekSupply {
+  readonly start_date: string;
+  readonly end_exclusive: string;
+  /** Every day of the week lies inside the chosen dates. */
+  readonly complete: boolean;
+  readonly shift_count: number;
+  readonly paid_minutes: number;
+}
+export interface TimeOffSummary {
+  readonly entry_count: number;
+  /** First and last date of these entries, or null when there are none. */
+  readonly start_date: string | null;
+  readonly end_date: string | null;
+  /** Each person once, by name. */
+  readonly employees: readonly Person[];
+}
+/** What a new schedule for these dates is made from, before generating it. */
 export interface GenerationReadiness {
+  readonly weeks: readonly WeekSupply[];
+  /** What the active employees' minimums add up to in one week. */
+  readonly weekly_minimums: {
+    /** Two-week minimums count for half. */
+    readonly paid_minutes: number;
+    readonly employee_count: number;
+    /** People whose minimum is a number of shifts, not hours. */
+    readonly shift_minimum_employee_count: number;
+  };
+  readonly night_shift_count: number;
+  readonly night_employees: readonly Person[];
+  readonly rules: {
+    readonly workweek_start_weekday: string;
+    readonly max_consecutive_workdays: number;
+    readonly quick_turnaround_rule_enabled: boolean;
+    readonly minimum_rest_minutes_between_shifts: number;
+    readonly weekly_overtime_threshold_minutes: number;
+  };
+  /** Approved time off touching the chosen dates. It blocks a shift. */
+  readonly approved_time_off: TimeOffSummary;
+  /** Waiting requests touching the chosen dates. Generation works around them
+   *  where it can, but they block nothing. */
+  readonly requested_time_off: TimeOffSummary;
+  /** The other waiting requests, wholly before or after the chosen dates. */
+  readonly requested_time_off_elsewhere: TimeOffSummary;
+  /** The unarchived schedule that ends last before the chosen dates begin.
+   *  Generation starts everyone's hours and rest from zero and does not read
+   *  it; only a review looks across schedules. */
+  readonly previous_schedule: {
+    readonly id: string;
+    readonly name: string;
+    readonly status: "draft" | "final";
+    readonly start_date: string;
+    readonly end_date: string;
+    /** Days without a schedule in between. Zero follows on directly. */
+    readonly gap_days: number;
+    /** Its assigned shifts that end on or after the first chosen date. */
+    readonly late_shift_count: number;
+  } | null;
   readonly adjusted_dates: readonly string[];
   readonly capacity: {
     paid_minutes: number;
@@ -133,6 +195,73 @@ export interface GenerationResult {
     readonly elapsed_milliseconds: number;
   };
 }
+/** Why a rebuild gave a shift to someone else. */
+export type RebuildReason =
+  | "made_room"
+  | "minimum_hours"
+  | "not_active"
+  | "open_filled"
+  | "overtime"
+  | "requested_time_off"
+  | "rules_broken"
+  | "set_shift";
+/** `null`: "Open → Ben Okafor" already says it. */
+export const rebuildReasonLabels: Record<RebuildReason, string | null> = {
+  made_room: "Makes room to fill another shift",
+  minimum_hours: "Goes to someone short of their minimum",
+  not_active: "The person is no longer active",
+  open_filled: null,
+  overtime: "Avoids overtime",
+  requested_time_off: "The person asked for the time off",
+  rules_broken: "The rules no longer allow the person",
+  set_shift: "Fits a set schedule",
+};
+export interface RebuildChange {
+  readonly assignment_id: string;
+  readonly schedule_date: string;
+  /** Null when the shift was open. */
+  readonly before_employee_id: string | null;
+  readonly before_employee_name: string | null;
+  /** A rebuild never opens a shift, so there is always a new person. */
+  readonly after_employee_id: string;
+  readonly after_employee_name: string;
+  readonly reason: RebuildReason;
+  /** The broken rules behind `rules_broken`; see `exclusionLabels`. */
+  readonly exclusions: readonly string[];
+  /** The note stays on the shift, so the new person takes it over. */
+  readonly has_note: boolean;
+}
+/** A filled shift that breaks a rule and was left alone, because it is locked
+ *  or because nobody else can take it. */
+export interface RebuildProblem {
+  readonly assignment_id: string;
+  readonly schedule_date: string;
+  readonly employee_id: string | null;
+  readonly employee_name: string | null;
+  readonly locked: boolean;
+  readonly inactive: boolean;
+  readonly exclusions: readonly string[];
+}
+export interface RebuildResult {
+  readonly schedule: Schedule;
+  /** The new plan would have been worse, so the draft was left as it is. */
+  readonly kept_previous: boolean;
+  readonly changed_count: number;
+  readonly open_after: number;
+  readonly changes: readonly RebuildChange[];
+  readonly problems: readonly RebuildProblem[];
+  readonly history: HistoryState;
+  readonly warnings: GenerationResult["warnings"];
+  readonly warning_counts: GenerationResult["warning_counts"];
+  readonly total_warning_count: number;
+  readonly details_truncated: boolean;
+  readonly partial_minimum_periods: readonly PartialMinimumPeriod[];
+  readonly diagnostics: GenerationResult["diagnostics"];
+}
+interface RebuildRequest {
+  readonly schedule_id: string;
+  readonly expected_schedule_revision: number;
+}
 export interface GenerateScheduleRequest {
   readonly name: string;
   readonly start_date: string;
@@ -146,3 +275,6 @@ export const getGenerationReadiness = (start_date: string, end_date: string) =>
   });
 export const generateSchedule = (request: GenerateScheduleRequest) =>
   desktopInvoke<GenerationResult>("generate_schedule", { request });
+/** Rebuilds a draft around its locked shifts, as one step to undo. */
+export const rebuildSchedule = (request: RebuildRequest) =>
+  desktopInvoke<RebuildResult>("rebuild_schedule", { request });

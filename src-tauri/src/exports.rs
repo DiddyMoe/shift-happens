@@ -1,11 +1,14 @@
 use crate::{
     database::DatabasePaths,
-    error::{AppError, CommandResult, ErrorCode},
-    export_pdf,
+    error::{AppError, AppResult, CommandResult, ErrorCode},
+    export_pdf::{self, PdfFont, PdfLayout},
     export_snapshot::{self, ExportDiagnostic, ExportFormat, ExportSnapshot},
     export_xlsx,
-    metadata::MetadataClock,
-    safe_destination::{self, DestinationPolicy, PreparedResult, SafeDestinationService},
+    metadata::{MetadataClock, clock_timestamp},
+    print_pages::{self, PagesChoice, PagesRequest, PrintPages},
+    safe_destination::{
+        self, DestinationPolicy, OwnedTemporary, PreparedResult, SafeDestinationService,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
@@ -31,6 +34,11 @@ pub struct ExportRequest {
     pub schedule_id: String,
     pub destination_path: Option<String>,
     pub overwrite_token: Option<String>,
+    /// Saves the pages for the wall or for people in place of the schedule's
+    /// own document.
+    pub pages: Option<PagesChoice>,
+    /// What those pages were when they were last shown.
+    pub expected_digest: Option<String>,
 }
 #[derive(Serialize)]
 pub struct ExportFile {
@@ -95,54 +103,143 @@ pub async fn export(
     request: ExportRequest,
     format: ExportFormat,
 ) -> CommandResult<ExportFile> {
-    let Some(destination) = request.destination_path else {
+    let Some(destination) = request.destination_path.clone() else {
         return CommandResult::Canceled;
     };
-    let snapshot = match export_snapshot::read_snapshot(
-        paths,
-        &request.schedule_id,
-        format,
-        clock.as_ref(),
-        request.staff_copy,
-        request.compact_manager,
-        false,
-    )
-    .await
-    {
-        Ok(snapshot) => snapshot,
+    let token = request.overwrite_token.clone();
+    let document = match read_document(paths, clock.as_ref(), request, format).await {
+        Ok(document) => document,
         Err(error) => return CommandResult::Failure { error },
     };
-    if request
-        .expected_revision
-        .is_some_and(|r| r != snapshot.revision)
-    {
-        return CommandResult::Failure {
-            error: AppError::new(
-                ErrorCode::StaleRevision,
-                "This schedule changed. Refresh the preview before exporting.",
-            ),
-        };
-    }
-    // read_snapshot has already rolled back AND closed the dedicated connection.
+    // The read has already rolled back AND closed the dedicated connection.
     // This closure owns no pool, connection, transaction, SQL row or database borrow.
     let source = paths.main.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        generate(
-            snapshot,
-            source,
-            destination,
-            request.overwrite_token,
-            destinations,
-            format,
-        )
+        generate(document, source, destination, token, destinations, format)
     })
     .await
     .unwrap_or_else(|_| CommandResult::Failure {
         error: export_xlsx::generation_error(),
     })
 }
+/// What goes in the file.
+enum Document {
+    Schedule(ExportSnapshot),
+    Pages {
+        pages: PrintPages,
+        exported_at_utc: String,
+    },
+}
+async fn read_document(
+    paths: &DatabasePaths,
+    clock: &dyn MetadataClock,
+    request: ExportRequest,
+    format: ExportFormat,
+) -> AppResult<Document> {
+    let (document, current) = match request.pages {
+        Some(pages) => {
+            let request_pages = PagesRequest {
+                schedule_id: request.schedule_id,
+                pages,
+            };
+            let pages = print_pages::build(paths, request_pages).await?;
+            // These pages can hold days of another schedule, which this one's
+            // revision says nothing about.
+            let current = request
+                .expected_digest
+                .is_none_or(|digest| digest == pages.digest);
+            let exported_at_utc = clock_timestamp(clock)?;
+            (
+                Document::Pages {
+                    pages,
+                    exported_at_utc,
+                },
+                current,
+            )
+        }
+        None => {
+            let snapshot = export_snapshot::read_snapshot(
+                paths,
+                &request.schedule_id,
+                format,
+                clock,
+                request.staff_copy,
+                request.compact_manager,
+                false,
+            )
+            .await?;
+            let current = request
+                .expected_revision
+                .is_none_or(|revision| revision == snapshot.revision);
+            (Document::Schedule(snapshot), current)
+        }
+    };
+    if current {
+        Ok(document)
+    } else {
+        Err(AppError::new(
+            ErrorCode::StaleRevision,
+            "This schedule changed. Refresh the preview before exporting.",
+        ))
+    }
+}
+/// A document that passed its checks and can be written.
+enum Ready<'a> {
+    Workbook(&'a ExportSnapshot),
+    Report(PdfFont, PdfLayout),
+    Pages(PdfFont, &'a PrintPages),
+}
+impl<'a> Ready<'a> {
+    fn new(document: &'a Document, format: ExportFormat) -> AppResult<Self> {
+        match (document, format) {
+            (Document::Pages { pages, .. }, ExportFormat::Pdf) if pages.pages.is_empty() => {
+                Err(AppError::new(
+                    ErrorCode::NotFound,
+                    "Nobody has a shift on these days, so there are no pages to save.",
+                ))
+            }
+            (Document::Pages { pages, .. }, ExportFormat::Pdf) => Ok(Self::Pages(
+                export_pdf::preflight_sheets(&pages.pages)?,
+                pages,
+            )),
+            (Document::Schedule(snapshot), ExportFormat::Pdf) => {
+                let font = export_pdf::preflight(snapshot)?;
+                let layout = export_pdf::layout(snapshot, &font)?;
+                Ok(Self::Report(font, layout))
+            }
+            (Document::Schedule(snapshot), ExportFormat::Xlsx) => {
+                export_xlsx::preflight(snapshot)?;
+                Ok(Self::Workbook(snapshot))
+            }
+            (Document::Pages { .. }, _) => Err(AppError::new(
+                ErrorCode::InvalidDestination,
+                "These pages can only be saved as a PDF.",
+            )),
+            (Document::Schedule(_), ExportFormat::Print) => Err(AppError::new(
+                ErrorCode::InvalidDestination,
+                "Select XLSX or PDF for file export.",
+            )),
+        }
+    }
+    fn write(&self, temporary: &OwnedTemporary) -> AppResult<()> {
+        match self {
+            Self::Workbook(snapshot) => export_xlsx::write(snapshot, temporary),
+            Self::Report(font, layout) => export_pdf::write(font, layout, temporary),
+            Self::Pages(font, pages) => {
+                export_pdf::write_sheets(font, &pages.pages, (pages.width, pages.height), temporary)
+            }
+        }
+    }
+    fn validate(&self, temporary: &OwnedTemporary) -> AppResult<()> {
+        match self {
+            Self::Workbook(snapshot) => export_xlsx::validate(snapshot, temporary),
+            Self::Report(_, layout) => export_pdf::validate(layout, temporary),
+            Self::Pages(_, pages) => export_pdf::validate_sheets(&pages.pages, temporary),
+        }
+    }
+}
 fn generate(
-    snapshot: ExportSnapshot,
+    document: Document,
     source: PathBuf,
     destination: String,
     token: Option<String>,
@@ -168,71 +265,56 @@ fn generate(
         }
         Err(error) => return CommandResult::Failure { error },
     };
-    let font = match format {
-        ExportFormat::Pdf => match export_pdf::preflight(&snapshot) {
-            Ok(font) => Some(font),
-            Err(error) => return CommandResult::Failure { error },
-        },
-        ExportFormat::Xlsx => {
-            if let Err(error) = export_xlsx::preflight(&snapshot) {
-                return CommandResult::Failure { error };
-            }
-            None
-        }
-        ExportFormat::Print => {
-            return CommandResult::Failure {
-                error: AppError::new(
-                    ErrorCode::InvalidDestination,
-                    "Select XLSX or PDF for file export.",
-                ),
-            };
-        }
-    };
-    // A PDF over its page limit fails here, before any temporary file exists.
-    let layout = match font
-        .as_ref()
-        .map(|font| export_pdf::layout(&snapshot, font))
-        .transpose()
-    {
-        Ok(layout) => layout,
+    // A document that cannot be made fails here, before any temporary file exists.
+    let ready = match Ready::new(&document, format) {
+        Ok(ready) => ready,
         Err(error) => return CommandResult::Failure { error },
     };
     let mut temporary = match destinations.claim_temporary(&prepared, false) {
         Ok(temporary) => temporary,
         Err(error) => return CommandResult::Failure { error },
     };
-    let result: crate::error::AppResult<_> = (|| {
-        if let (Some(font), Some(layout)) = (&font, &layout) {
-            export_pdf::write(font, layout, &temporary)?;
-        } else {
-            export_xlsx::write(&snapshot, &temporary)?;
-        }
+    let result: AppResult<_> = (|| {
+        ready.write(&temporary)?;
         let size = temporary.synchronize()?;
-        if let Some(layout) = &layout {
-            export_pdf::validate(layout, &temporary)?;
-        } else {
-            export_xlsx::validate(&snapshot, &temporary)?;
-        }
+        ready.validate(&temporary)?;
         // Every writer, synchronizer and independent parser has been released.
         // Shared service rechecks exact observed state and performs publication.
         let warnings = destinations.publish(&prepared, &mut temporary, false)?;
         Ok((size, warnings))
     })();
     match result {
-        Ok((file_size_bytes, warnings)) => CommandResult::Success {
-            data: ExportFile {
-                format,
-                destination_path: safe_destination::display_path(prepared.final_path()),
-                file_size_bytes,
-                schedule_id: snapshot.schedule_id,
-                captured_revision: snapshot.revision,
-                exported_at_utc: snapshot.exported_at_utc,
-                assignment_count: snapshot.rows.len(),
-                diagnostics: snapshot.diagnostics,
-                omitted_diagnostic_count: snapshot.omitted_diagnostic_count,
-            },
-            warnings,
-        },
+        Ok((file_size_bytes, warnings)) => {
+            let destination_path = safe_destination::display_path(prepared.final_path());
+            let data = match document {
+                Document::Schedule(snapshot) => ExportFile {
+                    format,
+                    destination_path,
+                    file_size_bytes,
+                    schedule_id: snapshot.schedule_id,
+                    captured_revision: snapshot.revision,
+                    exported_at_utc: snapshot.exported_at_utc,
+                    assignment_count: snapshot.rows.len(),
+                    diagnostics: snapshot.diagnostics,
+                    omitted_diagnostic_count: snapshot.omitted_diagnostic_count,
+                },
+                Document::Pages {
+                    pages,
+                    exported_at_utc,
+                } => ExportFile {
+                    format,
+                    destination_path,
+                    file_size_bytes,
+                    schedule_id: pages.schedule_id,
+                    captured_revision: pages.revision,
+                    exported_at_utc,
+                    assignment_count: pages.shifts,
+                    diagnostics: Vec::new(),
+                    omitted_diagnostic_count: 0,
+                },
+            };
+            CommandResult::Success { data, warnings }
+        }
         Err(mut error) => {
             error.context.cleanup_warnings.extend(temporary.cleanup());
             CommandResult::Failure { error }

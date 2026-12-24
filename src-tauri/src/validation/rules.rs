@@ -1,7 +1,7 @@
 //! Evaluate each assignment once, emitting hard findings before warnings.
 use super::{
     C, Checked, Output, Severity, Target, ValidationSnapshot, assignments::Assignments, limited,
-    limited_ids, revisions,
+    limited_ids, open_shift_context, revisions,
 };
 use crate::{
     availability_rules::{AvailabilityAssessment, RuleCode},
@@ -23,6 +23,32 @@ pub(super) struct Evaluated<'a> {
     evaluations: Vec<Option<(Vec<ExclusionReason>, AvailabilityAssessment)>>,
     soft_problems: Problems<'a>,
     source_failures: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
+
+impl Evaluated<'_> {
+    /// An employee with an unreadable rule source is left out: what that
+    /// source says is unknown, so none of their shifts are fully checked.
+    fn complete<'r>(&self, rows: &'r [Checked]) -> impl Iterator<Item = &'r Checked> {
+        rows.iter()
+            .zip(&self.evaluations)
+            .filter_map(|(row, evaluation)| {
+                let id = row.employee.as_deref()?;
+                (evaluation.is_some() && !self.source_failures.contains_key(id)).then_some(row)
+            })
+    }
+    pub(super) fn shifts(&self, rows: &[Checked]) -> usize {
+        self.complete(rows).count()
+    }
+    pub(super) fn preference_shifts(
+        &self,
+        snapshot: &ValidationSnapshot,
+        rows: &[Checked],
+    ) -> usize {
+        self.complete(rows)
+            .filter_map(|row| snapshot.employees.get(row.employee.as_ref()?))
+            .filter(|employee| employee.data.preferred_time_of_day.is_some())
+            .count()
+    }
 }
 
 fn source_material(f: &mut MaterialFacts, problems: &[&SourceProblem]) -> AppResult<()> {
@@ -247,13 +273,13 @@ pub(super) fn warnings(
             && !out.plain(
                 C::OpenShift,
                 Target::row(row),
-                json!({
-                    "operational_date": row.date.map(LocalDate::format),
-                    "actual_start": row.raw.0.get("actual_start_datetime"),
-                    "actual_end": row.raw.0.get("actual_end_datetime"),
-                    "coverage_item_id": row.raw.s("coverage_item_id"),
-                    "slot_index": row.raw.n("coverage_slot_index_snapshot")
-                }),
+                open_shift_context(
+                    row.date.map(LocalDate::format),
+                    row.raw.s("actual_start_datetime"),
+                    row.raw.s("actual_end_datetime"),
+                    row.raw.s("coverage_item_id"),
+                    row.raw.n("coverage_slot_index_snapshot"),
+                ),
             )?
         {
             return Ok(false);

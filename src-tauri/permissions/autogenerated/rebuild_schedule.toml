@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-rebuild-schedule"
+description = "Enables the rebuild_schedule command without any pre-configured scope."
+commands.allow = ["rebuild_schedule"]
+
+[[permission]]
+identifier = "deny-rebuild-schedule"
+description = "Denies the rebuild_schedule command without any pre-configured scope."
+commands.deny = ["rebuild_schedule"]

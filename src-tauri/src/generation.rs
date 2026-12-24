@@ -25,9 +25,14 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 mod candidate;
+mod ingredients;
+mod rebuild;
 mod workload;
 pub(crate) use candidate::{Candidate, EvaluationMode, Preference, evaluate};
 use candidate::{Eligibility, evaluate_workload, slot_rules};
+pub(crate) use ingredients::{Ingredients, Surroundings};
+pub(crate) use rebuild::restored_problems;
+pub use rebuild::{RebuildRequest, RebuildResult, RestoredProblem, rebuild_schedule};
 pub(crate) use workload::Workload;
 
 pub const GENERATION_WARNING_LIMIT: usize = 10_000;
@@ -658,10 +663,15 @@ pub async fn get_generation_readiness(
 ) -> AppResult<generation_inputs::GenerationReadiness> {
     let (start, end) = range(&request.start_date, &request.end_date)?;
     let mut tx = pool.begin().await?;
-    let result = generation_inputs::preflight(&mut tx, start, end, None).await;
+    let result = match generation_inputs::preflight(&mut tx, start, end, None).await {
+        Ok(inputs) => ingredients::read_surroundings(&mut tx, start, end)
+            .await
+            .map(|surroundings| (inputs, surroundings)),
+        Err(error) => Err(error),
+    };
     tx.rollback().await?;
-    let inputs = result.map_err(generation_inputs::generation_error)?;
-    tauri::async_runtime::spawn_blocking(move || inputs.into_readiness())
+    let (inputs, surroundings) = result.map_err(generation_inputs::generation_error)?;
+    tauri::async_runtime::spawn_blocking(move || inputs.into_readiness(start, end, surroundings))
         .await
         .map_err(|_| arithmetic_error())?
         .map_err(generation_inputs::generation_error)

@@ -48,6 +48,8 @@ async fn run(
                 schedule_id: schedule_id.clone(),
                 destination_path: Some(path),
                 overwrite_token,
+                pages: None,
+                expected_digest: None,
             },
             format,
         )

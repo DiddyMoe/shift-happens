@@ -492,6 +492,7 @@ manager can:
 | 0016 | `0016_set_schedules.sql`                 | `set_schedules` and `set_schedule_shifts` store each employee's weekly or two-week set schedule                  |
 | 0017 | `0017_extra_shifts_and_import_names.sql` | Extra shifts with no coverage line; saved rosters keep shift facts; `import_name_links` remembers imported names |
 | 0018 | `0018_position_codes.sql`                | Built-in Buyer, Midnight / Night Shift, Project and ORTHO & OR get the display labels B, M, P and OR             |
+| 0019 | `0019_accepted_findings.sql`             | Warnings accepted for one schedule, each with an optional note; deleted with the schedule                        |
 
 ### Settings
 
@@ -951,18 +952,27 @@ Canceled, failed and unchanged operations keep the existing history.
   excluding display names/notes). Confirming submits those exact IDs and
   revisions; if underlying facts changed, fresh confirmation is required.
 - **Editor writes** use `confirmed` for blocking findings and warning IDs.
-  `finish_write` reads the resulting schedule inside the transaction and
-  updates session history only after commit. A no-change write rolls back
+  `finish_write` reads the resulting schedule, and whether the people it
+  replaced are archived or deleted, inside the transaction and updates session
+  history only after commit. A no-change write rolls back
   and returns the existing history. Replay checks the live history head
   before the schedule revision.
 - **Undo / Redo:** Session-only in memory, up to 100 actions per schedule.
+  A shift note that has not saved yet is saved first, so Undo reverts that
+  note. Undo or Redo does not lock a shift whose note cannot be saved.
   A swap or domino swap occupies one history entry. Replay checks both saved
-  assignments and applies both changes together.
+  assignments and applies both changes together. A rebuild is also one entry,
+  however many shifts it changed. Undo restores each shift exactly as it was,
+  and is refused while one of them is locked.
   Cleared on restart, metadata/lifecycle changes, or live database drift.
+  A step that would put an archived or deleted employee back on a shift is
+  dropped, along with the steps behind it, when the history is read and after
+  each edit. Steps for an inactive employee stay, because that employee can be
+  made active again.
 
 ### Finalization (`finalize_schedule`)
 
-- **Adjacent schedules** compares the draft with selected, immediately adjacent
+- **Schedules before and after** compares the draft with selected, immediately adjacent
   final rosters. It shows rest, overlaps, weekly totals and consecutive runs
   crossing a boundary. Each operational day counts once per employee and type.
   Nights use the saved night flag. Long shifts span at least 12 hours including
@@ -1056,12 +1066,34 @@ Preferences therefore outrank hour balancing and yield only to requested PTO,
 set schedules, overtime, and staff who still need shifts to reach their minimum
 target.
 
+### Rebuilding a draft
+
+`generation/rebuild.rs` plans a saved draft again around its locked shifts and
+changes as little as it can. It uses the hard exclusions and the ranking above,
+with the finished roster in view, so locked shifts count on every date.
+
+- An open shift, or one whose holder the rules no longer allow, goes to the
+  generator's first choice. If nobody can take it, one other unlocked shift may
+  change hands to free someone.
+- A holder the rules allow gives way only to someone who avoids requested time
+  off, a break with a set schedule, overtime or a shortfall in minimum hours.
+  Preferences and even shares alone never move a shift.
+- A rebuild never opens a filled shift. If the new plan would be worse, the
+  draft stays as it is. A second rebuild finds nothing left to do.
+- `rebuild_schedule` returns every changed shift with its reason, and the filled
+  shifts that break a rule but were left alone. One undo takes the whole rebuild
+  back.
+
+`generation/ingredients.rs` adds up what goes into a new schedule before it is
+built: shifts and paid hours for each week, the staff's weekly minimums, night
+staff, rules, time off and the last schedule before it.
+
 ### Set schedules
 
 `set_schedules.rs` stores one optional pattern per employee that repeats every
 week or every two weeks. Each day names one shift template or none. Pattern
 weeks run Sunday to Saturday. Week 1 of a two-week pattern is the week that
-holds the two-week pay period start in Settings, so generation readiness
+holds the two-week pay period start in Rules, so generation readiness
 requires that date while an active employee has one. A
 set schedule is a ranking preference only: every hard exclusion above still
 applies, and an inactive or archived shift template never matches. Clearing a

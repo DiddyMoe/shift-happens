@@ -113,6 +113,39 @@ export interface Finding {
   readonly message: string;
   readonly context: Readonly<Record<string, unknown>>;
 }
+/** Minimum and scheduled paid minutes over the same whole workweeks and the
+ * same people, so the two can be compared. */
+export interface HoursBalance {
+  readonly start_date: string;
+  readonly end_date_exclusive: string;
+  readonly days: number;
+  readonly employees: number;
+  readonly minimum_minutes: number;
+  readonly shift_minutes: number;
+  readonly open_minutes: number;
+}
+/** What a full check looked at, so a screen can say what is already fine. */
+export interface CheckedFacts {
+  readonly shifts: number;
+  readonly assigned_shifts: number;
+  /** Assigned shifts whose skills and availability were checked. */
+  readonly evaluated_shifts: number;
+  /** Assigned shifts whose holder has a preferred time of day. */
+  readonly preference_shifts: number;
+  /** Shifts placed by hand, which the rest rule leaves out. */
+  readonly rest_exempt_shifts: number;
+  readonly rest_gaps: number;
+  readonly workweeks: number;
+  readonly minimum_periods: number;
+  readonly overtime_minutes: number;
+  readonly consecutive_days: number;
+  readonly rest_minutes: number;
+  /** False when only shifts that need recovery are followed by a rest. */
+  readonly rest_after_every_shift: boolean;
+  readonly hours: HoursBalance | null;
+  /** Ids of minimums missed only because of approved time off. */
+  readonly time_off_findings: readonly string[];
+}
 export interface ValidationResult {
   readonly schedule_id: string;
   readonly findings: readonly Finding[];
@@ -125,6 +158,8 @@ export interface ValidationResult {
     readonly severity: Severity;
     readonly message: string;
   }[];
+  /** Null when missing or damaged data may have kept a rule from running. */
+  readonly checked: CheckedFacts | null;
 }
 // A complete check can still have an employee- or schedule-wide error.
 // Coverage calculations only subtract errors mapped to individual shifts.
@@ -143,6 +178,79 @@ export function provisionalCoverage(result: ValidationResult | null) {
 
 export const validateSchedule = (id: string) =>
   desktopInvoke<ValidationResult>("validate_schedule", { request: { id } });
+
+/** A warning the manager has accepted for one schedule. A finding's id covers
+ * its facts, so a warning that changes comes back as a new, open one. */
+export interface AcceptedFinding {
+  readonly finding_id: string;
+  readonly code: ValidationCode;
+  readonly note: string | null;
+  readonly accepted_at: string;
+}
+export type AcceptedFindings = ReadonlyMap<string, AcceptedFinding>;
+export const ACCEPT_NOTE_LIMIT = 300;
+
+export const listAcceptedFindings = (scheduleId: string) =>
+  desktopInvoke<readonly AcceptedFinding[]>("list_accepted_findings", {
+    request: { schedule_id: scheduleId },
+  });
+/** Answers with the rows it saved, not every accepted one. */
+export const saveAcceptedFindings = (
+  scheduleId: string,
+  findings: readonly Finding[],
+  note: string | null,
+) =>
+  desktopInvoke<readonly AcceptedFinding[]>("save_accepted_findings", {
+    request: {
+      schedule_id: scheduleId,
+      findings: findings.map(({ id, code }) => ({ id, code })),
+      note,
+    },
+  });
+export const removeAcceptedFindings = (
+  scheduleId: string,
+  findingIds: readonly string[],
+) =>
+  desktopInvoke<null>("remove_accepted_findings", {
+    request: { schedule_id: scheduleId, finding_ids: findingIds },
+  });
+
+/** Findings that need nothing more: accepted, or explained by time off. */
+export function settledFindings(
+  result: ValidationResult | null,
+  accepted: AcceptedFindings,
+): ReadonlySet<string> {
+  const settled = new Set(result?.checked?.time_off_findings);
+  for (const finding of result?.findings ?? [])
+    if (finding.severity === "warning" && accepted.has(finding.id))
+      settled.add(finding.id);
+  return settled;
+}
+
+/** What is left to do, the same number everywhere it is shown. */
+export interface FindingCounts {
+  /** Errors, which block finalizing. */
+  readonly toFix: number;
+  /** Warnings that are not settled, without the open shifts. */
+  readonly toCheck: number;
+  /** Open shifts that are not accepted. */
+  readonly open: number;
+}
+export function countFindings(
+  result: ValidationResult | null,
+  settled: ReadonlySet<string>,
+): FindingCounts {
+  let toFix = 0;
+  let toCheck = 0;
+  let open = 0;
+  for (const finding of result?.findings ?? []) {
+    if (finding.severity === "error") toFix++;
+    else if (settled.has(finding.id)) continue;
+    else if (finding.code === "open_shift") open++;
+    else toCheck++;
+  }
+  return { toFix, toCheck, open };
+}
 
 /** The assignment list is revision-bound, but validation uses a separate
  * snapshot. Recheck the selected schedule after both reads have finished. */
@@ -215,8 +323,10 @@ export function blockingAssignments(report: ValidationResult) {
   return blocked;
 }
 
+/** Settled findings need nothing more, so they leave the shift unmarked. */
 export function indexAssignmentIssues(
   report: ValidationResult | null,
+  settled?: ReadonlySet<string>,
 ): ReadonlyMap<string, AssignmentIssue> {
   const issues = new Map<
     string,
@@ -228,6 +338,7 @@ export function indexAssignmentIssues(
     }
   >();
   for (const finding of report?.findings ?? []) {
+    if (settled?.has(finding.id)) continue;
     const label = validationCodeLabel(finding.code);
     for (const id of affectedAssignments(finding)) {
       let issue = issues.get(id);

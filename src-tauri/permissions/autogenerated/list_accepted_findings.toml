@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-accepted-findings"
+description = "Enables the list_accepted_findings command without any pre-configured scope."
+commands.allow = ["list_accepted_findings"]
+
+[[permission]]
+identifier = "deny-list-accepted-findings"
+description = "Denies the list_accepted_findings command without any pre-configured scope."
+commands.deny = ["list_accepted_findings"]

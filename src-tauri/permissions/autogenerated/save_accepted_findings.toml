@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-accepted-findings"
+description = "Enables the save_accepted_findings command without any pre-configured scope."
+commands.allow = ["save_accepted_findings"]
+
+[[permission]]
+identifier = "deny-save-accepted-findings"
+description = "Denies the save_accepted_findings command without any pre-configured scope."
+commands.deny = ["save_accepted_findings"]

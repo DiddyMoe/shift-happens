@@ -35,6 +35,12 @@ pub(super) struct Checked {
     pub(super) missing: Vec<String>,
     pub(super) bad: Vec<String>,
 }
+impl Checked {
+    /// Cover a manager added by hand. The rest rule leaves it out.
+    pub(super) fn manual(&self) -> bool {
+        self.raw.s("assignment_source") == Some("manual")
+    }
+}
 fn fallback(
     row: &mut Facts,
     snapshot: &ValidationSnapshot,
@@ -351,6 +357,12 @@ pub(super) struct Assignments {
     pub(super) unknown_membership: bool,
     pub(super) by_employee: BTreeMap<String, Vec<usize>>,
     pub(super) incomplete_slots: bool,
+}
+impl Assignments {
+    /// Whether every shift could be counted toward its employee's totals.
+    pub(super) fn reliable(&self) -> bool {
+        self.tainted.is_empty() && !self.unknown_membership && !self.incomplete_slots
+    }
 }
 
 pub(super) fn inspect(

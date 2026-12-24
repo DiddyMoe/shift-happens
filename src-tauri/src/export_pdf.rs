@@ -6,16 +6,19 @@ use crate::{
     error::{AppError, AppResult, ErrorCode},
     export_snapshot::{COMPACT_HEADERS, ExportCell, ExportSnapshot, HEADERS},
     export_xlsx::{generation_error, validation_error},
+    print_pages::{Ink, Mark, Sheet},
     safe_destination::{self, OwnedTemporary},
 };
 use pdf_writer::{
     Content, Finish, Name, Pdf, Rect, Ref, Str,
-    types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap},
+    types::{CidFontType, FontFlags, LineJoinStyle, SystemInfo, TextRenderingMode, UnicodeCmap},
+    writers,
 };
 use skrifa::{
     FontRef, MetadataProvider,
+    charmap::Charmap,
     instance::{LocationRef, Size},
-    metrics::Metrics,
+    metrics::{GlyphMetrics, Metrics},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,7 +28,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_script::{Script, UnicodeScript};
 
 const FONT: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
-const WIDTHS: [f32; 10] = [60., 54., 62., 42., 63., 115., 96., 101., 40., 87.];
+const WIDTHS: [f32; 10] = [60., 57., 62., 42., 63., 115., 93., 101., 40., 87.];
 fn widths(snapshot: &ExportSnapshot) -> &'static [f32] {
     if snapshot.staff_copy {
         &[62., 57., 70., 43., 77., 105., 106., 150., 50.]
@@ -136,46 +139,143 @@ impl PdfFont {
         Ok(bytes)
     }
 }
-pub fn preflight(snapshot: &ExportSnapshot) -> AppResult<PdfFont> {
-    // Parse only the bundled, static font. Cache its nominal glyphs and unscaled
-    // metrics during preflight; layout and PDF embedding then use exactly the
-    // same verified advances without loading system fonts or shaping machinery.
-    let font = FontRef::new(FONT).map_err(|_| generation_error())?;
-    let charmap = font.charmap();
-    let metrics = font.metrics(Size::unscaled(), LocationRef::default());
-    let glyph_metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
-    if !charmap.has_map() || metrics.units_per_em == 0 || metrics.bounds.is_none() {
-        return Err(generation_error());
+/// The bundled, static font: its nominal glyphs and unscaled metrics, without
+/// loading system fonts or shaping machinery.
+pub struct Face {
+    charmap: Charmap<'static>,
+    glyphs: GlyphMetrics<'static>,
+    metrics: Metrics,
+}
+impl Face {
+    pub fn open() -> AppResult<Self> {
+        let font = FontRef::new(FONT).map_err(|_| generation_error())?;
+        let face = Self {
+            charmap: font.charmap(),
+            glyphs: font.glyph_metrics(Size::unscaled(), LocationRef::default()),
+            metrics: font.metrics(Size::unscaled(), LocationRef::default()),
+        };
+        if !face.charmap.has_map()
+            || face.metrics.units_per_em == 0
+            || face.metrics.bounds.is_none()
+        {
+            return Err(generation_error());
+        }
+        Ok(face)
     }
-    let mut chars = BTreeSet::new();
-    let mut unsupported = BTreeSet::new();
-    let mut script_counts = BTreeMap::<&'static str, usize>::new();
-    let mut unsupported_count = 0usize;
-    let mut run_count = 0usize;
-    let mut inspect = |text: &str| {
+    /// The width a line takes. A character the font lacks counts as a wide
+    /// letter, so that a page can still be shown in the screen's own font.
+    pub fn width(&self, text: &str, size: f32) -> f32 {
+        let units = f32::from(self.metrics.units_per_em);
+        text.chars()
+            .map(|c| {
+                self.charmap
+                    .map(c)
+                    .and_then(|glyph| self.glyphs.advance_width(glyph))
+                    .map_or(size, |advance| advance * size / units)
+            })
+            .sum()
+    }
+}
+/// Collects the characters a document uses, then verifies each one. Layout and
+/// PDF embedding both use the verified advances.
+struct Preflight {
+    face: Face,
+    chars: BTreeSet<char>,
+    unsupported: BTreeSet<char>,
+    script_counts: BTreeMap<&'static str, usize>,
+    unsupported_count: usize,
+    run_count: usize,
+}
+impl Preflight {
+    fn new() -> AppResult<Self> {
+        Ok(Self {
+            face: Face::open()?,
+            chars: BTreeSet::new(),
+            unsupported: BTreeSet::new(),
+            script_counts: BTreeMap::new(),
+            unsupported_count: 0,
+            run_count: 0,
+        })
+    }
+    fn inspect(&mut self, text: &str) {
         let mut bad = false;
         for c in text.nfc() {
-            if chars.contains(&c) {
+            if self.chars.contains(&c) {
                 continue;
             }
             if !supported(c)
                 || (!matches!(c, '\n' | '\t')
-                    && charmap.map(c).is_none_or(|glyph| {
-                        glyph.to_u32() == 0 || glyph_metrics.advance_width(glyph).is_none()
+                    && self.face.charmap.map(c).is_none_or(|glyph| {
+                        glyph.to_u32() == 0 || self.face.glyphs.advance_width(glyph).is_none()
                     }))
             {
-                unsupported.insert(c);
-                unsupported_count += 1;
-                *script_counts.entry(c.script().short_name()).or_default() += 1;
+                self.unsupported.insert(c);
+                self.unsupported_count += 1;
+                *self
+                    .script_counts
+                    .entry(c.script().short_name())
+                    .or_default() += 1;
                 bad = true;
             } else if !matches!(c, '\n' | '\t') {
-                chars.insert(c);
+                self.chars.insert(c);
             }
         }
         if bad {
-            run_count += 1;
+            self.run_count += 1;
         }
-    };
+    }
+    fn finish(self, xlsx_available: bool) -> AppResult<PdfFont> {
+        if self.unsupported_count > 0 {
+            let mut error = AppError::new(
+                ErrorCode::PdfTextNotRenderable,
+                "Some text cannot be faithfully rendered by the bundled PDF font/script support. No PDF was created. Use XLSX when available.",
+            );
+            error.context.diagnostics = Some(serde_json::json!({
+                "support":SUPPORT,"unsupported_code_point_count":self.unsupported_count,
+                "distinct_unsupported_code_point_count":self.unsupported.len(),"unsupported_run_count":self.run_count,
+                "script_counts":self.script_counts,"xlsx_alternative":xlsx_available
+            }));
+            return Err(error);
+        }
+        let chars = self
+            .chars
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let glyph = self.face.charmap.map(c).ok_or_else(generation_error)?;
+                Ok((
+                    c,
+                    PdfGlyph {
+                        cid: u16::try_from(i + 1).map_err(|_| generation_error())?,
+                        glyph_id: u16::try_from(glyph.to_u32()).map_err(|_| generation_error())?,
+                        advance: self
+                            .face
+                            .glyphs
+                            .advance_width(glyph)
+                            .ok_or_else(generation_error)?,
+                    },
+                ))
+            })
+            .collect::<AppResult<_>>()?;
+        Ok(PdfFont {
+            metrics: self.face.metrics,
+            chars,
+        })
+    }
+}
+/// The font for wall and calendar pages, or why their text cannot be saved.
+pub fn preflight_sheets(sheets: &[Sheet]) -> AppResult<PdfFont> {
+    let mut preflight = Preflight::new()?;
+    for mark in sheets.iter().flat_map(|sheet| &sheet.marks) {
+        if let Mark::Text { text, .. } = mark {
+            preflight.inspect(text);
+        }
+    }
+    preflight.finish(true)
+}
+pub fn preflight(snapshot: &ExportSnapshot) -> AppResult<PdfFont> {
+    let mut preflight = Preflight::new()?;
+    let mut inspect = |text: &str| preflight.inspect(text);
     // Include every possible generated label/footer and visible truncation mark.
     inspect(
         "0123456789 Page of Assignment details Schedule metadata Notes Detail No assignments Exceptions and notes - / : | …",
@@ -210,36 +310,7 @@ pub fn preflight(snapshot: &ExportSnapshot) -> AppResult<PdfFont> {
             inspect(&field.value);
         }
     }
-    if unsupported_count > 0 {
-        let mut error = AppError::new(
-            ErrorCode::PdfTextNotRenderable,
-            "Some text cannot be faithfully rendered by the bundled PDF font/script support. No PDF was created. Use XLSX when available.",
-        );
-        error.context.diagnostics = Some(serde_json::json!({
-            "support":SUPPORT,"unsupported_code_point_count":unsupported_count,
-            "distinct_unsupported_code_point_count":unsupported.len(),"unsupported_run_count":run_count,
-            "script_counts":script_counts,"xlsx_alternative":snapshot.xlsx_available
-        }));
-        return Err(error);
-    }
-    let chars = chars
-        .into_iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let glyph = charmap.map(c).ok_or_else(generation_error)?;
-            Ok((
-                c,
-                PdfGlyph {
-                    cid: u16::try_from(i + 1).map_err(|_| generation_error())?,
-                    glyph_id: u16::try_from(glyph.to_u32()).map_err(|_| generation_error())?,
-                    advance: glyph_metrics
-                        .advance_width(glyph)
-                        .ok_or_else(generation_error)?,
-                },
-            ))
-        })
-        .collect::<AppResult<_>>()?;
-    Ok(PdfFont { metrics, chars })
+    preflight.finish(snapshot.xlsx_available)
 }
 struct Run {
     x: f32,
@@ -608,10 +679,16 @@ fn system_info() -> SystemInfo<'static> {
         supplement: 0,
     }
 }
-pub fn write(font: &PdfFont, layout: &PdfLayout, temporary: &OwnedTemporary) -> AppResult<()> {
+/// One document of equal pages. `draw` fills each page and its content.
+fn document(
+    font: &PdfFont,
+    count: usize,
+    (width, height): (f32, f32),
+    mut draw: impl FnMut(usize, &mut writers::Page, &mut Content) -> AppResult<()>,
+) -> AppResult<Vec<u8>> {
     let mut pdf = Pdf::new();
     pdf.catalog(Ref::new(1)).pages(Ref::new(2));
-    let pages = (0..layout.pages.len())
+    let pages = (0..count)
         .map(|i| Ref::new(10 + i as i32 * 2))
         .collect::<Vec<_>>();
     pdf.pages(Ref::new(2))
@@ -663,42 +740,160 @@ pub fn write(font: &PdfFont, layout: &PdfLayout, temporary: &OwnedTemporary) -> 
         .pair(Name(b"Length1"), FONT.len() as i32);
     pdf.stream(Ref::new(7), &cmap.finish());
     pdf.stream(Ref::new(8), &glyph_map);
-    for (index, source) in layout.pages.iter().enumerate() {
-        let page_id = pages[index];
+    for (index, &page_id) in pages.iter().enumerate() {
         let content_id = Ref::new(page_id.get() + 1);
         let mut page = pdf.page(page_id);
         page.parent(Ref::new(2))
-            .media_box(Rect::new(0., 0., 792., 612.))
+            .media_box(Rect::new(0., 0., width, height))
             .contents(content_id);
         page.resources().fonts().pair(Name(b"F1"), font_id);
-        // Structural detail identities are inert metadata, with no annotations,
-        // actions, hyperlinks or executable content.
-        page.insert(Name(b"ShiftHappensDetailKeys"))
-            .array()
-            .items(source.detail_keys.iter().map(|s| Str(s.as_bytes())));
-        page.finish();
         let mut content = Content::new();
-        for run in &source.runs {
-            content
-                .begin_text()
-                .set_font(Name(b"F1"), run.size)
-                .set_text_matrix([1., 0., 0., 1., run.x, run.y])
-                .show(Str(&font.bytes(&run.text)?))
-                .end_text();
-        }
-        content.set_stroke_gray(0.65).set_line_width(0.3);
-        for &y in &source.rules {
-            content.move_to(MARGIN, y).line_to(756., y).stroke();
-        }
+        draw(index, &mut page, &mut content)?;
+        page.finish();
         pdf.stream(content_id, &content.finish());
     }
-    let bytes = pdf.finish();
+    Ok(pdf.finish())
+}
+fn store(bytes: &[u8], temporary: &OwnedTemporary) -> AppResult<()> {
     let mut file = temporary.open_writer()?;
-    file.write_all(&bytes)
+    file.write_all(bytes)
         .and_then(|_| file.flush())
-        .map_err(|_| generation_error())?;
-    drop(file);
+        .map_err(|_| generation_error())
+}
+fn show(
+    content: &mut Content,
+    font: &PdfFont,
+    (x, y): (f32, f32),
+    size: f32,
+    text: &str,
+) -> AppResult<()> {
+    content
+        .begin_text()
+        .set_font(Name(b"F1"), size)
+        .set_text_matrix([1., 0., 0., 1., x, y])
+        .show(Str(&font.bytes(text)?))
+        .end_text();
     Ok(())
+}
+pub fn write(font: &PdfFont, layout: &PdfLayout, temporary: &OwnedTemporary) -> AppResult<()> {
+    let bytes = document(
+        font,
+        layout.pages.len(),
+        (792., 612.),
+        |index, page, content| {
+            let source = &layout.pages[index];
+            // Structural detail identities are inert metadata, with no annotations,
+            // actions, hyperlinks or executable content.
+            page.insert(Name(b"ShiftHappensDetailKeys"))
+                .array()
+                .items(source.detail_keys.iter().map(|s| Str(s.as_bytes())));
+            for run in &source.runs {
+                show(content, font, (run.x, run.y), run.size, &run.text)?;
+            }
+            content.set_stroke_gray(0.65).set_line_width(0.3);
+            for &y in &source.rules {
+                content.move_to(MARGIN, y).line_to(756., y).stroke();
+            }
+            Ok(())
+        },
+    )?;
+    store(&bytes, temporary)
+}
+// A rectangle with round corners, from its top left corner and clockwise, as SVG
+// draws one. Dashes then start at the same place on paper and on the screen.
+fn round_box(content: &mut Content, [x, y, w, h]: [f32; 4], radius: f32) {
+    // How far a curve's control points sit from the corner for a quarter circle.
+    let bend = radius * 0.447_715;
+    let (right, bottom) = (x + w, y - h);
+    content
+        .move_to(x + radius, y)
+        .line_to(right - radius, y)
+        .cubic_to(right - bend, y, right, y - bend, right, y - radius)
+        .line_to(right, bottom + radius)
+        .cubic_to(
+            right,
+            bottom + bend,
+            right - bend,
+            bottom,
+            right - radius,
+            bottom,
+        )
+        .line_to(x + radius, bottom)
+        .cubic_to(x + bend, bottom, x, bottom + bend, x, bottom + radius)
+        .line_to(x, y - radius)
+        .cubic_to(x, y - bend, x + bend, y, x + radius, y)
+        .close_path();
+}
+/// Draws the shapes the screen shows. Sheets measure down from the top left
+/// corner, and a PDF page measures up from the bottom.
+pub fn write_sheets(
+    font: &PdfFont,
+    sheets: &[Sheet],
+    (width, height): (f32, f32),
+    temporary: &OwnedTemporary,
+) -> AppResult<()> {
+    let bytes = document(font, sheets.len(), (width, height), |index, _, content| {
+        content.set_line_join(LineJoinStyle::RoundJoin);
+        for mark in &sheets[index].marks {
+            match mark {
+                Mark::Fill {
+                    x,
+                    y,
+                    w,
+                    h,
+                    r,
+                    gray,
+                } => {
+                    content.set_fill_gray(*gray);
+                    round_box(content, [*x, height - y, *w, *h], *r);
+                    content.fill_nonzero();
+                }
+                Mark::Outline {
+                    x,
+                    y,
+                    w,
+                    h,
+                    r,
+                    gray,
+                    line,
+                    dash,
+                } => {
+                    content.set_stroke_gray(*gray).set_line_width(*line);
+                    content.set_dash_pattern(dash.iter().copied(), 0.);
+                    round_box(content, [*x, height - y, *w, *h], *r);
+                    content.stroke();
+                }
+                Mark::Text {
+                    x,
+                    y,
+                    size,
+                    bold,
+                    ink,
+                    text,
+                } => {
+                    let gray = match ink {
+                        Ink::Black => 0.,
+                        Ink::White => 1.,
+                    };
+                    content.set_fill_gray(gray);
+                    // Only the regular font is bundled. An outline of the same
+                    // width as on the screen makes it bold.
+                    if *bold > 0. {
+                        content
+                            .set_stroke_gray(gray)
+                            .set_line_width(*bold)
+                            .set_dash_pattern([], 0.)
+                            .set_text_rendering_mode(TextRenderingMode::FillStroke);
+                    } else {
+                        content.set_text_rendering_mode(TextRenderingMode::Fill);
+                    }
+                    show(content, font, (*x, height - y), *size, text)?;
+                }
+            }
+        }
+        Ok(())
+    })?;
+    store(&bytes, temporary)
 }
 // One page's text as lopdf's `extract_text` reports it, up to whitespace, for
 // the operators this writer emits: lopdf decodes each Tj string through the
@@ -732,44 +927,61 @@ fn page_text(document: &lopdf::Document, page: lopdf::ObjectId, content: &[u8]) 
     }
     Some(text)
 }
-pub fn validate(layout: &PdfLayout, temporary: &OwnedTemporary) -> AppResult<()> {
+// Reads a finished file back. `check` gets each page's words and dictionary.
+fn read_back(
+    temporary: &OwnedTemporary,
+    count: usize,
+    check: impl Fn(usize, std::str::SplitWhitespace<'_>, &lopdf::Dictionary) -> Option<bool>,
+) -> AppResult<()> {
     temporary.verify()?;
     let file =
         safe_destination::open_narrow(&temporary.path, false).map_err(|_| validation_error())?;
     let document = lopdf::Document::load_from(file).map_err(|_| validation_error())?;
     // Enumerate the page tree once; pages are then checked in document order.
     let pages = document.get_pages();
-    if pages.is_empty() || pages.len() != layout.pages.len() {
+    if pages.is_empty() || pages.len() != count {
         return Err(validation_error());
     }
-    for (id, expected) in pages.values().zip(&layout.pages) {
+    for (index, id) in pages.values().enumerate() {
         let content = document.get_page_content(*id);
         if content.is_empty() {
             return Err(validation_error());
         }
         let text = page_text(&document, *id, &content).ok_or_else(validation_error)?;
-        // Require the exact rendered text runs, in order, with every page footer.
-        // Text objects are separated with LF; collapse only layout whitespace.
-        let expected_words = expected.runs.iter().flat_map(|r| r.text.split_whitespace());
-        if !text.split_whitespace().eq(expected_words) {
-            return Err(validation_error());
-        }
         let page = document
             .get_dictionary(*id)
             .map_err(|_| validation_error())?;
-        let keys = page
-            .get(b"ShiftHappensDetailKeys")
-            .and_then(|v| v.as_array())
-            .map_err(|_| validation_error())?;
-        if keys.len() != expected.detail_keys.len() {
+        if check(index, text.split_whitespace(), page) != Some(true) {
             return Err(validation_error());
-        }
-        for (actual, expected) in keys.iter().zip(&expected.detail_keys) {
-            if actual.as_str().map_err(|_| validation_error())? != expected.as_bytes() {
-                return Err(validation_error());
-            }
         }
     }
     // All document/parser state and its consumed input handle drop on return.
     Ok(())
+}
+pub fn validate(layout: &PdfLayout, temporary: &OwnedTemporary) -> AppResult<()> {
+    read_back(temporary, layout.pages.len(), |index, words, page| {
+        let expected = &layout.pages[index];
+        // Require the exact rendered text runs, in order, with every page footer.
+        // Text objects are separated with LF; collapse only layout whitespace.
+        let same = words.eq(expected.runs.iter().flat_map(|r| r.text.split_whitespace()));
+        let keys = page.get(b"ShiftHappensDetailKeys").ok()?.as_array().ok()?;
+        let keys = keys
+            .iter()
+            .map(|key| key.as_str().ok())
+            .collect::<Option<Vec<_>>>()?;
+        Some(
+            same && keys
+                .into_iter()
+                .eq(expected.detail_keys.iter().map(|k| k.as_bytes())),
+        )
+    })
+}
+pub fn validate_sheets(sheets: &[Sheet], temporary: &OwnedTemporary) -> AppResult<()> {
+    read_back(temporary, sheets.len(), |index, words, _| {
+        let expected = sheets[index].marks.iter().filter_map(|mark| match mark {
+            Mark::Text { text, .. } => Some(text.split_whitespace()),
+            Mark::Fill { .. } | Mark::Outline { .. } => None,
+        });
+        Some(words.eq(expected.flatten()))
+    })
 }

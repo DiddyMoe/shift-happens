@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-build-print-pages"
+description = "Enables the build_print_pages command without any pre-configured scope."
+commands.allow = ["build_print_pages"]
+
+[[permission]]
+identifier = "deny-build-print-pages"
+description = "Denies the build_print_pages command without any pre-configured scope."
+commands.deny = ["build_print_pages"]

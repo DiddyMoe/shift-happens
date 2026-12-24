@@ -6,7 +6,7 @@ export type EditorAction =
   | { readonly kind: "note"; readonly notes: string | null }
   | { readonly kind: "lock" }
   | { readonly kind: "unlock" };
-type Direction = "undo" | "redo";
+export type Direction = "undo" | "redo";
 export interface Finding {
   readonly code: string;
   readonly warning_id: string;
@@ -58,7 +58,8 @@ export interface Candidates {
   readonly candidates: readonly Candidate[];
   readonly open: Analysis;
 }
-type EditorActionKind = EditorAction["kind"] | "swap" | "assign_pair";
+type EditorActionKind =
+  EditorAction["kind"] | "swap" | "assign_pair" | "rebuild";
 export interface Head {
   readonly entry_id: string;
   readonly assignment_id: string;
@@ -130,6 +131,22 @@ export interface EditorOutcome {
     readonly expected_schedule_revision: number;
     readonly secondary_assignment_id: string | null;
     readonly expected_secondary_assignment_revision: number | null;
+    /** Null unless this was a step through a rebuild. */
+    readonly rebuild: {
+      /** The other shifts put back. */
+      readonly other_assignments: readonly Omit<
+        Assignment,
+        "operational_day_label"
+      >[];
+      /** Shifts now open because their person is archived or deleted. */
+      readonly left_open_count: number;
+      /** Shifts put back that break a rule by now; see `exclusionLabels`. */
+      readonly problems: readonly {
+        readonly assignment_id: string;
+        readonly inactive: boolean;
+        readonly exclusions: readonly string[];
+      }[];
+    } | null;
   } | null;
 }
 export const getCandidates = (

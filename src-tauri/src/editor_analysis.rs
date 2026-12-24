@@ -138,6 +138,29 @@ pub(crate) struct Sources {
     employees: Vec<Employee>,
     settings: Vec<SettingView>,
     rule_sources: RuleSources,
+    source_count: usize,
+    sql_read_count: i64,
+}
+/// Every shift of a draft with everyone who may take one, for a rebuild.
+pub(crate) struct Roster {
+    pub rules: RuleInputs,
+    pub rows: Vec<ReviewAssignment>,
+    pub source_count: usize,
+    pub sql_read_count: i64,
+    pub expanded_count: usize,
+}
+pub(crate) async fn load_roster(
+    tx: &mut Transaction<'_, Sqlite>,
+    schedule: &Schedule,
+) -> AppResult<Sources> {
+    let sources = load(tx, schedule, |rows| Ok((0..rows.len()).collect())).await?;
+    if sources.rows.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::InvalidSchedule,
+            "This schedule has no shifts to rebuild.",
+        ));
+    }
+    Ok(sources)
 }
 pub(crate) async fn load_change(
     tx: &mut Transaction<'_, Sqlite>,
@@ -275,6 +298,8 @@ async fn load(
         employees,
         settings,
         rule_sources: RuleSources::default(),
+        source_count: 0,
+        sql_read_count: 0,
     };
     if sources.targets.is_empty() {
         return Ok(sources);
@@ -304,7 +329,8 @@ async fn load(
             .map(|e| e.id.as_str()),
     )?;
     let mut budget = SourceRowBudget::default();
-    let mut reads = 0;
+    // The count, shifts, retained links, employees and settings above.
+    let mut reads = 5;
     sources.rule_sources = schedule_sources::load_rule_sources(
         tx,
         &mut budget,
@@ -318,6 +344,8 @@ async fn load(
         },
     )
     .await?;
+    sources.source_count = budget.count;
+    sources.sql_read_count = reads;
     Ok(sources)
 }
 /// One imported shift's rule review: hard-rule codes that keep it off the
@@ -340,6 +368,7 @@ pub(crate) struct Replacement {
     index: usize,
     start: LocalDate,
     end: LocalDate,
+    expanded_count: usize,
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -576,6 +605,17 @@ impl Sources {
     pub fn build(self, schedule: &Schedule) -> AppResult<Replacement> {
         self.build_review(schedule, true)
     }
+    pub(crate) fn build_roster(self, schedule: &Schedule) -> AppResult<Roster> {
+        let (source_count, sql_read_count) = (self.source_count, self.sql_read_count);
+        let review = self.build(schedule)?;
+        Ok(Roster {
+            rules: review.rules,
+            rows: review.rows,
+            source_count,
+            sql_read_count,
+            expanded_count: review.expanded_count,
+        })
+    }
 
     /// Check imported shifts one at a time in schedule order, as if a manager
     /// had entered each one. A shift a hard rule blocks is not counted towards
@@ -685,9 +725,15 @@ impl Sources {
         let mut expanded = ExpandedIntervalBudget::default();
         let mut indexes = self.rule_sources.into_indexes(&windows, &mut expanded)?;
         indexes.set_shifts.plan(&slots);
+        let mut vacated = vec![false; rows.len()];
+        if vacate_targets {
+            for &i in targets {
+                vacated[i] = true;
+            }
+        }
         let mut workloads = BTreeMap::<String, Workload>::new();
         for (i, row) in rows.iter().enumerate() {
-            if !(vacate_targets && targets.contains(&i))
+            if !vacated[i]
                 && let Some(id) = &row.assigned_employee_id
             {
                 workloads
@@ -716,6 +762,7 @@ impl Sources {
             index,
             start,
             end,
+            expanded_count: expanded.count,
         })
     }
 }

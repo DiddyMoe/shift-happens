@@ -6,6 +6,7 @@ desktop_commands! {
     create_database,
     save_preservation_backup,
     build_print_dto,
+    build_print_pages,
     export_schedule_xlsx,
     export_schedule_pdf,
     get_backup_screen,
@@ -14,8 +15,15 @@ desktop_commands! {
     apply_database_restore,
 
     validate_schedule,
+    preview_rule_changes,
     finalize_schedule(schedules::FinalizeScheduleRequest) -> schedules::FinalizationOutcome
         => schedules::finalize_schedule [clock],
+    list_accepted_findings(crate::accepted_findings::List) -> Vec<crate::accepted_findings::AcceptedFinding>
+        => crate::accepted_findings::list,
+    save_accepted_findings(crate::accepted_findings::Save) -> Vec<crate::accepted_findings::AcceptedFinding>
+        => crate::accepted_findings::save [clock],
+    remove_accepted_findings(crate::accepted_findings::Remove) -> ()
+        => crate::accepted_findings::remove,
     get_schedule_dashboard,
     get_shortfall_matches(crate::editor_analysis::ShortfallRequest) -> crate::editor_analysis::ShortfallPage
         => crate::editor_analysis::shortfall_matches,
@@ -38,6 +46,8 @@ desktop_commands! {
 
     generate_schedule(generation::GenerateScheduleRequest) -> generation::GenerationResult
         => generation::generate_schedule [clock],
+    rebuild_schedule(generation::RebuildRequest) -> generation::RebuildResult
+        => generation::rebuild_schedule [clock],
     preview_week_copy(crate::week_copy::Request) -> crate::week_copy::Preview
         => crate::week_copy::preview,
     create_week_copy(crate::week_copy::Confirm) -> schedules::Schedule

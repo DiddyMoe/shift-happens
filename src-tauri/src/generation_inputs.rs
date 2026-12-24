@@ -4,6 +4,7 @@ use crate::{
     employees::{self, Employee, RulePeriod},
     entry_intervals::touched_days,
     error::{AppError, AppResult, ErrorCode},
+    generation::{Ingredients, Surroundings},
     generation_snapshot::{
         ASSIGNMENT_LIMIT, CapturedSetting, GENERATOR_VERSION, GenerationSettingsSnapshot,
         SelectedCoverage,
@@ -250,6 +251,8 @@ pub struct GenerationReadiness {
     pub capacity: Capacity,
     #[serde(flatten)]
     summary: PreflightSummary,
+    #[serde(flatten)]
+    ingredients: Ingredients,
 }
 
 #[derive(Serialize)]
@@ -290,11 +293,25 @@ impl std::ops::Deref for Inputs {
 pub(crate) struct Preflight(Inputs);
 
 impl Preflight {
-    // Only the readiness screen displays capacity. Sweep compact lines before
-    // expansion and keep this work out of generation and week-copy writes.
-    pub(crate) fn into_readiness(self) -> AppResult<GenerationReadiness> {
+    // Only the readiness screen displays capacity and what goes in. Sweep
+    // compact lines before expansion and keep this work out of generation and
+    // week-copy writes.
+    pub(crate) fn into_readiness(
+        self,
+        start: LocalDate,
+        end: LocalDate,
+        surroundings: Surroundings,
+    ) -> AppResult<GenerationReadiness> {
         Ok(GenerationReadiness {
             capacity: capacity(&self.0.slots, self.0.employees.len())?,
+            ingredients: Ingredients::count(
+                &self.0.slots,
+                &self.0.employees,
+                &self.0.policy,
+                start,
+                end,
+                surroundings,
+            )?,
             summary: self.0.summary,
         })
     }
@@ -680,7 +697,7 @@ fn coverage_bounds(
     Ok((line_count, actual_first, actual_last))
 }
 
-fn partial_minimum_periods(
+pub(crate) fn partial_minimum_periods(
     start: LocalDate,
     end: LocalDate,
     employees: &[Employee],

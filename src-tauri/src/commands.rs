@@ -472,6 +472,32 @@ async fn validate_schedule(
 }
 
 #[tauri::command]
+async fn build_print_pages(
+    state: tauri::State<'_, AppState>,
+    request: crate::print_pages::PagesRequest,
+) -> Result<CommandResult<crate::print_pages::PrintPages>, ()> {
+    logged(
+        "build_print_pages",
+        crate::print_pages::build(&state.paths, request)
+            .await
+            .into(),
+    )
+}
+
+#[tauri::command]
+async fn preview_rule_changes(
+    state: tauri::State<'_, AppState>,
+    request: crate::validation_snapshot::RulePreviewRequest,
+) -> Result<CommandResult<crate::validation::ValidationResult>, ()> {
+    logged(
+        "preview_rule_changes",
+        crate::validation_snapshot::preview_rule_changes(&state.paths, request)
+            .await
+            .into(),
+    )
+}
+
+#[tauri::command]
 async fn get_schedule_dashboard(
     state: tauri::State<'_, AppState>,
     include_older: Option<bool>,

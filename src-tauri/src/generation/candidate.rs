@@ -42,6 +42,12 @@ pub(crate) struct Rank {
     whole_assignments: i64,
     pub minimum_incomplete: bool,
 }
+impl Rank {
+    /// Without this shift the person is short of their minimum hours or shifts.
+    pub(super) fn below_minimum(&self) -> bool {
+        self.minimum == MinimumStatus::Below
+    }
+}
 
 pub(crate) struct Candidate {
     pub rank: Rank,

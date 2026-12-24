@@ -11,7 +11,7 @@ use crate::{
     metadata::validate_revision,
     position_restrictions::PositionRestriction,
     schedule_sources,
-    settings::{REGISTRY, SettingView},
+    settings::{REGISTRY, SettingValue, SettingView},
     template_restrictions::TemplateRestriction,
     validation::{ValidationLimits, ValidationResult, validate_snapshot},
 };
@@ -62,6 +62,9 @@ pub struct ValidationSnapshot {
     pub(crate) settings_bad: Vec<String>,
     pub(crate) rule_sources: crate::scheduling_rules::RuleSources,
     pub(crate) source_problems: Vec<SourceProblem>,
+    /// Whole approved days off within the schedule's dates, also for employees
+    /// with no shifts. They explain a low total and never enter a rule.
+    pub(crate) time_off: Vec<(String, LocalDate, LocalDate)>,
     pub(crate) stopped: Option<(&'static str, usize, usize)>,
     pub(crate) limits: ValidationLimits,
 }
@@ -78,6 +81,7 @@ fn empty(id: &str, limits: ValidationLimits) -> ValidationSnapshot {
         settings_bad: Vec::new(),
         rule_sources: Default::default(),
         source_problems: Vec::new(),
+        time_off: Vec::new(),
         stopped: None,
         limits,
     }
@@ -315,6 +319,7 @@ pub async fn load_validation_snapshot(
             None => snapshot.settings_bad.push(def.key.to_owned()),
         }
     }
+    snapshot.time_off = approved_days_off(tx, start, end).await?;
     // Zero-assignment employees still need workload configuration, but their
     // availability and restriction sources cannot affect an assignment here.
     let assigned_ids = snapshot
@@ -567,6 +572,31 @@ pub async fn load_validation_snapshot(
     }
     Ok(snapshot)
 }
+async fn approved_days_off(
+    tx: &mut Transaction<'_, Sqlite>,
+    start: LocalDate,
+    end: LocalDate,
+) -> AppResult<Vec<(String, LocalDate, LocalDate)>> {
+    // Unreadable dates are reported where they matter, with the shifts.
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT employee_id,start_date,end_date FROM pto_entries
+         WHERE status='approved' AND active_status='active' AND archived_at IS NULL
+           AND is_full_day=1 AND start_date<=?2 AND end_date>=?1
+         ORDER BY start_date,id LIMIT 10000",
+    )
+    .bind(start.format())
+    .bind(end.format())
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, first, last)| {
+            let first = LocalDate::parse(&first).ok()?.max(start);
+            let last = LocalDate::parse(&last).ok()?.min(end);
+            Some((id, first, last))
+        })
+        .collect())
+}
 async fn load_rows(
     tx: &mut Transaction<'_, Sqlite>,
     budget: &mut SourceRowBudget,
@@ -698,6 +728,52 @@ pub async fn validate_schedule(
     paths: &DatabasePaths,
     schedule_id: &str,
 ) -> AppResult<ValidationResult> {
+    validate_with(paths, schedule_id, Vec::new()).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleChange {
+    key: String,
+    value: Option<SettingValue>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RulePreviewRequest {
+    id: String,
+    changes: Vec<RuleChange>,
+}
+
+/// Validates a schedule as if `changes` had been saved. Nothing is written.
+pub async fn preview_rule_changes(
+    paths: &DatabasePaths,
+    request: RulePreviewRequest,
+) -> AppResult<ValidationResult> {
+    let mut changes = Vec::with_capacity(request.changes.len());
+    for change in request.changes {
+        let def = REGISTRY
+            .iter()
+            .find(|def| {
+                def.key == change.key && def.editable && SNAPSHOT_SETTINGS.contains(&def.key)
+            })
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::InvalidSetting,
+                    "This setting is not a scheduling rule.",
+                )
+            })?;
+        def.validate(change.value.as_ref())?;
+        changes.push((def.key, change.value));
+    }
+    validate_with(paths, &request.id, changes).await
+}
+
+async fn validate_with(
+    paths: &DatabasePaths,
+    schedule_id: &str,
+    changes: Vec<(&'static str, Option<SettingValue>)>,
+) -> AppResult<ValidationResult> {
     crate::text::normalize_required_text(schedule_id)?;
     let mut connection = database::open_validation_reader(paths).await?;
     // Every exit (including failed loads) ends the read transaction and closes
@@ -710,7 +786,12 @@ pub async fn validate_schedule(
         result
     }
     .await;
-    let snapshot = database::close_after(connection, loaded).await?;
+    let mut snapshot = database::close_after(connection, loaded).await?;
+    for (key, value) in changes {
+        if let Some(setting) = snapshot.settings.iter_mut().find(|s| s.key == key) {
+            setting.value = value;
+        }
+    }
     tauri::async_runtime::spawn_blocking(move || validate_snapshot(snapshot))
         .await
         .map_err(|_| {

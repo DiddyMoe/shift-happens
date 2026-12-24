@@ -566,6 +566,7 @@ pub async fn finalize_schedule(
         schedule.finalized_once = true;
         advance_source_metadata(&mut schedule.revision, &mut schedule.updated_at, clock)?;
         save_lifecycle(&mut tx, &schedule, request.expected_revision).await?;
+        crate::accepted_findings::keep_only(&mut tx, &schedule.id, &required).await?;
         let warnings = commit_lifecycle(tx, &schedule.id).await?;
         Ok(CommandResult::Success {
             data: FinalizationOutcome {

@@ -17,6 +17,7 @@ use crate::{
         ANALYSIS_EMPLOYEE_LIMIT, ANALYSIS_SOURCE_LIMIT, ExpandedIntervalBudget, LocalDate,
     },
     rule_facts::MaterialFacts,
+    schedule_assignments::Assignment,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -62,6 +63,7 @@ macro_rules! codes {
         pub enum ValidationCode { $($variant),+ }
         impl ValidationCode {
             pub fn as_str(self)->&'static str { match self { $(Self::$variant=>$wire),+ } }
+            pub fn named(name: &str)->Option<Self> { [$(Self::$variant),+].into_iter().find(|code| code.as_str() == name) }
             pub fn severity(self)->Severity { match self { $(Self::$variant=>Severity::$severity),+ } }
             pub fn message(self)->&'static str { match self { $(Self::$variant=>$message),+ } }
             fn table()->Vec<CodeDescription> { vec![$(CodeDescription { code:Self::$variant,severity:Severity::$severity,message:$message }),+] }
@@ -149,6 +151,45 @@ pub struct ValidationResult {
     pub truncated: bool,
     pub complete: bool,
     pub codes: Vec<CodeDescription>,
+    /// Present only when no missing or damaged fact held back any check.
+    pub checked: Option<CheckedFacts>,
+}
+/// What the checks covered. The review page states what is already fine from
+/// these facts. They never enter a finding's identity.
+#[derive(Default, Serialize)]
+pub struct CheckedFacts {
+    pub shifts: usize,
+    pub assigned_shifts: usize,
+    /// Assigned shifts checked against their employee's own rules.
+    pub evaluated_shifts: usize,
+    /// Those whose employee prefers a time of day.
+    pub preference_shifts: usize,
+    /// Assigned shifts added by hand, which the rest rule leaves out.
+    pub rest_exempt_shifts: usize,
+    pub rest_gaps: usize,
+    pub workweeks: usize,
+    pub minimum_periods: usize,
+    pub overtime_minutes: i64,
+    pub consecutive_days: i64,
+    pub rest_minutes: i64,
+    /// Whether rest is checked after every shift, or only after recovery shifts.
+    pub rest_after_every_shift: bool,
+    pub hours: Option<HoursBalance>,
+    /// Minimum-hours findings that approved time off accounts for.
+    pub time_off_findings: Vec<String>,
+}
+/// Every hour minimum checked in one run of whole periods, against all paid
+/// hours of the shifts on the same days. When the minimums are larger, the
+/// difference stays short no matter who works which shift.
+#[derive(Serialize)]
+pub struct HoursBalance {
+    pub start_date: String,
+    pub end_date_exclusive: String,
+    pub days: i64,
+    pub employees: usize,
+    pub minimum_minutes: i64,
+    pub shift_minutes: i64,
+    pub open_minutes: i64,
 }
 #[derive(Default)]
 struct Target {
@@ -189,6 +230,62 @@ impl Target {
         }
     }
 }
+/// What a finding's identity is made of.
+fn material(code: C, schedule: &str, target: &Target, context: &Value) -> AppResult<MaterialFacts> {
+    let mut facts = MaterialFacts::new("validate_schedule", code.as_str());
+    facts.text(schedule);
+    for value in [
+        &target.employee,
+        &target.assignment,
+        &target.counterpart,
+        &target.date,
+        &target.actual,
+    ] {
+        facts.text(value.as_deref().unwrap_or(""));
+    }
+    let mut material = context.clone();
+    if let Some(m) = material.as_object_mut() {
+        m.remove("policy_revisions");
+    }
+    facts.text(
+        &serde_json::to_string(&material)
+            .map_err(|_| crate::generation_inputs::arithmetic_error())?,
+    );
+    Ok(facts)
+}
+fn open_shift_context(
+    date: Option<String>,
+    start: Option<&str>,
+    end: Option<&str>,
+    coverage_item: Option<&str>,
+    slot: Option<i64>,
+) -> Value {
+    json!({
+        "operational_date": date,
+        "actual_start": start,
+        "actual_end": end,
+        "coverage_item_id": coverage_item,
+        "slot_index": slot
+    })
+}
+/// The identity of the warning that this shift has while it is open.
+pub(crate) fn open_shift_finding(row: &Assignment) -> AppResult<String> {
+    let shift = &row.structure;
+    let context = open_shift_context(
+        Some(shift.schedule_date.clone()),
+        Some(&shift.actual_start_datetime),
+        Some(&shift.actual_end_datetime),
+        shift.coverage_item_id.as_deref(),
+        Some(shift.coverage_slot_index_snapshot),
+    );
+    let target = Target {
+        assignment: Some(row.id.clone()),
+        date: Some(shift.schedule_date.clone()),
+        actual: Some(shift.actual_start_datetime.clone()),
+        ..Target::default()
+    };
+    Ok(material(C::OpenShift, &row.schedule_id, &target, &context)?.finish())
+}
 struct Output {
     schedule: String,
     findings: Vec<ValidationFinding>,
@@ -196,6 +293,9 @@ struct Output {
     limit: usize,
     truncated: bool,
     incomplete: bool,
+    checked: Option<CheckedFacts>,
+    rest_gaps: usize,
+    time_off_findings: Vec<String>,
 }
 impl Output {
     fn new(id: &str, limit: usize) -> Self {
@@ -206,6 +306,9 @@ impl Output {
             limit: limit.clamp(1, VALIDATION_OUTPUT_LIMIT),
             truncated: false,
             incomplete: false,
+            checked: None,
+            rest_gaps: 0,
+            time_off_findings: Vec::new(),
         }
     }
     fn emit(
@@ -239,25 +342,7 @@ impl Output {
             self.truncated = true;
             return Ok(false);
         }
-        let mut facts = MaterialFacts::new("validate_schedule", code.as_str());
-        facts.text(&self.schedule);
-        for value in [
-            &target.employee,
-            &target.assignment,
-            &target.counterpart,
-            &target.date,
-            &target.actual,
-        ] {
-            facts.text(value.as_deref().unwrap_or(""));
-        }
-        let mut material = context.clone();
-        if let Some(m) = material.as_object_mut() {
-            m.remove("policy_revisions");
-        }
-        facts.text(
-            &serde_json::to_string(&material)
-                .map_err(|_| crate::generation_inputs::arithmetic_error())?,
-        );
+        let mut facts = material(code, &self.schedule, &target, &context)?;
         extra(&mut facts)?;
         self.findings.push(ValidationFinding {
             id: facts.finish(),
@@ -340,6 +425,7 @@ impl Output {
                 .count(),
             truncated: self.truncated,
             complete: !self.truncated && !self.incomplete,
+            checked: self.checked.filter(|_| !self.truncated && !self.incomplete),
             findings: self.findings,
             codes: C::table(),
         })
@@ -652,16 +738,35 @@ pub fn validate_snapshot(mut snapshot: ValidationSnapshot) -> AppResult<Validati
     let Some(chronological) = workload::overlaps(&mut out, &rows, &assignments)? else {
         return out.finish();
     };
+    let evaluated_shifts = evaluated.shifts(&rows);
+    let preference_shifts = evaluated.preference_shifts(&snapshot, &rows);
     if !rules::warnings(&mut out, &snapshot, &rows, policy, indexes, evaluated)? {
         return out.finish();
     }
     if let Some((policy, totals)) = periods {
-        if !workload::period_warnings(&mut out, &snapshot, &assignments, policy, &totals)?
+        if !workload::period_warnings(&mut out, &snapshot, &rows, &assignments, policy, &totals)?
             || !workload::daily_warnings(&mut out, &snapshot, &rows, &assignments, policy)?
+            || !workload::rest_warnings(&mut out, &snapshot, &rows, &chronological, policy)?
         {
             return out.finish();
         }
-        workload::rest_warnings(&mut out, &snapshot, &rows, &chronological, policy)?;
+        if assignments.reliable() && snapshot.employee_bad.is_empty() {
+            let assigned = |row: &&Checked| row.employee.is_some();
+            out.checked = Some(CheckedFacts {
+                shifts: rows.len(),
+                assigned_shifts: rows.iter().filter(assigned).count(),
+                evaluated_shifts,
+                preference_shifts,
+                rest_exempt_shifts: rows.iter().filter(assigned).filter(|r| r.manual()).count(),
+                rest_gaps: out.rest_gaps,
+                overtime_minutes: policy.overtime,
+                consecutive_days: policy.consecutive,
+                rest_minutes: policy.rest,
+                rest_after_every_shift: policy.quick,
+                time_off_findings: std::mem::take(&mut out.time_off_findings),
+                ..workload::balance(&snapshot, &rows, &totals)
+            });
+        }
     }
     out.finish()
 }

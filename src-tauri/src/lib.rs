@@ -1,3 +1,4 @@
+mod accepted_findings;
 mod availability_pto;
 mod availability_rules;
 mod backup;
@@ -29,6 +30,7 @@ mod local_values;
 mod metadata;
 mod position_restrictions;
 mod positions;
+mod print_pages;
 mod records;
 mod restore;
 mod roster_import;
