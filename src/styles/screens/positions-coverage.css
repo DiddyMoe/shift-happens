@@ -44,7 +44,26 @@
     font-size: 13.5px;
   }
 
+  /* The result of the last change. Its place is kept, so nothing moves. */
+  .pc-result {
+    display: flex;
+    flex: 1 1 140px;
+    min-width: 0;
+    min-height: 21px;
+  }
+  .pc-result .tag {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fluent-card-head .pc-result {
+    justify-content: flex-end;
+  }
+
   /* Coverage items table */
+  .pc-items-result {
+    margin: -10px 0 4px;
+  }
   .pc-items-table {
     min-width: 860px;
   }

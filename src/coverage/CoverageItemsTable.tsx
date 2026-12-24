@@ -7,6 +7,7 @@ import {
   LoadError,
   RecordFeedback,
   RecordFilterSelect,
+  SaveStatusPill,
 } from "../RecordControls";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
@@ -249,9 +250,15 @@ export function CoverageItemsTable({
           </button>
         </div>
       </header>
+      {/* Always takes its line, so a result never moves the row under the
+          pointer between two presses of a stepper. */}
+      <p className="pc-result pc-items-result">
+        <SaveStatusPill dirty={false} feedback={feedback} />
+      </p>
       <RecordFeedback
         feedback={feedback}
         busy={busy}
+        errorsOnly
         onReload={() => {
           setDraft(null);
           setFeedback(null);

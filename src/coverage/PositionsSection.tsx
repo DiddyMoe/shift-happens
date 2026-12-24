@@ -240,7 +240,7 @@ export function PositionsSection({
       <RecordFeedback
         feedback={feedback}
         busy={busy}
-        errorsOnly={draft !== null}
+        errorsOnly
         onReload={reload}
       />
       <div className="split">
@@ -344,6 +344,11 @@ export function PositionsSection({
             <div className="fluent-card pc-overview-card">
               <div className="fluent-card-head">
                 <h3 className="pc-title">Board order overview</h3>
+                {/* Beside the list, so moving a position twice in a row
+                    doesn't press another one. */}
+                <span className="pc-result">
+                  <SaveStatusPill dirty={false} feedback={feedback} />
+                </span>
                 <span className="tag">{activeOrdered.length} active</span>
               </div>
               <div className="fluent-card-body">
