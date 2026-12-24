@@ -990,7 +990,8 @@ Canceled, failed and unchanged operations keep the existing history.
 - `editor_analysis/findings.rs` lists the warnings for incoming employees.
   Shortfall and PTO previews check that list without building detailed evidence.
   Swap analysis checks both incoming employees against the vacated workload
-  before considering the net change to each outgoing employee's minimum.
+  before considering the net change to each outgoing employee's minimum. The
+  hours shown from before the swap still include the shift the person gives up.
 - Supports assign, mark open, note, lock, unlock and swap. The editor and
   writer use `EditableTarget::changes` to distinguish unchanged values from
   edits that require an unlock. A swap checks both assignment revisions and

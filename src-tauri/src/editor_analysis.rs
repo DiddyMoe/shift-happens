@@ -896,9 +896,28 @@ impl Replacement {
             }
         }
         if let Some(target) = target {
-            self.evaluate_target(target, operation, same, &mut result)?;
+            self.evaluate_target(target, operation, same, None, &mut result)?;
         }
         result.finish()
+    }
+
+    /// Paid minutes the person has in the slot's period before the change. The
+    /// workloads leave out a shift they give up for this one.
+    fn paid_before(
+        &self,
+        state: &Workload,
+        gives_up: Option<usize>,
+        period: RulePeriod,
+    ) -> AppResult<i64> {
+        let slot = &self.rules.slots[self.index];
+        let paid = state.total(slot, period)?.paid;
+        if let Some(index) = gives_up {
+            let lost = &self.rules.slots[index];
+            if lost.period(period)?.start == slot.period(period)?.start {
+                return add(paid, state.paid(lost, index)?.of(period));
+            }
+        }
+        Ok(paid)
     }
 
     fn evaluate_target(
@@ -906,6 +925,7 @@ impl Replacement {
         target: &str,
         operation: &str,
         same: bool,
+        gives_up: Option<usize>,
         result: &mut Analysis,
     ) -> AppResult<()> {
         let Some(employee_index) = self
@@ -928,8 +948,7 @@ impl Replacement {
         // Time shared with another of the person's shifts is paid once.
         let added = state.paid(slot, self.index)?;
         let whole = state.whole.projected(added.whole)?;
-        let before_week = state.total(slot, RulePeriod::Week)?;
-        let week = before_week.projected(added.week)?;
+        let week = state.total(slot, RulePeriod::Week)?.projected(added.week)?;
         result.projected_paid_minutes = whole.paid;
         result.projected_assignment_count = whole.assignments;
         result.weekly_paid_minutes = week.paid;
@@ -971,7 +990,7 @@ impl Replacement {
             Err(e) => return Err(e),
             Ok(Err(_)) => return Err(arithmetic_error()),
             Ok(Ok(candidate)) => {
-                self.add_findings(operation, state, candidate, before_week.paid, result)?
+                self.add_findings(operation, state, candidate, gives_up, result)?
             }
         }
         Ok(())
@@ -997,7 +1016,7 @@ impl Replacement {
 
         // Both shifts are already absent from the workloads. Evaluate just
         // the incoming employees here, then check net losses below.
-        for (index, target) in legs {
+        for ((index, target), (other, _)) in [(legs[0], legs[1]), (legs[1], legs[0])] {
             self.index = index;
             let row = &self.rows[index];
             if row.locked && row.assigned_employee_id.as_deref() != target {
@@ -1010,8 +1029,10 @@ impl Replacement {
                 )?);
             }
             let Some(target) = target else { continue };
+            let gives_up =
+                (self.rows[other].assigned_employee_id.as_deref() == Some(target)).then_some(other);
             let mut leg = Analysis::default();
-            self.evaluate_target(target, operation, false, &mut leg)?;
+            self.evaluate_target(target, operation, false, gives_up, &mut leg)?;
             let mut leg = leg.finish()?;
             // Two people can be involved, so each finding says whose it is.
             for finding in leg.blockers.iter_mut().chain(&mut leg.warnings) {

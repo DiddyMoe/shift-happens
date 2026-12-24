@@ -228,6 +228,7 @@ impl Replacement {
         operation: &str,
         employee: &Employee,
         state: &Workload,
+        gives_up: Option<usize>,
         reason: ExclusionReason,
     ) -> AppResult<Finding> {
         let target = &employee.id;
@@ -250,14 +251,15 @@ impl Replacement {
                     .rules
                     .policy
                     .period(slot.date, employee.data.maximum_period)?;
-                let before = state.total(slot, employee.data.maximum_period)?.paid;
+                let before = self.paid_before(state, gives_up, employee.data.maximum_period)?;
+                let kept = state.total(slot, employee.data.maximum_period)?.paid;
                 // Same pay-once delta the eligibility check used.
                 let added = state
                     .paid(slot, self.index)?
                     .of(employee.data.maximum_period);
                 (
                     ValidationCode::MaximumPaidMinutesExceeded.as_str(),
-                    json!({"period_start":period.start.format(),"period_end_exclusive":period.end_exclusive.format(),"maximum_paid_minutes":employee.data.maximum_paid_minutes,"before_paid_minutes":before,"after_paid_minutes":add(before,added)?}),
+                    json!({"period_start":period.start.format(),"period_end_exclusive":period.end_exclusive.format(),"maximum_paid_minutes":employee.data.maximum_paid_minutes,"before_paid_minutes":before,"after_paid_minutes":add(kept,added)?}),
                 )
             }
             // A double shift, for example: staying on after a
@@ -303,7 +305,7 @@ impl Replacement {
         operation: &str,
         state: &Workload,
         mut candidate: Candidate,
-        before_week_paid: i64,
+        gives_up: Option<usize>,
         result: &mut Analysis,
     ) -> AppResult<()> {
         let employee = &self.rules.employees[candidate.employee];
@@ -325,7 +327,7 @@ impl Replacement {
                 TargetWarning::Override(reason) => {
                     result
                         .warnings
-                        .push(self.override_finding(operation, employee, state, reason)?);
+                        .push(self.override_finding(operation, employee, state, gives_up, reason)?);
                     continue;
                 }
                 TargetWarning::SameDay => {
@@ -359,7 +361,7 @@ impl Replacement {
                     json!({
                         "period_start":result.workweek_start,
                         "period_end_exclusive":result.workweek_end_exclusive,
-                        "before_paid_minutes":before_week_paid,
+                        "before_paid_minutes":self.paid_before(state, gives_up, RulePeriod::Week)?,
                         "after_paid_minutes":result.weekly_paid_minutes,
                         "threshold_minutes":self.rules.policy.overtime,
                         "excess_minutes":result.weekly_overtime_minutes
