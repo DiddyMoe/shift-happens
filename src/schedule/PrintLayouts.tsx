@@ -3,7 +3,12 @@ import { PrintIcon } from "../components/icons";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { useScheduleChanged } from "../hooks/useScheduleChanged";
 import { useAnnouncement } from "../lib/announce";
-import { buildPrintDto, type PrintLayoutMode } from "../lib/exports";
+import {
+  buildPrintDto,
+  type PagesChoice,
+  type PrintLayoutMode,
+} from "../lib/exports";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
 import type { Weekday } from "../lib/ipc";
 import type { Schedule } from "../lib/schedules";
 import { plural } from "../lib/text";
@@ -21,6 +26,12 @@ import {
   type WallSize,
 } from "./PrintPreview";
 
+/** Which of these layouts to show, and the text size of the weekly grid. */
+export interface LayoutChoice {
+  readonly mode: PrintLayoutMode;
+  readonly size: WallSize;
+}
+
 /** The longer printouts: a table for each week, a list of shifts, or the full
  * record with notes. They print from the page itself, over several sheets. */
 export function PrintLayouts({
@@ -28,6 +39,11 @@ export function PrintLayouts({
   schedule,
   onReload,
   weekStart,
+  choice,
+  onChoose,
+  pagesPaper,
+  onPaper,
+  back,
   onExport,
   onBack,
 }: {
@@ -35,12 +51,18 @@ export function PrintLayouts({
   weekStart: Weekday;
   unsavedNotes: number;
   onReload: () => void;
+  choice: LayoutChoice;
+  onChoose: (choice: LayoutChoice) => void;
+  /** The paper of the wall page and the calendars, which the weekly grid shares. */
+  pagesPaper: PagesChoice["paper"];
+  onPaper: (paper: PagesChoice["paper"]) => void;
+  /** Names the page that `onBack` returns to. */
+  back: string;
   onExport: () => void;
   onBack: () => void;
 }) {
-  const [layoutMode, setLayoutMode] = useState<PrintLayoutMode>("wall_grid");
-  const [paper, setPaper] = useState<WallPaper>("Letter");
-  const [size, setSize] = useState<WallSize>("standard");
+  const { mode: layoutMode, size } = choice;
+  const paper: WallPaper = pagesPaper === "a4" ? "A4" : "Letter";
   const [wallMeta, setWallMeta] = useState<WallPreviewMeta | null>(null);
   const [zoomMode, setZoomMode] = useState<"fit" | "100" | "125">("fit");
   const [stageWidth, setStageWidth] = useState(960);
@@ -116,24 +138,63 @@ export function PrintLayouts({
   useAnnouncement(loading ? "Preparing print preview…" : null);
   useAnnouncement(notice, "assertive");
 
+  function chooseLayout(mode: PrintLayoutMode) {
+    if (mode === layoutMode) return;
+    onChoose({ ...choice, mode });
+    // The next layout opens at its top.
+    setActiveWeek(0);
+  }
+
+  /** Marks the week that shows the most of itself. A marked week keeps the
+   * mark while no other shows more, because a short last week can't reach the
+   * top of the preview. */
+  function markWeekInView() {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const height = stage.clientHeight;
+    const top = stage.getBoundingClientRect().top;
+    const shown = [
+      ...stage.querySelectorAll<HTMLElement>("[data-wall-week]"),
+    ].map((sheet) => {
+      const box = sheet.getBoundingClientRect();
+      const visible =
+        Math.min(box.bottom, top + height) - Math.max(box.top, top);
+      // In whole percent, so a part of a pixel makes no difference.
+      return Math.round((100 * visible) / Math.min(box.height, height));
+    });
+    if (!shown.length) return;
+    const most = Math.max(...shown);
+    setActiveWeek((week) =>
+      shown[week] === most ? week : shown.indexOf(most),
+    );
+  }
+
   function jumpToWeek(index: number) {
     setActiveWeek(index);
     const target = stageRef.current?.querySelector<HTMLElement>(
       `[data-wall-week="${index}"]`,
     );
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const reduce = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    target?.scrollIntoView({
+      behavior: reduce ? "instant" : "smooth",
+      block: "start",
+    });
   }
 
   return (
     <>
       <PrintBar
-        back="Wall page"
+        back={back}
         onBack={onBack}
         title="Print another layout"
         info={
-          wallMeta && preview && layoutMode === "wall_grid"
-            ? `${plural(wallMeta.pages, "page")}, landscape ${paper}`
-            : "Landscape Letter"
+          layoutMode !== "wall_grid"
+            ? "Landscape Letter"
+            : wallMeta && preview
+              ? `${plural(wallMeta.pages, "page")}, landscape ${paper}`
+              : `Landscape ${paper}`
         }
       >
         <button type="button" className="btn" onClick={onExport}>
@@ -166,7 +227,7 @@ export function PrintLayouts({
                   type="button"
                   aria-pressed={layoutMode === "wall_grid"}
                   title="Staff copy · One table for each week"
-                  onClick={() => setLayoutMode("wall_grid")}
+                  onClick={() => chooseLayout("wall_grid")}
                 >
                   Weekly grid
                 </button>
@@ -174,7 +235,7 @@ export function PrintLayouts({
                   type="button"
                   aria-pressed={layoutMode === "summary"}
                   title="Compact summary table"
-                  onClick={() => setLayoutMode("summary")}
+                  onClick={() => chooseLayout("summary")}
                 >
                   Summary
                 </button>
@@ -182,7 +243,7 @@ export function PrintLayouts({
                   type="button"
                   aria-pressed={layoutMode === "details"}
                   title="Manager detail · Full shift log"
-                  onClick={() => setLayoutMode("details")}
+                  onClick={() => chooseLayout("details")}
                 >
                   Full log
                 </button>
@@ -205,14 +266,14 @@ export function PrintLayouts({
                     role="group"
                     aria-label="Landscape paper"
                   >
-                    {(["Letter", "A4"] as const).map((option) => (
+                    {(["letter", "a4"] as const).map((option) => (
                       <button
                         key={option}
                         type="button"
-                        aria-pressed={paper === option}
-                        onClick={() => setPaper(option)}
+                        aria-pressed={pagesPaper === option}
+                        onClick={() => onPaper(option)}
                       >
-                        {option}
+                        {option === "a4" ? "A4" : "Letter"}
                       </button>
                     ))}
                   </div>
@@ -236,7 +297,7 @@ export function PrintLayouts({
                         key={value}
                         type="button"
                         aria-pressed={size === value}
-                        onClick={() => setSize(value)}
+                        onClick={() => onChoose({ ...choice, size: value })}
                       >
                         {label}
                       </button>
@@ -300,14 +361,25 @@ export function PrintLayouts({
         </aside>
 
         <div className="print-studio-canvas">
-          <div ref={stageRef} className="print-studio-stage">
+          <div
+            ref={stageRef}
+            className="print-studio-stage"
+            onScrollEnd={markWeekInView}
+          >
             {loading && <p className="status-line">Preparing print preview…</p>}
             {changed && <ScheduleChanged onReload={onReload} />}
             {failure && <Failure error={failure} onRetry={retry} />}
             {notice && (
               <div className="notice notice-error export-controls">
                 <p>{notice}</p>
-                <button type="button" className="btn btn-sm" onClick={retry}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={(event) => {
+                    focusNearestHeading(event);
+                    retry();
+                  }}
+                >
                   Try again
                 </button>
               </div>
@@ -328,7 +400,11 @@ export function PrintLayouts({
                   paper={paper}
                   size={size}
                   previewZoom={effectiveZoom}
-                  onWallMetaChange={setWallMeta}
+                  onWallMetaChange={(meta) => {
+                    setWallMeta(meta);
+                    // A new zoom, paper or text size moves the weeks.
+                    markWeekInView();
+                  }}
                 />
               </div>
             )}

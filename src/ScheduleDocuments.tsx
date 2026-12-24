@@ -41,7 +41,7 @@ import {
   UnsavedNotesNotice,
 } from "./schedule/OutputNotices";
 import { ScheduleStatusTag } from "./schedule/PlanTags";
-import { PrintLayouts } from "./schedule/PrintLayouts";
+import { PrintLayouts, type LayoutChoice } from "./schedule/PrintLayouts";
 import { PrintPages } from "./schedule/PrintPages";
 
 function Subject({ schedule }: { schedule: Schedule }) {
@@ -534,6 +534,11 @@ export function PrintDialog({
     week_start: weekStart,
     people: null,
   }));
+  // Held here, like the pages' choice, so it lasts until Print is closed.
+  const [layout, setLayout] = useState<LayoutChoice>({
+    mode: "wall_grid",
+    size: "standard",
+  });
   const save = useFileSave<ExportFile>("Export");
   const { busy, confirmation } = save;
   const content = useRef<HTMLDivElement>(null);
@@ -579,6 +584,11 @@ export function PrintDialog({
               weekStart={weekStart}
               unsavedNotes={unsavedNotes}
               onReload={onReload}
+              choice={layout}
+              onChoose={setLayout}
+              pagesPaper={choice.paper}
+              onPaper={(paper) => setChoice({ ...choice, paper })}
+              back={choice.kind === "wall" ? "Wall page" : "Calendars"}
               onExport={onExport}
               onBack={() => show("pages")}
             />
