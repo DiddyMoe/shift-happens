@@ -14,7 +14,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool, Transaction};
+use sqlx::{FromRow, Sqlite, SqlitePool, Transaction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
@@ -340,33 +340,58 @@ pub struct ScheduleDashboard {
     pub older: Vec<Schedule>,
     pub employee_minutes: Option<std::collections::BTreeMap<String, i64>>,
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShiftCountsRequest {
+    pub schedule_ids: Vec<String>,
+}
+#[derive(Serialize)]
+pub struct ShiftCount {
+    pub schedule_id: String,
+    pub open: i64,
+    pub total: i64,
+}
+/// For pages that show only the counts. A schedule that no longer exists is left out.
+pub async fn shift_counts(
+    pool: &SqlitePool,
+    request: ShiftCountsRequest,
+) -> AppResult<Vec<ShiftCount>> {
+    let mut tx = pool.begin().await?;
+    let counts = count_shifts(&mut tx, request.schedule_ids.iter().map(String::as_str)).await?;
+    tx.rollback().await?;
+    Ok(counts)
+}
 /// Count all slots minus filled slots. The slot index and the partial
 /// schedule_assigned_staff index cover both counts without reading snapshots.
-async fn open_shift_counts(
+async fn count_shifts(
     tx: &mut Transaction<'_, Sqlite>,
-    schedules: &[&Schedule],
-) -> AppResult<Vec<(String, i64)>> {
-    if schedules.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut query = QueryBuilder::<Sqlite>::new(
-        "SELECT slots.schedule_id, count(*) - (
-            SELECT count(*) FROM schedule_assignments AS filled
-            WHERE filled.schedule_id=slots.schedule_id AND filled.open_shift=0
-         ) FROM schedule_assignments AS slots WHERE slots.schedule_id IN (",
-    );
-    let mut ids = query.separated(", ");
-    for schedule in schedules {
-        ids.push_bind(schedule.id.as_str());
-    }
-    ids.push_unseparated(") GROUP BY slots.schedule_id");
-    Ok(query.build_query_as().fetch_all(&mut **tx).await?)
+    ids: impl Iterator<Item = &str>,
+) -> AppResult<Vec<ShiftCount>> {
+    let rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT schedules.id,
+            (SELECT count(*) FROM schedule_assignments AS filled
+             WHERE filled.schedule_id=schedules.id AND filled.open_shift=0),
+            (SELECT count(*) FROM schedule_assignments AS slots
+             WHERE slots.schedule_id=schedules.id)
+         FROM schedules WHERE schedules.id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(crate::schedule_sources::json_ids(ids)?)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(schedule_id, filled, total)| ShiftCount {
+            schedule_id,
+            open: total - filled,
+            total,
+        })
+        .collect())
 }
-fn summary(counts: &[(String, i64)], schedule: Schedule) -> ScheduleSummary {
+fn summary(counts: &[ShiftCount], schedule: Schedule) -> ScheduleSummary {
     let open_shift_count = counts
         .iter()
-        .find(|(id, _)| *id == schedule.id)
-        .map_or(0, |(_, count)| *count);
+        .find(|count| count.schedule_id == schedule.id)
+        .map_or(0, |count| count.open);
     ScheduleSummary {
         schedule,
         open_shift_count,
@@ -417,8 +442,8 @@ pub async fn dashboard(
         CurrentSchedule::Current { schedule, .. } => Some(schedule.as_ref()),
         _ => None,
     };
-    let counted: Vec<&Schedule> = rows.iter().chain(current_schedule).collect();
-    let counts = open_shift_counts(&mut tx, &counted).await?;
+    let counted = rows.iter().chain(current_schedule);
+    let counts = count_shifts(&mut tx, counted.map(|schedule| schedule.id.as_str())).await?;
     let shown = current_schedule.map(|schedule| summary(&counts, schedule.clone()));
     let recent: Vec<_> = rows
         .into_iter()
@@ -506,10 +531,10 @@ pub async fn finalize_schedule(
             request.acknowledged_warning_ids,
             crate::validation::VALIDATION_OUTPUT_LIMIT,
         )?;
-        let open_shift_count = open_shift_counts(&mut tx, &[&schedule])
+        let open_shift_count = count_shifts(&mut tx, std::iter::once(schedule.id.as_str()))
             .await?
             .first()
-            .map_or(0, |(_, count)| *count);
+            .map_or(0, |count| count.open);
         if schedule.status == ScheduleStatus::Final {
             tx.rollback().await?;
             return Ok(CommandResult::NoChange {

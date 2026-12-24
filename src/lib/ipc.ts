@@ -260,6 +260,7 @@ const shareable = new Set([
   "list_schedules",
   "get_schedule_dashboard",
   "list_schedule_assignments",
+  "get_shift_counts",
   "get_assignment_candidates",
   "get_shortfall_matches",
   "preview_availability_series",

@@ -1,10 +1,16 @@
 import { Link } from "react-router";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import type { AttentionSummary } from "../lib/attentionSignals";
-import { isOpen, weekSpanLabel } from "../lib/board";
+import { weekSpanLabel } from "../lib/board";
 import { readCommandResult } from "../lib/ipc";
-import { listAssignments, scheduleHref, type Schedule } from "../lib/schedules";
+import {
+  getShiftCounts,
+  scheduleHref,
+  type SavedShiftCount,
+  type Schedule,
+} from "../lib/schedules";
 import { plural } from "../lib/text";
+import { ownName } from "../year/yearPlan";
 import { countWord, daysBetween, monthDay, weekdayText } from "./words";
 
 /** "Started Sunday", "Starts in 10 days" */
@@ -31,12 +37,11 @@ function targetText(deadline: string, today: string) {
 function ScheduleName({ schedule }: { schedule: Schedule }) {
   const span = weekSpanLabel(schedule.start_date, schedule.end_date);
   const plain = (text: string) => text.replace(/[\s–—-]+/gu, "");
-  const named = [
-    span,
-    monthDay(schedule.start_date) + monthDay(schedule.end_date),
-  ]
-    .map(plain)
-    .includes(plain(schedule.name));
+  const named =
+    ownName(schedule) === null ||
+    [span, monthDay(schedule.start_date) + monthDay(schedule.end_date)]
+      .map(plain)
+      .includes(plain(schedule.name));
   return (
     <p>
       <b>{schedule.name}</b>
@@ -57,12 +62,7 @@ function dueTitle(items: AttentionSummary["dueDrafts"]) {
   return `${countWord(items.length)} ${one ? "schedule is" : "schedules are"} ${state} ${one ? "its" : "their"} publish target`;
 }
 
-interface ShiftCount {
-  readonly total: number;
-  readonly open: number;
-}
-
-function countText(count: ShiftCount | null | undefined) {
+function countText(count: SavedShiftCount | null | undefined) {
   if (count === undefined) return "Counting shifts…";
   if (count === null) return "Couldn't count the open shifts";
   if (count.total === 0) return "No shifts in it yet";
@@ -84,18 +84,9 @@ export function DueSchedules({
       : null,
     async () =>
       new Map(
-        await Promise.all(
-          items.map(async ({ schedule }) => {
-            const count: ShiftCount | null = await listAssignments(schedule.id)
-              .then(readCommandResult)
-              .then((rows) => ({
-                total: rows.length,
-                open: rows.filter(isOpen).length,
-              }))
-              .catch(() => null);
-            return [schedule.id, count] as const;
-          }),
-        ),
+        readCommandResult(
+          await getShiftCounts(items.map(({ schedule }) => schedule.id)),
+        ).map((count) => [count.schedule_id, count]),
       ),
   );
   if (!items.length) return null;
@@ -103,7 +94,11 @@ export function DueSchedules({
     <section className="inbox-card" aria-labelledby="inbox-due">
       <h3 id="inbox-due">{dueTitle(items)}</h3>
       {items.map(({ schedule, deadline }) => {
-        const count = counts.data?.get(schedule.id);
+        // Null once the read is over without a count for it.
+        const count = counts.error
+          ? null
+          : (counts.data?.get(schedule.id) ??
+            (counts.loading ? undefined : null));
         const started = schedule.start_date <= today;
         return (
           <div

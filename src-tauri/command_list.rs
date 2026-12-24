@@ -71,6 +71,8 @@ desktop_commands! {
         => schedules::get_schedule,
     list_schedule_assignments(schedule_assignments::AssignmentListRequest) -> Vec<schedule_assignments::AssignmentView>
         => schedule_assignments::list_assignments,
+    get_shift_counts(schedules::ShiftCountsRequest) -> Vec<schedules::ShiftCount>
+        => schedules::shift_counts,
     update_schedule(schedules::UpdateScheduleRequest) -> schedules::Schedule
         => schedules::update_schedule [clock],
     reopen_schedule(schedules::ReopenScheduleRequest) -> schedules::Schedule

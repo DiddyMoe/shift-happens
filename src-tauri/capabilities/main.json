@@ -131,6 +131,7 @@
     "allow-list-schedules",
     "allow-get-schedule",
     "allow-list-schedule-assignments",
+    "allow-get-shift-counts",
     "allow-update-schedule",
     "allow-reopen-schedule",
     "allow-archive-schedule",

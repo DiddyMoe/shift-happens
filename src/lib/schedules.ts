@@ -162,6 +162,16 @@ export const listEmployeeAssignments = (plan: Schedule, employeeId: string) =>
       expected_revision: plan.revision,
     },
   });
+export interface SavedShiftCount {
+  readonly schedule_id: string;
+  readonly open: number;
+  readonly total: number;
+}
+/** Counts the shifts without loading them. A deleted schedule has no count. */
+export const getShiftCounts = (ids: readonly string[]) =>
+  desktopInvoke<readonly SavedShiftCount[]>("get_shift_counts", {
+    request: { schedule_ids: ids },
+  });
 export const getCurrentSchedule = () =>
   desktopInvoke<CurrentSchedule>("get_current_schedule");
 export const setCurrentSchedule = (
