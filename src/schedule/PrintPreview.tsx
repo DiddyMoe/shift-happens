@@ -18,6 +18,7 @@ import {
   type ExportSnapshot,
   type PrintLayoutMode,
 } from "../lib/exports";
+import { clockAt } from "../lib/handoffWeeks";
 import type { Weekday } from "../lib/ipc";
 import { paidOnce } from "../lib/schedulingPolicy";
 
@@ -164,7 +165,7 @@ function WallGridPreview({
         key: row.detail_key,
         isOpen,
         position: column(row, "Position"),
-        time: `${startsTomorrow ? "+1d " : ""}${from.slice(11, 16)}–${to.slice(11, 16)}`,
+        time: `${startsTomorrow ? "+1d " : ""}${clockAt(from)}–${clockAt(to)}`,
       });
       person.byDate.set(date, items);
       paidRows.push({
