@@ -107,7 +107,10 @@ export function PositionsCoverage() {
   );
 
   return (
-    <section className="page wn-page" aria-labelledby="page-title">
+    <section
+      className={`page wn-page${view === "week" ? "" : " is-form"}`}
+      aria-labelledby="page-title"
+    >
       <DirtyPageGuard
         dirty={unsaved.length > 0}
         guardSearch={edits.dirty}

@@ -480,6 +480,11 @@
     font-size: 21px;
   }
 }
+/* The bar for unsaved changes floats over the end of these views. Not in the
+   layer, because shell.css sets the padding of a narrow window outside it. */
+.wn-page.is-form {
+  padding-bottom: 72px;
+}
 :root[data-theme^="high-contrast"] .wn-cell:not(.is-active, .is-changed) {
   box-shadow: inset 0 0 0 1px var(--tod-line, transparent);
 }
