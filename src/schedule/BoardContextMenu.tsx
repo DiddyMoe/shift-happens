@@ -369,7 +369,7 @@ export function BoardContextMenu({
             </div>
             {!readOnly &&
               onQuickAssign &&
-              menu.openOnDay.slice(0, 5).map((slot) => (
+              menu.openOnDay.map((slot) => (
                 <button
                   key={slot.id}
                   type="button"
