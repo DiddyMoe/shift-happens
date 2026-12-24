@@ -25,19 +25,31 @@ export type OpenShift = (
   isSwap?: boolean,
 ) => void;
 
+/** The findings of a cause that are listed: the first few until all are asked
+ * for, or until the one whose shift was opened from here is further down. */
+function useShortList({ findings }: Cause, opened: string | null) {
+  const [showsAll, setShowsAll] = useState(
+    () => findings.findIndex((f) => f.id === opened) >= SHORT_LIST,
+  );
+  return {
+    visible: showsAll ? findings : findings.slice(0, SHORT_LIST),
+    total: findings.length,
+    showsAll,
+    toggle: () => setShowsAll(!showsAll),
+  };
+}
+
 /** One line for each shift of a cause: its card, what is known, what to do. */
 function ShiftRows({
-  cause,
+  list: { visible, total, showsAll, toggle },
   names,
-  opened,
   describe,
   action,
   disabled,
   onOpen,
 }: {
-  cause: Cause;
+  list: ReturnType<typeof useShortList>;
   names: CauseNames;
-  opened: string | null;
   describe: (
     finding: Finding,
     row: Assignment | undefined,
@@ -47,11 +59,6 @@ function ShiftRows({
   disabled: boolean;
   onOpen: OpenShift;
 }) {
-  const { findings } = cause;
-  const [showsAll, setShowsAll] = useState(
-    () => findings.findIndex((f) => f.id === opened) >= SHORT_LIST,
-  );
-  const visible = showsAll ? findings : findings.slice(0, SHORT_LIST);
   return (
     <>
       <ul className="review-rows">
@@ -91,14 +98,14 @@ function ShiftRows({
           );
         })}
       </ul>
-      {findings.length > SHORT_LIST && (
+      {total > SHORT_LIST && (
         <button
           type="button"
           className="btn-link"
           aria-expanded={showsAll}
-          onClick={() => setShowsAll(!showsAll)}
+          onClick={toggle}
         >
-          {showsAll ? "Show fewer" : `Show all ${findings.length} shifts`}
+          {showsAll ? "Show fewer" : `Show all ${total} shifts`}
         </button>
       )}
     </>
@@ -133,6 +140,44 @@ function useCandidates(rows: readonly Assignment[], schedule: Schedule) {
   return (row: Assignment) => found.get(keyOf(row));
 }
 
+/** Who can work an open shift. The candidates are undefined while they load and
+ * null when they could not be read. */
+function WhoCanWork({
+  row,
+  candidates,
+  names,
+  roster,
+  policy,
+}: {
+  row: Assignment;
+  candidates: readonly Candidate[] | null | undefined;
+  names: CauseNames;
+  roster: AssignmentIndex;
+  policy: SchedulingPolicy;
+}) {
+  // Each answer that arrives draws the whole list again. Rank it only once.
+  const ranked = useMemo(
+    () => candidates && rankCandidates(candidates, row, roster, policy),
+    [candidates, row, roster, policy],
+  );
+  if (row.locked) return "Locked. Unlock it to choose someone.";
+  if (ranked === undefined) return "Checking who can work it…";
+  if (ranked === null) return "Open the shift to see who can work it.";
+  const ready = ranked.filter((c) => c.tone === "ready");
+  if (ready.length) {
+    const first = ready
+      .slice(0, NAMED)
+      .map((c) => names.short(c.employeeId))
+      .join(", ");
+    const more = ready.length - NAMED;
+    return more > 0 ? `${first} and ${more} more ready` : `${first} ready`;
+  }
+  const closest = ranked.find((c) => c.tone === "caution");
+  return closest
+    ? `No one ready. Closest: ${names.short(closest.employeeId)}, ${closest.reasons[0]?.text ?? closest.summary}`
+    : "No one can work this shift.";
+}
+
 /** Open shifts, each with the people who could take it. */
 export function OpenRows({
   cause,
@@ -153,42 +198,29 @@ export function OpenRows({
   disabled: boolean;
   onOpen: OpenShift;
 }) {
-  const rows = useMemo(
-    () => cause.findings.flatMap((f) => names.shift(f.assignment_id) ?? []),
-    [cause, names],
+  const list = useShortList(cause, opened);
+  // Each answer checks everyone, so only the listed shifts are asked about.
+  const candidatesFor = useCandidates(
+    list.visible.flatMap((f) => names.shift(f.assignment_id) ?? []),
+    schedule,
   );
-  const candidatesFor = useCandidates(rows, schedule);
-  function who(row: Assignment | undefined) {
-    if (!row) return "";
-    if (row.locked) return "Locked. Unlock it to choose someone.";
-    const candidates = candidatesFor(row);
-    if (candidates === undefined) return "Checking who can work it…";
-    if (candidates === null) return "Open the shift to see who can work it.";
-    const ranked = rankCandidates(candidates, row, roster, policy);
-    const ready = ranked.filter((c) => c.tone === "ready");
-    if (ready.length) {
-      const first = ready
-        .slice(0, NAMED)
-        .map((c) => names.short(c.employeeId))
-        .join(", ");
-      const more = ready.length - NAMED;
-      return more > 0 ? `${first} and ${more} more ready` : `${first} ready`;
-    }
-    const closest = ranked.find((c) => c.tone === "caution");
-    return closest
-      ? `No one ready. Closest: ${names.short(closest.employeeId)}, ${closest.reasons[0]?.text ?? closest.summary}`
-      : "No one can work this shift.";
-  }
   return (
     <ShiftRows
-      cause={cause}
+      list={list}
       names={names}
-      opened={opened}
       disabled={disabled}
       onOpen={onOpen}
       describe={(finding, row) => ({
         title: row ? dayTitle(row.schedule_date) : findingText(finding, names),
-        text: who(row),
+        text: row && (
+          <WhoCanWork
+            row={row}
+            candidates={candidatesFor(row)}
+            names={names}
+            roster={roster}
+            policy={policy}
+          />
+        ),
       })}
       action={(row) => ({
         label: row.locked ? "Open shift" : "Choose someone",
@@ -211,11 +243,11 @@ export function PreferenceRows({
   disabled: boolean;
   onOpen: OpenShift;
 }) {
+  const list = useShortList(cause, opened);
   return (
     <ShiftRows
-      cause={cause}
+      list={list}
       names={names}
-      opened={opened}
       disabled={disabled}
       onOpen={onOpen}
       describe={(finding, row) => {
