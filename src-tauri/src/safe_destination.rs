@@ -535,8 +535,8 @@ impl SafeDestinationService {
         ))
     }
 
-    /// `owned_change` is the destination's change stamp observed right after our
-    /// own recovery link was created; only that exact change is accepted.
+    /// `owned_change` is the destination's change value after our own recovery
+    /// link was created; only that exact change is accepted.
     fn revalidate(
         &self,
         destination: &PreparedDestination,
@@ -645,8 +645,9 @@ impl SafeDestinationService {
                 ));
             }
         }
-        // On Unix, creating a hard link changes ctime without changing bytes or
-        // authorized modification metadata. Observe that specific owned change.
+        // Creating a hard link changes the file's ctime on Unix and sets its
+        // archive attribute on Windows, without changing bytes or authorized
+        // modification metadata. Accept only that specific owned change.
         #[cfg(unix)]
         let original_change = recovery.as_ref().and_then(|_| {
             state(destination.final_path())
@@ -655,7 +656,20 @@ impl SafeDestinationService {
                 .map(|s| s.change)
         });
         #[cfg(windows)]
-        let original_change = None;
+        let original_change = destination.observed.state.as_ref().map(|original| {
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_NORMAL,
+            };
+            // Worked out rather than read again, so any other attribute change
+            // is still refused. Windows reports NORMAL only for a file without
+            // other attributes.
+            let (attributes, unused) = original.change;
+            (
+                (attributes & !i64::from(FILE_ATTRIBUTE_NORMAL))
+                    | i64::from(FILE_ATTRIBUTE_ARCHIVE),
+                unused,
+            )
+        });
         if let Err(mut error) = self.revalidate(destination, sqlite, original_change) {
             if let Some(mut original) = recovery {
                 error.context.cleanup_warnings.extend(original.cleanup());
