@@ -41,6 +41,15 @@
     min-height: 0;
     overflow: auto;
     container-type: size;
+    /* Keeps a focused or selected shift clear of the week heading, the clock
+       and, below, the bar with one person's name. */
+    scroll-padding: 50px 0 4px;
+  }
+  .handoff-weeks[data-weeks="1"] .hw-scroll {
+    scroll-padding-top: 24px;
+  }
+  .handoff-weeks:has(> .hw-only) .hw-scroll {
+    scroll-padding-bottom: 56px;
   }
   .hw-grid {
     display: grid;
