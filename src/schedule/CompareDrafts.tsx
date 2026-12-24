@@ -1,13 +1,14 @@
 import { formatLocalTimestamp } from "../lib/fileDetails";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { LoadError } from "../RecordControls";
 import { useAnnouncement } from "../lib/announce";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { getSettings } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
-import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { displayFriendlyDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import { staffLabels } from "../lib/staffLabels";
 import { textSearchKey } from "../lib/text";
@@ -27,7 +28,6 @@ import {
 } from "../lib/schedulingPolicy";
 import {
   planChoiceDetails,
-  planLabel,
   scheduleHref,
   type Assignment,
   type Schedule,
@@ -38,6 +38,7 @@ import {
   loadReviewedAssignments,
   type ValidationResult,
 } from "../lib/validation";
+import { planLabel } from "../year/yearPlan";
 import { ReviewDialog } from "./ReviewDialog";
 
 function useDraft(plan: Schedule | undefined, policy: SchedulingPolicy | null) {
@@ -88,6 +89,10 @@ function summarize(
     (sum, r) => sum + (isOpen(r) ? 0 : paid(r)),
     0,
   );
+  // Open shifts have their own figure, as in the Issues panel.
+  const warnings =
+    validation.warning_count -
+    validation.findings.filter((f) => f.code === "open_shift").length;
   return [
     {
       label: "Scheduled hours",
@@ -112,16 +117,15 @@ function summarize(
       formatDelta: signedCount,
     },
     {
-      label: "Blockers",
+      label: "To fix",
       display: String(validation.error_count) + (complete ? "" : " (partial)"),
       value: complete ? validation.error_count : null,
       formatDelta: signedCount,
     },
     {
-      label: "Warnings",
-      display:
-        String(validation.warning_count) + (complete ? "" : " (partial)"),
-      value: complete ? validation.warning_count : null,
+      label: "To check",
+      display: String(warnings) + (complete ? "" : " (partial)"),
+      value: complete ? warnings : null,
       formatDelta: signedCount,
     },
     {
@@ -235,12 +239,12 @@ function shift(a: Assignment | undefined, other: Assignment | undefined) {
       a.coverage_template_name_snapshot !==
       other.coverage_template_name_snapshot
     )
-      details.push(`Coverage template “${a.coverage_template_name_snapshot}”`);
+      details.push(`Coverage plan “${a.coverage_template_name_snapshot}”`);
     if (printedShift(a) !== printedShift(other)) details.push(printedShift(a));
     else if (a.shift_name_snapshot !== other.shift_name_snapshot)
       details.push(a.shift_name_snapshot);
     else if (a.shift_template_id !== other.shift_template_id)
-      details.push(`Different shift template · ${a.shift_name_snapshot}`);
+      details.push(`Different shift · ${a.shift_name_snapshot}`);
     if (
       a.shift_position_id !== other.shift_position_id &&
       positionLabel(a) === positionLabel(other)
@@ -263,7 +267,11 @@ function shift(a: Assignment | undefined, other: Assignment | undefined) {
           : "No recovery requirement",
       );
     if (a.assignment_source !== other.assignment_source)
-      details.push(a.assignment_source === "manual" ? "Manual" : "Generated");
+      details.push(
+        a.assignment_source === "manual"
+          ? "Placed by hand"
+          : "Placed by the app",
+      );
     if (a.notes !== other.notes)
       details.push(
         !a.notes ? "No note" : other.notes ? "Different note" : "Has note",
@@ -324,7 +332,7 @@ function diffSearchText(
       isOpen(item) ? "open shift" : employeeLabel(item),
       positionWithSlot(item),
       item.shift_name_snapshot,
-      displayLocalDateWithWeekday(item.schedule_date),
+      displayFriendlyDate(item.schedule_date),
     );
   }
   return textSearchKey(parts.join(" "));
@@ -355,6 +363,8 @@ export function CompareDrafts({
   const [category, setCategory] = useState<DiffCategory>("all");
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(DIFF_PAGE_SIZE);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   const a = options.find((p) => p.id === first) ?? options[0];
   const others = options.filter(
     (p) => a && range(a) === range(p) && p.id !== a.id,
@@ -388,17 +398,26 @@ export function CompareDrafts({
     return c;
   }, [changes]);
 
+  const needle = textSearchKey(search);
+  const searching = needle !== "";
+  // Built once when a search starts. Rebuilding it for every key press would
+  // slow typing on large drafts.
+  const searchTexts = useMemo(
+    () =>
+      searching && changes
+        ? changes.map((row) => diffSearchText(row.left, row.right))
+        : null,
+    [changes, searching],
+  );
   const filteredChanges = useMemo(() => {
     if (!changes) return [];
-    const needle = textSearchKey(search);
-    return changes.filter((row) => {
+    return changes.filter((row, i) => {
       if (category !== "all" && diffCategory(row.left, row.right) !== category)
         return false;
-      if (needle && !diffSearchText(row.left, row.right).includes(needle))
-        return false;
+      if (searchTexts && !searchTexts[i]!.includes(needle)) return false;
       return true;
     });
-  }, [changes, category, search]);
+  }, [changes, category, searchTexts, needle]);
 
   const groupedChanges = useMemo(() => {
     const groups: {
@@ -416,6 +435,19 @@ export function CompareDrafts({
     }
     return groups;
   }, [filteredChanges, limit]);
+
+  function showMore(pointer: boolean) {
+    setLimit(limit + DIFF_PAGE_SIZE);
+    if (filteredChanges.length > limit + DIFF_PAGE_SIZE) return;
+    // The button goes with the last page, so move on to the first new row.
+    focusAfterRender(() => {
+      rowsRef.current
+        ?.querySelectorAll(".diff-pair-row")
+        [limit]?.querySelector("a")
+        ?.focus({ preventScroll: pointer });
+      return null;
+    });
+  }
 
   const checking = settings.loading || left.loading || right.loading;
   useAnnouncement(checking ? "Checking both drafts…" : null);
@@ -484,10 +516,10 @@ export function CompareDrafts({
             <>
               <div className="diff-draft-links">
                 <Link className="btn btn-sm" to={scheduleHref(a.id)}>
-                  Open Draft A · {a.name}
+                  Open Draft A
                 </Link>
                 <Link className="btn btn-sm" to={scheduleHref(b.id)}>
-                  Open Draft B · {b.name}
+                  Open Draft B
                 </Link>
               </div>
               <div
@@ -539,8 +571,8 @@ export function CompareDrafts({
               </div>
               <p className="fine-print">
                 Uncovered hours count simultaneous gaps across actual shift
-                times, including blocked slots and double bookings. Overtime
-                uses paid minutes within these dates.
+                times, including shifts with something to fix and double
+                bookings. Overtime uses paid minutes within these dates.
               </p>
 
               {changes.length === 0 ? (
@@ -599,15 +631,15 @@ export function CompareDrafts({
                       <p>No changed slots match this filter.</p>
                     </div>
                   ) : (
-                    <div className="diff-groups">
+                    <div className="diff-groups" ref={rowsRef}>
                       <div className="diff-col-heads" aria-hidden="true">
-                        <span>Draft A · {a.name}</span>
-                        <span>Draft B · {b.name}</span>
+                        <span>Draft A</span>
+                        <span>Draft B</span>
                       </div>
                       {groupedChanges.map((group) => (
                         <section key={group.date} className="diff-date-group">
                           <h4 className="diff-date-heading display">
-                            {displayLocalDateWithWeekday(group.date)}
+                            {displayFriendlyDate(group.date)}
                           </h4>
                           <div className="diff-date-rows">
                             {group.rows.map((r) => (
@@ -632,7 +664,8 @@ export function CompareDrafts({
                         <button
                           type="button"
                           className="btn btn-sm"
-                          onClick={() => setLimit((n) => n + DIFF_PAGE_SIZE)}
+                          // A click made with the keyboard has a count of 0.
+                          onClick={(event) => showMore(event.detail > 0)}
                         >
                           Show more changes ({limit} of {filteredChanges.length}{" "}
                           shown)

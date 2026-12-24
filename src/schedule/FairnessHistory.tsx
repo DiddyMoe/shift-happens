@@ -3,6 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useAnnouncement } from "../lib/announce";
 import { useDraftSwitch, type DraftSwitch } from "../hooks/useDraftSwitch";
+import { useWindowDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog, HowItWorks } from "../RecordControls";
 import { desktopInvoke } from "../lib/ipc";
 import { listEmployees, employmentLabels } from "../lib/employees";
@@ -11,7 +12,6 @@ import { staffLabels } from "../lib/staffLabels";
 import {
   listSchedules,
   planChoiceDetails,
-  planLabel,
   type Schedule,
 } from "../lib/schedules";
 import { isWeekendOperationalDate, shiftShare } from "../lib/schedulingPolicy";
@@ -24,6 +24,7 @@ import {
 import { CoverageHistory } from "./CoverageHistory";
 import { ReviewDialog } from "./ReviewDialog";
 import { readPreference, writePreference } from "../lib/preferences";
+import { planLabel } from "../year/yearPlan";
 
 const LIGHTER_LOAD_KEY = "shifthappens.lighterLoadIds";
 
@@ -40,22 +41,22 @@ function readLighterLoadIds(): Set<string> {
   }
 }
 
-function strainRisk(row: {
+function hardShifts(row: {
   shifts: number;
   nights: number;
   weekends: number;
-  minutes: number;
-}): { label: "High risk" | "Watch" | "Steady"; cls: string } {
-  if (row.shifts === 0) return { label: "Steady", cls: "tag-muted" };
+}): {
+  label: "Many" | "Some" | "Few" | "No shifts";
+  cls: string;
+} {
+  if (row.shifts === 0) return { label: "No shifts", cls: "tag-muted" };
   const nightPct = (row.nights / row.shifts) * 100;
   const wkndPct = (row.weekends / row.shifts) * 100;
-  if (nightPct >= 60 || wkndPct >= 50 || (nightPct >= 45 && wkndPct >= 35)) {
-    return { label: "High risk", cls: "tag-danger" };
-  }
-  if (nightPct >= 35 || wkndPct >= 35) {
-    return { label: "Watch", cls: "tag-warn" };
-  }
-  return { label: "Steady", cls: "tag-ok" };
+  if (nightPct >= 60 || wkndPct >= 50 || (nightPct >= 45 && wkndPct >= 35))
+    return { label: "Many", cls: "tag-warn" };
+  if (nightPct >= 35 || wkndPct >= 35)
+    return { label: "Some", cls: "tag-muted" };
+  return { label: "Few", cls: "tag-muted" };
 }
 
 interface DailyWork {
@@ -149,6 +150,8 @@ export function FairnessHistory({
 }) {
   const plans = useCommandQuery("finals", () => listSchedules("all_finals"));
   const dates = useDraftSwitch();
+  // A date form unregisters its own edit while its history tab is hidden.
+  useWindowDraft(dates.dirty, "publication dates");
   const [saving, setSaving] = useState(0);
   const coverage = mode === "coverage";
   const finals = plans.data ?? [];
@@ -158,7 +161,7 @@ export function FairnessHistory({
   return (
     <ReviewDialog
       title={coverage ? "Coverage history" : "Fairness history"}
-      subtitle="Compare finalized rosters across 4, 8, 12 weeks, or any custom date range"
+      subtitle="Compare final schedules over 4, 8 or 12 weeks, or any dates you choose"
       busy={saving > 0}
       onClose={handleClose}
       footer={
@@ -233,7 +236,10 @@ function History({
     else dirtyPlans.current.delete(id);
     edits.setDirty(dirtyPlans.current.size > 0);
   }
-  /** Discards open publication edits and the source choice, then applies `change`. */
+  /**
+   * Discards open publication edits and the source choice, then applies
+   * `change`, which must load a different report.
+   */
   function changeWindow(change: () => void) {
     edits.change(() => {
       dirtyPlans.current.clear();
@@ -476,13 +482,17 @@ function History({
     selected.length === 0;
   const coveredDays = dates.length - gaps.length;
 
-  function selectPreset(next: WindowPreset) {
-    changeWindow(() => {
-      if (next === "custom") {
-        setCustomStart(start || moveDate(end, DEFAULT_START_OFFSET) || end);
-      }
+  function selectPreset(next: WindowPreset, days: number | null) {
+    const nextStart = days
+      ? moveDate(end, 1 - days)
+      : start || moveDate(end, DEFAULT_START_OFFSET) || end;
+    const apply = () => {
+      if (next === "custom") setCustomStart(nextStart);
       setPreset(next);
-    });
+    };
+    // The same dates keep the same report, so open publication edits stay too.
+    if (nextStart === start) apply();
+    else changeWindow(apply);
   }
 
   function shiftWindow(direction: -1 | 1) {
@@ -500,11 +510,13 @@ function History({
 
   function sortHeader(col: Sort, label: string, numeric = false) {
     const active = sort === col;
+    // Names run A to Z; every other column runs high to low.
+    const ascending = col === "name";
     return (
       <th
         scope="col"
         className={numeric ? "num" : undefined}
-        aria-sort={active ? "descending" : "none"}
+        aria-sort={active ? (ascending ? "ascending" : "descending") : "none"}
       >
         <button
           type="button"
@@ -512,7 +524,7 @@ function History({
           onClick={() => setSort(col)}
         >
           {label}
-          {active && <span aria-hidden="true"> ↓</span>}
+          {active && <span aria-hidden="true"> {ascending ? "↑" : "↓"}</span>}
         </button>
       </th>
     );
@@ -529,7 +541,7 @@ function History({
                 type="button"
                 disabled={saving}
                 aria-pressed={preset === w.id}
-                onClick={() => selectPreset(w.id)}
+                onClick={() => selectPreset(w.id, w.days)}
               >
                 {w.label}
               </button>
@@ -638,7 +650,12 @@ function History({
                   const ids = new Set(selected.map((s) => s.id));
                   if (e.target.checked) ids.add(p.id);
                   else ids.delete(p.id);
-                  changeWindow(() => setChosen(ids));
+                  changeWindow(() => {
+                    setChosen(ids);
+                    // The list can be open only because of the old choice.
+                    // Keep it open while the manager is using it.
+                    setSourcesOpen(true);
+                  });
                 }}
               />
               {planLabel(p)} · {details.has(p.id) && details.get(p.id) + " · "}
@@ -732,19 +749,19 @@ function History({
                         {sortHeader("nightShare", "Night share", true)}
                         {sortHeader("weekendShare", "Weekend share", true)}
                         {sortHeader("holidays", "Holidays", true)}
-                        <th scope="col">Strain &amp; next cycle</th>
+                        <th scope="col">Nights and weekends</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rows.map((r) => {
-                        const risk = strainRisk(r);
+                        const hard = hardShifts(r);
                         const protectedNext = lighterIds.has(r.id);
                         return (
                           <tr key={r.id}>
                             <td>
                               <strong>{r.name}</strong>
                             </td>
-                            <td>
+                            <td className="hist-group">
                               {r.employee
                                 ? employmentLabels[r.employee.employment_type]
                                 : "Inactive"}
@@ -771,18 +788,18 @@ function History({
                             </td>
                             <td className="num display">{r.holidays}</td>
                             <td>
-                              <div className="cluster" style={{ gap: 6 }}>
-                                <span className={`tag ${risk.cls}`}>
-                                  {risk.label}
+                              <div className="hist-hard">
+                                <span className={`tag ${hard.cls}`}>
+                                  {hard.label}
                                 </span>
                                 <button
                                   type="button"
                                   className={`btn btn-sm${protectedNext ? " btn-primary" : " btn-quiet"}`}
                                   aria-pressed={protectedNext}
-                                  title="Remember to schedule a lighter load next cycle"
+                                  title="A reminder on this PC to give fewer nights and weekends next time"
                                   onClick={() => toggleLighterLoad(r.id)}
                                 >
-                                  Lighter next cycle
+                                  Fewer next time
                                 </button>
                               </div>
                             </td>
@@ -802,6 +819,9 @@ function History({
                   assignments are included. Percentages use each person&rsquo;s
                   scheduled shifts as the denominator. Expand any count to see
                   dates; a weekend night counts in both columns.
+                  &ldquo;Many&rdquo; means at least 60% nights, 50% weekend
+                  shifts, or 45% and 35% together; &ldquo;Some&rdquo; starts at
+                  35% of either.
                 </p>
               </HowItWorks>
             </>

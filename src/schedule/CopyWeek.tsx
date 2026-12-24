@@ -1,9 +1,11 @@
 import { formatLocalTimestamp } from "../lib/fileDetails";
 import { slotLabel } from "../lib/board";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog } from "../RecordControls";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useAnnouncement } from "../lib/announce";
+import { clockAt } from "../lib/handoffWeeks";
 import { plural } from "../lib/text";
 import { Navigate } from "react-router";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
@@ -12,7 +14,6 @@ import { exclusionLabels } from "../lib/generation";
 import { editorFindingLabel } from "../lib/editorText";
 import {
   planChoiceDetails,
-  planLabel,
   scheduleHref,
   type Schedule,
 } from "../lib/schedules";
@@ -23,6 +24,7 @@ import {
   parseLocalDate,
 } from "../lib/localDate";
 import { weekdayNames } from "../lib/calendar";
+import { planLabel } from "../year/yearPlan";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 interface Decision {
@@ -82,6 +84,8 @@ export function CopyWeek({
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [exceptions, setExceptions] = useState(true);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const focusAfterRender = useFocusAfterRender();
   const { requestClose, confirmation } = useDialogDraft(
     !createdId &&
       (!!name.trim() ||
@@ -125,6 +129,8 @@ export function CopyWeek({
     } catch (e) {
       setError(errorText(e));
       setPreview(null);
+      // Create goes away with the preview.
+      if (save) focusAfterRender(() => previewButton.current);
     } finally {
       setBusy(false);
     }
@@ -172,10 +178,13 @@ export function CopyWeek({
   if (createdId) return <Navigate to={scheduleHref(createdId)} />;
   const footer = source ? (
     <div className="cluster" style={{ width: "100%" }}>
+      {/* Both stay focusable while they work, so focus is not lost. */}
       <button
+        ref={previewButton}
         type="button"
         className={preview ? "btn" : "btn btn-primary"}
-        disabled={busy || !from || !start || weekdayMismatch}
+        disabled={!from || !start || weekdayMismatch}
+        aria-disabled={busy}
         onClick={() => void review(false)}
       >
         {preview ? "Refresh preview" : "Preview week"}
@@ -184,7 +193,7 @@ export function CopyWeek({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={busy}
+          aria-disabled={busy}
           onClick={() => void review(true)}
         >
           Create draft
@@ -347,7 +356,7 @@ export function CopyWeek({
                         {slotLabel(r.position, r.slot_index, r.required_count)}
                       </td>
                       <td>
-                        {r.start.slice(11, 16)}–{r.end.slice(11, 16)}
+                        {clockAt(r.start)}–{clockAt(r.end)}
                         {r.start.slice(0, 10) !== r.date
                           ? " · starts next day"
                           : r.end.slice(0, 10) !== r.date

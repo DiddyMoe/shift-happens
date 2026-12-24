@@ -1,5 +1,5 @@
 import { shortWeekdays, weekdayNames } from "../lib/calendar";
-import { Activity, useMemo, useState } from "react";
+import { Activity, useMemo, useRef, useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useLocalToday } from "../hooks/useLocalToday";
 import { desktopInvoke } from "../lib/ipc";
@@ -161,6 +161,7 @@ export function CoverageHistory({
   );
   const [gapsOnly, setGapsOnly] = useState(false);
   const [selectedPosition, setSelectedPosition] = useState<string | null>(null);
+  const selectedToggle = useRef<HTMLButtonElement>(null);
   const [subTab, setSubTab] = useState<"gaps" | "publications">("gaps");
   const summary = useMemo(
     () => (report.data ? summarize(report.data.days) : null),
@@ -219,13 +220,14 @@ export function CoverageHistory({
   // Round down so any open slot keeps the rate below 100%.
   const fillRate =
     summary.slots > 0
-      ? Math.floor(((summary.slots - summary.open) / summary.slots) * 100)
+      ? Math.floor(((summary.slots - summary.open) * 100) / summary.slots)
       : 100;
   const baseRows = gapsOnly ? repeated : summary.rows;
-  const rows = selectedPosition
-    ? baseRows.filter((r) => r.positionId === selectedPosition)
+  // Another window or set of rosters may not include the chosen position.
+  const selected = heatmap.find((p) => p.id === selectedPosition);
+  const rows = selected
+    ? baseRows.filter((r) => r.positionId === selected.id)
     : baseRows;
-  const selectedName = heatmap.find((p) => p.id === selectedPosition)?.name;
   return (
     <>
       <div className="kpi-strip">
@@ -234,21 +236,21 @@ export function CoverageHistory({
           <span className="kpi-value">{fillRate}%</span>
         </div>
         <div className="kpi-tile">
-          <span className="kpi-label">Scheduled slots</span>
+          <span className="kpi-label">Shifts needed</span>
           <span className="kpi-value">{summary.slots}</span>
         </div>
         <div className={`kpi-tile${summary.open > 0 ? " is-warn" : " is-ok"}`}>
-          <span className="kpi-label">Open slots</span>
+          <span className="kpi-label">Open shifts</span>
           <span className="kpi-value">{summary.open}</span>
         </div>
         <div className="kpi-tile">
-          <span className="kpi-label">Manually edited</span>
+          <span className="kpi-label">Changed by hand</span>
           <span className="kpi-value">{summary.edited}</span>
         </div>
         <div
           className={`kpi-tile${repeated.length > 0 ? " is-danger" : " is-ok"}`}
         >
-          <span className="kpi-label">Repeated-gap days</span>
+          <span className="kpi-label">Repeated gaps</span>
           <span className="kpi-value">{repeated.length}</span>
         </div>
       </div>
@@ -295,15 +297,22 @@ export function CoverageHistory({
               style={{ justifyContent: "space-between", marginBottom: 6 }}
             >
               <strong style={{ fontSize: 13 }}>
-                Chronic gap heatmap (position × weekday)
+                Open shifts by position and weekday
               </strong>
-              {selectedName && (
+              {selected && (
                 <button
                   type="button"
                   className="btn btn-sm btn-quiet"
-                  onClick={() => setSelectedPosition(null)}
+                  onClick={(event) => {
+                    // This button is about to go. A click made with the
+                    // keyboard has a count of 0; the mouse must not scroll.
+                    selectedToggle.current?.focus({
+                      preventScroll: event.detail > 0,
+                    });
+                    setSelectedPosition(null);
+                  }}
                 >
-                  Showing {selectedName} · Clear ×
+                  Showing {selected.name} · Clear ×
                 </button>
               )}
             </div>
@@ -324,6 +333,7 @@ export function CoverageHistory({
                     <tr key={id}>
                       <td>
                         <button
+                          ref={selected?.id === id ? selectedToggle : undefined}
                           type="button"
                           className="btn-link"
                           aria-pressed={selectedPosition === id}
@@ -350,7 +360,7 @@ export function CoverageHistory({
                             {cell ? (
                               <span
                                 className={`tag ${tone} display`}
-                                title={`${pos} on ${weekdayNames[wd]}: ${cell.open} open across ${cell.gapDays} dates (${cell.slots} total slots)`}
+                                title={`${pos} on ${weekdayNames[wd]}: ${cell.open} of ${cell.slots} shifts open, on ${cell.gapDays} ${cell.gapDays === 1 ? "date" : "dates"}`}
                               >
                                 {cell.open > 0 ? `${cell.open} open` : "✓"}
                               </span>
@@ -377,10 +387,10 @@ export function CoverageHistory({
                     <th scope="col">Weekday</th>
                     <th scope="col">Dates with gaps</th>
                     <th scope="col" className="num">
-                      Open slots
+                      Open shifts
                     </th>
                     <th scope="col" className="num">
-                      Total slots
+                      Shifts needed
                     </th>
                     <th scope="col" className="num">
                       Edited
@@ -429,15 +439,17 @@ export function CoverageHistory({
         ) : (
           <p className="summary-line">
             {gapsOnly
-              ? "No position had open slots on two or more occurrences of the same weekday."
-              : "No scheduled slots in this window."}
+              ? selected
+                ? `${selected.name} had no open shifts on two or more occurrences of the same weekday.`
+                : "No position had open shifts on two or more occurrences of the same weekday."
+              : "No shifts were needed in this window."}
           </p>
         )}
         <HowItWorks label="How coverage gaps are counted">
           <p>
-            Scheduled figures only. Each slot counts once on its operational
+            Scheduled figures only. Each shift counts once on its operational
             date. Edits include saved changes to staffing, notes or locks. Open
-            and edited counts can overlap. Gaps show dates with open slots out
+            and edited counts can overlap. Gaps show dates with open shifts out
             of dates requiring that position.
           </p>
         </HowItWorks>

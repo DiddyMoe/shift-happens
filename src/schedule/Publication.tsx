@@ -4,12 +4,14 @@ import { useWindowDraft } from "../hooks/useWindowDraft";
 import { useAnnouncement } from "../lib/announce";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import {
-  displayLocalDate,
+  displayFriendlyDate,
   localDateOrdinal,
   parseLocalDate,
 } from "../lib/localDate";
+import { monthDay } from "../inbox/words";
 import { errorText } from "../lib/recordFeedback";
-import { planLabel, type Schedule } from "../lib/schedules";
+import type { Schedule } from "../lib/schedules";
+import { planLabel } from "../year/yearPlan";
 
 function leadTime(start: string, published: string | null) {
   const a = parseLocalDate(start),
@@ -53,7 +55,8 @@ export function Publication({
   const invalid = incomplete || (draft !== "" && !parseLocalDate(draft).ok);
   const clearing = !invalid && !draft && !!saved;
   const disabled = busy || !dirty || invalid || draft > today;
-  useWindowDraft(dirty, "publication date for " + label);
+  // An owner that follows the edit names it itself.
+  useWindowDraft(dirty && !onDirty, "publication date for " + label);
   const dateError = invalid
     ? "Enter a complete date or clear all the date fields."
     : draft > today && !plan.archived_at
@@ -101,6 +104,7 @@ export function Publication({
   return (
     <form
       className="publication-row"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         if (disabled) return;
@@ -111,14 +115,14 @@ export function Publication({
       <div>
         <strong>{plan.name}</strong>
         <div className="fine-print">
-          {displayLocalDate(plan.start_date)} –{" "}
-          {displayLocalDate(plan.end_date)}
+          {monthDay(plan.start_date)} – {monthDay(plan.end_date)},{" "}
+          {plan.end_date.slice(0, 4)}
           {plan.archived_at && " · Archived"}
           {detail && " · " + detail}
         </div>
       </div>
       {plan.archived_at ? (
-        <span>{saved ? displayLocalDate(saved) : "—"}</span>
+        <span>{saved ? displayFriendlyDate(saved) : "—"}</span>
       ) : (
         <div className="cluster">
           <input
@@ -135,17 +139,21 @@ export function Publication({
               if (e.currentTarget.validity.badInput !== incomplete)
                 editInput(e.currentTarget);
             }}
-            disabled={busy}
+            readOnly={busy}
           />
+          {/* Not disabled: each of these stops applying once it is used, and
+              a disabled button would drop keyboard focus. */}
           <button
             type="button"
             className="btn btn-sm btn-quiet"
-            disabled={busy || draft === today}
-            onClick={() => editDate(today)}
+            aria-disabled={busy || draft === today}
+            onClick={() => {
+              if (!busy && draft !== today) editDate(today);
+            }}
           >
             Today
           </button>
-          <button className="btn btn-sm btn-primary" disabled={disabled}>
+          <button className="btn btn-sm btn-primary" aria-disabled={disabled}>
             {busy
               ? "Saving…"
               : clearing
@@ -179,7 +187,7 @@ export function Publication({
         >
           <p>
             This removes the publication date (
-            {saved ? displayLocalDate(saved) : "—"}) and the saved staff
+            {saved ? displayFriendlyDate(saved) : "—"}) and the saved staff
             comparison for {label}. The schedule itself will be kept.
           </p>
         </Confirmation>
