@@ -304,6 +304,19 @@ const POSITION_SEEDS: &[(&str, &str, Option<&str>)] = &[
     ("position_buyer", "Buyer", Some("B")),
     ("position_project", "Project", Some("P")),
 ];
+/// The department's code for a built-in position that kept its built-in name.
+/// Shifts saved before the positions had codes stored none.
+pub(crate) fn built_in_code(seed_key: &str, name: &str) -> Option<&'static str> {
+    // Earlier versions seeded this position under a longer name.
+    let name = match (seed_key, name) {
+        ("position_midnight_night_shift", "Midnight / Night Shift") => "Midnight",
+        _ => name,
+    };
+    POSITION_SEEDS
+        .iter()
+        .find(|(key, built_in, _)| (*key, *built_in) == (seed_key, name))
+        .and_then(|(_, _, code)| *code)
+}
 pub async fn seed_positions(
     tx: &mut Transaction<'_, Sqlite>,
     clock: &dyn MetadataClock,

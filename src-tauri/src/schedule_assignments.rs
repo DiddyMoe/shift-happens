@@ -134,6 +134,14 @@ fn exact_optional(value: &Option<String>) -> AppResult<()> {
     Ok(())
 }
 impl AssignmentStructure {
+    /// The position's name as the board and the exports show it.
+    pub(crate) fn position_label(&self) -> &str {
+        let seed_key = self.position_seed_key_snapshot.as_deref();
+        self.position_display_snapshot
+            .as_deref()
+            .or_else(|| positions::built_in_code(seed_key?, &self.position_name_snapshot))
+            .unwrap_or(&self.position_name_snapshot)
+    }
     fn verified_times(&self, schedule: &Schedule) -> AppResult<(LocalDate, LocalInterval)> {
         let date = LocalDate::parse(&self.schedule_date)?;
         // The schedule read (or generation) already validated both bounds.

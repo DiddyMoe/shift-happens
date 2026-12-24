@@ -222,6 +222,15 @@ pub async fn compare(
                 continue;
             }
             let added = item.added.then_some("added");
+            // The change sheet pairs an extra shift that was removed and added
+            // back by this text, and the removed one has only the saved text.
+            let position = if item.added {
+                a.structure
+                    .position_display_snapshot
+                    .unwrap_or(a.structure.position_name_snapshot)
+            } else {
+                a.structure.position_label().to_owned()
+            };
             report.changes.push(ShiftChange {
                 assignment_id: a.id,
                 slot_group: a
@@ -235,10 +244,7 @@ pub async fn compare(
                 current_name: new,
                 actual_start_datetime: a.structure.actual_start_datetime,
                 actual_end_datetime: a.structure.actual_end_datetime,
-                position: a
-                    .structure
-                    .position_display_snapshot
-                    .unwrap_or(a.structure.position_name_snapshot),
+                position,
                 change: added,
             });
         }

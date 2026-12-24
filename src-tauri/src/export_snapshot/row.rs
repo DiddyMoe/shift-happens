@@ -6,6 +6,7 @@ use super::{
 use crate::{
     error::AppResult,
     local_values::{LocalDate, Weekday},
+    positions::built_in_code,
 };
 use sqlx::{Row, Sqlite, Transaction, sqlite::SqliteRow};
 
@@ -285,16 +286,9 @@ pub(super) async fn build_row(
         return Err(structural());
     }
     let employee = normalized(budget, diagnostics, employee, Some(index), "employee")?;
-    let built_in_code = match (position_seed_key.as_str(), position_name.as_str()) {
-        ("position_buyer", "Buyer") => Some("B"),
-        ("position_midnight_night_shift", "Midnight" | "Midnight / Night Shift") => Some("M"),
-        ("position_project", "Project") => Some("P"),
-        ("position_ortho_or", "ORTHO & OR") => Some("OR"),
-        _ => None,
-    };
     let position = budget.copy(if usable(&position_label) {
         &position_label
-    } else if let Some(code) = built_in_code {
+    } else if let Some(code) = built_in_code(&position_seed_key, &position_name) {
         code
     } else {
         &position_name
