@@ -97,7 +97,8 @@ export function NeedsGrid({
     typed.current = null;
     const lines = linesAt(cell.day, cell.positionId);
     const total = cellTotal(lines) + by;
-    if (!locked && total >= 0 && total <= MAX_NEEDED)
+    // Shifts added up can pass the limit of one shift, and can still go down.
+    if (!locked && total >= 0 && (by < 0 || total <= MAX_NEEDED))
       onNumber(cell, total, lines);
   }
   function move(cell: Cell, down: number, across: number) {
