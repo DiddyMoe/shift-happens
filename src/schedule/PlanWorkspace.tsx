@@ -788,13 +788,15 @@ export function PlanWorkspace({
   const isCurrent =
     current?.kind === "current" && current.schedule.id === scheduleId;
 
-  // The history step or top row button to run once a note has saved.
-  const afterNote = useRef<Direction | HTMLButtonElement | null>(null);
+  // The shortcut or top row button to run once a note has saved.
+  const afterNote = useRef<Direction | "print" | HTMLButtonElement | null>(
+    null,
+  );
   function stepHistory(direction: Direction) {
-    if (disabled || readOnly || !detail || isReviewing) return;
+    if (barDisabled || readOnly || !detail || isReviewing) return;
     // A note not saved yet is the newest edit. Save it first. Otherwise this
     // would undo an older edit, and saving the note would then clear Redo.
-    if (saveWaitingNote()) {
+    if (busy || saveWaitingNote()) {
       afterNote.current = direction;
       return;
     }
@@ -812,6 +814,12 @@ export function PlanWorkspace({
   }
   function redo() {
     stepHistory("redo");
+  }
+  function printPlan() {
+    if (barDisabled || !detail) return;
+    if (busy) afterNote.current = "print";
+    else if (isReviewing) printReview();
+    else setOutput("print");
   }
   /** The result bar's Undo takes back what its message reports, also while a
    * newer note waits to be saved. */
@@ -843,7 +851,8 @@ export function PlanWorkspace({
     afterNote.current = null;
     // If the note did not save, leave its message up and change nothing else.
     if (!next || (feedback?.failed && feedback.note)) return;
-    if (typeof next === "string") stepHistory(next);
+    if (next === "print") printPlan();
+    else if (typeof next === "string") stepHistory(next);
     else next.click();
   });
   useEffect(() => {
@@ -1149,21 +1158,23 @@ export function PlanWorkspace({
           }
         : null,
     undoInSheet: shiftOpen && !isDocked,
-    print: () => {
-      if (!plan || disabled) return;
-      if (isReviewing) printReview();
-      else setOutput("print");
-    },
+    print: printPlan,
     undo,
     redo,
   });
 
   const toggleBench = useCallback(() => {
+    // F also works inside the panel that it replaces or closes.
+    if (inspector.current?.contains(document.activeElement))
+      focusAfterRender(
+        () => document.getElementById("bench-title") ?? title.current,
+        true,
+      );
     setCallOff(null);
     clearCandidate();
     setReturnTo(null);
     setInspectorMode((mode) => (mode === "bench" ? null : "bench"));
-  }, []);
+  }, [focusAfterRender, inspector, title]);
 
   const [recentLog, setRecentLog] = useState<
     readonly { action: string; time: string }[]
