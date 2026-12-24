@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
 import { MenuChevron, Popover } from "./Popover";
 import {
@@ -276,6 +276,15 @@ function SchedulesPage() {
     focusAfterRender(() => heading.current);
   }
 
+  // Renaming or reopening can also take a row off the list. Its button had the
+  // focus, so keyboard users then continue from the heading.
+  const lastFocused = useRef<Element>(null);
+  useEffect(() => {
+    if (!lastFocused.current || lastFocused.current.isConnected) return;
+    lastFocused.current = null;
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, [loaded]);
+
   function update(name: "show" | "from", value: string | null) {
     const next = new URLSearchParams(params);
     if (value === null) next.delete(name);
@@ -347,7 +356,13 @@ function SchedulesPage() {
     !changes.schedule.published_on;
 
   return (
-    <section className="page yr-page" aria-labelledby="page-title">
+    <section
+      className="page yr-page"
+      aria-labelledby="page-title"
+      onFocus={(event) => {
+        lastFocused.current = event.target;
+      }}
+    >
       {/* Filters preserve dialogs. A legacy schedule ID redirects off the page. */}
       <DraftNavigationGuard guardSearch={(next) => !!next.get("id")} />
       <header className="view-head">
@@ -614,7 +629,15 @@ function SchedulesPage() {
               }}
             />
           ) : (
-            <PlanPicker key={tool} tool={tool} onClose={() => setTool(null)} />
+            <PlanPicker
+              key={tool}
+              tool={tool}
+              onClose={() => {
+                setTool(null);
+                // Cancel goes away with it. A dialog gives focus back itself.
+                focusAfterRender(() => heading.current, true);
+              }}
+            />
           )}
         </Suspense>
       )}
