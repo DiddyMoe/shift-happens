@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { NavLink, useLocation } from "react-router";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { Link, useLocation } from "react-router";
 import { NavIcon, PaletteIcon } from "../components/icons";
 import { routeByKey, type ManagerRouteKey } from "../lib/appManifest";
 import { useLayoutPreference } from "../lib/layout";
@@ -57,7 +57,8 @@ function SetupList({ here }: { here: string }) {
     <ul>
       {entries.map((entry) => (
         <li key={entry.to}>
-          <NavLink
+          {/* A NavLink ignores ?tab=, so it would mark Rules and Appearance. */}
+          <Link
             to={entry.to}
             className={`setup-nav-item${entry.to === here ? " is-active" : ""}`}
             aria-current={entry.to === here ? "page" : undefined}
@@ -71,7 +72,7 @@ function SetupList({ here }: { here: string }) {
               <span className="setup-nav-label">{entry.label}</span>
               <StateLine line={lines[entry.line]} />
             </span>
-          </NavLink>
+          </Link>
         </li>
       ))}
     </ul>
@@ -102,17 +103,27 @@ export function SetupLayout({ children }: { children: ReactNode }) {
     pathname === routeByKey.settings.path
       ? `${pathname}?tab=${tab === "appearance" ? "appearance" : "rules"}`
       : pathname;
+  const shell = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  // Rules and Appearance are one screen, which would keep its place in the
+  // other. The pane scrolls, or on a narrow window the shell.
+  useLayoutEffect(() => {
+    shell.current?.scrollTo(0, 0);
+    pane.current?.scrollTo(0, 0);
+  }, [here]);
   // Both layouts keep the page in the same place in the tree, so switching the
   // layout keeps unsaved edits and focus.
   return (
-    <div className={classic ? "contents" : "setup-shell"}>
+    <div ref={shell} className={classic ? "contents" : "setup-shell"}>
       {!classic && (
         <nav className="setup-nav" aria-label="Setup pages">
           <p className="setup-nav-title">Setup</p>
           <SetupList here={here} />
         </nav>
       )}
-      <div className={classic ? "contents" : "setup-pane"}>{children}</div>
+      <div ref={pane} className={classic ? "contents" : "setup-pane"}>
+        {children}
+      </div>
     </div>
   );
 }

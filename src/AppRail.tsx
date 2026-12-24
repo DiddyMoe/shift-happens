@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { NavLink, useLocation } from "react-router";
+import { Link, NavLink, useLocation } from "react-router";
 import { Popover } from "./Popover";
 import {
   HelpIcon,
@@ -111,7 +111,9 @@ export function AppRail({
             const active = place.paths.includes(pathname);
             return (
               <li key={place.to}>
-                <NavLink
+                {/* A NavLink would drop aria-current on the other screens of
+                    a place, such as Holidays under Setup. */}
+                <Link
                   to={place.to}
                   className={`rail-item${active ? " is-active" : ""}`}
                   aria-current={active ? "page" : undefined}
@@ -131,7 +133,7 @@ export function AppRail({
                       {waiting > 99 ? "99+" : waiting}
                     </span>
                   )}
-                </NavLink>
+                </Link>
               </li>
             );
           })}
