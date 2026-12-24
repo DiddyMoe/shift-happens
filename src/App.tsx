@@ -498,6 +498,19 @@ export function App({ startup }: { startup: StartupReport }) {
             command === "create_manual_backup")
         )
           return;
+        // Checking a backup saves nothing, and the question it leads to was
+        // on the screen that is gone.
+        if (command === "stage_database_restore") {
+          if (status === "requires_confirmation")
+            setOperationNotice(
+              "The backup you were checking can be restored. Choose it again on the Backup page.",
+            );
+          else if (status !== "canceled")
+            setOperationNotice(
+              `The backup check you started earlier failed.${message ? ` ${message}` : ""}`,
+            );
+          return;
+        }
         const exporting = command.startsWith("export_");
         const subject = exporting
           ? "An export"

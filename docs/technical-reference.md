@@ -69,7 +69,9 @@ the [README](../README.md).
   revision closes the old export dialog and invalidates its pending selection.
   A backup still running when you leave Backup reports to a screen that is
   gone. `App.tsx` shows its result on another screen, and `Backup.tsx` shows it
-  if you have come back, both from the `operation` event.
+  if you have come back, both from the `operation` event. `App.tsx` also says
+  how a restore check ended after you left, and, once the app has restarted,
+  how the restore went.
 - Screen styles live in `styles/screens/`, including the Welcome Guide,
   Help and Fairness. Shared controls live in `styles/components.css`.
   `styles/index.css` sets the import order and loads print styles last.
