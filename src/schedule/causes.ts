@@ -439,10 +439,13 @@ export const aboutHours = (shortage: {
   readonly about: string | null;
 }) => (shortage.about ? `${shortage.about} h` : formatHours(shortage.short));
 
-/** The share of shifts at a preferred time, rounded down: it never says 100
- * while one does not match. */
-function preferenceShare(result: ValidationResult, misses: number) {
+/** The share of the whole schedule's shifts at a preferred time, accepted
+ * misses included. Rounded down: it never says 100 while one does not match. */
+function preferenceShare(result: ValidationResult) {
   const total = result.checked?.preference_shifts ?? 0;
+  const misses = result.findings.filter(
+    (finding) => kindOf(finding) === "preference",
+  ).length;
   return total > 0 && misses <= total
     ? Math.floor(((total - misses) / total) * 100)
     : null;
@@ -546,7 +549,7 @@ export function causeText(
         lead: "",
       };
     case "preference": {
-      const share = preferenceShare(result, n);
+      const share = preferenceShare(result);
       return {
         label: "Not their preferred time",
         summary: who,
