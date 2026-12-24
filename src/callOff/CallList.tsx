@@ -76,8 +76,10 @@ export function CallList({
   // Reads out once per list. The search is left silent, so it does not speak
   // over each keystroke.
   useAnnouncement(emptyText);
-  const allCalled =
-    !next && !search.trim() && shown.length === visible.length && !emptyText;
+  // With the ones left out on the list, only a search can empty it.
+  const emptyNote = showsOff && off.length > 0 ? null : emptyText;
+  const showsEveryone = !search.trim() && shown.length === visible.length;
+  const allCalled = !next && showsEveryone && !emptyText;
 
   function focusAnswer(employeeId: string, answer: Answer) {
     focusAfterRender(() => {
@@ -97,9 +99,10 @@ export function CallList({
     const first = !answers.has(employeeId);
     const following = upNext(employeeId);
     onReply(employeeId, value);
-    announce(
-      `${name} marked ${replyLabel[value]}. ${following ? `Next: ${following.name}.` : "Nobody is left to call."}`,
-    );
+    announce(`${name} marked ${replyLabel[value]}.`);
+    if (following) announce(`Next: ${following.name}.`);
+    // A search or a long list can hide someone who is still to be called.
+    else if (showsEveryone) announce("Nobody is left to call.");
     // Correcting an earlier answer keeps the place in the list.
     if (first && following) focusAnswer(following.employeeId, value);
   }
@@ -207,8 +210,8 @@ export function CallList({
           );
         })}
       </ol>
-      {emptyText && !showsOff && <p className="co-note">{emptyText}</p>}
-      {!emptyText && !visible.length && (
+      {emptyNote && <p className="co-note">{emptyNote}</p>}
+      {!emptyNote && !visible.length && (
         <p className="co-note">
           Nobody here matches this search.
           {!showsOff && off.length > 0 && " Look at the ones left out, below."}
