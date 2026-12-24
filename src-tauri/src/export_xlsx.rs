@@ -88,7 +88,7 @@ pub fn write(snapshot: &ExportSnapshot, temporary: &OwnedTemporary) -> AppResult
                 }
                 ExportCell::Integer(value) => {
                     worksheet
-                        .write_number(row_number, column as u16, *value as f64)
+                        .write_number_with_format(row_number, column as u16, *value as f64, &normal)
                         .map_err(|_| generation_error())?;
                 }
             }
