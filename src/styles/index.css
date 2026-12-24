@@ -1,8 +1,10 @@
 @import "tailwindcss";
 @import "./tokens.css";
+@import "./time-of-day.css";
 @import "./base.css";
 @import "./components.css";
 @import "./shell.css";
+@import "./kit.css";
 @import "./screens/first-launch.css";
 @import "./screens/welcome.css";
 @import "./screens/help.css";

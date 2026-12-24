@@ -1,0 +1,121 @@
+/*
+ * Colour on shift cards means time of day and nothing else: day is the
+ * lightest fill, evening sits in the middle and night is the darkest, so the
+ * three stay apart in greyscale print and for color-blind readers. A dashed
+ * outline always means an open shift and diagonal lines always mean time off.
+ *
+ * Each fill carries its own ink, so text contrast does not depend on the
+ * theme. `-line` marks the card's leading edge or outline; `-sub` is the
+ * smaller time text.
+ */
+:root {
+  /* Dark schemes */
+  --tod-day: #a9c6ee;
+  --tod-day-ink: #0f2036;
+  --tod-day-sub: #24415f;
+  --tod-day-line: #dbe8fb;
+  --tod-eve: #5e4a9c;
+  --tod-eve-ink: #ffffff;
+  --tod-eve-sub: #e6defa;
+  --tod-eve-line: #b9a6ee;
+  --tod-nig: #07101a;
+  --tod-nig-ink: #eef4f8;
+  --tod-nig-sub: #c3d1dc;
+  --tod-nig-line: #7d97ad;
+
+  --open-line: #f3b95f;
+  --open-ink: #f8cf8e;
+  --open-fill: var(--board);
+  --open-row: color-mix(in oklab, var(--warn) 9%, var(--board));
+  --hatch: color-mix(in oklab, var(--ink) 26%, transparent);
+  --hatch-asked: color-mix(in oklab, var(--open-line) 62%, transparent);
+
+  /* The grid the cards sit on */
+  --cell: var(--board);
+  --cell-soft: var(--weekend);
+  --cell-line: color-mix(in oklab, var(--rule) 78%, transparent);
+  --cell-hover: color-mix(in oklab, var(--accent) 14%, var(--board));
+  --week-line: var(--rule-strong);
+  --tick: color-mix(in oklab, var(--ink) 34%, var(--board));
+  --raised: color-mix(in oklab, var(--ink) 11%, var(--board));
+  --bar: #e8eef2;
+  --bar-ink: #16202a;
+}
+
+:root[data-color-scheme="light"] {
+  --tod-day: #d6e4f8;
+  --tod-day-ink: #16202a;
+  --tod-day-sub: #34485f;
+  --tod-day-line: #2a5b9a;
+  --tod-eve: #c9b9ec;
+  --tod-eve-ink: #1d1236;
+  --tod-eve-sub: #3a2b61;
+  --tod-eve-line: #4b3587;
+  --tod-nig: #22384b;
+  --tod-nig-ink: #ffffff;
+  --tod-nig-sub: #d5e0e9;
+  --tod-nig-line: #22384b;
+
+  --open-line: #b26a00;
+  --open-ink: #6b4200;
+  --open-fill: var(--well);
+  --open-row: color-mix(in oklab, #f0a020 7%, var(--well));
+  --hatch: color-mix(in oklab, var(--ink) 25%, transparent);
+  --hatch-asked: #e3bd7e;
+
+  --cell: var(--well);
+  --cell-line: color-mix(in oklab, var(--rule) 88%, transparent);
+  --cell-hover: color-mix(in oklab, var(--accent) 7%, var(--well));
+  --tick: color-mix(in oklab, var(--ink) 30%, var(--well));
+  --raised: var(--well);
+  --bar: #16202a;
+  --bar-ink: #ffffff;
+}
+
+/* Classic Light has the whitest board, so its day fill can stay quieter. */
+:root[data-theme="light"] {
+  --tod-day: #dfe9f8;
+  --tod-eve: #cdbfeb;
+}
+
+:root[data-theme="high-contrast-dark"] {
+  --tod-day: #cfe2ff;
+  --tod-day-ink: #000000;
+  --tod-day-sub: #000000;
+  --tod-day-line: #ffffff;
+  --tod-eve: #5a3fae;
+  --tod-eve-sub: #ffffff;
+  --tod-eve-line: #ffffff;
+  --tod-nig: #000000;
+  --tod-nig-ink: #ffffff;
+  --tod-nig-sub: #ffffff;
+  --tod-nig-line: #ffffff;
+  --open-line: #ffd700;
+  --open-ink: #ffd700;
+  --hatch: #9a9a9a;
+  --cell-line: var(--rule);
+  --tick: #a8a8a8;
+  --bar: #ffffff;
+  --bar-ink: #000000;
+}
+
+:root[data-theme="high-contrast-light"] {
+  --tod-day: #dbe8ff;
+  --tod-day-ink: #000000;
+  --tod-day-sub: #000000;
+  --tod-day-line: #00327a;
+  --tod-eve: #bda6ee;
+  --tod-eve-ink: #000000;
+  --tod-eve-sub: #000000;
+  --tod-eve-line: #2c0f73;
+  --tod-nig: #000000;
+  --tod-nig-ink: #ffffff;
+  --tod-nig-sub: #ffffff;
+  --tod-nig-line: #000000;
+  --open-line: #7a3d00;
+  --open-ink: #3d1f00;
+  --hatch: #6a6a6a;
+  --cell-line: var(--rule);
+  --tick: #6a6a6a;
+  --bar: #000000;
+}

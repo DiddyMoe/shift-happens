@@ -345,25 +345,20 @@
   }
   .restriction-chip-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
     gap: 8px;
   }
   .restriction-chip {
     display: flex;
     align-items: stretch;
     border: 1px solid var(--rule-alpha);
-    border-left: 4px solid var(--swatch, var(--rule-strong));
+    border-left: 4px solid var(--rule-strong);
     border-radius: 8px;
     background: var(--board);
     overflow: hidden;
     transition:
       border-color 120ms ease,
       background-color 120ms ease;
-  }
-  .restriction-chip.is-blocked {
-    border-color: color-mix(in oklab, var(--danger) 55%, var(--rule-alpha));
-    border-left-color: var(--swatch, var(--danger));
-    background: color-mix(in oklab, var(--danger-soft) 65%, var(--board));
   }
   .restriction-chip-toggle {
     flex: 1 1 auto;
@@ -393,6 +388,8 @@
     white-space: nowrap;
   }
   .restriction-chip-edit {
+    flex: none;
+    white-space: nowrap;
     border-left: 1px solid var(--rule-alpha);
     border-radius: 0;
     padding-inline: 8px;
@@ -400,6 +397,13 @@
   }
   .restriction-matrix-wrap {
     max-height: clamp(22rem, 100dvh - 22rem, 72dvh);
+    /* Keep keyboard focus clear of the pinned header and employee column. */
+    scroll-padding: 60px 6px 6px 192px;
+  }
+  .restriction-matrix thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
   }
   .restriction-matrix th.rm-staff-col,
   .restriction-matrix th.rm-staff-cell {
@@ -409,6 +413,10 @@
     min-width: 185px;
     background: var(--board);
     border-right: 1px solid var(--rule);
+  }
+  /* The shared row hover is see-through; cells scroll under this one. */
+  .restriction-matrix tbody tr:hover th.rm-staff-cell {
+    background: var(--board-2);
   }
   .restriction-matrix thead th.rm-staff-col {
     z-index: 4;
@@ -425,7 +433,11 @@
     font-weight: 600;
     color: var(--warn);
   }
-  .rm-staff-cell {
+  .restriction-matrix th.rm-staff-cell {
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  .rm-staff {
     display: flex;
     align-items: center;
     justify-content: space-between;

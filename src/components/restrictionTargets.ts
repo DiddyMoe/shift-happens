@@ -51,7 +51,7 @@ export const templateRestrictions: RestrictionTarget<
   ShiftTemplate,
   TemplateRestriction
 > = {
-  noun: "shift template",
+  noun: "shift",
   sectionId: "template-restrictions",
   listTargets: () => listShiftTemplates("all"),
   list: listTemplateRestrictions,
@@ -60,5 +60,4 @@ export const templateRestrictions: RestrictionTarget<
   update: (row, values) => updateTemplateRestriction(row, templateData(values)),
   archive: archiveTemplateRestriction,
   targetOf: (row) => row.shift_template_id,
-  swatch: (template) => template.color_hex,
 };

@@ -1,0 +1,698 @@
+/*
+ * Pieces shared by the screens of the new layout: the rail, the Setup list,
+ * week tiles, shift cards coloured by time of day, the yellow question bar,
+ * the side panel, the result bar and clock axes. A screen's own rules belong
+ * in its file under screens/.
+ */
+@layer components {
+  /* ---------- Rail ---------- */
+  .app-shell.is-rail {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+  .app-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 0;
+    padding: 14px 6px 10px;
+    overflow-y: auto;
+    overscroll-behavior: none;
+  }
+  .app-rail-logo {
+    flex: none;
+    margin-bottom: 12px;
+    border-radius: 8px;
+  }
+  .rail-list {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .rail-item {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    width: 72px;
+    padding: 9px 0 7px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.35;
+    text-align: center;
+    text-decoration: none;
+  }
+  .rail-item:hover {
+    background: color-mix(in oklab, var(--board) 50%, transparent);
+    color: var(--ink);
+  }
+  .rail-item svg {
+    width: 20px;
+    height: 20px;
+  }
+  .rail-item.rail-find {
+    flex: none;
+    margin-bottom: 12px;
+    background: var(--board);
+    color: var(--ink);
+    box-shadow: 0 1px 1px rgb(0 0 0 / 0.12);
+  }
+  .rail-item.is-active {
+    background: var(--board);
+    color: var(--ink);
+    box-shadow:
+      inset 4px 0 0 var(--highlight),
+      0 1px 1px rgb(0 0 0 / 0.12);
+  }
+  .rail-count {
+    position: absolute;
+    top: 3px;
+    right: 12px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+  .rail-foot {
+    display: grid;
+    gap: 4px;
+    margin-top: auto;
+    padding-top: 12px;
+  }
+  .rail-item.rail-small {
+    font-weight: 500;
+  }
+  .rail-help {
+    min-width: 236px;
+  }
+
+  /* ---------- Setup list beside a setup page ---------- */
+  .setup-shell {
+    display: grid;
+    grid-template-columns: 252px minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+  }
+  .setup-nav {
+    min-height: 0;
+    padding: 20px 12px;
+    overflow-y: auto;
+    border-right: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .setup-nav-title {
+    margin: 0 0 12px;
+    padding: 0 10px;
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .setup-nav ul {
+    display: grid;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .setup-nav-item {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    align-items: center;
+    column-gap: 11px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    color: var(--ink-2);
+    text-decoration: none;
+  }
+  .setup-nav-item svg {
+    width: 20px;
+    height: 20px;
+  }
+  .setup-nav-item:hover {
+    background: color-mix(in oklab, var(--rule) 45%, transparent);
+  }
+  .setup-nav-item.is-active {
+    background: var(--raised);
+    color: var(--ink);
+    box-shadow:
+      inset 4px 0 0 var(--highlight),
+      0 1px 2px rgb(0 0 0 / 0.14);
+  }
+  .setup-nav-label {
+    font-size: 14.5px;
+    font-weight: 600;
+  }
+  .setup-pane {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  /* ---------- Shift cards, coloured by time of day ---------- */
+  .tod-day {
+    --tod: var(--tod-day);
+    --tod-ink: var(--tod-day-ink);
+    --tod-sub: var(--tod-day-sub);
+    --tod-line: var(--tod-day-line);
+  }
+  .tod-evening {
+    --tod: var(--tod-eve);
+    --tod-ink: var(--tod-eve-ink);
+    --tod-sub: var(--tod-eve-sub);
+    --tod-line: var(--tod-eve-line);
+  }
+  .tod-night {
+    --tod: var(--tod-nig);
+    --tod-ink: var(--tod-nig-ink);
+    --tod-sub: var(--tod-nig-sub);
+    --tod-line: var(--tod-nig-line);
+  }
+  .tod-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    padding: 1px 5px 1px 8px;
+    border: 0;
+    border-left: 3px solid var(--tod-line);
+    border-radius: 4px;
+    background: var(--tod);
+    color: var(--tod-ink);
+    font-size: 14px;
+    line-height: 1.2;
+    text-align: left;
+    overflow: hidden;
+  }
+  .tod-card b {
+    font-weight: 700;
+  }
+  .tod-card small {
+    color: var(--tod-sub);
+    font-size: 12px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .tod-card.is-open,
+  .tod-chip.is-open {
+    border: 1.5px dashed var(--open-line);
+    background: var(--open-fill);
+    color: var(--open-ink);
+  }
+  .tod-card.is-open small {
+    color: var(--open-ink);
+  }
+  /* A shift named in running text or a list row. */
+  .tod-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border: 1.5px solid var(--tod-line);
+    border-radius: 5px;
+    background: var(--tod);
+    color: var(--tod-ink);
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .tod-swatch {
+    display: inline-block;
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 1.5px solid var(--tod-line);
+    border-radius: 3px;
+    background: var(--tod);
+    vertical-align: -1px;
+  }
+  /* The card that just changed, or that a list row points at. */
+  .is-marked {
+    box-shadow:
+      0 0 0 3px var(--highlight),
+      0 0 0 4px var(--ink-2);
+  }
+  /* Time off: approved, and asked for but not answered. */
+  .hatch-off {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 5px,
+      var(--hatch) 5px 6px
+    );
+  }
+  .hatch-asked {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 8px,
+      var(--hatch-asked) 8px 9px
+    );
+  }
+
+  /* ---------- Weeks ---------- */
+  .week-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px 12px;
+    flex-wrap: wrap;
+  }
+  .period-switch {
+    flex: none;
+  }
+  .period-switch button {
+    white-space: nowrap;
+  }
+  .week-tiles {
+    display: grid;
+    flex: 1 1 320px;
+    grid-auto-columns: minmax(74px, 1fr);
+    grid-auto-flow: column;
+    gap: 3px;
+    min-width: 0;
+    padding: 3px;
+    overflow-x: auto;
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .week-tile {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--ink-2);
+    text-align: left;
+    container: week-tile / inline-size;
+  }
+  .week-tile:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--raised) 60%, transparent);
+  }
+  .week-tile[aria-pressed="true"] {
+    background: var(--raised);
+    color: var(--ink);
+    box-shadow:
+      0 0 0 1.5px var(--ink),
+      0 1px 3px rgb(0 0 0 / 0.2);
+  }
+  .week-tile-text {
+    display: grid;
+    min-width: 0;
+    line-height: 1.3;
+  }
+  .week-tile-text b {
+    overflow: hidden;
+    font-size: 13.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .week-tile-text small {
+    overflow: hidden;
+    color: var(--ink-2);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .week-tile-text small.is-alert {
+    color: var(--warn);
+    font-weight: 700;
+  }
+  .week-ticks {
+    display: grid;
+    flex: none;
+    gap: 2px;
+  }
+  .week-ticks > span {
+    display: flex;
+    gap: 5px;
+  }
+  .week-ticks i {
+    width: 13px;
+    height: 6px;
+    border-radius: 1.5px;
+    background: var(--tick);
+  }
+  .week-ticks i[data-tick="alert"] {
+    background: var(--open-fill);
+    box-shadow: inset 0 0 0 2px var(--open-line);
+  }
+  .week-ticks i[data-tick="off"] {
+    background: color-mix(in oklab, var(--tick) 28%, transparent);
+  }
+  /* A narrow tile gives up the dots, then the last date. It never cuts text. */
+  @container week-tile (max-width: 210px) {
+    .week-ticks {
+      display: none;
+    }
+  }
+  @container week-tile (max-width: 92px) {
+    .week-tile-to {
+      display: none;
+    }
+  }
+  /* Six tiles in the same width. */
+  .week-tiles[data-weeks="6"] {
+    flex-basis: 468px;
+  }
+  .week-tiles[data-weeks="6"] .week-tile {
+    gap: 6px;
+    padding: 6px 9px;
+  }
+  .week-tiles[data-weeks="6"] .week-tile-text b {
+    font-size: 13px;
+  }
+  .week-tiles[data-weeks="6"] .week-ticks > span {
+    gap: 2.5px;
+  }
+  .week-tiles[data-weeks="6"] .week-ticks i {
+    width: 5px;
+  }
+  @container week-tile (min-width: 146px) {
+    .week-tiles[data-weeks="6"] .week-ticks {
+      display: grid;
+    }
+  }
+  .week-tiles[data-weeks="6"] .week-ticks i[data-tick="alert"] {
+    box-shadow: inset 0 0 0 1.5px var(--open-line);
+  }
+  /* Weeks of a neighboring schedule stand a little apart. */
+  .week-tile.is-outside {
+    color: var(--ink-2);
+  }
+  .week-tile.is-outside .week-tile-text b {
+    font-weight: 500;
+  }
+  .week-tile.is-edge {
+    margin-left: 7px;
+  }
+  /* The gap comes out of the padding, so this tile keeps its dots too. */
+  .week-tiles[data-weeks="6"] .week-tile.is-edge {
+    padding-inline: 5px 6px;
+  }
+
+  /* ---------- Filled out of needed, per day ---------- */
+  .fill-count {
+    color: var(--ink-2);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .fill-count.is-short {
+    color: var(--warn);
+    font-weight: 700;
+  }
+  .band-btn {
+    width: 100%;
+    height: 100%;
+    min-height: 24px;
+    padding: 1px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+  }
+  .band-btn:hover {
+    border-color: var(--rule-strong);
+  }
+  .band-btn.is-short {
+    border: 1.5px dashed var(--open-line);
+    background: var(--open-fill);
+    color: var(--open-ink);
+    font-weight: 700;
+  }
+  .band-btn[aria-pressed="true"],
+  .band-btn.is-chosen {
+    border: 1.5px solid var(--on-highlight);
+    background: var(--highlight);
+    color: var(--on-highlight);
+  }
+
+  /* ---------- The question a view answers, and the way back ---------- */
+  .ask-bar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    min-height: 46px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: var(--highlight-soft);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--highlight) 70%, var(--ink));
+  }
+  .ask-bar > b,
+  .ask-bar > h2 {
+    margin: 0;
+    font-family: inherit;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .ask-bar > .push {
+    margin-left: auto;
+  }
+
+  /* ---------- Page heading ---------- */
+  .view-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px 14px;
+  }
+  .view-head h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.15;
+  }
+  .view-head p {
+    margin: 4px 0 0;
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .view-head > .push {
+    margin-left: auto;
+  }
+
+  /* ---------- Side panel ---------- */
+  .side-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--rule);
+    border-radius: 9px;
+    background: var(--board);
+  }
+  .side-panel > header {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px 16px 10px;
+  }
+  .side-panel > header > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+  .side-panel h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .side-panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  /* ---------- What just happened, with Undo ---------- */
+  .result-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: max-content;
+    max-width: min(1100px, calc(100vw - 32px));
+    padding: 8px 10px 8px 18px;
+    border-radius: 9px;
+    background: var(--bar);
+    color: var(--bar-ink);
+    font-size: 14.5px;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  }
+  .result-bar button {
+    flex: none;
+    min-height: 32px;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+    font-weight: 700;
+  }
+  .result-bar kbd {
+    margin-left: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font: 600 12px var(--font-mono);
+  }
+
+  /* ---------- One workday drawn from 0700 to 0700 ---------- */
+  .clock-axis {
+    position: relative;
+    height: 20px;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .clock-axis span {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+  .clock-axis span:first-child {
+    transform: none;
+  }
+  .clock-axis span:last-child {
+    transform: translateX(-100%);
+  }
+  .clock-lane {
+    position: relative;
+    height: 26px;
+  }
+  .clock-bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: 3px;
+  }
+}
+
+@media (max-width: 900px) {
+  /* The sidebar's own width rules at this size are outside the layer. */
+  .app-shell.is-rail {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+  .setup-shell {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}
+@media (max-width: 720px) {
+  .setup-shell {
+    display: block;
+    overflow: auto;
+  }
+  .setup-nav {
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .setup-nav-title {
+    display: none;
+  }
+  .setup-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .setup-pane {
+    overflow: visible;
+  }
+}
+@media (max-width: 560px) {
+  .app-shell.is-rail {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .app-rail {
+    flex-direction: row;
+    padding: 6px 8px;
+    overflow: auto hidden;
+    border-bottom: 1px solid var(--rule);
+  }
+  .app-rail-logo {
+    display: none;
+  }
+  .rail-item.rail-find {
+    margin: 0 4px 0 0;
+  }
+  .rail-list,
+  .rail-foot {
+    display: flex;
+  }
+  .rail-foot {
+    margin: 0 0 0 auto;
+    padding: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rail-item,
+  .week-tile,
+  .tod-card {
+    transition:
+      background-color 120ms ease,
+      box-shadow 120ms ease,
+      opacity 150ms ease;
+  }
+}
+@media (forced-colors: active) {
+  /* Fills are all these have: full, a gap to fill, or nothing needed. */
+  .week-ticks i {
+    border: 1px solid CanvasText;
+    background: CanvasText;
+  }
+  .week-ticks i[data-tick="alert"] {
+    background: Canvas;
+  }
+  .week-ticks i[data-tick="off"] {
+    border-color: transparent;
+    background: transparent;
+  }
+  /* Contrast mode drops the hatching, which is all that shows time off on
+     most screens. It is drawn again in the mode's own text color. */
+  .hatch-off,
+  .hatch-asked {
+    forced-color-adjust: none;
+    border-color: CanvasText;
+    background-color: Canvas;
+    color: CanvasText;
+  }
+  .hatch-off > *,
+  .hatch-asked > * {
+    forced-color-adjust: auto;
+  }
+  .hatch-off {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 5px,
+      CanvasText 5px 6px
+    );
+  }
+  .hatch-asked {
+    background-image: repeating-linear-gradient(
+      135deg,
+      transparent 0 8px,
+      CanvasText 8px 9px
+    );
+  }
+}
