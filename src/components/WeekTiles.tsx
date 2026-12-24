@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** One mark on a tile: covered, needing attention, or nothing that day. */
 export type WeekTick = "on" | "alert" | "off";
@@ -32,8 +32,41 @@ export function WeekTiles({
   onSelect: (key: string) => void;
   label?: string;
 }) {
+  const strip = useRef<HTMLDivElement>(null);
+  const shownKeys = tiles
+    .filter((tile) => shown(tile.key))
+    .map((tile) => tile.key)
+    .join();
+  // A long schedule has more weeks than fit. Only the strip itself moves, not
+  // the page or the focus, and only when other weeks are shown or its width
+  // changes, as when the side panel opens. Until then it stays where the
+  // manager scrolled it.
+  useLayoutEffect(() => {
+    const box = strip.current;
+    if (!box || !shownKeys) return;
+    const reveal = () => {
+      if (box.scrollWidth <= box.clientWidth) return;
+      const pressed = box.querySelectorAll('[aria-pressed="true"]');
+      const first = pressed[0];
+      const last = pressed[pressed.length - 1];
+      if (!first || !last) return;
+      const room = 4; // The ring around a shown week
+      const edges = box.getBoundingClientRect();
+      const after = last.getBoundingClientRect().right + room - edges.right;
+      if (after > 0) box.scrollLeft += after;
+      // Last, so that the first week wins when they do not all fit.
+      const before = edges.left + room - first.getBoundingClientRect().left;
+      if (before > 0) box.scrollLeft -= before;
+    };
+    reveal();
+    const resize = new ResizeObserver(reveal);
+    resize.observe(box);
+    return () => resize.disconnect();
+  }, [shownKeys, tiles.length]);
+
   return (
     <div
+      ref={strip}
       className="week-tiles"
       role="group"
       aria-label={label}
