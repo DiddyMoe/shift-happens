@@ -185,13 +185,30 @@ function SetScheduleForm({
   const choices = (current: string | null) =>
     templates.filter((t) => isActive(t) || t.id === current);
 
+  // The week 2 that "Every week" took away, for going back to two weeks. Null
+  // when it was no more than a copy of week 1.
+  const droppedWeek2 = useRef<Draft["days"] | null>(null);
+
   function setRepeat(repeat_weeks: 1 | 2) {
     if (repeat_weeks === draft.repeat_weeks) return;
-    setDraft((d) => ({
-      repeat_weeks,
+    const week1 = draft.days.slice(0, 7);
+    if (repeat_weeks === 1) {
+      const week2 = draft.days.slice(7);
+      droppedWeek2.current = week2.some((id, day) => id !== week1[day])
+        ? week2
+        : null;
+      setDraft({ repeat_weeks, days: week1 });
+    } else {
       // Two weeks start as a copy of the one-week pattern.
-      days: repeat_weeks === 2 ? [...d.days, ...d.days] : d.days.slice(0, 7),
-    }));
+      const week2 = droppedWeek2.current ?? week1;
+      droppedWeek2.current = null;
+      setDraft({ repeat_weeks, days: [...week1, ...week2] });
+    }
+  }
+  /** Starts over from another pattern, without the week 2 of this one. */
+  function replaceDraft(next: Draft) {
+    droppedWeek2.current = null;
+    setDraft(next);
   }
   function setDay(day: number, id: string) {
     setDraft((d) => ({
@@ -212,10 +229,7 @@ function SetScheduleForm({
     }));
   }
   function clearAll() {
-    setDraft((d) => ({
-      ...d,
-      days: d.days.map(() => null),
-    }));
+    replaceDraft({ ...draft, days: draft.days.map(() => null) });
   }
 
   const activeTemplates = templates.filter(isActive);
@@ -246,7 +260,7 @@ function SetScheduleForm({
     const days: (string | null)[] = Array.from({ length: len }, (_, idx) =>
       dayIndexes.includes(idx) ? preferredTemplate.id : null,
     );
-    setDraft({ repeat_weeks, days });
+    replaceDraft({ repeat_weeks, days });
   }
 
   const weeks = draft.repeat_weeks === 2 ? [0, 1] : [0];
@@ -286,7 +300,7 @@ function SetScheduleForm({
           if (draft.days.some(Boolean) || saved.days.some(Boolean)) {
             onSave(draft);
           } else {
-            setDraft(initial);
+            replaceDraft(initial);
             onNothingToSave();
           }
         }}
@@ -295,7 +309,7 @@ function SetScheduleForm({
           dirty={dirty && !readOnly}
           busy={busy}
           saveLabel="Save set schedule"
-          onDiscard={() => setDraft(initial)}
+          onDiscard={() => replaceDraft(initial)}
         />
         <div className="set-schedule-intro">
           <p className="muted">
