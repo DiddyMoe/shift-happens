@@ -158,6 +158,15 @@ export function resolve(
     ...more,
   });
   const say = (...words: readonly string[]) => words.filter(Boolean).join(" ");
+  /** The full name in place of typed words. "Hana's T4" still says who gives
+   * the shift away. */
+  function fullName(at: readonly number[], name: string) {
+    const isGiver =
+      !verb &&
+      tokens[at.at(-1)!]!.possessive &&
+      tokens[at[0]! - 1]?.key !== "from";
+    return rewrite(tokens, at, isGiver ? `from ${name}` : name);
+  }
 
   const fitsShift = (row: Assignment) =>
     calls.every((name) => fitsCall(row, name)) &&
@@ -668,9 +677,14 @@ export function resolve(
       if (names.length > 2)
         return ask(
           "One person at a time. Who is it about?",
-          known.map((id) => ({
-            label: label(id),
-            text: say(typed(id), rewriteShift(), when),
+          names.map(({ ids: [id], role }) => ({
+            label: label(id!),
+            text: say(
+              role === "from" ? "from" : "",
+              typed(id!),
+              rewriteShift(),
+              when,
+            ),
           })),
         );
       return ask(`${label(one!)} and ${label(two!)}: what should happen?`, [
@@ -764,7 +778,7 @@ export function resolve(
         `${countWord(ids.length)} people match “${words}”. ${ids.length > MOST_CHOICES ? "Type more of the name." : "Which one?"}`,
         ids.map((id) => ({
           label: label(id),
-          text: rewrite(tokens, at, typed(id)),
+          text: fullName(at, typed(id)),
         })),
         { people: [...known, ...ids] },
       );
@@ -825,7 +839,9 @@ export function resolve(
       `${andList(words)} ${isOne ? "is not a name, shift or day" : "are not names, shifts or days"} here.${strange.near.length > 0 ? " Did you mean:" : ""}`,
       strange.near.map((near) => ({
         label: near.label,
-        text: rewrite(tokens, [strange.at], near.typed),
+        text: book.people.some((person) => person.typed === near.typed)
+          ? fullName([strange.at], near.typed)
+          : rewrite(tokens, [strange.at], near.typed),
       })),
       { isOther: !isAnything, isUnknown: true },
     );
