@@ -481,9 +481,11 @@ export function ShiftTemplates() {
                 {day &&
                   (day.total === 0
                     ? "Add your first shift to get started."
-                    : day.gaps.length === 0
-                      ? "Every hour of the day has a shift."
-                      : `No shift covers ${day.gaps.join(", ")}.`)}
+                    : day.active === 0
+                      ? "No shift is active, so no hour of the day is covered."
+                      : day.gaps.length === 0
+                        ? "Every hour of the day has a shift."
+                        : `No shift covers ${day.gaps.join(", ")}.`)}
               </p>
               {day && day.total > 0 && (
                 <span className="shift-totals">
