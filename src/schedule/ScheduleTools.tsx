@@ -1,0 +1,81 @@
+import { lazy, Suspense, type ReactNode } from "react";
+import { LoadError } from "../RecordControls";
+import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { useAnnouncement } from "../lib/announce";
+import { listSchedules, type Schedule } from "../lib/schedules";
+import { ReviewDialog } from "./ReviewDialog";
+
+const CompareDrafts = lazy(() =>
+  import("./CompareDrafts").then((m) => ({ default: m.CompareDrafts })),
+);
+const CopyWeek = lazy(() =>
+  import("./CopyWeek").then((m) => ({ default: m.CopyWeek })),
+);
+const ImportSchedule = lazy(() =>
+  import("./ImportSchedule").then((m) => ({ default: m.ImportSchedule })),
+);
+
+export type ScheduleTool = "import" | "copy" | "compare";
+
+/** The tools that work on more than the open schedule, each in a dialog. */
+export function ScheduleTools({
+  tool,
+  onClose,
+}: {
+  tool: ScheduleTool;
+  onClose: () => void;
+}) {
+  let content: ReactNode;
+  switch (tool) {
+    case "import":
+      content = <ImportSchedule onClose={onClose} />;
+      break;
+    case "copy":
+      content = (
+        <WithSchedules title="Copy a week" filter="all" onClose={onClose}>
+          {(plans) => <CopyWeek plans={plans} onClose={onClose} />}
+        </WithSchedules>
+      );
+      break;
+    case "compare":
+      content = (
+        <WithSchedules title="Compare drafts" filter="draft" onClose={onClose}>
+          {(plans) => <CompareDrafts plans={plans} onClose={onClose} />}
+        </WithSchedules>
+      );
+      break;
+  }
+  return <Suspense fallback={null}>{content}</Suspense>;
+}
+
+function WithSchedules({
+  title,
+  filter,
+  onClose,
+  children,
+}: {
+  title: string;
+  filter: "all" | "draft";
+  onClose: () => void;
+  children: (plans: readonly Schedule[]) => ReactNode;
+}) {
+  const plans = useCommandQuery(filter, () => listSchedules(filter));
+  // Copying keeps the choices made so far; its preview is checked again.
+  useOtherScreenChanges(() => {
+    if (filter === "draft") plans.reload();
+  });
+  const { data, error } = plans;
+  useAnnouncement(!data && !error ? "Loading schedules…" : null);
+  // A later read keeps the dialog open, with what was chosen in it.
+  if (data) return children(data);
+  return (
+    <ReviewDialog title={title} onClose={onClose}>
+      {error ? (
+        <LoadError message={error} onRetry={plans.reload} />
+      ) : (
+        <p>Loading schedules…</p>
+      )}
+    </ReviewDialog>
+  );
+}

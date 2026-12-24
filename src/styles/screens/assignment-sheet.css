@@ -1,26 +1,8 @@
 @layer components {
-  /* Sticky inspector footer & pinned feedback */
-  .sheet-footer {
-    flex: 0 0 auto;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 10px 16px;
-    border-top: 1px solid var(--rule);
-    background: var(--board-2);
-  }
+  /* The result of the last edit, pinned above the scrolling part */
   .sheet-feedback-pin {
     flex: 0 0 auto;
-    padding: 8px 16px 0;
-  }
-  .cand-quick-assign {
-    padding: 0 10px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 650;
-    white-space: nowrap;
+    padding: 8px 18px 0;
   }
 
   /* ---------- Assignment sheet: a panel that slides over the board ---------- */
@@ -74,17 +56,375 @@
     border-top: 1px solid var(--rule);
     background: var(--board-2);
   }
-  .sheet-section + .sheet-section {
-    margin-top: 18px;
-    padding-top: 16px;
-    border-top: 1px solid var(--rule);
-  }
-  .sheet-section > h3 {
-    margin-bottom: 8px;
-  }
   .sheet .facts {
     font-size: 13px;
   }
+
+  /* ---------- The shift panel: who can take it, or who has it ---------- */
+  .as-head {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 16px 10px;
+  }
+  .as-head > div {
+    min-width: 0;
+  }
+  .as-head h2 {
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .as-head h2:focus {
+    outline: none;
+  }
+  .as-head p {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    margin-top: 2px;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .as-head > .btn {
+    flex: none;
+  }
+  .as-close {
+    width: 32px;
+    padding-inline: 0;
+  }
+  .sheet-body.as-body {
+    padding: 0 0 4px;
+  }
+  .as-body h3 {
+    margin: 0;
+    padding: 12px 16px 6px;
+    border-top: 1px solid var(--rule);
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .as-lead {
+    margin: 0;
+    padding: 0 16px 10px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .as-problems {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0 16px 12px;
+    list-style: none;
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .as-problems li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+  }
+  .as-search {
+    padding: 0 16px 10px;
+  }
+  .as-search input {
+    width: 100%;
+  }
+  .as-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .as-row {
+    position: relative;
+    border-top: 1px solid var(--rule);
+  }
+  .as-pick {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 9px 16px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .as-pick b {
+    align-self: baseline;
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+  .as-hours {
+    align-self: baseline;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .as-pick small {
+    grid-column: 1 / -1;
+    color: var(--ink-2);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .as-pick:hover {
+    background: var(--board-2);
+  }
+  .as-pick:focus-visible,
+  .as-fold > summary:focus-visible,
+  .as-part > summary:focus-visible {
+    outline-offset: -2px;
+  }
+  .as-row.is-on .as-pick {
+    /* Room for the button that lies on top. */
+    padding-right: 118px;
+    background: var(--highlight-soft);
+  }
+  .as-go {
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    transform: translateY(-50%);
+  }
+  .as-more {
+    margin: 8px 16px 12px;
+  }
+  .as-fold {
+    border-top: 1px solid var(--rule);
+  }
+  .as-fold > summary,
+  .as-part > summary {
+    width: auto;
+    margin: 0;
+    padding: 9px 16px;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  .as-fold > summary {
+    color: var(--marker);
+  }
+  .as-fold > summary:hover,
+  .as-part > summary:hover {
+    background: var(--board-2);
+  }
+  h3 + .as-fold {
+    border-top: 0;
+  }
+  .as-no {
+    margin: 0;
+    padding: 0 16px 14px;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    line-height: 1.6;
+  }
+  .as-name {
+    padding: 1px 2px;
+    margin: 0 -2px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .as-name:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .as-name[aria-pressed="true"] {
+    background: var(--highlight-soft);
+  }
+  .as-done {
+    padding: 0 16px 14px;
+  }
+  .as-done b {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ok);
+    font-size: 16px;
+  }
+  .as-done p {
+    margin: 6px 0 12px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .as-locked {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin: 0 16px 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  .as-locked p {
+    flex: 1 1 180px;
+    margin: 0;
+  }
+  .as-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 2px 16px 12px;
+  }
+  /* Below the names of an open shift */
+  div + .as-actions,
+  section + .as-actions {
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+  }
+  .as-swap-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px 4px 16px;
+    border-top: 1px solid var(--rule);
+  }
+  .as-swap-head h3 {
+    padding: 0;
+    border: 0;
+  }
+  .as-swap-head h3:focus {
+    outline: none;
+  }
+  .swap-picker .as-search {
+    display: flex;
+    gap: 8px;
+    padding-top: 4px;
+  }
+  .swap-picker .as-search input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .swap-picker .as-search .btn {
+    flex: none;
+  }
+  .swap-picker h4 {
+    margin: 0;
+    padding: 8px 16px 6px;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .as-swap-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 14px 9px 16px;
+  }
+  .as-swap-row > div {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .as-swap-row b {
+    font-size: 14.5px;
+    font-weight: 700;
+  }
+  .as-swap-row span {
+    font-size: 13.5px;
+  }
+  .as-swap-row small {
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+  .as-swap-row > .btn {
+    flex: none;
+  }
+  .as-body > .notice {
+    margin: 0 16px 12px;
+  }
+  .as-part {
+    border-top: 1px solid var(--rule);
+  }
+  .as-part-body {
+    padding: 2px 16px 14px;
+  }
+  .as-part-body .analysis h3 {
+    padding: 0;
+    border: 0;
+  }
+  .as-counts {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+  }
+  .as-counts li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .as-counts li > :last-child {
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .as-notes {
+    padding: 0 16px 14px;
+    border-top: 1px solid var(--rule);
+  }
+  .as-notes-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .as-notes-head h3 {
+    padding: 10px 0 6px;
+    border: 0;
+  }
+  .as-notes-head span {
+    color: var(--ink-2);
+    font-size: 12px;
+  }
+  .as-notes-head .is-saved {
+    color: var(--ok);
+  }
+  .as-foot {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--rule);
+  }
+  .dock-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .dock-stepper .btn {
+    width: 32px;
+    padding-inline: 0;
+  }
+
   .analysis {
     display: grid;
     gap: 8px;
@@ -127,11 +467,6 @@
     border-left-color: var(--danger);
     background: color-mix(in oklab, var(--danger-soft) 45%, var(--board-2));
   }
-  .finding-list > li.is-warning-item {
-    border-color: color-mix(in oklab, var(--warn) 28%, var(--rule-alpha));
-    border-left-color: var(--warn);
-    background: color-mix(in oklab, var(--warn-soft) 40%, var(--board-2));
-  }
   .finding-item-head {
     display: flex;
     align-items: center;
@@ -168,232 +503,7 @@
     font-size: 12.5px;
   }
 
-  /* Candidate cards inside AssignmentSheet: single scroll surface (no nested 240px trap) */
-  .cand-search {
-    margin-bottom: 10px;
-  }
-  .cand-filter-seg {
-    display: flex;
-    flex-wrap: wrap;
-    width: 100%;
-    margin-bottom: 10px;
-  }
-  .cand-filter-seg button {
-    flex: 1 1 auto;
-    padding-inline: 6px;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-  .cand-list {
-    display: grid;
-    gap: 6px;
-    padding: 2px 0;
-  }
-  .cand-item {
-    display: grid;
-    gap: 0;
-    border: 1.5px solid var(--rule);
-    border-radius: 8px;
-    background: var(--board-2);
-    overflow: hidden;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease;
-  }
-  .cand-item:hover {
-    border-color: var(--rule-strong);
-  }
-  .cand-item.is-selected {
-    border-color: var(--highlight);
-    background: var(--highlight-soft);
-  }
-  .cand-item-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px;
-    align-items: center;
-    padding: 8px 10px;
-  }
-  .cand-item-toggle {
-    display: grid;
-    gap: 3px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--ink);
-    text-align: left;
-    cursor: pointer;
-    min-width: 0;
-  }
-  .cand-item-toggle:disabled {
-    cursor: not-allowed;
-  }
-  .cand-inline-analysis {
-    padding: 10px 12px 12px;
-    border-top: 1px solid var(--rule);
-    background: var(--board);
-  }
-  .cand-inline-analysis .analysis {
-    margin-top: 0;
-  }
-  .cand-reason-line {
-    font-size: 12px;
-    color: var(--ink-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  /* Inline 48h Rest Window Strip inside candidate cards */
-  .cand-rest-strip {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin-top: 3px;
-    font-size: 10.5px;
-    font-variant-numeric: tabular-nums;
-  }
-  .cand-rest-chip {
-    flex: none;
-    padding: 0 5px;
-    border-radius: 4px;
-    background: var(--board);
-    color: var(--ink-2);
-    font-weight: 600;
-    line-height: 16px;
-  }
-  .cand-rest-chip.is-warn {
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-  .cand-rest-chip.is-danger {
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-  .cand-rest-line {
-    flex: 1;
-    height: 3px;
-    border-radius: 999px;
-    background: color-mix(in oklab, var(--accent) 55%, var(--rule));
-  }
-
-  /* Docked & Modal Call-Off Triage Drawer */
-  .calloff-triage {
-    display: grid;
-    gap: 12px;
-  }
-  .calloff-controls {
-    display: grid;
-    gap: 8px;
-  }
-  .calloff-window-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .calloff-custom-dates {
-    padding: 8px;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    background: var(--board-2);
-  }
-  .calloff-shift-queue {
-    display: grid;
-    gap: 6px;
-  }
-  .calloff-queue-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 13px;
-  }
-  .calloff-chip-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .calloff-filter-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .calloff-filter-row input[type="search"] {
-    flex: 1;
-    min-height: 30px;
-    padding: 4px 9px;
-    font-size: 12.5px;
-  }
-  .calloff-blocked-check {
-    display: inline-flex !important;
-    flex-direction: row !important;
-    align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
-  .calloff-footer-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding-top: 8px;
-    border-top: 1px solid var(--rule);
-  }
-  .sheet-header-compact {
-    display: grid;
-    gap: 8px;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--rule);
-    background: var(--board-2);
-  }
-  .sheet-header-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .sheet-header-title-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
-  .sheet-header-title-row h2 {
-    font-size: 18px;
-    line-height: 1.2;
-  }
-  .sheet-header-sub {
-    margin-top: 3px;
-    color: var(--ink-2);
-    font-family: var(--font-display);
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-  }
-  .sheet-header-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-
-  /* ---------- Candidate Scorecard, Finding Details, Swap Picker & Dialogs ---------- */
-  .sheet-mode-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 10px;
-  }
-  .sheet-mode-head h3 {
-    margin: 0;
-  }
-  .sheet-locked-hint {
-    margin: 0 0 10px;
-  }
+  /* ---------- Hours, rest and rules for one person, and dialogs ---------- */
   .cand-rest-row {
     display: flex;
     flex-wrap: wrap;
@@ -495,6 +605,8 @@
     min-width: 0;
   }
   .finding-fact-chip dt {
+    /* Labels wrap between words, never inside one. */
+    overflow-wrap: break-word;
     color: var(--ink-3);
     font-weight: 500;
   }
@@ -527,94 +639,6 @@
     content: "·";
     margin-right: 6px;
     color: var(--ink-3);
-  }
-  /* Structured change summary inside confirmation modals */
-  .confirm-change-list {
-    display: grid;
-    gap: 6px;
-    margin: 0 0 14px;
-    padding: 10px 12px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 8px;
-    background: var(--board-2);
-    list-style: none;
-  }
-  .confirm-change-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 4px 12px;
-    font-size: 13px;
-  }
-  .confirm-change-row + .confirm-change-row {
-    padding-top: 6px;
-    border-top: 1px solid var(--rule-alpha);
-  }
-  .confirm-change-main {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 5px;
-    min-width: 0;
-  }
-  .confirm-change-arrow {
-    color: var(--ink-3);
-  }
-  .confirm-change-when {
-    color: var(--ink-2);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .swap-picker {
-    display: grid;
-    gap: 8px;
-  }
-  .swap-date-group {
-    display: grid;
-    gap: 6px;
-  }
-  .swap-date-group + .swap-date-group {
-    margin-top: 6px;
-  }
-  .swap-date-head {
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--ink-3);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .swap-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
-    border: 1px solid var(--rule-alpha);
-    border-left: 4px solid var(--swatch, var(--rule-strong));
-    border-radius: 8px;
-    background: var(--board-2);
-  }
-  .swap-row-main {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .swap-row-top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-  }
-  .swap-row-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-    font-size: 12px;
-    color: var(--ink-2);
   }
   .add-shift-dialog {
     width: min(560px, calc(100vw - 32px));

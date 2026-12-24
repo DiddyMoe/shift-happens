@@ -1110,6 +1110,9 @@ pub struct AddShiftRequest {
     pub schedule_date: String,
     pub shift_position_id: String,
     pub shift_template_id: String,
+    /// The whole shift falls on the day after `schedule_date`, such as
+    /// 0015–0700 at the end of that day's night.
+    pub starts_next_day: bool,
     pub employee_id: Option<String>,
     pub acknowledged_warning_ids: Option<Vec<String>>,
 }
@@ -1217,12 +1220,19 @@ pub async fn add_shift(
         let shift =
             crate::shift_templates::read_template(&mut tx, &request.shift_template_id).await?;
         let (slot, _) = schedule_assignments::ValidatedCoverageSlot::extra(
-            &base, &position, &shift,
+            &base,
+            &position,
+            &shift,
+            i64::from(request.starts_next_day),
         )
-        .map_err(|_| {
+        .map_err(|error| {
             AppError::new(
                 ErrorCode::InvalidAssignment,
-                "Choose an active position and shift.",
+                if matches!(error.code, ErrorCode::InvalidCoverageOffset) {
+                    "This shift runs past midnight, so it cannot start on the next day."
+                } else {
+                    "Choose an active position and shift."
+                },
             )
         })?;
         // A rolled-back attempt must answer with the schedule as it is saved.

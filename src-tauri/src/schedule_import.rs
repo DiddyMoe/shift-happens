@@ -1436,10 +1436,12 @@ fn place(
                         no_time.push((job.person, job.date, position_label(position), true));
                         continue;
                     };
+                    let start_offset = 0;
                     let (slot, interval) = ValidatedCoverageSlot::extra(
                         &inputs.slots[*base].slot,
                         position,
                         template,
+                        start_offset,
                     )?;
                     busy.entry(employee).or_default().push(interval);
                     extras.push((slot, placed));

@@ -1,64 +1,99 @@
 import { useMemo, useState } from "react";
+import { RecordFeedback } from "../RecordControls";
 import {
   assignmentsInRange,
   positionWithSlot,
   type AssignmentIndex,
 } from "../lib/board";
+import { hoursChange, rankCandidates } from "../lib/candidateRanking";
 import { formatHours } from "../lib/duration";
-import {
-  displayLocalDate,
-  displayLocalDateWithWeekday,
-} from "../lib/localDate";
-import type { Assignment } from "../lib/schedules";
+import { dayTitle } from "../lib/handoffWeeks";
+import type { Feedback } from "../lib/recordFeedback";
+import type { Assignment, Schedule } from "../lib/schedules";
 import {
   computeStaffWindowMetrics,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
+import { useAssignmentCandidates } from "./useAssignmentCandidates";
 
 /**
- * Available Bench / Free Staff Inspector Tab.
- * Lives cleanly inside the right docked inspector (or slide-over sheet on narrow
- * viewports) so opening it causes zero vertical shift of the schedule board.
+ * "Free staff": everyone without a shift on a day. With an open shift picked
+ * they come in the same order, with the same reasons, as in its own panel.
  */
 export function AvailableBenchDrawer({
   roster,
   policy,
-  scheduleStart,
-  scheduleEnd,
+  schedule,
+  refresh,
   dates,
   initialDate,
   readOnly,
   disabled,
   docked = true,
+  feedback,
+  busy,
+  onReload,
   onAssign,
   onInspectSlot,
   onClose,
 }: {
   roster: AssignmentIndex;
   policy: SchedulingPolicy;
-  scheduleStart: string;
-  scheduleEnd: string;
+  schedule: Schedule;
+  /** Null while the workspace rereads what decides who can work. */
+  refresh: number | null;
   dates: readonly string[];
   initialDate: string;
   readOnly: boolean;
   disabled: boolean;
   docked?: boolean | undefined;
+  /** Set when this is a modal drawer, which covers the workspace's message. */
+  feedback: Feedback | null;
+  busy: boolean;
+  onReload: () => void;
   onAssign: (slot: Assignment, employeeId: string) => void;
   onInspectSlot?: ((slot: Assignment, employeeId: string) => void) | undefined;
   onClose: () => void;
 }) {
   const [date, setDate] = useState(
-    dates.includes(initialDate) ? initialDate : (dates[0] ?? scheduleStart),
+    dates.includes(initialDate)
+      ? initialDate
+      : (dates[0] ?? schedule.start_date),
   );
   const [filter, setFilter] = useState<"all" | "prn_pt" | "night">("all");
   const [targetSlotId, setTargetSlotId] = useState("");
 
   const openOnDay = useMemo(
-    () => roster.rows.filter((r) => r.schedule_date === date && r.open_shift),
+    () =>
+      roster.rows.filter(
+        (r) => r.schedule_date === date && r.open_shift && !r.locked,
+      ),
     [roster.rows, date],
   );
   const selectedSlot =
     openOnDay.find((s) => s.id === targetSlotId) ?? openOnDay[0] ?? null;
+
+  const {
+    data,
+    previous,
+    error: readError,
+  } = useAssignmentCandidates(
+    schedule,
+    readOnly ? null : selectedSlot,
+    refresh,
+  );
+  const read = data ?? previous;
+  const ranked = useMemo(
+    () =>
+      read && selectedSlot
+        ? new Map(
+            rankCandidates(read.candidates, selectedSlot, roster, policy).map(
+              (choice, place) => [choice.employeeId, { ...choice, place }],
+            ),
+          )
+        : null,
+    [read, selectedSlot, roster, policy],
+  );
 
   const bench = useMemo(() => {
     const busyIds = new Set<string>();
@@ -72,8 +107,8 @@ export function AvailableBenchDrawer({
       dates,
       roster.employeesById,
       policy,
-      scheduleStart,
-      scheduleEnd,
+      schedule.start_date,
+      schedule.end_date,
     );
     const windowWeeks = Math.max(1, dates.length / 7);
     const fallbackCap = Math.round(
@@ -88,48 +123,40 @@ export function AvailableBenchDrawer({
       const scheduled = m?.visiblePaidMinutes ?? 0;
       const cap = m?.targetMinutes ?? fallbackCap;
       const headroom = Math.max(0, cap - scheduled);
-      const nightMismatch = Boolean(
-        selectedSlot?.shift_night_snapshot && !emp.can_work_night_shift,
-      );
-      list.push({
-        emp,
-        scheduled,
-        headroom,
-        nightMismatch,
-        rank:
-          (nightMismatch ? 10 : 0) +
-          (emp.employment_type === "prn"
-            ? 0
-            : emp.employment_type === "part_time"
-              ? 1
-              : 2),
-      });
+      list.push({ emp, scheduled, headroom, choice: ranked?.get(emp.id) });
     }
     list.sort(
       (a, b) =>
-        a.rank - b.rank ||
+        (a.choice?.place ?? Infinity) - (b.choice?.place ?? Infinity) ||
         b.headroom - a.headroom ||
         a.scheduled - b.scheduled ||
         a.emp.display_name.localeCompare(b.emp.display_name),
     );
     return list;
-  }, [
-    roster,
-    dates,
-    date,
-    filter,
-    scheduleStart,
-    scheduleEnd,
-    policy,
-    selectedSlot,
-  ]);
+  }, [roster, dates, date, filter, schedule, policy, ranked]);
 
   return (
     <section className="bench-dock" aria-label="Free staff">
+      {feedback && (
+        <div className="sheet-feedback-pin">
+          <RecordFeedback
+            feedback={feedback}
+            busy={busy}
+            onReload={onReload}
+            reloadLabel="Reload schedule"
+          />
+        </div>
+      )}
       <div className="bench-dock-head">
         <div className="cluster" style={{ justifyContent: "space-between" }}>
           <div className="cluster" style={{ gap: 6 }}>
-            <strong>Free staff</strong>
+            <h2
+              id="bench-title"
+              tabIndex={-1}
+              style={{ font: "inherit", fontWeight: 650 }}
+            >
+              Free staff
+            </h2>
             <span className="tag tag-ok">{bench.length} unscheduled</span>
           </div>
           {!docked && (
@@ -154,7 +181,7 @@ export function AvailableBenchDrawer({
           >
             {dates.map((d) => (
               <option key={d} value={d}>
-                {displayLocalDateWithWeekday(d)}
+                {dayTitle(d)}
               </option>
             ))}
           </select>
@@ -181,7 +208,7 @@ export function AvailableBenchDrawer({
 
         {openOnDay.length > 0 && !readOnly && (
           <label>
-            Target open shift
+            Open shift
             <select
               value={selectedSlot?.id ?? ""}
               onChange={(e) => setTargetSlotId(e.target.value)}
@@ -194,15 +221,20 @@ export function AvailableBenchDrawer({
             </select>
           </label>
         )}
+        {readError && (
+          <p role="alert" className="fine-print">
+            Who can take this shift could not be checked. {readError}
+          </p>
+        )}
       </div>
 
       <div className="bench-dock-body">
         {bench.length === 0 ? (
           <p className="muted">
-            No unscheduled staff match this filter on {displayLocalDate(date)}.
+            No unscheduled staff match this filter on {dayTitle(date)}.
           </p>
         ) : (
-          bench.map(({ emp, scheduled, headroom, nightMismatch }) => (
+          bench.map(({ emp, scheduled, headroom, choice }) => (
             <div className="bench-card" key={emp.id}>
               <div className="bench-card-main">
                 <div className="cluster" style={{ gap: 5 }}>
@@ -214,16 +246,15 @@ export function AvailableBenchDrawer({
                         ? "PT"
                         : "FT"}
                   </span>
-                  {nightMismatch && (
-                    <span className="tag tag-danger">No nights</span>
-                  )}
                 </div>
                 <div className="fine-print">
-                  {formatHours(scheduled)} scheduled ·{" "}
-                  {headroom > 0
-                    ? `+${formatHours(headroom)} headroom`
-                    : "Near cap"}
-                  {emp.can_work_night_shift ? " · Night" : ""}
+                  {choice
+                    ? `${choice.assignable ? `${hoursChange(choice)}, ` : ""}${choice.summary}`
+                    : `${formatHours(scheduled)} in this schedule, ${
+                        headroom > 0
+                          ? `room for ${formatHours(headroom)} more`
+                          : "no room for more"
+                      }`}
                 </div>
               </div>
               {selectedSlot && !readOnly && (
@@ -232,20 +263,23 @@ export function AvailableBenchDrawer({
                     <button
                       type="button"
                       className="btn btn-sm btn-primary"
-                      disabled={disabled}
-                      title="Check PTO, eligibility, and rest rules before assigning"
-                      onClick={() => onInspectSlot(selectedSlot, emp.id)}
+                      aria-disabled={disabled || undefined}
+                      title="Look at the shift with this person picked"
+                      onClick={() => {
+                        if (!disabled) onInspectSlot(selectedSlot, emp.id);
+                      }}
                     >
                       Review
                     </button>
                   ) : null}
-                  {!nightMismatch && (
+                  {choice?.assignable && (
                     <button
                       type="button"
                       className="btn btn-sm btn-quiet"
-                      disabled={disabled}
-                      title="Assign directly (checks PTO and rule warnings)"
-                      onClick={() => onAssign(selectedSlot, emp.id)}
+                      aria-disabled={disabled || !data || undefined}
+                      onClick={() => {
+                        if (!disabled && data) onAssign(selectedSlot, emp.id);
+                      }}
                     >
                       Assign
                     </button>

@@ -104,6 +104,9 @@
     background: var(--board-2);
     vertical-align: middle;
   }
+  .board-table.has-week-bands thead tr.board-week-bands th.board-corner {
+    z-index: 5;
+  }
   .board-table.has-week-bands thead tr.board-day-row th {
     top: 27px;
   }
@@ -251,28 +254,24 @@
   .board-table tbody tr:last-child th {
     border-bottom: 0;
   }
-  .board-table .is-week-even:not(.is-weekend):not(.is-outside) {
+  /* Week and weekend tints stay weak so PTO, drop and preview tints win. */
+  .board-table .is-week-even:where(:not(.is-weekend, .is-outside)),
+  .board-table.has-week-bands thead tr.board-week-bands th.is-week-even {
     background: color-mix(in oklab, var(--board-2) 44%, var(--board));
   }
   .board-table .is-weekend {
     background: var(--weekend);
   }
-  .board-table.is-horizon-1w .is-weekend {
+  .board-table:where(.is-horizon-1w) .is-weekend {
     background: var(--weekend-calm);
   }
   /* Sticky cells cover scrolled shifts, so the calm tint sits on a solid fill. */
-  .board-table.is-horizon-1w thead th.is-weekend {
+  .board-table .is-weekend:where(.is-horizon-1w thead th) {
     background:
       linear-gradient(var(--weekend-calm), var(--weekend-calm)), var(--board);
   }
   .board-table .is-week-start {
     border-left: 2px solid var(--rule-strong);
-  }
-  .board-table thead th.is-hover-col {
-    background: color-mix(in oklab, var(--marker) 13%, var(--board));
-  }
-  .board-table td.is-hover-col:not(.is-outside):not([data-drag-over]) {
-    background-color: color-mix(in oklab, var(--marker) 5%, transparent);
   }
   .board-table tbody tr:hover td:not(.is-outside):not([data-drag-over]) {
     background-color: color-mix(in oklab, var(--marker) 7%, transparent);
@@ -347,7 +346,8 @@
       background-color 120ms ease,
       box-shadow 120ms ease;
   }
-  .fc-week-btn:hover {
+  /* No added weight, so the selected week keeps its fill on hover. */
+  .fc-week-btn:hover:where(:not(:disabled)) {
     border-color: var(--rule-strong);
     background: var(--board);
   }
@@ -355,6 +355,10 @@
     border-color: var(--marker);
     background: color-mix(in oklab, var(--marker) 18%, var(--board));
     box-shadow: 0 0 0 1px var(--marker);
+  }
+  .fc-week-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
   }
   .fc-week-top {
     display: flex;
@@ -437,11 +441,16 @@
     z-index: 2;
     box-shadow: 0 3px 8px rgb(0 0 0 / 0.14);
   }
+  /* The details card opens inside its cell. Lift the cell so the card covers
+     the day header, at the level the card has in other rows. */
+  .board-table tr.is-open-row > td:has(.magnet-hover-card) {
+    z-index: 18;
+  }
   .board-table:is(.is-horizon-1w, .is-horizon-2w)
     tr.is-open-row:not(.is-open-collapsed)
     .board-cell {
     max-height: 96px;
-    overflow-y: auto;
+    overflow: hidden auto;
     overscroll-behavior: none contain;
   }
   .board-table tr.is-open-row.is-open-collapsed .board-cell {
@@ -487,7 +496,7 @@
     border-style: solid;
   }
   /* The pinned row covers scrolled shifts, so its tints stay solid. */
-  .board-table.is-horizon-1w tr.is-open-row > td.is-weekend {
+  .board-table:where(.is-horizon-1w) tr.is-open-row > td.is-weekend {
     background:
       linear-gradient(var(--weekend-calm), var(--weekend-calm)),
       var(--open-surface);
@@ -510,6 +519,13 @@
     left: 0;
     z-index: 4;
     box-shadow: 0 3px 8px rgb(0 0 0 / 0.14);
+  }
+  /* Stay above a lifted cell, so a shift scrolled under the label stays
+     covered. Magnet.tsx closes the details of a covered shift. */
+  .board-table:is(.is-horizon-1w, .is-horizon-2w)
+    tr.is-open-row:has(.magnet-hover-card)
+    > th[scope="row"] {
+    z-index: 19;
   }
   .board-cell {
     display: grid;
@@ -711,12 +727,21 @@
     color: var(--ok);
   }
 
-  /* Drag-and-drop candidate target highlighting */
+  /* Drag-and-drop candidate target highlighting. Only the open row sets
+     --open-surface, so its tints stay solid over scrolled shifts. */
   .board-table tr.is-drop-valid td:not(.is-outside) {
-    background-color: color-mix(in oklab, var(--ok-soft) 36%, transparent);
+    background-color: color-mix(
+      in oklab,
+      var(--ok-soft) 36%,
+      var(--open-surface, transparent)
+    );
   }
   .board-table tr.is-drop-warn td:not(.is-outside) {
-    background-color: color-mix(in oklab, var(--warn-soft) 36%, transparent);
+    background-color: color-mix(
+      in oklab,
+      var(--warn-soft) 36%,
+      var(--open-surface, transparent)
+    );
   }
   .board-table tr.is-drop-blocked {
     opacity: 0.52;
@@ -727,7 +752,7 @@
     background-color: color-mix(
       in oklab,
       var(--highlight-soft) 65%,
-      transparent
+      var(--open-surface, transparent)
     ) !important;
   }
 
@@ -744,9 +769,10 @@
     font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
-  .board-table tfoot th {
+  .board-table tfoot th[scope="row"] {
     left: 0;
     z-index: 4;
+    background: var(--board-2);
     border-right: 1px solid var(--rule-strong);
     text-align: left;
     color: var(--ink-2);
@@ -828,7 +854,9 @@
     border-color: currentColor;
   }
 
-  /* Interactive empty cell affordance & cursor-anchored Quick-Assign popover */
+  /* Interactive empty cell affordance & cursor-anchored Quick-Assign popover.
+     Hidden with transparent colors, not opacity: a long schedule has thousands
+     of these buttons, and each one with opacity is painted as its own layer. */
   .board-empty-btn {
     display: flex;
     align-items: center;
@@ -839,20 +867,17 @@
     border: 1px dashed transparent;
     border-radius: 5px;
     background: transparent;
-    color: var(--ink-3);
+    color: transparent;
     font-size: 11.5px;
     font-weight: 600;
-    opacity: 0;
     transition:
-      opacity 120ms ease,
       border-color 120ms ease,
       background-color 120ms ease,
       color 120ms ease;
   }
-  .board-table td:hover .board-empty-btn,
+  :where(.board-table td:hover) .board-empty-btn,
   .board-empty-btn:focus-visible,
   .board-empty-btn[aria-expanded="true"] {
-    opacity: 1;
     border-color: color-mix(in oklab, var(--rule-strong) 70%, transparent);
     background: color-mix(in oklab, var(--board-2) 70%, transparent);
     color: var(--ink-2);
@@ -1041,48 +1066,17 @@
     border-color: var(--ink);
     box-shadow: 0 0 0 1px var(--ink);
   }
-  .board-brush-select {
-    width: auto;
-    max-width: 196px;
-    min-height: 28px;
-    padding: 2px 24px 2px 8px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .board-brush-guardrail {
-    color: var(--danger);
-    font-weight: 700;
-  }
-  .board-empty-btn.is-brush-ready {
-    opacity: 0.72;
-    border-color: color-mix(in oklab, var(--accent) 42%, transparent);
-    background: color-mix(in oklab, var(--info-soft) 45%, transparent);
-    color: var(--marker);
-  }
-  .board-empty-btn.is-brush-ready:hover {
-    opacity: 1;
-    border-color: var(--accent);
-    background: var(--info-soft);
-    color: var(--ink);
-  }
-  .cell-ghost-tag.is-brush-blocked {
-    cursor: not-allowed;
-  }
 
-  /* Call-Off Triage live board focus */
-  .board-table tbody tr.is-calloff-dimmed {
+  /* Everyone a tool leaves out */
+  .board-table tbody tr.is-dimmed {
     opacity: 0.42;
     transition: opacity 150ms ease;
   }
-  .board-table tbody tr.is-calloff-dimmed:hover {
+  .board-table tbody tr.is-dimmed:hover {
     opacity: 0.85;
   }
-  .board-table tbody tr.is-calloff-row th[scope="row"],
-  .board-table tbody tr.is-calloff-row td:not(.is-outside) {
-    background: color-mix(in oklab, var(--danger-soft) 45%, var(--board));
-  }
 
-  /* Unified Floating Contextual Action Dock (Multi-select, Stamp Brush, Swap) — zero grid layout shift */
+  /* Unified Floating Contextual Action Dock (Multi-select, Swap) — zero grid layout shift */
   .board-floating-dock-anchor {
     position: relative;
     height: 0;
@@ -1112,9 +1106,6 @@
   }
   .board-floating-dock.is-batch {
     border-color: var(--highlight);
-  }
-  .board-floating-dock.is-brush {
-    border-color: var(--accent);
   }
   .board-floating-dock.is-swap {
     border-color: var(--marker);
@@ -1214,6 +1205,14 @@
   }
   .mw-rhythm-table .is-selected-col {
     background: color-mix(in oklab, var(--highlight-soft) 55%, transparent);
+  }
+  /* Sticky header cells cover scrolled shifts, so this tint is solid. */
+  .mw-rhythm-table thead th.is-selected-col {
+    background: color-mix(in oklab, var(--highlight-soft) 55%, var(--board-2));
+  }
+  .mw-rhythm-table thead th.board-corner {
+    left: 0;
+    z-index: 4;
   }
   .mw-block {
     display: flex;

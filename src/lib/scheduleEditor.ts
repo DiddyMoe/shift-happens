@@ -204,6 +204,8 @@ export interface AddShiftRequest {
   readonly schedule_date: string;
   readonly shift_position_id: string;
   readonly shift_template_id: string;
+  /** The whole shift falls on the day after `schedule_date`. */
+  readonly starts_next_day: boolean;
   readonly employee_id: string | null;
   readonly acknowledged_warning_ids: readonly string[] | null;
 }

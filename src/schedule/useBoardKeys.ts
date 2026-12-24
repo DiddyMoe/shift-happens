@@ -17,13 +17,17 @@ export function useBoardKeys(
   disabled: boolean | undefined,
   interactive: boolean,
   page: number,
-  /** Changes whenever the board shows a different set of day columns. */
+  /** Changes whenever the board shows a different set of day columns, switches
+   * layout, or collapses the open row. */
   layout: string,
   movePage: (step: number) => void,
 ) {
   const last = useRef("");
   /** Row and column of the cell that last held focus. */
   const cell = useRef<readonly [number, number] | null>(null);
+  /** The cell that last held focus, if it was not on a card. A save that fills
+   * an empty cell replaces its button but keeps the cell. */
+  const empty = useRef<HTMLTableCellElement | null>(null);
   const view = useRef("");
   const stop = useRef<HTMLButtonElement | null>(null);
   const inside = useRef(false);
@@ -48,6 +52,9 @@ export function useBoardKeys(
       return;
     }
     const active = document.activeElement;
+    // A closing menu hands focus back while React is not listening. A save
+    // changes `disabled`, so this runs before the save can remove the button.
+    if (root.contains(active)) inside.current = true;
     const focused =
       active instanceof HTMLButtonElement &&
       root.contains(active) &&
@@ -70,6 +77,10 @@ export function useBoardKeys(
       (active === document.body || active === root) &&
       !document.querySelector("dialog[open]")
     ) {
+      // Stamped, or canceled at the confirmation: stay in the same cell.
+      const kept = empty.current?.isConnected
+        ? empty.current.querySelector<HTMLButtonElement>("button:enabled")
+        : null;
       // A removed shift leaves an empty cell: stay there, not at the top.
       const emptied =
         same || !cell.current
@@ -79,29 +90,32 @@ export function useBoardKeys(
               ?.rows[cell.current[0]]?.cells[
                 cell.current[1]
               ]?.querySelector<HTMLButtonElement>("button:enabled");
-      (emptied ?? next ?? root).focus();
+      (kept ?? emptied ?? next ?? root).focus();
     }
   }, [wrap, rows, coverage, disabled, interactive, page, layout]);
 
   function onFocusCapture(event: FocusEvent<HTMLDivElement>) {
     inside.current = true;
     const button = event.target;
-    if (!(button instanceof HTMLButtonElement) || !button.dataset.boardKey)
+    if (!(button instanceof HTMLButtonElement) || !button.dataset.boardKey) {
+      empty.current = button.closest("td");
       return;
+    }
+    empty.current = null;
     last.current = button.dataset.boardKey;
-    const td = button.closest("td");
+    const td = button.closest<HTMLTableCellElement>("td, th");
     const tr = td?.closest("tr");
     cell.current = td && tr ? [tr.rowIndex, td.cellIndex] : null;
     mark(button);
     button.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function onBlurCapture(event: FocusEvent<HTMLDivElement>) {
-    // A cell that loses focus by being disabled or removed held the focus,
-    // even when its arrival was not seen: a closing menu hands focus back
-    // while React is not listening.
-    inside.current =
-      !event.relatedTarget &&
-      (!event.target.isConnected || event.target.matches(":disabled"));
+    // The board still holds the place when a button is disabled or removed, or
+    // when a save asks for confirmation: that can move the shift to a new card.
+    const to = event.relatedTarget;
+    inside.current = to
+      ? Boolean(disabled && to.closest("dialog"))
+      : !event.target.isConnected || event.target.matches(":disabled");
   }
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (
@@ -115,12 +129,15 @@ export function useBoardKeys(
     const key = event.key;
     if (key === "PageUp" || key === "PageDown") {
       event.preventDefault();
+      // The key came from the board, even if a closed menu or dialog handed
+      // focus back unseen. The new page removes the focused card.
+      inside.current = true;
       movePage(key === "PageUp" ? -1 : 1);
       return;
     }
     const button = event.target;
     if (!(button instanceof HTMLButtonElement)) return;
-    const td = button.closest("td"),
+    const td = button.closest<HTMLTableCellElement>("td, th"),
       tr = td?.closest("tr"),
       table = tr?.closest("table");
     if (!td || !tr || !table) return;

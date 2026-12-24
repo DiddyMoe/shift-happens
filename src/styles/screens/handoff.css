@@ -3,6 +3,375 @@
     display: grid;
     gap: 10px;
   }
+
+  /* ---------- Every shift of the weeks on one clock ---------- */
+  .handoff-shell.is-weeks {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* The weeks fill the window; they scroll in their own box, not the page. */
+  .board:not(.has-grid) > .handoff-shell.is-weeks {
+    height: calc(100dvh - 146px);
+    min-height: 380px;
+  }
+  .board.has-grid > .handoff-shell:not(.is-weeks) {
+    flex: 1;
+    align-content: start;
+    min-height: 0;
+    overflow: auto;
+  }
+  .handoff-shell.is-weeks > .notice {
+    flex: none;
+    margin: 0;
+  }
+  .handoff-weeks {
+    --hw-gutter: 84px;
+    --hw-row: 14px;
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .hw-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    container-type: size;
+  }
+  .hw-grid {
+    display: grid;
+    grid-auto-rows: minmax(100cqh, auto);
+    gap: 14px 16px;
+  }
+  .handoff-weeks:not([data-weeks="1"]) .hw-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Just enough shorter for two whole weeks to fit an ordinary window. */
+  .handoff-weeks[data-weeks="2"] {
+    --hw-row: 13px;
+  }
+  .handoff-weeks[data-weeks="2"] .hw-day ul {
+    padding-block: 1px;
+  }
+  /* The next row of weeks shows its headings, so it is clear there is one. */
+  .handoff-weeks:is([data-weeks="4"], [data-weeks="6"]) .hw-grid {
+    grid-auto-rows: minmax(94cqh, auto);
+  }
+  .hw-week {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .hw-week-head {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--board);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 26px;
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+  .hw-week-head h2 {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .hw-week-total {
+    margin-left: auto;
+    padding: 0 6px;
+    font-size: 13.5px;
+  }
+  .hw-week-total.is-short {
+    border: 1.5px dashed var(--open-line);
+    border-radius: 4px;
+    background: var(--open-fill);
+    color: var(--open-ink);
+    font-weight: 700;
+  }
+  /* The clock stays in view while the days scroll under it. */
+  .hw-axis {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    flex: none;
+    height: 20px;
+    background: var(--board);
+  }
+  .hw-week-head + .hw-axis {
+    top: 26px;
+  }
+  .hw-axis span,
+  .hw-line {
+    position: absolute;
+    left: calc(var(--hw-gutter) + (100% - var(--hw-gutter)) * var(--at));
+  }
+  .hw-axis span {
+    top: 1px;
+    transform: translateX(-50%);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    line-height: 16px;
+  }
+  .hw-axis .is-handoff {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  /* A narrow clock has no room for half a label past its end. */
+  :where(.hw-week-head) + .hw-axis span:last-child {
+    transform: translateX(-78%);
+  }
+  @container (max-width: 760px) {
+    .hw-week .hw-axis span:last-child {
+      transform: translateX(-100%);
+    }
+    .hw-week-head + .hw-axis span:not(.is-handoff) {
+      display: none;
+    }
+  }
+  .hw-days {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    border: 1px solid var(--cell-line);
+    border-radius: 9px;
+    background: var(--cell);
+    overflow: hidden;
+  }
+  .hw-line {
+    inset-block: 0;
+    z-index: 1;
+    border-left: 1.5px dashed var(--ink-3);
+    pointer-events: none;
+  }
+  .hw-day {
+    display: flex;
+    flex: auto;
+    align-items: stretch;
+  }
+  .hw-day + .hw-day {
+    border-top: 1px solid var(--week-line);
+  }
+  .hw-day.is-weekend {
+    background: var(--cell-soft);
+  }
+  .hw-day h3 {
+    flex: none;
+    width: var(--hw-gutter);
+    margin: 0;
+    border-right: 1px solid var(--cell-line);
+    font-size: inherit;
+  }
+  .hw-day-open {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    width: 100%;
+    height: 100%;
+    min-height: 44px;
+    padding: 5px 4px 3px 10px;
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    line-height: 1.3;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .hw-day-open b {
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .hw-day-open .is-short {
+    color: var(--warn);
+    font-weight: 700;
+  }
+  .hw-day-open:enabled:hover {
+    background: var(--cell-hover);
+  }
+  .hw-day-open:enabled:hover b {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .hw-day-open:focus-visible {
+    outline-offset: -2px;
+  }
+  .hw-day.is-outside h3 b {
+    color: var(--ink-2);
+  }
+  .hw-day ul {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 2px 0 1px;
+    list-style: none;
+  }
+  .hw-day li {
+    position: relative;
+    height: var(--hw-row);
+    margin-bottom: 1px;
+  }
+  .hw-none {
+    margin: 0;
+    padding: 6px 10px;
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+  .hw-bar {
+    position: absolute;
+    inset-block: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: var(--tod);
+    color: var(--tod-ink);
+    font-size: 12px;
+    line-height: var(--hw-row);
+  }
+  .hw-bar.is-open {
+    /* The border takes its width from the row, so the text must too. */
+    padding: 0 3.5px;
+    border: 1.5px dashed var(--open-line);
+    background: var(--open-fill);
+    color: var(--open-ink);
+    font-weight: 700;
+    line-height: calc(var(--hw-row) - 3px);
+  }
+  :root:is([data-color-scheme="dark"], [data-theme^="high-contrast"])
+    .hw-bar:not(.is-open, .is-selected) {
+    box-shadow: inset 0 0 0 1px var(--tod-line);
+  }
+  @media (forced-colors: active) {
+    .hw-bar:not(.is-open) {
+      padding: 0 4px;
+      border: 1px solid;
+      line-height: calc(var(--hw-row) - 2px);
+    }
+    .hw-bar.is-selected {
+      outline: 3px solid Highlight;
+    }
+  }
+  .hw-bar button {
+    height: 100%;
+    min-height: 0;
+    padding: 0 3px 0 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    white-space: nowrap;
+  }
+  .hw-shift {
+    flex: none;
+  }
+  .hw-shift b {
+    font-weight: 700;
+  }
+  /* The whole bar takes the click, except where the name lies on it. */
+  .hw-shift::after {
+    position: absolute;
+    inset: 0;
+    border-radius: 3px;
+    content: "";
+  }
+  .hw-name {
+    position: relative;
+    min-width: 0;
+    /* Clip sideways only: the low rows would cut the tails off g, p and q. */
+    overflow-x: clip;
+    overflow-y: visible;
+    text-overflow: ellipsis;
+  }
+  .hw-name:hover,
+  .hw-name[aria-pressed="true"] {
+    text-decoration: underline;
+  }
+  .hw-bar .hw-shift:enabled:hover::after {
+    box-shadow: inset 0 0 0 1.5px var(--tod-line, var(--open-line));
+  }
+  .hw-bar button:focus-visible {
+    outline: none;
+  }
+  .hw-shift:focus-visible::after,
+  .hw-bar .hw-name:focus-visible {
+    outline: 2px solid var(--focus, var(--ink));
+    outline-offset: 0;
+  }
+  .hw-bar:focus-within {
+    z-index: 3;
+  }
+  .hw-bar.is-selected {
+    z-index: 3;
+    box-shadow:
+      0 0 0 2px var(--highlight),
+      0 0 0 3px var(--ink-2);
+  }
+  .hw-bar.is-dim {
+    opacity: 0.22;
+  }
+  .hw-bar.is-dim:is(:hover, :focus-within) {
+    opacity: 0.75;
+  }
+  .hw-issue {
+    margin-left: auto;
+    padding-left: 4px;
+    font-size: 9px;
+    font-weight: 800;
+    pointer-events: none;
+  }
+  .hw-only {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 8px 6px 14px;
+    transform: translateX(-50%);
+    border-radius: 9px;
+    background: var(--bar);
+    box-shadow: var(--shadow-pop, 0 6px 20px rgb(0 0 0 / 25%));
+    color: var(--bar-ink);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  /* Lets the last day scroll clear of that bar. */
+  .hw-only-room {
+    height: 56px;
+  }
+
+  /* ---------- One day ---------- */
+  .handoff-day-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+  }
+  .handoff-day-head h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .handoff-day-head .segmented {
+    margin-left: auto;
+  }
   .handoff-unified {
     --lane-height: clamp(44px, 6dvh, 66px);
     display: grid;
@@ -329,6 +698,16 @@
     border: 2px solid var(--danger);
     color: var(--ink);
   }
+  .handoff-bar.is-tod:not(.error) {
+    border: 1px solid var(--tod-line);
+    background: var(--tod);
+    color: var(--tod-ink);
+  }
+  .handoff-bar.is-tod.is-open:not(.error) {
+    border: 1.5px dashed var(--open-line);
+    background: var(--open-fill);
+    color: var(--open-ink);
+  }
   .handoff-bar:is(:hover, :focus-visible, [aria-pressed="true"]),
   .handoff-ratio:enabled:hover {
     outline: 2px solid var(--ink);
@@ -368,8 +747,25 @@
   .handoff-mode {
     margin-bottom: 0;
   }
+  :root .onduty-cards-grid .onduty-card.is-tod {
+    border: 1px solid var(--tod-line);
+    border-left-width: 4px;
+    background: var(--tod);
+    color: var(--tod-ink);
+  }
+  .onduty-card.is-tod :is(.fine-print, .tag) {
+    border-color: currentcolor;
+    background: none;
+    color: inherit;
+  }
+  :root .onduty-cards-grid .onduty-card.is-tod.is-open {
+    border: 1.5px dashed var(--open-line);
+    background: var(--open-fill);
+    color: var(--open-ink);
+  }
   .duty-scrubber-bar {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     padding: 12px 14px;
     border: 1px solid var(--rule-alpha);

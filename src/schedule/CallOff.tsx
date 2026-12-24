@@ -1,794 +1,561 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
-import { LoadError } from "../RecordControls";
-import { useAnnouncement } from "../lib/announce";
-import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { LoadError } from "../RecordControls";
+import {
+  absenceFrom,
+  absenceWindow,
+  affectedShifts,
+  enterCallOff,
+  localNow,
+  needsCover,
+  nextShift,
+  personName,
+} from "../callOff/absence";
+import { AbsenceControls } from "../callOff/AbsenceControls";
+import { CallList } from "../callOff/CallList";
+import {
+  callsStillNeeded,
+  forgetCalls,
+  rememberCalls,
+  rememberedCalls,
+  withReply,
+  type Reply,
+} from "../callOff/calls";
+import { DayClock } from "../callOff/DayClock";
+import { dayGap, withoutCover } from "../callOff/dayGap";
+import { TimeOffLink } from "../callOff/TimeOffLink";
+import { WhoIsOut } from "../callOff/WhoIsOut";
+import { LoadingLine } from "../components/LoadingLine";
+import { useAnnouncement } from "../lib/announce";
+import {
+  assignmentsInRange,
   boardShiftClock,
   employeeLabel,
-  positionWithSlot,
+  positionLabel,
   type AssignmentIndex,
 } from "../lib/board";
-import { formatHours } from "../lib/duration";
-import { editorFindingLabel } from "../lib/editorText";
-import { employmentShortLabels } from "../lib/employees";
-import { displayLocalDate, moveDate } from "../lib/localDate";
-import {
-  formatLocalDateTime,
-  fromNativeDateTimeInput,
-} from "../lib/localDateTime";
-import type { Feedback } from "../lib/recordFeedback";
-import type { EditorAction } from "../lib/scheduleEditor";
-import {
-  computeCandidateRestContext,
-  prepareRestCalculation,
-  type SchedulingPolicy,
-} from "../lib/schedulingPolicy";
+import { rankCandidates } from "../lib/candidateRanking";
+import { dayTitle } from "../lib/handoffWeeks";
+import { moveDate } from "../lib/localDate";
+import type { Candidates, EditorAction } from "../lib/scheduleEditor";
+import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import type { Assignment, Schedule } from "../lib/schedules";
-import { ReviewDialog } from "./ReviewDialog";
+import { shortNames } from "../lib/shortNames";
+import { neighboringSchedules, type StripWeek } from "./boardWeeks";
+import { useAssignmentCandidates } from "./useAssignmentCandidates";
+import { useNeighborShifts } from "./useNeighborShifts";
 
-const overtimeLabel = editorFindingLabel("projected_overtime");
+const noReplies: ReadonlyMap<string, Reply> = new Map();
 
-// The board groups shifts by operational date and position. A call-off
-// follows the actual clock, including shifts starting on the next day.
-function firstShift(shifts: readonly Assignment[] | undefined) {
-  return shifts?.length
-    ? shifts.reduce((first, shift) =>
-        shift.actual_start_datetime < first.actual_start_datetime
-          ? shift
-          : first,
-      )
-    : undefined;
-}
-
-function restText(value: number | null, side: "before" | "after") {
-  if (value === null) return `Free ${side}`;
-  if (value < 0) return "Overlap";
-  return `${formatHours(value)} ${side}`;
-}
-
-function RestChip({
-  minutes,
-  side,
-  minimum,
-}: {
-  minutes: number | null;
-  side: "before" | "after";
-  minimum: number;
-}) {
-  const short = minutes !== null && minutes >= 0 && minutes < minimum;
-  const tone =
-    minutes !== null && minutes < 0 ? " is-danger" : short ? " is-warn" : "";
-  return (
-    <span className={`cand-rest-chip${tone}`}>
-      {short && <span aria-hidden="true">▲ </span>}
-      {restText(minutes, side)}
-      {short && <span className="visually-hidden"> (short)</span>}
-    </span>
-  );
-}
-
-export interface CallOffFocus {
-  readonly employeeId: string;
-  readonly affectedIds: ReadonlySet<string>;
-}
-
+/**
+ * Someone cannot come in. It takes the place of the board: the day without
+ * them on the left, and who to call, in order, on the right.
+ */
 export function CallOff({
   candidateRefresh,
   initialShift,
   expectedEmployee,
   roster,
+  schedules,
   schedule,
   policy,
   busy,
-  docked = false,
-  feedback,
   onEdit,
   onReload,
   onClose,
   onReview,
   onReopen,
-  onFocusChange,
 }: {
   candidateRefresh: number | null;
+  /** Empty when the call-off does not start from a shift. */
   initialShift: string;
   expectedEmployee: string | null;
   roster: AssignmentIndex;
+  schedules: readonly Schedule[];
   schedule: Schedule;
   policy: SchedulingPolicy;
   busy: boolean;
-  docked?: boolean | undefined;
-  feedback: Feedback | null;
-  onEdit: (a: Assignment, action: EditorAction) => void;
+  onEdit: (
+    target: Assignment,
+    action: EditorAction,
+    /** Ids of the warnings that are on screen. A new one is asked about. */
+    shown?: readonly string[],
+  ) => void;
   onReload: () => void;
   onClose: () => void;
-  onReview: (a: Assignment) => void;
+  onReview: (assignment: Assignment) => void;
   onReopen: () => void;
-  onFocusChange?: ((focus: CallOffFocus | null) => void) | undefined;
 }) {
-  const { byPerson, employeesById, findStaffIds, label } = roster;
-  const staff = useMemo(() => {
-    const options = [];
-    for (const [id, shifts] of byPerson) {
-      const first = shifts[0];
-      if (!first) continue;
-      const captured = employeeLabel(first);
-      const profile = employeesById.get(id)?.display_name;
-      const name =
-        profile && profile !== captured ? `${profile} · ${captured}` : captured;
-      options.push({ id, name });
-    }
-    return options.sort((a, b) => a.name.localeCompare(b.name));
-  }, [byPerson, employeesById]);
-  const [initial] = useState(() => roster.get(initialShift));
-  // Only check the link on entry. Covering a shift here deliberately
-  // changes its assignee while the original absence stays selected.
-  const staleLink =
-    initialShift &&
-    (!initial?.assigned_employee_id ||
-      (expectedEmployee !== null &&
-        initial.assigned_employee_id !== expectedEmployee));
-  const [absent, setAbsent] = useState(
-    () =>
-      staff.find(
-        (p) => p.id === (initial?.assigned_employee_id ?? expectedEmployee),
-      ) ?? staff[0],
+  const [now, setNow] = useState(() => localNow());
+  const [entry] = useState(() =>
+    enterCallOff(
+      roster,
+      rememberedCalls(schedule.id).absence,
+      initialShift,
+      expectedEmployee,
+      now,
+    ),
   );
-  const person = absent?.id ?? "";
-  const [first] = useState(() => initial ?? firstShift(byPerson.get(person)));
-  const [from, setFrom] = useState(
-    first?.actual_start_datetime.slice(0, 16) ?? "",
+  const [absence, setAbsence] = useState(entry.absence);
+  const [notice, setNotice] = useState(entry.notice);
+  const [savedCalls, setCalls] = useState(
+    () => rememberedCalls(schedule.id).calls,
   );
-  const [to, setTo] = useState(first?.actual_end_datetime.slice(0, 16) ?? "");
-  const [activePreset, setActivePreset] = useState<
-    "shift" | "day" | "three_days" | "custom"
-  >("shift");
-  const [showCustomDates, setShowCustomDates] = useState(false);
-  const [selected, setSelected] = useState(initialShift);
-  const [replacementSearch, setReplacementSearch] = useState<{
-    shiftId: string;
-    text: string;
-  } | null>(null);
-  const [showBlocked, setShowBlocked] = useState(false);
-  // #2 Ephemeral phone-tree "No answer / Skip" list for this call-off session
-  const [skippedIds, setSkippedIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-
-  const start = fromNativeDateTimeInput(from);
-  const end = fromNativeDateTimeInput(to);
-  const startTime = start.ok ? formatLocalDateTime(start.value) : "";
-  const endTime = end.ok ? formatLocalDateTime(end.value) : "";
-  const valid = !!startTime && !!endTime && startTime < endTime;
+  // A shift that someone has taken, in whatever way, loses its record.
+  const calls = callsStillNeeded(savedCalls, roster);
+  if (calls !== savedCalls) setCalls(calls);
 
   const affected = useMemo(
+    () => (absence ? affectedShifts(absence, roster) : []),
+    [absence, roster],
+  );
+  const person = absence?.person ?? "";
+  const target =
+    affected.find((a) => a.id === absence?.shiftId) ??
+    affected.find((a) => needsCover(a, person)) ??
+    affected[0];
+  const covered = target !== undefined && !needsCover(target, person);
+  const upNext = affected.find((a) => a !== target && needsCover(a, person));
+  const isOver = !affected.some((a) => needsCover(a, person));
+  useEffect(
+    () => rememberCalls(schedule.id, isOver ? null : absence, calls),
+    [schedule.id, isOver, absence, calls],
+  );
+
+  const day = target?.schedule_date;
+  const neighbors = useMemo(
+    () => neighboringSchedules(schedules, schedule),
+    [schedules, schedule],
+  );
+  // A night of the day before still runs on this day, and it can belong to
+  // the schedule before this one.
+  const around = useMemo<readonly StripWeek[] | undefined>(
     () =>
-      valid
-        ? (byPerson.get(person) ?? [])
-            .filter(
-              (a) =>
-                a.actual_start_datetime < endTime &&
-                a.actual_end_datetime > startTime,
-            )
-            .sort((a, b) =>
-              a.actual_start_datetime.localeCompare(b.actual_start_datetime),
-            )
-        : [],
-    [valid, person, byPerson, endTime, startTime],
+      day === undefined
+        ? undefined
+        : [
+            {
+              first: moveDate(day, -1),
+              last: moveDate(day, 1),
+              dates: [],
+              side: null,
+              shown: true,
+            },
+          ],
+    [day],
   );
-
-  // Highlight the absent employee and their affected shifts live on the board.
-  useEffect(() => {
-    if (!onFocusChange) return;
-    if (!person || staleLink) {
-      onFocusChange(null);
-      return;
-    }
-    onFocusChange({
-      employeeId: person,
-      affectedIds: new Set(affected.map((a) => a.id)),
-    });
-    return () => onFocusChange(null);
-  }, [person, affected, staleLink, onFocusChange]);
-
-  const target = staleLink
-    ? undefined
-    : (affected.find((a) => a.id === selected) ?? affected[0]);
-
-  const search =
-    replacementSearch && replacementSearch.shiftId === target?.id
-      ? replacementSearch.text
-      : "";
-  const query = useAssignmentCandidates(schedule, target, candidateRefresh);
-  const candidates = query.data?.candidates;
-
-  const ranked = useMemo(() => {
-    if (!candidates || !target) return [];
-    const rest = prepareRestCalculation(target, policy);
-    return candidates
-      .filter((c) => c.employee_id !== person)
-      .map((c) => {
-        const empShifts = byPerson.get(c.employee_id) ?? [];
-        const {
-          restBeforeMinutes: before,
-          restAfterMinutes: after,
-          overlap,
-          short,
-        } = computeCandidateRestContext(c.employee_id, empShifts, rest);
-        const blocked = c.status === "blocked" || overlap;
-        const findings = [...c.blockers, ...c.warnings];
-        const messages = findings.map((f) => editorFindingLabel(f.code));
-        if (
-          overlap &&
-          !findings.some((f) => f.code === "employee_assignment_overlap")
-        )
-          messages.push("Shift overlap");
-        if (short) messages.push("Short rest");
-        const emp = employeesById.get(c.employee_id);
-        return {
-          c,
-          emp,
-          name: label(c.employee_id, c.display_name),
-          before,
-          after,
-          short,
-          blocked,
-          messages,
-          shiftCount: empShifts.length,
-          beforeHours: Math.max(
-            0,
-            c.weekly_paid_minutes - c.added_paid_minutes,
-          ),
-        };
-      })
-      .sort(
-        (a, b) =>
-          Number(a.blocked) - Number(b.blocked) ||
-          a.messages.length - b.messages.length ||
-          a.c.weekly_overtime_minutes - b.c.weekly_overtime_minutes ||
-          a.c.weekly_paid_minutes - b.c.weekly_paid_minutes ||
-          a.shiftCount - b.shiftCount,
-      );
-  }, [candidates, target, person, byPerson, employeesById, policy, label]);
-
-  const possible = useMemo(
-    () => ranked.reduce((n, r) => n + Number(!r.blocked), 0),
-    [ranked],
+  const beside = useNeighborShifts(around, neighbors);
+  const { employeeNames } = roster;
+  const short = useMemo(
+    () =>
+      shortNames(
+        Array.from(employeeNames, ([id, display_name]) => ({
+          id,
+          display_name,
+        })),
+      ),
+    [employeeNames],
   );
-  const visible = useMemo(() => {
-    const matches = findStaffIds(search);
-    return ranked.filter(
-      (r) =>
-        (showBlocked || !r.blocked) &&
-        !skippedIds.has(r.c.employee_id) &&
-        (!matches || matches.has(r.c.employee_id)),
+  const nameOf = useCallback(
+    (shift: Assignment) =>
+      short.get(shift.assigned_employee_id ?? "") ?? employeeLabel(shift),
+    [short],
+  );
+  const gap = useMemo(() => {
+    if (!target || !around) return null;
+    const { first, last } = around[0]!;
+    const out = new Set(
+      affected.flatMap((a) => (a.assigned_employee_id === person ? a.id : [])),
     );
-  }, [ranked, search, showBlocked, skippedIds, findStaffIds]);
-  const skippedList = useMemo(
-    () => ranked.filter((r) => skippedIds.has(r.c.employee_id)),
-    [ranked, skippedIds],
+    return dayGap(
+      target,
+      out,
+      [
+        ...assignmentsInRange(roster.rows, first, last),
+        ...assignmentsInRange(beside.assignments, first, last),
+      ],
+      nameOf,
+    );
+  }, [
+    target,
+    around,
+    affected,
+    person,
+    roster.rows,
+    beside.assignments,
+    nameOf,
+  ]);
+
+  const canCall =
+    target !== undefined &&
+    !covered &&
+    !target.locked &&
+    schedule.status === "draft";
+  const query = useAssignmentCandidates(
+    schedule,
+    canCall ? target : undefined,
+    candidateRefresh,
+  );
+  // The list stays on screen while it is read again, but takes no Yes then.
+  const [lastRead, setLastRead] = useState<Candidates | null>(null);
+  if (query.data && query.data !== lastRead) setLastRead(query.data);
+  const read =
+    query.data ??
+    (lastRead && lastRead.assignment_id === target?.id ? lastRead : null);
+  const ranked = useMemo(
+    () =>
+      read && target
+        ? rankCandidates(
+            read.candidates.filter((c) => c.employee_id !== person),
+            target,
+            roster,
+            policy,
+          )
+        : null,
+    [read, target, person, roster, policy],
   );
 
-  const staleText =
-    "This assignment has changed. Review the schedule before covering the absence.";
-  const replaceable = !!target && schedule.status === "draft" && !target.locked;
-  const ranking = replaceable && (query.loading || candidateRefresh === null);
-  // Read out the results of choosing a window or shift. A window typed into
-  // the custom fields is left silent, and so is the search, so neither
-  // speaks over each keystroke.
-  useAnnouncement(staleLink ? staleText : null, "assertive");
-  useAnnouncement(
-    absent && valid && !target && activePreset !== "custom"
-      ? "No remaining shifts overlap this absence window."
-      : null,
-  );
-  useAnnouncement(ranking ? "Ranking safe-to-work replacements…" : null);
-  useAnnouncement(
-    replaceable && !ranking && candidates && !visible.length && !search.trim()
-      ? ranked.length
-        ? "All replacements are blocked."
-        : "No other employees are available."
-      : null,
-  );
+  const headline = useRef<HTMLHeadingElement>(null);
+  const headlineId = useId();
+  const started = useRef(false);
+  const place = absence
+    ? `${target?.id} ${target?.assigned_employee_id}`
+    : "start";
+  useEffect(() => {
+    // The pressed button is gone once the view shows something else.
+    const active = document.activeElement;
+    if (
+      !started.current ||
+      !active ||
+      active === document.body ||
+      active.id === "page-title" ||
+      !active.checkVisibility()
+    )
+      headline.current?.focus();
+    started.current = true;
+  }, [place]);
 
-  function reset() {
-    setSelected("");
-    setReplacementSearch(null);
+  const noticeText =
+    notice?.kind === "changed"
+      ? "This shift has changed since then. Pick who is out."
+      : notice
+        ? `${personName(roster, notice.person)} has no shifts in this schedule.`
+        : null;
+  useAnnouncement(noticeText, "assertive");
+
+  function finish() {
+    forgetCalls(schedule.id);
+    onClose();
   }
-  function resetToFirstShift(id: string) {
-    const next = firstShift(byPerson.get(id));
-    if (!next) return;
-    reset();
-    setActivePreset("shift");
-    setFrom(next.actual_start_datetime.slice(0, 16));
-    setTo(next.actual_end_datetime.slice(0, 16));
+  function pick(shift: Assignment) {
+    setNotice(null);
+    setAbsence(absenceFrom(shift, shift.assigned_employee_id!));
   }
-  function applyCallOffPreset(preset: "shift" | "day" | "three_days") {
-    const base =
-      initial && initial.assigned_employee_id === person
-        ? initial
-        : firstShift(byPerson.get(person));
-    if (!base) return;
-    reset();
-    setActivePreset(preset);
-    if (preset === "shift") {
-      setFrom(base.actual_start_datetime.slice(0, 16));
-      setTo(base.actual_end_datetime.slice(0, 16));
-      return;
+  function startOver() {
+    setNow(localNow());
+    setNotice(null);
+    setAbsence(null);
+  }
+
+  if (!absence)
+    return (
+      <div className="call-off">
+        <WhoIsOut
+          headline={headline}
+          roster={roster}
+          now={now}
+          notice={
+            noticeText && (
+              <p className="notice">
+                {noticeText}{" "}
+                {notice?.kind === "no_shifts" && (
+                  <TimeOffLink
+                    employeeId={notice.person}
+                    name={personName(roster, notice.person)}
+                  />
+                )}
+              </p>
+            )
+          }
+          onPick={pick}
+          onClose={finish}
+        />
+      </div>
+    );
+
+  const { shiftId, handled } = absence;
+  const fullName = personName(roster, person);
+  // Their name was changed since: then both are said.
+  const name =
+    fullName === employeeNames.get(person)
+      ? (short.get(person) ?? fullName)
+      : fullName;
+  const controls = (
+    <AbsenceControls
+      absence={absence}
+      affected={affected}
+      target={target}
+      base={
+        target ??
+        roster.get(absence.shiftId) ??
+        nextShift(roster.byPerson.get(person), now)
+      }
+      label={roster.label}
+      onChange={setAbsence}
+      onSelect={select}
+      onSomeoneElse={startOver}
+    />
+  );
+  function select(shift: Assignment) {
+    setAbsence({
+      ...absence!,
+      shiftId: shift.id,
+      // One that was left open no longer has their name on it. Keep it listed.
+      handled: handled.includes(shiftId) ? handled : [...handled, shiftId],
+    });
+  }
+
+  /** Saves an edit, and keeps the shift listed when the times chosen moved the
+   * call-off on to another shift than the one it began with. */
+  function save(...edit: Parameters<typeof onEdit>) {
+    if (edit[0].id !== shiftId) select(edit[0]);
+    onEdit(...edit);
+  }
+
+  if (!target)
+    return (
+      <div className="call-off">
+        <section className="co-view is-bare" aria-labelledby={headlineId}>
+          <header className="co-head">
+            <h2 id={headlineId} ref={headline} tabIndex={-1}>
+              {name} is out.
+            </h2>
+            <p>
+              {absenceWindow(absence)
+                ? "None of their shifts are in these times."
+                : "Enter both times, with the end after the start."}
+            </p>
+            {controls}
+            <div className="co-none">
+              <button type="button" className="btn" onClick={finish}>
+                Done
+              </button>
+              <TimeOffLink employeeId={person} name={name} />
+            </div>
+          </header>
+        </section>
+      </div>
+    );
+
+  const position = positionLabel(target);
+  const taker = covered ? nameOf(target) : null;
+  const when = `${dayTitle(target.schedule_date)}, ${boardShiftClock(target)}.`;
+
+  function meaning(gap: NonNullable<ReturnType<typeof dayGap>>) {
+    if (!covered) {
+      if (beside.error)
+        return "The schedules beside this one could not be read, so the people below may not be everyone.";
+      return beside.ready ? withoutCover(gap) : "";
     }
-    // A day is the civil day the shift starts on, midnight to midnight: the
-    // window a full-day PTO entry blocks. The schedule date can be the day
-    // before (a shift that starts after midnight), so it is not used here.
-    const day = base.actual_start_datetime.slice(0, 10);
-    setFrom(`${day}T00:00`);
-    setTo(`${moveDate(day, preset === "three_days" ? 3 : 1)}T00:00`);
+    if (gap.unreadable)
+      return "Some shifts that day have times that cannot be read, so they are not shown.";
+    const open = gap.otherOpen.map(positionLabel);
+    return open.length
+      ? `Still open that day: ${open.join(", ")}.`
+      : "Everything that day is covered again.";
   }
 
-  const content = (
-    <div className="calloff-triage">
-      {staleLink ? (
-        <p className="notice notice-error">{staleText}</p>
-      ) : !absent ? (
-        <p className="muted">This schedule has no assigned shifts.</p>
+  function panel(target: Assignment) {
+    if (covered)
+      return {
+        title: "Covered",
+        line: `${taker} takes ${position}. You can stop calling.`,
+        body: (
+          <div className="co-tell">
+            {upNext && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => select(upNext)}
+              >
+                Next: {positionLabel(upNext)}, {dayTitle(upNext.schedule_date)}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`btn${upNext ? "" : " btn-primary"}`}
+              onClick={finish}
+            >
+              Done
+            </button>
+            <p>
+              <TimeOffLink employeeId={person} name={name} />
+            </p>
+          </div>
+        ),
+      };
+    if (schedule.status !== "draft")
+      return {
+        title: "This schedule is final",
+        line: "Reopen it as a draft to give the shift to someone.",
+        body: (
+          <div className="co-tell">
+            <button
+              type="button"
+              className="btn btn-primary"
+              // The dialog gives the focus back to it, so it stays enabled.
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) onReopen();
+              }}
+            >
+              Reopen as draft…
+            </button>
+          </div>
+        ),
+      };
+    if (target.locked)
+      return {
+        title: "This shift is locked",
+        line: "Open it and unlock it, then come back to call.",
+        body: (
+          <div className="co-tell">
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) onReview(target);
+              }}
+            >
+              Open shift
+            </button>
+          </div>
+        ),
+      };
+    return {
+      title: "Call in this order",
+      line: "Fewest problems first, then who most needs the hours",
+      body: query.error ? (
+        <div className="co-tell">
+          <LoadError message={query.error} onRetry={onReload} />
+        </div>
       ) : (
         <>
-          <div className="calloff-controls">
-            <label>
-              Absent employee
-              <select
-                value={person}
-                disabled={busy}
-                onChange={(e) => {
-                  setAbsent(staff.find((p) => p.id === e.target.value));
-                  if (activePreset === "custom") reset();
-                  else resetToFirstShift(e.target.value);
-                }}
-              >
-                {!byPerson.has(person) && (
-                  <option value={person}>{absent.name}</option>
-                )}
-                {staff.map((p) => (
-                  <option value={p.id} key={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {byPerson.has(person) && (
-              <div className="calloff-window-row">
-                <div
-                  className="segmented"
-                  role="group"
-                  aria-label="Absence window preset"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={activePreset === "shift"}
-                    disabled={busy}
-                    onClick={() => applyCallOffPreset("shift")}
-                  >
-                    1 shift
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={activePreset === "day"}
-                    disabled={busy}
-                    onClick={() => applyCallOffPreset("day")}
-                  >
-                    Full day
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={activePreset === "three_days"}
-                    disabled={busy}
-                    onClick={() => applyCallOffPreset("three_days")}
-                  >
-                    3 days
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-quiet"
-                  aria-expanded={showCustomDates}
-                  onClick={() => setShowCustomDates((v) => !v)}
-                >
-                  {showCustomDates ? "Hide times" : "Custom…"}
-                </button>
-              </div>
-            )}
-            {showCustomDates && (
-              <div className="fields-2 calloff-custom-dates">
-                <label>
-                  From
-                  <input
-                    type="datetime-local"
-                    disabled={busy}
-                    value={from}
-                    onChange={(e) => {
-                      reset();
-                      setActivePreset("custom");
-                      setFrom(e.target.value);
-                    }}
-                  />
-                </label>
-                <label>
-                  Until
-                  <input
-                    type="datetime-local"
-                    disabled={busy}
-                    value={to}
-                    onChange={(e) => {
-                      reset();
-                      setActivePreset("custom");
-                      setTo(e.target.value);
-                    }}
-                  />
-                </label>
+          <div className="side-panel-body">
+            {ranked ? (
+              <CallList
+                key={target.id}
+                ranked={ranked}
+                position={position}
+                answers={calls.get(target.id)?.replies ?? noReplies}
+                busy={busy}
+                checking={query.data === null}
+                findStaffIds={roster.findStaffIds}
+                onReply={(id, reply) =>
+                  setCalls(withReply(calls, target.id, person, id, reply))
+                }
+                onYes={({ employeeId, candidate }) =>
+                  save(
+                    target,
+                    { kind: "assign", employee_id: employeeId },
+                    candidate.warnings.map((w) => w.warning_id),
+                  )
+                }
+              />
+            ) : (
+              <div className="co-tell">
+                <LoadingLine text="Checking who can take it…" />
               </div>
             )}
           </div>
-
-          {feedback && (
-            // The workspace announces this feedback; showing it is enough.
-            <p
-              className={
-                feedback.failed ? "notice notice-error" : "notice notice-info"
-              }
-            >
-              {feedback.message}
+          <footer className="co-foot">
+            <p>
+              Who said what is kept until {position} is filled or you choose ✕.
             </p>
-          )}
-
-          {!valid ? (
-            <p className="notice notice-warn">
-              Enter valid dates and times with the end after the start.
-            </p>
-          ) : !target ? (
-            <div className="notice notice-success">
-              <p>
-                No remaining shifts overlap this absence window. Close the loop
-                by logging this absence in Availability &amp; PTO.
-              </p>
-              <Link
-                className="btn btn-sm btn-primary"
-                to={`/availability-pto?employee=${encodeURIComponent(person)}`}
-              >
-                Log sick time or PTO for {absent.name} →
-              </Link>
-            </div>
-          ) : (
-            <>
-              <div className="calloff-shift-queue">
-                <div className="calloff-queue-head">
-                  <strong>Affected shifts ({affected.length} remaining)</strong>
-                  <span className="fine-print">
-                    +{formatHours(target.shift_paid_minutes_snapshot)}
-                  </span>
-                </div>
-                <div
-                  className="calloff-chip-row"
-                  role="group"
-                  aria-label="Affected shifts"
-                >
-                  {affected.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className={`pill${a.id === target.id ? " is-active" : ""}`}
-                      aria-pressed={a.id === target.id}
-                      disabled={busy}
-                      onClick={() => {
-                        setSelected(a.id);
-                        setReplacementSearch(null);
-                      }}
-                    >
-                      {displayLocalDate(a.schedule_date)} ·{" "}
-                      {positionWithSlot(a)} ({boardShiftClock(a, true)})
-                      {a.locked ? " · Locked" : ""}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {schedule.status !== "draft" ? (
-                <div className="notice notice-info">
-                  <p>
-                    Reopen this final schedule as a draft to assign
-                    replacements.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={onReopen}
-                  >
-                    Reopen as draft…
-                  </button>
-                </div>
-              ) : target.locked ? (
-                <div className="notice notice-info">
-                  <p>
-                    This shift is locked. Open it to unlock before replacing.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onReview(target)}
-                  >
-                    Open shift
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {query.loading || candidateRefresh === null ? (
-                    <p className="status-line">
-                      Ranking safe-to-work replacements…
-                    </p>
-                  ) : !candidates ? (
-                    <LoadError
-                      message={
-                        query.error ||
-                        "This schedule changed. Reload it before reviewing replacements."
-                      }
-                      onRetry={onReload}
-                    />
-                  ) : (
-                    <>
-                      <div className="calloff-filter-row">
-                        <input
-                          type="search"
-                          placeholder={`Filter ${possible} eligible staff…`}
-                          aria-label="Find a replacement"
-                          value={search}
-                          onChange={(e) => {
-                            setReplacementSearch({
-                              shiftId: target.id,
-                              text: e.target.value,
-                            });
-                          }}
-                        />
-                        <label className="calloff-blocked-check">
-                          <input
-                            type="checkbox"
-                            checked={showBlocked}
-                            onChange={(e) => setShowBlocked(e.target.checked)}
-                          />
-                          <span>Blocked</span>
-                        </label>
-                      </div>
-                      <p className="fine-print">
-                        Ranked by fewest warnings, least OT, lowest hours, and
-                        schedule equity.
-                      </p>
-
-                      {!visible.length && (
-                        <p className="muted">
-                          {search.trim()
-                            ? "No visible replacements match this search."
-                            : ranked.length
-                              ? "All replacements are blocked. Check Blocked to inspect why."
-                              : "No other employees are available."}
-                        </p>
-                      )}
-
-                      <div className="cand-list">
-                        {visible.map(
-                          ({
-                            c,
-                            emp,
-                            name,
-                            before,
-                            after,
-                            blocked,
-                            messages,
-                            shiftCount,
-                            beforeHours,
-                          }) => {
-                            const clean = !blocked && messages.length === 0;
-                            return (
-                              <div
-                                key={c.employee_id}
-                                className={`cand-item${blocked ? " is-blocked" : ""}`}
-                              >
-                                <div className="cand-item-head">
-                                  <div className="cand-item-toggle">
-                                    <span className="cand-name">
-                                      <strong>{name}</strong>{" "}
-                                      <small>
-                                        {emp &&
-                                          employmentShortLabels[
-                                            emp.employment_type
-                                          ]}
-                                        {` · ${shiftCount} sh`}
-                                      </small>
-                                    </span>
-                                    <span
-                                      className="cand-hours"
-                                      title="Projected workweek hours"
-                                    >
-                                      {formatHours(beforeHours)} →{" "}
-                                      {formatHours(c.weekly_paid_minutes)}
-                                    </span>
-                                    <span
-                                      className={`cand-reason-line is-${blocked ? "danger" : clean ? "ok" : "warn"}`}
-                                      title={messages.join(" · ") || "Ready"}
-                                    >
-                                      {blocked
-                                        ? ["Blocked", ...messages].join(" · ")
-                                        : c.weekly_overtime_minutes > 0
-                                          ? // The overtime figure replaces its own warning; show the next one.
-                                            [
-                                              `+${formatHours(Math.min(c.weekly_overtime_minutes, c.added_paid_minutes))} OT`,
-                                              ...messages
-                                                .filter(
-                                                  (m) => m !== overtimeLabel,
-                                                )
-                                                .slice(0, 1),
-                                            ].join(" · ")
-                                          : messages.join(" · ") ||
-                                            `Ready · ${formatHours(0)} OT`}
-                                    </span>
-                                    {!blocked && (
-                                      <span
-                                        className="cand-hours-bar"
-                                        aria-hidden="true"
-                                      >
-                                        <span
-                                          className={`cand-hours-fill is-${c.weekly_overtime_minutes > 0 ? "danger" : clean ? "ok" : "warn"}`}
-                                          style={{
-                                            width: `${Math.min(100, Math.round((c.weekly_paid_minutes / Math.max(1, policy.weeklyOvertimeThresholdMinutes)) * 100))}%`,
-                                          }}
-                                        />
-                                      </span>
-                                    )}
-                                    {!blocked && (
-                                      <span className="cand-rest-strip">
-                                        <RestChip
-                                          minutes={before}
-                                          side="before"
-                                          minimum={policy.minimumRestMinutes}
-                                        />
-                                        <span
-                                          className="cand-rest-line"
-                                          aria-hidden="true"
-                                        />
-                                        <RestChip
-                                          minutes={after}
-                                          side="after"
-                                          minimum={policy.minimumRestMinutes}
-                                        />
-                                      </span>
-                                    )}
-                                  </div>
-                                  {!blocked && (
-                                    <div className="cluster">
-                                      <button
-                                        type="button"
-                                        className="btn btn-sm btn-quiet"
-                                        disabled={busy}
-                                        title="Mark voicemail or declined for this call-off session"
-                                        onClick={() =>
-                                          setSkippedIds((prev) => {
-                                            const next = new Set(prev);
-                                            next.add(c.employee_id);
-                                            return next;
-                                          })
-                                        }
-                                      >
-                                        No answer
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className={`btn btn-sm cand-quick-assign${clean ? " btn-primary" : ""}`}
-                                        disabled={busy}
-                                        onClick={() =>
-                                          onEdit(target, {
-                                            kind: "assign",
-                                            employee_id: c.employee_id,
-                                          })
-                                        }
-                                      >
-                                        {clean ? "Assign" : "Review…"}
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          },
-                        )}
-                      </div>
-
-                      {skippedList.length > 0 && (
-                        <div
-                          className="panel-quiet"
-                          style={{ padding: "8px 10px" }}
-                        >
-                          <div
-                            className="fine-print"
-                            style={{ marginBottom: 4 }}
-                          >
-                            Tried &amp; skipped this call-off (
-                            {skippedList.length})
-                          </div>
-                          <div className="cluster">
-                            {skippedList.map((r) => (
-                              <button
-                                key={r.c.employee_id}
-                                type="button"
-                                className="btn btn-sm btn-quiet"
-                                onClick={() =>
-                                  setSkippedIds((prev) => {
-                                    const next = new Set(prev);
-                                    next.delete(r.c.employee_id);
-                                    return next;
-                                  })
-                                }
-                              >
-                                {r.name} (no answer) · Undo
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="calloff-footer-actions">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => onEdit(target, { kind: "open" })}
-                        >
-                          Mark open instead
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-quiet"
-                          disabled={busy}
-                          onClick={() => onReview(target)}
-                        >
-                          Open shift / swap…
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </>
-      )}
-    </div>
-  );
-
-  if (docked) {
-    return (
-      <>
-        <div className="sheet-header-compact">
-          <div className="sheet-header-top">
             <div>
-              <h2 id="calloff-title">Cover a call-off</h2>
-              <p className="sheet-header-sub">
-                Live board dimmed to highlight affected shifts
-              </p>
+              {target.assigned_employee_id === person && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  aria-disabled={busy || undefined}
+                  onClick={() => {
+                    if (!busy) save(target, { kind: "open" });
+                  }}
+                >
+                  Leave it open
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                aria-disabled={busy || undefined}
+                onClick={() => {
+                  if (!busy) onReview(target);
+                }}
+              >
+                Open shift / swap…
+              </button>
+            </div>
+          </footer>
+        </>
+      ),
+    };
+  }
+  const { title, line, body } = panel(target);
+
+  return (
+    <div className="call-off">
+      <section className="co-view" aria-labelledby={headlineId}>
+        <header className="co-head">
+          <h2 id={headlineId} ref={headline} tabIndex={-1}>
+            {covered
+              ? `${taker} covers ${position}`
+              : `${name} is out. ${position} needs someone.`}
+          </h2>
+          <p>
+            {when} {gap && meaning(gap)}
+          </p>
+          {controls}
+        </header>
+        <aside className="side-panel co-panel" aria-label="Who to call">
+          <header>
+            <div>
+              <h3>{title}</h3>
+              <p>{line}</p>
             </div>
             <button
               type="button"
-              className="btn btn-quiet btn-sm"
-              disabled={busy}
-              onClick={onClose}
+              className="btn btn-quiet"
+              aria-label="Close the call-off"
+              title="Close"
+              onClick={finish}
             >
-              Close
+              ✕
             </button>
-          </div>
-        </div>
-        <div className="sheet-body">{content}</div>
-      </>
-    );
-  }
-
-  return (
-    <ReviewDialog title="Cover a call-off" onClose={onClose} busy={busy}>
-      {content}
-    </ReviewDialog>
+          </header>
+          {body}
+        </aside>
+        {gap ? (
+          <DayClock
+            gap={gap}
+            targetId={target.id}
+            position={position}
+            absentName={name}
+            nameOf={nameOf}
+          />
+        ) : (
+          <p className="co-head muted">
+            The times of this shift cannot be read, so there is no clock.
+          </p>
+        )}
+      </section>
+    </div>
   );
 }

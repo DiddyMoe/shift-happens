@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { previousDate } from "../availability/intervalPreview";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useAnnouncement } from "../lib/announce";
 import {
   assignmentsInRange,
   boardShiftClock,
@@ -36,6 +37,7 @@ export function Shortfalls({
   employeeNames,
   assignments,
   schedule,
+  disabled,
   onOpenAssignment,
   returnFocus,
 }: {
@@ -44,6 +46,8 @@ export function Shortfalls({
   employeeNames: ReadonlyMap<string, string>;
   assignments: readonly Assignment[];
   schedule: Schedule | null;
+  /** No shift can be opened right now. */
+  disabled: boolean;
   onOpenAssignment: (focus: string, id: string, employeeId: string) => void;
   returnFocus: string | null;
 }) {
@@ -52,8 +56,11 @@ export function Shortfalls({
   const [selection, setSelection] = useState({
     period: initialPeriod,
     offset: Number(initialOffset) || 0,
+    // Set by the page buttons, which then stay in place while a page loads.
+    paged: false,
   });
   const [pageHistory, setPageHistory] = useState<number[]>([]);
+  const pager = useRef<HTMLDivElement>(null);
   // Expand the returning employee so a match past the first three can take focus.
   const [expandedStaff, setExpandedStaff] = useState<ReadonlySet<string>>(
     () => new Set(returnEmployee ? [returnEmployee] : []),
@@ -125,14 +132,40 @@ export function Shortfalls({
   );
   const page = query.currentData;
   const partial = page && (offset > 0 || page.checked < page.total);
+  function changePage(next: number, history: number[]) {
+    setPageHistory(history);
+    setSelection({ period: key, offset: next, paged: true });
+    // The pressed button is disabled until the page loads.
+    pager.current?.focus({ preventScroll: true });
+  }
   const matches = new Map<string, Opening[]>();
   for (const match of page?.matches ?? []) {
     const list = matches.get(match.employee_id) ?? [];
     list.push(match);
     matches.set(match.employee_id, list);
   }
+  let progress = "";
+  if (!editable) progress = "Open a draft to review possible assignments.";
+  else if (!openings.size)
+    progress = locked
+      ? "All openings in this period are locked."
+      : "No open shifts in this period.";
+  else if (query.loading)
+    progress = "Checking open shifts against assignment rules…";
+  else if (page)
+    progress =
+      (partial
+        ? `Openings ${offset + 1}–${offset + page.checked} of ${page.total}. `
+        : "") +
+      (page.matches.length
+        ? "Choose a match to review it before assigning. Each option is evaluated separately."
+        : partial
+          ? "No suitable matches on this page."
+          : "No suitable openings for this group.");
+  const unchecked = !result.complete && !result.truncated;
+  useAnnouncement(group && !unchecked ? progress : "");
   // A recheck stops at the same output limit, so show what was found.
-  if (!result.complete && !result.truncated)
+  if (unchecked)
     return (
       <p className="notice notice-error">
         Recheck the schedule to finish evaluating minimums.
@@ -159,7 +192,7 @@ export function Shortfalls({
           value={key}
           onChange={(e) => {
             setPageHistory([]);
-            setSelection({ period: e.target.value, offset: 0 });
+            setSelection({ period: e.target.value, offset: 0, paged: false });
           }}
         >
           {keys.map((k) => {
@@ -174,56 +207,37 @@ export function Shortfalls({
           })}
         </select>
       </label>
-      <p className="field-help" role="status">
-        {!editable
-          ? "Open a draft to review possible assignments."
-          : !openings.size
-            ? locked
-              ? "All openings in this period are locked."
-              : "No open shifts in this period."
-            : query.loading
-              ? "Checking open shifts against assignment rules…"
-              : page && (
-                  <>
-                    {" "}
-                    {partial
-                      ? `Openings ${offset + 1}–${offset + page.checked} of ${page.total}. `
-                      : ""}
-                    {page.matches.length
-                      ? "Choose a match to review it before assigning. Each option is evaluated separately."
-                      : partial
-                        ? "No suitable matches on this page."
-                        : "No suitable openings for this group."}
-                  </>
-                )}
-      </p>
+      <p className="field-help">{progress}</p>
       {query.error && (
         <LoadError message={query.error} onRetry={query.reload} />
       )}
-      {page && partial && (
-        <div className="cluster">
+      {(page ? partial : request && selection.paged) && (
+        <div
+          className="cluster"
+          role="group"
+          aria-label="Pages of openings"
+          ref={pager}
+          tabIndex={-1}
+        >
           <button
             type="button"
             className="btn btn-sm"
-            disabled={!offset}
-            onClick={() => {
-              setPageHistory([]);
-              setSelection({ period: key, offset: 0 });
-            }}
+            disabled={!page || !offset}
+            onClick={() => changePage(0, [])}
           >
             First
           </button>
           <button
             type="button"
             className="btn btn-sm"
-            disabled={!offset}
+            disabled={!page || !offset}
             onClick={() => {
+              if (!page) return;
               const prevOffset =
                 pageHistory.length > 0
                   ? pageHistory[pageHistory.length - 1]!
                   : Math.max(0, offset - Math.max(1, page.checked));
-              setPageHistory((h) => h.slice(0, -1));
-              setSelection({ period: key, offset: prevOffset });
+              changePage(prevOffset, pageHistory.slice(0, -1));
             }}
           >
             ‹ Previous
@@ -231,10 +245,10 @@ export function Shortfalls({
           <button
             type="button"
             className="btn btn-sm"
-            disabled={!page.checked || offset + page.checked >= page.total}
+            disabled={!page?.checked || offset + page.checked >= page.total}
             onClick={() => {
-              setPageHistory((h) => [...h, offset]);
-              setSelection({ period: key, offset: offset + page.checked });
+              if (page)
+                changePage(offset + page.checked, [...pageHistory, offset]);
             }}
           >
             Next ›
@@ -291,9 +305,12 @@ export function Shortfalls({
                     key={row.id}
                     type="button"
                     className="minimum-match"
-                    autoFocus={returnFocus === focus}
+                    autoFocus={!selection.paged && returnFocus === focus}
                     data-finding-id={focus}
-                    onClick={() => onOpenAssignment(focus, row.id, id)}
+                    aria-disabled={disabled || undefined}
+                    onClick={() => {
+                      if (!disabled) onOpenAssignment(focus, row.id, id);
+                    }}
                   >
                     <strong>
                       {positionWithSlot(row)} ·{" "}

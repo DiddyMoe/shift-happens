@@ -21,7 +21,6 @@ function useDockedViewport(): boolean {
 export function useInspectorLayout({
   shiftOpen,
   issuesOpen,
-  callOffOpen = false,
   benchOpen = false,
   issuesFocus,
   candidateId,
@@ -31,7 +30,6 @@ export function useInspectorLayout({
 }: {
   shiftOpen: boolean;
   issuesOpen: boolean;
-  callOffOpen?: boolean | undefined;
   benchOpen?: boolean | undefined;
   issuesFocus: string | null;
   candidateId: string;
@@ -40,8 +38,7 @@ export function useInspectorLayout({
   onDismiss: () => void;
 }) {
   const isDocked = useDockedViewport();
-  const dockedOpen =
-    isDocked && (shiftOpen || issuesOpen || callOffOpen || benchOpen);
+  const dockedOpen = isDocked && (shiftOpen || issuesOpen || benchOpen);
   const sheet = useRef<HTMLDialogElement>(null);
   const inspector = useRef<HTMLElement>(null);
   const issuesDialog = useRef<HTMLDialogElement>(null);
@@ -54,7 +51,7 @@ export function useInspectorLayout({
     if (!shiftOpen || !candidateId || !returnTo?.startsWith("minimum:")) return;
     const root = isDocked ? inspector.current : sheet.current;
     const toggle = root?.querySelector<HTMLButtonElement>(
-      ".cand-item.is-selected .cand-item-toggle",
+      ".as-row.is-on .as-pick",
     );
     toggle?.focus({ preventScroll: true });
     toggle?.scrollIntoView({ block: "start" });
@@ -73,8 +70,13 @@ export function useInspectorLayout({
       sheetModal.showModal();
     if (!isDocked && benchOpen && benchModal && !benchModal.open)
       benchModal.showModal();
-    if (!issuesOpen || (!issuesFocus && (isDocked || issuesModal?.open)))
-      return;
+    // Without a finding to return to, a docked panel takes focus only when
+    // nothing else has it, for example after the Generate dialog closed.
+    const active = document.activeElement;
+    const settled = isDocked
+      ? active !== null && active !== document.body
+      : issuesModal?.open;
+    if (!issuesOpen || (!issuesFocus && settled)) return;
     if (!isDocked && issuesModal && !issuesModal.open) issuesModal.showModal();
     const root = isDocked ? inspector.current : issuesModal;
     const target = issuesFocus

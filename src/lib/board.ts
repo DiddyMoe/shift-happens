@@ -78,6 +78,22 @@ export function weekSpanLabel(first: string, last: string) {
     ? `${firstMonth} ${firstDay}–${lastDay}`
     : `${firstMonth} ${firstDay}–${lastMonth} ${lastDay}`;
 }
+/** "Jul 6 – 12" or "Jul 27 – Aug 2", for headings with room around the dash. */
+export function dateSpanLabel(first: string, last: string) {
+  const month = (date: string) =>
+    shortMonths[Number(date.slice(5, 7)) - 1] ?? "";
+  const start = `${month(first)} ${Number(first.slice(8, 10))}`;
+  if (first === last) return start;
+  const end = Number(last.slice(8, 10));
+  return month(first) === month(last)
+    ? `${start} – ${end}`
+    : `${start} – ${month(last)} ${end}`;
+}
+/** "Wk 3 · Jul 6–12". A week outside the schedule has no number. */
+export function weekLabel(week: number | null, first: string, last: string) {
+  const span = weekSpanLabel(first, last);
+  return week === null ? span : `Wk ${week} · ${span}`;
+}
 
 // list_schedule_assignments orders by schedule_date. Grouping into rows and
 // replacing edited slots preserve that order, including all slots on a date.
@@ -109,6 +125,9 @@ export interface AssignmentIndex {
   readonly rows: readonly Assignment[];
   readonly openRows: readonly Assignment[];
   readonly byPerson: ReadonlyMap<string, readonly Assignment[]>;
+  /** The same people's shifts in the week before the plan and the week after
+   * it, from other schedules. Only for `shiftsForRest`. */
+  readonly beside: ReadonlyMap<string, readonly Assignment[]>;
   readonly employeesById: ReadonlyMap<string, Employee>;
   /** Active staff (including those with no shifts), then former staff with shifts. */
   readonly employeeNames: ReadonlyMap<string, string>;
@@ -121,11 +140,34 @@ export interface AssignmentIndex {
   readonly get: (id: string) => Assignment | undefined;
 }
 
+export function shiftsByPerson(rows: readonly Assignment[]) {
+  const byPerson = new Map<string, Assignment[]>();
+  for (const row of rows) {
+    const id = isOpen(row) ? null : row.assigned_employee_id;
+    if (!id) continue;
+    const shifts = byPerson.get(id);
+    if (shifts) shifts.push(row);
+    else byPerson.set(id, [row]);
+  }
+  return byPerson;
+}
+
+/** Everything that decides how much rest a person has: their shifts in the
+ * plan and right next to it. */
+export const shiftsForRest = (
+  { byPerson, beside }: Pick<AssignmentIndex, "byPerson" | "beside">,
+  employeeId: string,
+): readonly Assignment[] => [
+  ...(byPerson.get(employeeId) ?? []),
+  ...(beside.get(employeeId) ?? []),
+];
+
 /** Resolve names across the whole plan before grouping or filtering shifts.
  * Keep the original slot order in each group for assignmentsInRange. */
 export function indexAssignments(
   assignments: readonly Assignment[],
   activeEmployees: readonly Employee[],
+  assignmentsBeside: readonly Assignment[],
 ): AssignmentIndex {
   const labels = staffLabels(activeEmployees, assignments);
   const rows = labels.assignments(assignments, true);
@@ -205,6 +247,7 @@ export function indexAssignments(
     rows,
     openRows,
     byPerson,
+    beside: shiftsByPerson(assignmentsBeside),
     employeesById,
     employeeNames,
     copyNames,
@@ -247,10 +290,11 @@ export function shortPositionCode(a: Assignment) {
     : initials(parts.join(" "));
 }
 
-export function boardShiftClock(a: Assignment, compact = false) {
-  const clock = compact
-    ? shiftClock(a)
-    : shiftClock(a).replace(/(\d\d)(\d\d)/g, "$1:$2");
+/** "1900–0700⁺¹". The older layouts' larger magnets print it with colons. */
+export function boardShiftClock(a: Assignment, withColons = false) {
+  const clock = withColons
+    ? shiftClock(a).replace(/(\d\d)(\d\d)/g, "$1:$2")
+    : shiftClock(a);
   return (
     (a.coverage_start_offset_snapshot === 1 ? "+1d " : "") +
     clock +

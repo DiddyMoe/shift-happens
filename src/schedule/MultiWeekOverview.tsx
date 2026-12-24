@@ -7,7 +7,7 @@ import {
   positionLabel,
   positionWithSlot,
   shortPositionCode,
-  weekSpanLabel,
+  weekLabel,
 } from "../lib/board";
 import { displayLocalDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
@@ -35,12 +35,13 @@ export function MultiWeekOverview({
   rows,
   view,
   dailyCoverage,
+  coverageNotice,
   issueDetails,
   openInWindow,
   staffMetrics,
   ghostMap,
   showOverlay,
-  disabled,
+  busy,
   inspectorOpen = false,
   otThresholdMinutes = 2400,
   maxConsecutiveLimit = 5,
@@ -48,15 +49,17 @@ export function MultiWeekOverview({
   onZoomToWeek,
 }: {
   days: readonly BoardDay[];
-  rows: ReturnType<typeof useBoardRows>["rows"];
+  rows: readonly ReturnType<typeof useBoardRows>["rows"][number][];
   view: BoardView;
   dailyCoverage: ReadonlyMap<string, DayCoverage>;
+  coverageNotice: string | undefined;
   issueDetails: ReadonlyMap<string, AssignmentIssue> | undefined;
   openInWindow: number;
   staffMetrics: ReadonlyMap<string, StaffWindowMetrics> | null;
   ghostMap: ReturnType<typeof useAvailabilityOverlay>["ghostMap"];
   showOverlay: boolean;
-  disabled: boolean;
+  /** A write is running, and onSelectShift refuses a shift until it ends. */
+  busy: boolean;
   inspectorOpen?: boolean | undefined;
   otThresholdMinutes?: number | undefined;
   maxConsecutiveLimit?: number | undefined;
@@ -70,14 +73,13 @@ export function MultiWeekOverview({
     : firstInRange;
 
   const weeks = useMemo(() => {
-    const groups: { index: number; label: string; days: BoardDay[] }[] = [];
+    const groups: { label: string; days: BoardDay[] }[] = [];
     for (let i = 0; i < days.length; i += 7) {
       const slice = days.slice(i, i + 7);
       if (!slice.length) continue;
-      const span = weekSpanLabel(slice[0]!.date, slice.at(-1)!.date);
+      const first = slice[0]!;
       groups.push({
-        index: Math.floor(i / 7) + 1,
-        label: `Wk ${Math.floor(i / 7) + 1} · ${span}`,
+        label: weekLabel(first.week, first.date, slice.at(-1)!.date),
         days: slice,
       });
     }
@@ -110,32 +112,35 @@ export function MultiWeekOverview({
   const activeDayObj = days.find((d) => d.date === activeDay);
 
   return (
-    <div className="mw-overview">
+    <div className="mw-overview" aria-busy={busy || undefined}>
       <div className="mw-heatmap" role="region" aria-label="Coverage heatmap">
         {weeks.map((week) => {
           const firstValid = week.days.find((d) => d.inRange)?.date;
           let weekErrors = 0;
           let weekOpen = 0;
+          let weekTotal = 0;
           for (const d of week.days) {
             const cov = dailyCoverage.get(d.date);
             if (!cov || !d.inRange) continue;
+            weekTotal += cov.total;
             weekErrors += cov.errors;
             weekOpen += cov.open;
           }
-          const badgeTone =
+          const [badgeClass, badgeText] =
             weekErrors > 0
-              ? "tag-danger"
+              ? [
+                  "tag tag-danger",
+                  `${weekErrors} blocker${weekErrors === 1 ? "" : "s"}`,
+                ]
               : weekOpen > 0
-                ? "tag-warn"
-                : "tag-ok";
-          const badgeText =
-            weekErrors > 0
-              ? `${weekErrors} blocker${weekErrors === 1 ? "" : "s"}`
-              : weekOpen > 0
-                ? `${weekOpen} open`
-                : "Covered";
+                ? ["tag tag-warn", `${weekOpen} open`]
+                : weekTotal === 0
+                  ? ["tag tag-muted", "No shifts"]
+                  : coverageNotice
+                    ? ["tag", "Provisional"]
+                    : ["tag tag-ok", "Covered"];
           return (
-            <div key={week.index} className="mw-week-card">
+            <div key={week.days[0]!.date} className="mw-week-card">
               <div className="mw-week-head">
                 <button
                   type="button"
@@ -146,9 +151,7 @@ export function MultiWeekOverview({
                 >
                   {week.label} ↗
                 </button>
-                {firstValid && (
-                  <span className={`tag ${badgeTone}`}>{badgeText}</span>
-                )}
+                {firstValid && <span className={badgeClass}>{badgeText}</span>}
               </div>
               <div className="mw-week-days">
                 {week.days.map((d) => {
@@ -162,9 +165,11 @@ export function MultiWeekOverview({
                           ? "gap"
                           : cov.warnings > 0
                             ? "warning"
-                            : "ok";
+                            : coverageNotice
+                              ? "pending"
+                              : "ok";
                   const label = cov
-                    ? `${shortWeekdays[d.weekday]} ${d.date} · ${cov.filled}/${cov.total} filled`
+                    ? `${shortWeekdays[d.weekday]} ${d.date} · ${cov.filled}/${cov.total} filled${coverageNotice && cov.total > 0 ? ` · ${coverageNotice}` : ""}`
                     : d.date;
                   return (
                     <button
@@ -295,7 +300,6 @@ export function MultiWeekOverview({
                                 ? undefined
                                 : magnetStyle(primary.shift_color_snapshot)
                             }
-                            disabled={disabled}
                             title={blockTitle}
                             aria-label={[
                               blockTitle,
@@ -384,7 +388,7 @@ export function MultiWeekOverview({
                     <button
                       type="button"
                       className={`mw-loupe-item${err ? " is-error" : open ? " is-open" : ""}`}
-                      disabled={disabled || !onSelectShift}
+                      disabled={!onSelectShift}
                       onClick={() => onSelectShift?.(shift)}
                     >
                       <span style={{ minWidth: 0 }}>

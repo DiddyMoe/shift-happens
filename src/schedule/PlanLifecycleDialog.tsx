@@ -163,15 +163,17 @@ export function PlanLifecycleDialog({
           </p>
           <div className="notice notice-warn">
             <p>
-              <strong>Amendment workflow:</strong> Reopening creates an editable
-              draft while preserving the last published roster as your diff
-              baseline.
+              <strong>Amendment workflow:</strong> Reopening saves this final
+              roster. After making your edits, open{" "}
+              <strong>Changes since last final</strong> to see which shifts
+              changed.
             </p>
             <p>
-              After making your edits, open{" "}
-              <strong>Changes since publication</strong> to copy targeted shift
-              updates for only the affected staff, then re-finalize and record
-              the new publication date.
+              If you recorded a publication, reopening clears its date but keeps
+              the roster staff received. Open{" "}
+              <strong>Changes since publication</strong> to copy shift updates
+              for only the affected staff. Then finalize again and record the
+              new publication date.
             </p>
           </div>
         </Confirmation>

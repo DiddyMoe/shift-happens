@@ -8,22 +8,21 @@ import { staffNameKey } from "../lib/staffLabels";
 import { desktopInvoke } from "../lib/ipc";
 import type { Schedule } from "../lib/schedules";
 import { useDraftSwitch } from "../hooks/useDraftSwitch";
+import { useWindowDraft } from "../hooks/useWindowDraft";
 import { DirtySwitchDialog, LoadError } from "../RecordControls";
 import { ModalDialog } from "../components/ModalDialog";
 import { useAnnouncement } from "../lib/announce";
 import { CopyButton } from "../components/CopyPath";
 import { readPreference, writePreference } from "../lib/preferences";
 
-function readNotifiedSet(key: string): Set<string> {
+/** The changes each employee was marked as told about, by employee id. */
+function readNotified(key: string): Map<string, string> {
   try {
-    const raw = readPreference(key);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? new Set(parsed.filter((x): x is string => typeof x === "string"))
-      : new Set();
+    return new Map(
+      JSON.parse(readPreference(key) ?? "[]") as [string, string][],
+    );
   } catch {
-    return new Set();
+    return new Map();
   }
 }
 
@@ -49,9 +48,24 @@ interface RosterReport {
   label_changes: { before: string; after: string; employee_id: string }[];
 }
 
-function summarize({ changes, label_changes }: RosterReport) {
+/** What a group's message lists, without ids that change when a shift moves
+    between numbered slots or is removed and added back. */
+function shiftList(rows: ShiftChange[]) {
+  return rows
+    .map((row) =>
+      JSON.stringify([
+        row.actual_start_datetime,
+        row.actual_end_datetime,
+        row.position,
+      ]),
+    )
+    .sort();
+}
+
+function summarize({ changes, label_changes, final_revision }: RosterReport) {
   // A person (or an opening) can move between numbered slots without
-  // changing the staff roster. Match each previous slot at most once.
+  // changing the staff roster, and an extra shift that is removed and added
+  // back gets a new id. Match each previous slot at most once.
   const previousSlots = new Map<string, ShiftChange[]>();
   const retainedBefore = new Set<ShiftChange>();
   const retainedAfter = new Set<ShiftChange>();
@@ -74,19 +88,22 @@ function summarize({ changes, label_changes }: RosterReport) {
       id,
     ]);
   }
+  let readded = 0;
   for (const row of changes) {
-    if (!row.slot_group) continue;
+    if (!row.slot_group && row.change !== "removed") continue;
     const key = slotKey(row, row.employee_id);
     const slots = previousSlots.get(key);
     if (slots) slots.push(row);
     else previousSlots.set(key, [row]);
   }
   for (const row of changes) {
-    if (!row.slot_group) continue;
+    if (!row.slot_group && row.change !== "added") continue;
     const previous = previousSlots.get(slotKey(row, row.current_id))?.pop();
     if (!previous) continue;
     retainedBefore.add(previous);
     retainedAfter.add(row);
+    // The removed and the added shift are two rows for one unchanged shift.
+    if (row.change === "added") readded++;
     const before = previous.employee_name;
     const after = row.current_name;
     if (row.current_id && before && after && before !== after) {
@@ -165,10 +182,15 @@ function summarize({ changes, label_changes }: RosterReport) {
       : removed.length
         ? "Open shifts"
         : "Newly open shifts";
-    return { id, label, previousLabel, removed, added };
+    const told = JSON.stringify([
+      final_revision,
+      shiftList(removed),
+      shiftList(added),
+    ]);
+    return { id, label, previousLabel, removed, added, told };
   });
   return {
-    changed: changes.length - retainedBefore.size,
+    changed: changes.length - retainedBefore.size - readded,
     labelChanges: [...labels.values()],
     reusedName,
     newlyOpen,
@@ -213,11 +235,10 @@ export function RosterChanges({
 }) {
   const today = useLocalToday();
   const [busy, setBusy] = useState(false);
-  const notifiedKey = `shifthappens.notified.${source}.${schedule.id}.${schedule.revision}`;
-  const [notified, setNotified] = useState<Set<string>>(() =>
-    readNotifiedSet(notifiedKey),
-  );
+  const notifiedKey = `shifthappens.notified.${source}.${schedule.id}`;
+  const [notified, setNotified] = useState(() => readNotified(notifiedKey));
   const dateEdit = useDraftSwitch();
+  useWindowDraft(dateEdit.dirty, "publication date");
   const close = () => dateEdit.change(onClose);
   const published = source === "published";
   const result = useCommandQuery(
@@ -239,14 +260,16 @@ export function RosterChanges({
   const ready = !!report;
   const staffGroups = report?.groups.filter((g) => g.id !== null) ?? [];
   const notifiedCount = staffGroups.filter(
-    (g) => g.id !== null && notified.has(g.id),
+    (g) => g.id !== null && notified.get(g.id) === g.told,
   ).length;
 
-  // Keep the preference write out of the state updater, which must stay pure.
-  function toggleNotified(id: string) {
-    const next = new Set(notified);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+  // A mark holds only while the person's changes are the ones they were told
+  // about. Keep the preference write out of the state updater, which must
+  // stay pure.
+  function toggleNotified(id: string, told: string) {
+    const next = new Map(notified);
+    if (next.get(id) === told) next.delete(id);
+    else next.set(id, told);
     writePreference(notifiedKey, JSON.stringify([...next]));
     setNotified(next);
   }
@@ -339,7 +362,7 @@ export function RosterChanges({
           </section>
         )}
         {result.loading ? (
-          <p>Comparing assignments…</p>
+          <p className="status-line">Comparing assignments…</p>
         ) : result.error ? (
           <LoadError message={result.error} onRetry={result.reload} />
         ) : !report ? (
@@ -357,7 +380,7 @@ export function RosterChanges({
               <div className="kpi-strip change-kpi-strip export-controls">
                 <div className="kpi-tile">
                   <span className="kpi-label">Staff affected</span>
-                  <span className="kpi-value">{report.groups.length}</span>
+                  <span className="kpi-value">{staffGroups.length}</span>
                 </div>
                 <div className="kpi-tile">
                   <span className="kpi-label">Changed slots</span>
@@ -428,7 +451,12 @@ export function RosterChanges({
                   {published ? "published roster" : "earlier final roster"}.
                 </p>
               ) : (
-                <div className="print-table-scroll">
+                <div
+                  className="print-table-scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Changes by staff member"
+                >
                   <table className="schedule-print-table change-sheet">
                     <thead>
                       <tr>
@@ -443,7 +471,8 @@ export function RosterChanges({
                     <tbody>
                       {report.groups.map((g) => {
                         const key = g.id ?? "open";
-                        const isNotified = g.id !== null && notified.has(g.id);
+                        const isNotified =
+                          g.id !== null && notified.get(g.id) === g.told;
                         return (
                           <tr
                             key={key}
@@ -476,6 +505,9 @@ export function RosterChanges({
                                       alignItems: "center",
                                       gap: 4,
                                       fontSize: 12,
+                                      // Labels take the theme's text color,
+                                      // but this paper is always white.
+                                      color: "inherit",
                                       cursor: "pointer",
                                       whiteSpace: "nowrap",
                                     }}
@@ -483,7 +515,9 @@ export function RosterChanges({
                                     <input
                                       type="checkbox"
                                       checked={isNotified}
-                                      onChange={() => toggleNotified(g.id!)}
+                                      onChange={() =>
+                                        toggleNotified(g.id!, g.told)
+                                      }
                                     />
                                     Notified
                                   </label>

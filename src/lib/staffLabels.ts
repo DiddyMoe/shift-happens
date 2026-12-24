@@ -2,6 +2,10 @@ import type { Employee } from "./employees";
 import type { Assignment } from "./schedules";
 import { textSearchKey } from "./text";
 
+type StaffName = Pick<
+  Employee,
+  "id" | "first_name" | "last_name" | "display_name"
+>;
 type NameSnapshot = Pick<
   Assignment,
   "assigned_employee_id" | "employee_display_name_snapshot"
@@ -55,15 +59,15 @@ export function staffIdSearchIndex(staff: readonly Employee[]) {
 
 /** Resolve names before filtering. A profile and its historical assignments
  * can have different display names. Count each identity once per name. */
-export function staffLabels(
-  staff: readonly Employee[],
+export function staffLabels<T extends StaffName>(
+  staff: readonly T[],
   ...rosters: (readonly NameSnapshot[])[]
 ) {
   return resolve(staff, rosters, false);
 }
 
-function resolve(
-  staff: readonly Employee[],
+function resolve<T extends StaffName>(
+  staff: readonly T[],
   rosters: (readonly NameSnapshot[])[],
   staffCopy: boolean,
 ) {

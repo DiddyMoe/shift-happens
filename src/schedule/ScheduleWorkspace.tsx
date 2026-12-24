@@ -1,44 +1,44 @@
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useBlocker, useNavigate, useSearchParams } from "react-router";
 import {
-  DirtySwitchDialog,
-  LoadError,
-  RecordFeedback,
-} from "../RecordControls";
+  Link,
+  useNavigate,
+  useSearchParams,
+  type Location,
+} from "react-router";
+import { LoadError, NavigationGuard, RecordFeedback } from "../RecordControls";
+import { LoadingLine } from "../components/LoadingLine";
+import { UnkeptDrafts } from "../draft/UnkeptDrafts";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { pendingDrafts } from "../hooks/useWindowDraft";
 import type { GenerationResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
 import { useAnnouncement } from "../lib/announce";
 import type { Feedback } from "../lib/recordFeedback";
-import {
-  getScheduleDashboard,
-  scheduleHref,
-  type Schedule,
-} from "../lib/schedules";
+import { getScheduleDashboard, type Schedule } from "../lib/schedules";
 import { PlanWorkspace } from "./PlanWorkspace";
 import { SetupChecklist } from "./SetupChecklist";
 import { StaleCurrentNotice } from "./StaleCurrentNotice";
 import { useCurrentSelection } from "./useCurrentSelection";
 
-const GenerateDialog = lazy(() =>
-  import("./GenerateDialog").then((module) => ({
-    default: module.GenerateDialog,
+const DraftPage = lazy(() =>
+  import("../draft/DraftPage").then((module) => ({
+    default: module.DraftPage,
   })),
 );
 
 /**
  * The Schedule screen. It opens the plan named by `?id`, or else the current
  * plan, or else the most recent one; that fallback never changes the saved
- * current selection. `?open=generate` and `?open=issues` open those dialogs
- * once. With no plans it shows what to set up before generating.
+ * current selection. `?open=issues` opens that panel once. `?open=generate`
+ * shows the page that builds a new schedule instead, for as long as the
+ * address says so. With no plans it shows what to set up first.
  */
 export function ScheduleWorkspace() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const requestedId = params.get("id");
-  const openRequest = params.get("open");
+  const drafting = params.get("open") === "generate";
   const [setupRefresh, setSetupRefresh] = useState(0);
   // After deletion even a temporary fallback to the last result could
   // reopen the removed plan. Ordinary refreshes keep the current editor.
@@ -60,19 +60,9 @@ export function ScheduleWorkspace() {
   );
   const loaded = stale ? null : data;
   const [notice, setNotice] = useState<Feedback | null>(null);
-  const [generating, setGenerating] = useState(false);
   const [generated, setGenerated] = useState<Schedule | null>(null);
   const [lastGenerationResult, setLastGenerationResult] =
     useState<GenerationResult | null>(null);
-  const [seenOpenRequest, setSeenOpenRequest] = useState<string | null>(null);
-  if (openRequest !== seenOpenRequest) {
-    setSeenOpenRequest(openRequest);
-    if (openRequest === "generate") setGenerating(true);
-  }
-  // What follows the Generate dialog once it closes; undefined while open.
-  const afterGenerate = useRef<"draft" | "issues" | null | undefined>(
-    undefined,
-  );
   // Where focus goes once the next plan (or the empty state) is on screen.
   const pendingFocus = useRef<"switch" | "removed" | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
@@ -84,19 +74,16 @@ export function ScheduleWorkspace() {
   const dashboard = loaded?.dashboard;
   const current = dashboard?.current ?? null;
   const resolvedId = requestedId ?? dashboard?.shown?.schedule.id ?? null;
-  const [notesFor, setNotesFor] = useState<string | null>(null);
-  const hasUnsavedNotes = notesFor !== null && notesFor === resolvedId;
-  // Generation and deletion already confirm the loss of notes in their dialogs.
+  // Deletion and the draft page ask by themselves before they leave.
   const confirmedExit = useRef(false);
-  const blocker = useBlocker(({ nextLocation }) => {
+  function losesEdits(next: Location) {
     if (confirmedExit.current) return false;
     if (!pendingDrafts()) return false;
-    if (nextLocation.pathname !== "/") return true;
-    const nextId =
-      new URLSearchParams(nextLocation.search).get("id") ??
-      dashboard?.shown?.schedule.id;
-    return nextId !== resolvedId;
-  });
+    const to = new URLSearchParams(next.search);
+    if (next.pathname !== "/" || drafting || to.get("open") === "generate")
+      return true;
+    return (to.get("id") ?? dashboard?.shown?.schedule.id) !== resolvedId;
+  }
   async function leaveAfterConfirmation(path: string, replace = false) {
     confirmedExit.current = true;
     try {
@@ -109,32 +96,36 @@ export function ScheduleWorkspace() {
   // the empty state) is on screen, which has read them by then.
   const settled = requestedId !== null || loaded !== null || error !== "";
   useEffect(() => {
-    if (!settled || (!params.has("open") && !params.has("assignment"))) return;
+    if (drafting || !settled) return;
+    if (!params.has("open") && !params.has("assignment")) return;
     const next = new URLSearchParams(params);
     next.delete("open");
     next.delete("assignment");
     next.delete("absent");
+    next.delete("start");
+    next.delete("end");
     setParams(next, { replace: true });
-  }, [settled, params, setParams]);
+  }, [drafting, settled, params, setParams]);
+  // Drafts are built, rebuilt and discarded on their own page.
+  useEffect(() => {
+    if (!drafting) return;
+    return () => {
+      pendingFocus.current = "switch";
+      reload();
+    };
+  }, [drafting, reload]);
   // After switching plans, focus moves to the new plan's name. After a plan
   // is deleted, it moves to the heading of whatever replaces it.
   useEffect(() => {
     const pending = pendingFocus.current;
-    if (pending === null || (pending === "removed" ? !loaded : !resolvedId))
-      return;
+    if (drafting || pending === null) return;
+    if (!loaded && (pending === "removed" || !resolvedId)) return;
     pendingFocus.current = null;
     const heading = document.getElementById("page-title");
     heading?.focus();
     if (pending === "switch" && live.current)
       live.current.textContent = `Opened ${heading?.textContent ?? "schedule"}`;
-  }, [resolvedId, loaded]);
-  useEffect(() => {
-    if (generating || afterGenerate.current === undefined) return;
-    const next = afterGenerate.current;
-    afterGenerate.current = undefined;
-    if (next === "draft") document.getElementById("page-title")?.focus();
-    else if (next === null) document.getElementById("ws-generate")?.focus();
-  }, [generating]);
+  }, [drafting, resolvedId, loaded]);
   const selection = useCurrentSelection(
     current?.setting_revision ?? null,
     (result, changed) => {
@@ -146,7 +137,6 @@ export function ScheduleWorkspace() {
     setGenerated(result.schedule);
     setLastGenerationResult(result);
     reload();
-    void leaveAfterConfirmation(scheduleHref(result.schedule.id));
   }
   function deleted(schedule: Schedule) {
     setNotice({
@@ -159,12 +149,6 @@ export function ScheduleWorkspace() {
     pendingFocus.current = "removed";
     setLastDeleted(schedule.id);
     void leaveAfterConfirmation("/", true);
-  }
-  function closeGenerate(next: "draft" | "issues" | null) {
-    afterGenerate.current = next;
-    setGenerating(false);
-    if (next === "issues" && generated)
-      setParams({ id: generated.id, open: "issues" }, { replace: true });
   }
   // Assignment edits return a new revision without reloading the dashboard.
   // Keep duplicate plan labels current even after switching to another plan.
@@ -190,8 +174,33 @@ export function ScheduleWorkspace() {
   const isCurrent =
     current?.kind === "current" && current.schedule.id === resolvedId;
   useAnnouncement(
-    !resolvedId && loading && !loaded && !error ? "Loading schedules…" : null,
+    !drafting && !resolvedId && loading && !loaded && !error
+      ? "Loading schedules…"
+      : null,
   );
+  const guard = (
+    <NavigationGuard
+      losesEdits={({ nextLocation }) => losesEdits(nextLocation)}
+      onStay={() => {
+        pendingFocus.current = null;
+      }}
+    />
+  );
+  if (drafting)
+    return (
+      <>
+        <Suspense fallback={<LoadingLine text="Opening the draft page…" />}>
+          <DraftPage
+            schedules={loaded ? schedules : null}
+            error={error}
+            onReload={reload}
+            onGenerated={created}
+            go={leaveAfterConfirmation}
+          />
+        </Suspense>
+        {guard}
+      </>
+    );
   return (
     <section
       className="page page-workspace"
@@ -211,6 +220,7 @@ export function ScheduleWorkspace() {
         reloadLabel="Reload"
       />
       {error && <LoadError message={error} onRetry={reload} />}
+      <UnkeptDrafts schedules={schedules} />
       {loaded && resolvedId && (
         <SetupChecklist variant="banner" refresh={setupRefresh} />
       )}
@@ -239,13 +249,12 @@ export function ScheduleWorkspace() {
               ? lastGenerationResult.warnings
               : undefined
           }
-          onDraftNotesChange={setNotesFor}
           onEdited={({ id, revision }) =>
             setEditedRevisions((prior) => new Map(prior).set(id, revision))
           }
           onPlansChanged={reload}
           onDeleted={deleted}
-          onGenerate={() => setGenerating(true)}
+          onGenerate={() => void navigate("/?open=generate")}
           onSwitch={() => {
             pendingFocus.current = "switch";
           }}
@@ -259,22 +268,16 @@ export function ScheduleWorkspace() {
               </h1>
               {loaded && (
                 <p className="page-lede">
-                  No schedules yet. Review your setup checklist below, then
-                  generate your first draft.
+                  No schedules yet. Go through the setup list below, then build
+                  your first one.
                 </p>
               )}
             </div>
             {loaded && (
               <div className="page-actions">
-                <button
-                  id="ws-generate"
-                  type="button"
-                  className="btn btn-primary"
-                  aria-haspopup="dialog"
-                  onClick={() => setGenerating(true)}
-                >
-                  Generate…
-                </button>
+                <Link className="btn btn-primary" to="/?open=generate">
+                  New schedule
+                </Link>
               </div>
             )}
           </header>
@@ -299,31 +302,7 @@ export function ScheduleWorkspace() {
           )}
         </>
       )}
-      {blocker.state === "blocked" && (
-        <DirtySwitchDialog
-          subject={pendingDrafts()}
-          onCancel={blocker.reset}
-          onDiscard={() => {
-            setGenerating(false);
-            blocker.proceed();
-          }}
-        />
-      )}
-      {generating && (
-        <Suspense
-          fallback={
-            <p className="status-line" role="status">
-              Loading schedule generator…
-            </p>
-          }
-        >
-          <GenerateDialog
-            hasUnsavedNotes={hasUnsavedNotes}
-            onCreated={created}
-            onClose={closeGenerate}
-          />
-        </Suspense>
-      )}
+      {guard}
       <p ref={live} className="visually-hidden" aria-live="polite" />
     </section>
   );

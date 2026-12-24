@@ -7,7 +7,7 @@ import {
 } from "../lib/board";
 import type { Assignment } from "../lib/schedules";
 import { textSearchKey } from "../lib/text";
-import type { BoardView } from "./useBoardPreferences";
+import type { BoardQuickFilter, BoardView } from "./useBoardPreferences";
 
 const sortKey = (text: string) => text.normalize("NFC").toLowerCase();
 
@@ -91,6 +91,10 @@ export function useBoardRows({
   issueDetails,
   showDropTargets,
   canOpen,
+  quickFilter: selectedFilter,
+  hideEmpty,
+  keepOrder,
+  keepOpenRow,
 }: {
   view: BoardView;
   positionRank: (id: string) => number;
@@ -103,10 +107,13 @@ export function useBoardRows({
   issueDetails: ReadonlyMap<string, unknown> | undefined;
   showDropTargets: boolean;
   canOpen: boolean;
+  quickFilter: BoardQuickFilter;
+  hideEmpty: boolean;
+  /** Everyone fits, so a proposal need not pull its two rows to the top. */
+  keepOrder: boolean;
+  /** Show the open row even when this schedule has no open shift. */
+  keepOpenRow: boolean;
 }) {
-  const [selectedFilter, setQuickFilter] = useState<"all" | "open" | "issues">(
-    "all",
-  );
   // An invalidated check has no findings to filter yet. Keep the board
   // usable even when a large schedule requires a manual recheck.
   const quickFilter =
@@ -116,7 +123,6 @@ export function useBoardRows({
   >("");
   const filterText = typeof filter === "string" ? filter : filter.displayName;
   const exactStaffId = typeof filter === "string" ? null : filter.employeeId;
-  const [hideEmpty, setHideEmpty] = useState(false);
 
   const boardRows = useMemo(() => {
     if (view === "employees") return staffRows(roster);
@@ -191,7 +197,8 @@ export function useBoardRows({
     const query = textSearchKey(filterText.trim());
     return quickRows.filter((row) => {
       // A full schedule still needs a target for reopening its first shift.
-      if (row.open && !row.items.length) return showDropTargets && canOpen;
+      if (row.open && !row.items.length)
+        return keepOpenRow || (showDropTargets && canOpen);
       if (selectedId && row.weekItems.some((a) => a.id === selectedId))
         return true;
       if (
@@ -220,12 +227,21 @@ export function useBoardRows({
     hideEmpty,
     selectedId,
     quickFilter,
+    keepOpenRow,
   ]);
 
   // Candidate hover changes only the two pinned rows. Show their complete
   // days without sorting or re-filtering every shift for each preview.
   const rows = useMemo(() => {
     if (!sourceKey && !targetKey) return filteredRows;
+    if (
+      keepOrder &&
+      quickFilter === "all" &&
+      [sourceKey, targetKey].every(
+        (key) => !key || filteredRows.some((row) => row.key === key),
+      )
+    )
+      return filteredRows;
     const pinned = [];
     const source = windowRows.find((row) => row.key === sourceKey);
     const target = windowRows.find((row) => row.key === targetKey);
@@ -235,16 +251,12 @@ export function useBoardRows({
       if (row.key !== sourceKey && row.key !== targetKey) pinned.push(row);
     }
     return pinned;
-  }, [windowRows, filteredRows, sourceKey, targetKey]);
+  }, [windowRows, filteredRows, sourceKey, targetKey, keepOrder, quickFilter]);
 
   return {
     rows,
     matchingStaff,
     filterText,
     setFilter,
-    quickFilter: selectedFilter,
-    setQuickFilter,
-    hideEmpty,
-    setHideEmpty,
   };
 }

@@ -3,13 +3,13 @@ import { capitalize } from "./text";
 // Plain-language text for assignment-editor findings (candidate blockers and
 // warnings). Validation and finalization findings carry their own messages.
 export const editorFindingLabels: Readonly<Record<string, string>> = {
-  approved_pto_conflict: "Overlaps approved PTO",
+  approved_pto_conflict: "Overlaps approved time off",
   availability_hard_conflict:
     "Marked unavailable or hard-blocked during this shift",
   explicit_availability_missing:
     "Entered availability doesn't cover the full shift",
   employee_restriction: "Blocked by an employee restriction",
-  shift_template_restriction: "Can't work this shift template",
+  shift_template_restriction: "Can't work this shift",
   position_restriction: "Can't work this position",
   day_capability_missing: "Not set up to work day shifts",
   evening_capability_missing: "Not set up to work evening shifts",

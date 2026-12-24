@@ -11,18 +11,26 @@ import {
   type Schedule,
 } from "../lib/schedules";
 import { policyFromSettings } from "../lib/schedulingPolicy";
+import { shiftsBeside } from "./besideShifts";
 
 // History and schedule share a database snapshot. The potentially large
 // assignment list is read outside the write coordinator at that revision.
+// A neighboring schedule that cannot be read does not keep this one closed.
 async function readEditor(scheduleId: string, signal: AbortSignal) {
   const { schedule, ...history } = readCommandResult(
     await getHistory(scheduleId),
   );
   signal.throwIfAborted();
-  const rows = readCommandResult(
-    await listAssignments(scheduleId, undefined, schedule.revision),
-  );
-  return { schedule, history, rows };
+  const [rows, beside] = await Promise.all([
+    listAssignments(scheduleId, undefined, schedule.revision).then(
+      readCommandResult,
+    ),
+    shiftsBeside(schedule).then(
+      (shifts) => ({ shifts, error: "" }),
+      (error: unknown) => ({ shifts: [], error: errorText(error) }),
+    ),
+  ]);
+  return { schedule, history, rows, beside };
 }
 
 async function readPlan(scheduleId: string, signal: AbortSignal) {
@@ -43,7 +51,8 @@ type LoadedPlan = Awaited<ReturnType<typeof readPlan>> & { refresh: number };
 /** A workspace keeps the previous board visible during a reload. Candidate
  * decisions and validation must wait for the new roster and policy together. */
 export function usePlanData(
-  scheduleId: string,
+  /** Null reads nothing. */
+  scheduleId: string | null,
   onStart: () => void,
   onLoaded: (rows: readonly Assignment[]) => void,
 ) {
@@ -59,12 +68,13 @@ export function usePlanData(
   useOtherScreenChanges(reload);
 
   useEffect(() => {
+    if (scheduleId === null) return;
     const controller = new AbortController();
     const { signal } = controller;
     async function load() {
       started();
       try {
-        const plan = await readPlan(scheduleId, signal);
+        const plan = await readPlan(scheduleId!, signal);
         if (signal.aborted) return;
         received(plan.rows);
         setLoaded({ refresh, ...plan });
@@ -81,9 +91,13 @@ export function usePlanData(
 
   const rows = loaded?.rows;
   const employees = loaded?.employees;
+  const beside = loaded?.beside;
   const roster = useMemo(
-    () => (rows && employees ? indexAssignments(rows, employees) : null),
-    [rows, employees],
+    () =>
+      rows && employees && beside
+        ? indexAssignments(rows, employees, beside.shifts)
+        : null,
+    [rows, employees, beside],
   );
   const detail = useMemo(
     () =>
@@ -93,6 +107,7 @@ export function usePlanData(
             history: loaded.history,
             policy: loaded.policy,
             roster,
+            besideError: loaded.beside.error,
           }
         : null,
     [loaded, roster, scheduleId],
@@ -109,13 +124,15 @@ export function usePlanData(
       )
         return current;
       const { schedule, history, assignment, secondary_assignment } = data;
+      const changed = new Map(
+        [
+          assignment,
+          ...(secondary_assignment ? [secondary_assignment] : []),
+          ...(data.replay?.rebuild?.other_assignments ?? []),
+        ].map((row) => [row.id, row]),
+      );
       const rows = current.rows.map((item) => {
-        const saved =
-          item.id === assignment.id
-            ? assignment
-            : item.id === secondary_assignment?.id
-              ? secondary_assignment
-              : null;
+        const saved = changed.get(item.id);
         return saved
           ? { ...saved, operational_day_label: item.operational_day_label }
           : item;
@@ -146,7 +163,7 @@ export function usePlanData(
   return {
     detail,
     currentRefresh: ready ? refresh : null,
-    loading: !ready && failure?.refresh !== refresh,
+    loading: scheduleId !== null && !ready && failure?.refresh !== refresh,
     error: failure?.message ?? "",
     reload,
     applyEdit,

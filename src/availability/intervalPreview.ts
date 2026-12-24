@@ -1,5 +1,6 @@
+import { dayText } from "../inbox/words";
 import { localTimeMinutes, parseLocalTime } from "../lib/localTime";
-import type { EntryData, PtoEntry } from "../lib/availabilityPto";
+import type { EntryData } from "../lib/availabilityPto";
 import {
   addLocalDays,
   moveDate,
@@ -20,23 +21,22 @@ export function intervalPreview(data: EntryData): string {
     return "Choose a first and last date. The last date can't be before the first.";
   const oneDay = data.start_date === data.end_date;
   const dayAfterLast = addLocalDays(last.value, 1);
+  const from = dayText(data.start_date);
+  const to = dayText(data.end_date);
   if (data.is_full_day) {
     if (!dayAfterLast.ok) return "Choose a last date before 9999-12-31.";
-    return oneDay
-      ? `All day on ${data.start_date}.`
-      : `All day from ${data.start_date} through ${data.end_date}.`;
+    return oneDay ? `All day on ${from}.` : `All day from ${from} to ${to}.`;
   }
   const { start_time: start, end_time: end } = data;
   if (!start || !end || start === end)
     return "Choose a start and end time. They can't be the same.";
-  const dates = oneDay
-    ? `on ${data.start_date}`
-    : `on each date from ${data.start_date} through ${data.end_date}`;
+  const dates = oneDay ? `on ${from}` : `on each date from ${from} to ${to}`;
   if (end > start) return `${start}–${end} ${dates}.`;
   if (!dayAfterLast.ok) return "Choose a last date before 9999-12-31.";
+  const until = dayText(formatLocalDate(dayAfterLast.value));
   return oneDay
-    ? `${start}–${end} overnight, starting ${data.start_date} and ending ${formatLocalDate(dayAfterLast.value)}.`
-    : `${start}–${end} overnight, starting ${dates}. The last one ends ${formatLocalDate(dayAfterLast.value)}.`;
+    ? `${start}–${end} overnight, starting ${from} and ending ${until}.`
+    : `${start}–${end} overnight, starting ${dates}. The last one ends ${until}.`;
 }
 
 export function previousDate(date: string) {
@@ -120,10 +120,10 @@ function windowsOverlap(
   return false;
 }
 
-// Both the team timeline and the editor receive approved entries in
-// list_pto's start-date order. Parse each approved interval just once.
+// Entries have to be in start-date order, as list_pto returns them. Parse each
+// interval just once.
 export function approvedWindows(
-  entries: readonly PtoEntry[],
+  entries: readonly (EntryData & { readonly id: string })[],
   active: (id: string) => boolean,
 ) {
   let latestEnd = -Infinity;

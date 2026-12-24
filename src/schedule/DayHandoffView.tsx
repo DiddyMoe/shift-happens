@@ -1,5 +1,6 @@
 import { shortWeekdays } from "../lib/calendar";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   boardShiftClock,
   employeeLabel,
@@ -7,21 +8,22 @@ import {
   positionWithSlot,
 } from "../lib/board";
 import { handoffTimeline } from "../lib/handoffTimeline";
-import {
-  displayLocalDate,
-  displayLocalDateWithWeekday,
-  moveDate,
-} from "../lib/localDate";
+import { dayTitle, handoffWeeks } from "../lib/handoffWeeks";
+import { useLayoutPreference } from "../lib/layout";
+import { moveDate } from "../lib/localDate";
 import { minutesClock } from "../lib/localTime";
 import { magnetStyle } from "../lib/magnetColor";
+import { PERIOD_WEEKS, type PeriodWeeks } from "../lib/periods";
+import { HandoffWeeks } from "./HandoffWeeks";
 import { LockIcon, NoteIcon } from "./Magnet";
 import { OnDuty } from "./OnDuty";
 import type { Assignment, Schedule } from "../lib/schedules";
 import { plural } from "../lib/text";
+import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
 import type { AssignmentIssue } from "../lib/validation";
 
 const clock = (minutes: number) =>
-  minutesClock(minutes) +
+  minutesClock(minutes).replace(":", "") +
   (minutes >= 2880 ? "⁺²" : minutes >= 1440 ? "⁺¹" : "");
 
 function periods(start: number, end: number) {
@@ -43,10 +45,46 @@ function periods(start: number, end: number) {
   return result;
 }
 
+/** Short overlaps between shifts that start at different times. The bars are
+ * sorted by start, then end. Many shifts can share a zone, so it is listed
+ * once. */
+function handoffZones(bars: readonly { start: number; end: number }[]) {
+  const shifts = bars.filter(
+    (bar, i) =>
+      bar.start !== bars[i - 1]?.start || bar.end !== bars[i - 1]?.end,
+  );
+  const zones = new Map<
+    string,
+    { key: string; start: number; end: number; label: string }
+  >();
+  for (const [i, shift] of shifts.entries()) {
+    for (const later of shifts.slice(i + 1)) {
+      if (later.start >= shift.end) break;
+      if (later.start === shift.start) continue; // parallel slots, not a handoff
+      const start = later.start;
+      const end = Math.min(shift.end, later.end);
+      const minutes = end - start;
+      if (minutes < 10 || minutes > 120) continue;
+      const key = `${start}-${end}`;
+      zones.set(key, {
+        key,
+        start,
+        end,
+        label: `Handoff overlap ${clock(start)}–${clock(end)} (${minutes} min)`,
+      });
+    }
+  }
+  return [...zones.values()];
+}
+
 type HandoffProps = {
+  /** Shifts of the schedules beside this one are shown, but cannot be opened. */
+  scheduleId: string;
   positionRank: (id: string) => number;
   startDate: string;
   endDate: string;
+  today: string;
+  todayInRange: boolean;
   schedules: readonly Schedule[];
   clockMode: boolean;
   onClockMode: (clock: boolean) => void;
@@ -63,16 +101,147 @@ type HandoffProps = {
   onNext: (() => void) | undefined;
 };
 
-export function DayHandoffView(props: HandoffProps) {
+export function DayHandoffView({
+  weeks,
+  firstDate,
+  lastDate,
+  ...props
+}: HandoffProps & {
+  /** How many weeks are shown, and their first and last dates. */
+  weeks?: PeriodWeeks;
+  firstDate?: string;
+  lastDate?: string;
+}) {
+  const {
+    days,
+    date,
+    assignments,
+    positionRank,
+    startDate,
+    endDate,
+    coverageNotice,
+    clockMode,
+    onClockMode,
+    onDate,
+  } = props;
+  const [dayOpen, setDayOpen] = useState(false);
+  const inDay = dayOpen || clockMode;
+  const back = useRef<HTMLButtonElement>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+
+  const dates = useMemo(() => {
+    const shown = days.map((d) => d.date);
+    if (!firstDate || !lastDate) return shown;
+    const range: string[] = [];
+    for (
+      let at: string | null = firstDate;
+      at && at <= lastDate && range.length < 42;
+      at = moveDate(at, 1)
+    )
+      range.push(at);
+    return range;
+  }, [days, firstDate, lastDate]);
+  const model = useMemo(
+    () =>
+      inDay
+        ? null
+        : handoffWeeks(dates, assignments, positionRank, startDate, endDate),
+    [inDay, dates, assignments, positionRank, startDate, endDate],
+  );
+  // The single day keeps a strip of the seven days around it.
+  const weekDays = useMemo(() => {
+    const index = days.findIndex((d) => d.date === date);
+    const from = Math.max(0, Math.floor(index / 7) * 7);
+    return days.slice(from, from + 7);
+  }, [days, date]);
+
+  const openDay = useCallback(
+    (day: string) => {
+      onDate(day);
+      setDayOpen(true);
+      focusAfterRender(() => back.current);
+    },
+    [onDate, focusAfterRender],
+  );
+  function showWeeks() {
+    setDayOpen(false);
+    if (clockMode) onClockMode(false);
+    focusAfterRender(() =>
+      shell.current?.querySelector<HTMLElement>(
+        `[data-day="${date}"] h3 button`,
+      ),
+    );
+  }
+
+  const shownWeeks =
+    weeks ?? PERIOD_WEEKS.find((n) => n * 7 >= dates.length) ?? 6;
   return (
-    <div className="handoff-shell">
-      <OnDuty {...props} />
-      {!props.clockMode && <OperationalDay {...props} />}
+    <div className={`handoff-shell${inDay ? "" : " is-weeks"}`} ref={shell}>
+      {inDay && (
+        <div className="handoff-day-head">
+          <button type="button" className="btn" ref={back} onClick={showWeeks}>
+            ‹ Back to {shownWeeks === 1 ? "the week" : "the weeks"}
+          </button>
+          <h2>{dayTitle(date)}</h2>
+          <div className="segmented" role="group" aria-label="Show the day as">
+            <button
+              type="button"
+              aria-pressed={!clockMode}
+              onClick={() => {
+                setDayOpen(true);
+                onClockMode(false);
+              }}
+            >
+              Hour by hour
+            </button>
+            <button
+              type="button"
+              aria-pressed={clockMode}
+              onClick={() => {
+                setDayOpen(true);
+                onClockMode(true);
+              }}
+            >
+              On duty
+            </button>
+          </div>
+        </div>
+      )}
+      {/* Always mounted, so a chosen previous schedule is kept. */}
+      <OnDuty {...props} days={weekDays} />
+      {model && (
+        <>
+          {coverageNotice && (
+            <p className="notice notice-warn">{coverageNotice}</p>
+          )}
+          {model.unreadable > 0 && (
+            <p className="notice notice-error">
+              {plural(model.unreadable, "shift")} left out because the stored
+              times cannot be read.
+            </p>
+          )}
+          <HandoffWeeks
+            model={model}
+            weeks={shownWeeks}
+            date={date}
+            startDate={startDate}
+            issues={props.issues}
+            selectedId={props.selectedId}
+            focusRequest={props.focusRequest}
+            disabled={props.disabled}
+            onOpenDay={openDay}
+            onSelect={props.onSelect}
+          />
+        </>
+      )}
+      {inDay && !clockMode && <OperationalDay {...props} days={weekDays} />}
     </div>
   );
 }
 
 function OperationalDay({
+  scheduleId,
   positionRank,
   days,
   date,
@@ -85,8 +254,12 @@ function OperationalDay({
   onSelect,
   onNext,
 }: HandoffProps) {
+  const layout = useLayoutPreference();
+  const fixed = (a: Assignment) =>
+    disabled || !onSelect || a.schedule_id !== scheduleId;
   const [scrubMinute, setScrubMinute] = useState<number | null>(null);
   const [scrubPinned, setScrubPinned] = useState(false);
+  const shownDay = useRef<HTMLButtonElement>(null);
 
   const byDate = useMemo(() => {
     const groups = new Map<
@@ -129,6 +302,12 @@ function OperationalDay({
       ),
     [date, byDate, positionRank, issues],
   );
+  // Moving the playhead renders this view again, but the zones stay the same.
+  const zonesByLane = useMemo(
+    () =>
+      new Map(model?.lanes.map((lane) => [lane.id, handoffZones(lane.bars)])),
+    [model],
+  );
 
   if (!model)
     return (
@@ -152,6 +331,11 @@ function OperationalDay({
       ? segments.find((s) => s.start <= activeScrub && activeScrub < s.end)
       : undefined;
 
+  function showAllHours() {
+    setScrubPinned(false);
+    setScrubMinute(null);
+  }
+
   // Hovering the timeline moves the playhead, so this text is shown, not
   // announced. The slider carries it for keyboard and screen reader users.
   const scrubText =
@@ -159,8 +343,8 @@ function OperationalDay({
       ? null
       : `At ${clock(activeScrub)} · ${
           currentSegment
-            ? `${currentSegment.validCovered}/${currentSegment.required} on floor`
-            : "0 on floor"
+            ? `${currentSegment.validCovered}/${currentSegment.required} on duty`
+            : "nobody on duty"
         }${currentSegment?.gap ? ` · ${currentSegment.gap.reason}` : ""}`;
 
   const firstGap = segments.find((s) => s.gap !== null);
@@ -199,29 +383,6 @@ function OperationalDay({
       center: Math.max(5, Math.min(95, percent((s.start + s.end) / 2))),
     }));
 
-  // Compute handoff overlap zones per lane (brief 15–120 min overlaps between consecutive shifts).
-  const laneOverlaps = (bars: (typeof lanes)[number]["bars"]) => {
-    const overlaps: { start: number; end: number; label: string }[] = [];
-    for (let i = 0; i < bars.length; i++) {
-      for (let j = i + 1; j < bars.length; j++) {
-        const a = bars[i]!;
-        const b = bars[j]!;
-        if (a.start === b.start) continue; // parallel same-start slots, not a handoff
-        const ovStart = Math.max(a.start, b.start);
-        const ovEnd = Math.min(a.end, b.end);
-        const dur = ovEnd - ovStart;
-        if (dur >= 10 && dur <= 120) {
-          overlaps.push({
-            start: ovStart,
-            end: ovEnd,
-            label: `Handoff overlap ${clock(ovStart)}–${clock(ovEnd)} (${dur} min)`,
-          });
-        }
-      }
-    }
-    return overlaps;
-  };
-
   const detected = new Set<number>();
   for (const lane of lanes) {
     for (const b of lane.bars) {
@@ -245,9 +406,9 @@ function OperationalDay({
           ),
         }))
       : [
-          { label: "07:00", min: 7 * 60, hasGap: false },
-          { label: "15:00", min: 15 * 60, hasGap: false },
-          { label: "19:00", min: 19 * 60, hasGap: false },
+          { label: "0700", min: 7 * 60, hasGap: false },
+          { label: "1500", min: 15 * 60, hasGap: false },
+          { label: "1900", min: 19 * 60, hasGap: false },
         ].filter((p) => p.min >= start && p.min < end);
 
   const midnight = (
@@ -270,11 +431,7 @@ function OperationalDay({
   return (
     <div className="handoff-unified">
       {/* Compact Horizontal 7-Day Strip (reclaims 108px horizontal timeline width) */}
-      <div
-        className="handoff-day-strip"
-        role="group"
-        aria-label="Operational day"
-      >
+      <div className="handoff-day-strip" role="group" aria-label="Day">
         {days.map((d) => {
           const {
             rows = [],
@@ -287,8 +444,9 @@ function OperationalDay({
               type="button"
               key={d.date}
               className="handoff-day-pill"
-              title={`${displayLocalDate(d.date)} · ${assigned} of ${rows.length} slots assigned`}
+              title={`${dayTitle(d.date)} · ${assigned} of ${plural(rows.length, "shift")} filled`}
               disabled={!d.inRange}
+              ref={date === d.date ? shownDay : undefined}
               aria-pressed={date === d.date}
               onClick={() => onDate(d.date)}
             >
@@ -320,9 +478,8 @@ function OperationalDay({
         {/* Live 24h Interactive Scrubber Header */}
         <header className="handoff-scrubber-bar">
           <div className="handoff-scrubber-status">
-            <h3 className="display">
-              {displayLocalDateWithWeekday(date)} · {clock(start)} –{" "}
-              {clock(end)}
+            <h3>
+              {clock(start)}–{clock(end)}
             </h3>
             {activeScrub !== null ? (
               <span
@@ -347,8 +504,8 @@ function OperationalDay({
               value={
                 activeScrub ?? Math.min(end - 15, Math.max(start, 14 * 60 + 30))
               }
-              aria-label="Scrub operational day timeline"
-              aria-valuetext={scrubText ?? "Full day overview"}
+              aria-label="Time of day"
+              aria-valuetext={scrubText ?? "The whole day"}
               onChange={(e) => setScrubMinute(Number(e.target.value))}
             />
             <div className="handoff-presets">
@@ -358,9 +515,10 @@ function OperationalDay({
                   type="button"
                   className="btn btn-sm btn-quiet"
                   aria-pressed={activeScrub === p.min}
-                  onClick={() =>
-                    setScrubMinute(activeScrub === p.min ? null : p.min)
-                  }
+                  onClick={() => {
+                    if (activeScrub === p.min) showAllHours();
+                    else setScrubMinute(p.min);
+                  }}
                 >
                   {p.label}
                 </button>
@@ -379,11 +537,12 @@ function OperationalDay({
                   type="button"
                   className="btn btn-sm"
                   onClick={() => {
-                    setScrubPinned(false);
-                    setScrubMinute(null);
+                    showAllHours();
+                    // This button goes away with the chosen time.
+                    shownDay.current?.focus();
                   }}
                 >
-                  {scrubPinned ? "Unpin · All hours" : "All hours"}
+                  All hours
                 </button>
               )}
             </div>
@@ -395,14 +554,12 @@ function OperationalDay({
         )}
         {model.crossDayOverlap && (
           <p className="notice notice-warn">
-            A staff member is double-booked across operational days. During the
-            overlap, staffing counts them on the earlier day only.
+            Someone has shifts on two days that overlap. While they overlap, the
+            person counts on the earlier day only.
           </p>
         )}
         {!lanes.length ? (
-          <p className="notice notice-info">
-            No shifts on this operational day.
-          </p>
+          <p className="notice notice-info">No shifts on this day.</p>
         ) : (
           <div
             className="handoff-scroll"
@@ -518,8 +675,12 @@ function OperationalDay({
                         style={{ left: center + "%" }}
                         title={label}
                         aria-label={label}
-                        disabled={disabled || !onSelect}
-                        onClick={() => onSelect?.(missing)}
+                        disabled={fixed(missing)}
+                        onClick={(e) => {
+                          // Opening the shift must not also pin the plot.
+                          e.stopPropagation();
+                          onSelect?.(missing);
+                        }}
                       >
                         {s.validCovered}/{s.required}
                       </button>
@@ -558,7 +719,7 @@ function OperationalDay({
               </div>
 
               {lanes.map((lane) => {
-                const overlaps = laneOverlaps(lane.bars);
+                const zones = zonesByLane.get(lane.id) ?? [];
                 return (
                   <div className="handoff-line" key={lane.id}>
                     <strong>{lane.name}</strong>
@@ -572,15 +733,16 @@ function OperationalDay({
                         <i key={t} style={{ left: percent(t) + "%" }} />
                       ))}
                       {midnight}
-                      {overlaps.map((ov, idx) => (
+                      {zones.map((zone) => (
                         <span
-                          key={`${ov.start}-${idx}`}
+                          key={zone.key}
                           className="handoff-overlap-band"
                           style={{
-                            left: percent(ov.start) + "%",
-                            width: percent(ov.end) - percent(ov.start) + "%",
+                            left: percent(zone.start) + "%",
+                            width:
+                              percent(zone.end) - percent(zone.start) + "%",
                           }}
-                          title={ov.label}
+                          title={zone.label}
                           aria-hidden="true"
                         >
                           <span className="handoff-overlap-glyph">⇄</span>
@@ -617,6 +779,9 @@ function OperationalDay({
                               key={a.id}
                               className={[
                                 "handoff-bar",
+                                layout === "new"
+                                  ? `is-tod ${timeOfDayClass[timeOfDayOf(a)]}`
+                                  : "",
                                 isOpen(a) ? "is-open" : "",
                                 issue?.severity ?? "",
                                 activeScrub !== null && !isAtPlayhead
@@ -629,7 +794,8 @@ function OperationalDay({
                                 .filter(Boolean)
                                 .join(" ")}
                               style={{
-                                ...magnetStyle(a.shift_color_snapshot),
+                                ...(layout === "classic" &&
+                                  magnetStyle(a.shift_color_snapshot)),
                                 top: `calc(var(--lane-height) * ${track} + 3px)`,
                                 left: leftPct + "%",
                                 width: widthPct + "%",
@@ -637,7 +803,7 @@ function OperationalDay({
                               title={title}
                               aria-label={title}
                               aria-pressed={a.id === selectedId}
-                              disabled={disabled || !onSelect}
+                              disabled={fixed(a)}
                               onClick={() => onSelect?.(a)}
                             >
                               <strong>
@@ -674,7 +840,7 @@ function OperationalDay({
         {activeScrub !== null && (
           <div className="handoff-active-ribbon">
             <span className="handoff-active-label">
-              On floor at {clock(activeScrub)}:
+              On duty at {clock(activeScrub)}:
             </span>
             {activeAtScrub.length === 0 ? (
               <span className="muted">No shifts scheduled at this time.</span>
@@ -686,7 +852,7 @@ function OperationalDay({
                     key={assignment.id}
                     type="button"
                     className={`pill${open ? " is-warn" : ""}`}
-                    disabled={disabled || !onSelect}
+                    disabled={fixed(assignment)}
                     onClick={() => onSelect?.(assignment)}
                   >
                     <strong>{lane}</strong> ·{" "}
@@ -710,7 +876,7 @@ function OperationalDay({
                 key={a.id}
                 title={issue?.messages.join(" · ")}
                 className={`pill issue-jump ${issue?.severity === "error" ? "is-danger" : "is-warn"}`}
-                disabled={disabled || !onSelect}
+                disabled={fixed(a)}
                 onClick={() => onSelect?.(a)}
               >
                 {positionWithSlot(a)} · {isOpen(a) ? "Open" : issue?.labels[0]}

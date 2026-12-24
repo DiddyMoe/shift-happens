@@ -6,7 +6,6 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { shortWeekdays } from "../lib/calendar";
 import {
   initials,
   boardShiftClock,
@@ -18,11 +17,9 @@ import {
   shiftClock,
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
-import {
-  displayLocalDateWithWeekday,
-  localWeekday,
-  parseLocalDate,
-} from "../lib/localDate";
+import { dayTitle } from "../lib/handoffWeeks";
+import { displayFriendlyDate } from "../lib/localDate";
+import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
 import { magnetStyle } from "../lib/magnetColor";
 import type { Assignment } from "../lib/schedules";
 import type { FatigueHighlight } from "../lib/schedulingPolicy";
@@ -144,8 +141,6 @@ export const Magnet = memo(function Magnet({
   view,
   selected,
   multiSelected = false,
-  callOffAffected = false,
-  disabled,
   horizon = "1w",
   dense = false,
   isPreview = false,
@@ -164,13 +159,16 @@ export const Magnet = memo(function Magnet({
   onDragEnd,
   onDropOnCard,
   onKeyDown,
+  byTime = false,
+  ring,
+  stamping = false,
+  outside,
+  clickLocks,
 }: {
   assignment: Assignment;
   view: BoardView;
   selected: boolean;
   multiSelected?: boolean | undefined;
-  callOffAffected?: boolean | undefined;
-  disabled?: boolean | undefined;
   horizon?: BoardHorizon;
   dense?: boolean;
   isPreview?: boolean;
@@ -193,6 +191,16 @@ export const Magnet = memo(function Magnet({
   onKeyDown?:
     | ((e: ReactKeyboardEvent<HTMLButtonElement>, a: Assignment) => void)
     | undefined;
+  /** The new layout: color says day, evening or night and nothing else. */
+  byTime?: boolean;
+  /** Needs a look (new layout only), or just changed. */
+  ring?: "flag" | "changed" | undefined;
+  /** A click just put this card under the pointer, and the next one follows. */
+  stamping?: boolean;
+  /** Why a shift of another schedule cannot be changed on this board. */
+  outside?: string | undefined;
+  /** A click locks or unlocks the shift, on a board where it does not open it. */
+  clickLocks?: boolean | undefined;
 }) {
   const [showDetails, setShowDetails] = useState(false);
   const tooltipId = useId();
@@ -203,7 +211,7 @@ export const Magnet = memo(function Magnet({
     assignment.coverage_end_offset_snapshot >
     assignment.coverage_start_offset_snapshot;
   const isNight = assignment.shift_night_snapshot || crossesMidnight;
-  const canDragCard = draggable && !disabled && !assignment.locked;
+  const canDragCard = draggable && !assignment.locked;
   const position = positionLabel(assignment);
   const staffName = employeeLabel(assignment);
   const clock = shiftClock(assignment);
@@ -215,16 +223,21 @@ export const Magnet = memo(function Magnet({
     assignment.shift_name_snapshot.includes(clock) ? null : clock,
     assignment.coverage_start_offset_snapshot === 1 ? "starts next day" : null,
     crossesMidnight ? "overnight" : isNight ? "night shift" : null,
-    `${shortWeekdays[weekdayOf(assignment.schedule_date)] ?? ""} ${assignment.schedule_date}`,
+    dayTitle(assignment.schedule_date),
     open ? "open shift" : staffName,
     assignment.locked ? "locked" : null,
     hasNote ? "has note" : null,
+    outside,
+    isPreview ? "proposed" : isMoving ? "would move" : null,
+    ring === "changed" ? "just changed" : null,
     multiSelected ? "in the selection" : null,
     issueSeverity === "error"
       ? "has blocking error"
       : issueSeverity === "warning"
         ? "has rule warning"
-        : null,
+        : ring === "flag"
+          ? "needs a look"
+          : null,
   ]
     .filter(Boolean)
     .join(", ");
@@ -247,7 +260,40 @@ export const Magnet = memo(function Magnet({
   const errorCause =
     showCause && issueSeverity === "error" ? issueLabel : undefined;
 
-  const content = (
+  // Locks of another schedule say nothing here, where it cannot be changed.
+  const locked = assignment.locked && !outside;
+  const mark =
+    issueSeverity === "error"
+      ? "!"
+      : issueSeverity === "warning"
+        ? "▲"
+        : multiSelected
+          ? "✓"
+          : null;
+  const content = byTime ? (
+    <>
+      <b>
+        {isMoving && horizon !== "4w" && horizon !== "6w" && (
+          <span className="sb-was">was </span>
+        )}
+        {label}
+      </b>
+      {(horizon === "1w" || horizon === "2w") && <small>{clock}</small>}
+      {(mark || hasNote || (locked && !clickLocks)) && (
+        <span className="sb-card-marks" aria-hidden="true">
+          {mark && (
+            <span
+              className={`sb-card-mark${issueSeverity ? ` is-${issueSeverity}` : ""}`}
+            >
+              {mark}
+            </span>
+          )}
+          {hasNote && <NoteIcon />}
+          {locked && !clickLocks && <LockIcon />}
+        </span>
+      )}
+    </>
+  ) : (
     <>
       <span className="magnet-tab" aria-hidden="true" />
       {canDragCard && (
@@ -298,7 +344,7 @@ export const Magnet = memo(function Magnet({
         <>
           <span className="magnet-time">
             <span>
-              {boardShiftClock(assignment, dense || horizon === "2w")}
+              {boardShiftClock(assignment, !dense && horizon !== "2w")}
             </span>
           </span>
           {/* Its own line under the time, so neither is cut short. */}
@@ -314,31 +360,53 @@ export const Magnet = memo(function Magnet({
       )}
     </>
   );
-  const className = [
-    "magnet",
-    label.length > 2 && "is-long-code",
-    isPreview && "is-preview",
-    isMoving && "is-preview-moving",
-    open ? "is-open" : "",
-    issueSeverity && `has-${issueSeverity}`,
-    multiSelected ? "is-multi-selected" : "",
-    callOffAffected ? "is-calloff-affected" : "",
-    fatigueHighlight ? `is-fatigue-${fatigueHighlight.kind}` : "",
-    canDragCard ? "is-draggable" : "",
-    isDragging ? "is-dragging" : "",
-    isSwapSource ? "is-swap-target" : "",
-  ]
+  const className = (
+    byTime
+      ? [
+          "sb-card tod-card",
+          timeOfDayClass[timeOfDayOf(assignment)],
+          isPreview && "is-preview",
+          isMoving && "is-moving",
+          open && "is-open",
+          outside && "is-elsewhere",
+          locked && "is-locked",
+          (issueSeverity || ring === "flag") && "is-flagged",
+          ring === "changed" && "is-changed",
+          multiSelected && "is-multi-selected",
+          fatigueHighlight && "is-fatigue",
+          canDragCard && "is-draggable",
+          isDragging && "is-dragging",
+          isSwapSource && "is-swap-target",
+        ]
+      : [
+          "magnet",
+          label.length > 2 && "is-long-code",
+          isPreview && "is-preview",
+          isMoving && "is-preview-moving",
+          open ? "is-open" : "",
+          issueSeverity && `has-${issueSeverity}`,
+          ring === "changed" ? "is-changed" : "",
+          multiSelected ? "is-multi-selected" : "",
+          fatigueHighlight ? `is-fatigue-${fatigueHighlight.kind}` : "",
+          canDragCard ? "is-draggable" : "",
+          isDragging ? "is-dragging" : "",
+          isSwapSource ? "is-swap-target" : "",
+        ]
+  )
     .filter(Boolean)
     .join(" ");
-  const style = open ? undefined : magnetStyle(assignment.shift_color_snapshot);
-  if (!onSelect)
+  const style =
+    open || byTime ? undefined : magnetStyle(assignment.shift_color_snapshot);
+  if (!onSelect && !outside)
     return (
       <span
         className={className}
         style={style}
         title={
           isPreview
-            ? "Preview — click Assign in the inspector to apply"
+            ? byTime
+              ? `Proposed: ${description}`
+              : "Preview. Select Assign in the shift panel to save it."
             : description
         }
       >
@@ -351,16 +419,20 @@ export const Magnet = memo(function Magnet({
       className={className}
       style={style}
       data-assignment-id={assignment.id}
-      data-board-key={onKeyDown ? "shift-" + assignment.id : undefined}
-      tabIndex={onKeyDown ? -1 : undefined}
-      aria-pressed={selected}
+      data-board-key={
+        onKeyDown || outside ? "shift-" + assignment.id : undefined
+      }
+      tabIndex={onKeyDown || outside ? -1 : undefined}
+      aria-pressed={
+        outside ? undefined : clickLocks ? assignment.locked : selected
+      }
+      aria-disabled={outside ? true : undefined}
       aria-label={description}
       aria-describedby={showDetails ? tooltipId : undefined}
       onFocus={(event) => {
         if (event.currentTarget.matches(":focus-visible")) setShowDetails(true);
       }}
       onBlur={() => setShowDetails(false)}
-      disabled={disabled}
       draggable={canDragCard}
       onDragStart={(e) => {
         if (!canDragCard) {
@@ -380,14 +452,14 @@ export const Magnet = memo(function Magnet({
         // A card is a swap target. Never fall through to the cell's
         // single-shift reassignment when a swap isn't possible.
         e.stopPropagation();
-        if (!onDropOnCard || disabled || assignment.locked) return;
+        if (!onDropOnCard || assignment.locked) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
       }}
       onDrop={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (!onDropOnCard || disabled || assignment.locked) return;
+        if (!onDropOnCard || assignment.locked) return;
         onDropOnCard(assignment);
       }}
       onKeyDown={onKeyDown ? (e) => onKeyDown(e, assignment) : undefined}
@@ -406,7 +478,7 @@ export const Magnet = memo(function Magnet({
           onMultiToggle(assignment);
           return;
         }
-        onSelect(assignment);
+        onSelect?.(assignment);
       }}
     >
       {content}
@@ -415,9 +487,10 @@ export const Magnet = memo(function Magnet({
 
   return (
     <div
-      className="magnet-wrap"
+      className={byTime ? "sb-card-wrap" : "magnet-wrap"}
       onMouseEnter={(event) => {
-        if (!event.buttons) setShowDetails(true);
+        if (!event.buttons && !(stamping && ring === "changed"))
+          setShowDetails(true);
       }}
       onMouseLeave={() => setShowDetails(false)}
     >
@@ -438,9 +511,10 @@ export const Magnet = memo(function Magnet({
               <p>{assignment.position_name_snapshot}</p>
             )}
           <p className="magnet-hover-date">
-            {displayLocalDateWithWeekday(assignment.schedule_date)} ·{" "}
-            {boardShiftClock(assignment)}
+            {displayFriendlyDate(assignment.schedule_date)} ·{" "}
+            {boardShiftClock(assignment, !byTime)}
           </p>
+          {isMoving && <p>Would move</p>}
           {assignment.locked && <p>Locked</p>}
           {issueSeverity && issueMessages && issueMessages.length > 0 && (
             <div
@@ -466,21 +540,22 @@ export const Magnet = memo(function Magnet({
           )}
           {hasNote && <p className="magnet-hover-note">“{clippedNote}”</p>}
           <p className="magnet-hover-hint">
-            {!draggable
-              ? "Click to view shift"
-              : assignment.locked
-                ? "Locked · press L to unlock"
-                : open
-                  ? "Click to assign · drag onto staff row"
-                  : "Click to edit · drag to reassign or swap"}
+            {outside
+              ? `${outside}. Open that schedule to change it.`
+              : clickLocks
+                ? assignment.locked
+                  ? "Click to unlock"
+                  : "Click to lock"
+                : !draggable
+                  ? "Click to view shift"
+                  : assignment.locked
+                    ? "Locked · press L to unlock"
+                    : open
+                      ? "Click to assign · drag onto staff row"
+                      : "Click to edit · drag to reassign or swap"}
           </p>
         </ShiftDetails>
       )}
     </div>
   );
 });
-
-function weekdayOf(date: string): number {
-  const parsed = parseLocalDate(date);
-  return parsed.ok ? localWeekday(parsed.value) : -1;
-}

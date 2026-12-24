@@ -319,10 +319,13 @@ struct ReplacementName {
     shared: bool,
 }
 
+/// The shifts this time off would affect. With `count_only`, the schedules and
+/// the replacement choices are left out.
 pub async fn impact(
     pool: &SqlitePool,
     entry: PtoData,
     edited_id: Option<String>,
+    count_only: bool,
 ) -> AppResult<ImpactReview> {
     let shape = entry.shape()?;
     let first = LocalDate::parse(&entry.start_date)?;
@@ -365,6 +368,13 @@ pub async fn impact(
             }
             date = date.add_days(1)?;
         }
+    }
+    if count_only {
+        tx.rollback().await?;
+        return Ok(ImpactReview {
+            shifts: hits,
+            plans: Vec::new(),
+        });
     }
     // Number same-name copies even when only one has an affected shift.
     // Use the same read view as the shifts and omit notes and generation

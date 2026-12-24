@@ -34,22 +34,37 @@ export function useAssignmentCandidates(
     );
   }
   const query = useAsyncQuery(key, async () => {
+    const assignee = shift!.assigned_employee_id;
     // Dragging the inspected shift can reuse its current eligibility read.
     // The workspace clears that read while rule inputs are refreshing.
     const current = reviewed?.();
-    if (current && matches(current)) return current;
-    return readCommandResult(await getCandidates(schedule!.id, shift!.id));
+    const read =
+      current && matches(current)
+        ? current
+        : readCommandResult(await getCandidates(schedule!.id, shift!.id));
+    return { read, assignee };
   });
   // useAsyncQuery retains previous results while reloading and on errors.
   // A previous eligibility decision must never be offered for a new shift.
-  const data = query.currentData;
+  const data = query.currentData?.read ?? null;
   if (data && !matches(data)) {
     return {
       data: null,
+      previous: null,
       loading: false,
       error:
         "This schedule changed while checking candidates. Reload the schedule.",
     };
   }
-  return { data, loading: query.loading, error: query.error };
+  // An unrelated save, such as a note, rereads the same shift. Its last read
+  // may stay on screen meanwhile, but nothing in it can be chosen.
+  const last = query.loading ? query.data : null;
+  const previous =
+    last &&
+    last.read.schedule_id === schedule?.id &&
+    last.read.assignment_id === shift?.id &&
+    last.assignee === shift.assigned_employee_id
+      ? last.read
+      : null;
+  return { data, previous, loading: query.loading, error: query.error };
 }

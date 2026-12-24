@@ -572,12 +572,14 @@ impl ValidatedCoverageSlot {
     }
     /// An extra shift on the same day as `base`, a slot of that day's
     /// coverage. It keeps the day's coverage and holiday facts and takes its
-    /// position and clocks from current active sources. An end at or before
-    /// the start finishes the next morning.
+    /// position and clocks from current active sources. A start offset of 1
+    /// puts the whole shift on the next day. With 0, an end at or before the
+    /// start finishes the next morning.
     pub(crate) fn extra(
         base: &Self,
         position: &positions::Position,
         shift: &shift_templates::ShiftTemplate,
+        start_offset: i64,
     ) -> AppResult<(Self, LocalInterval)> {
         positions::verify_position(position)?;
         shift_templates::verify_template(shift)?;
@@ -593,9 +595,11 @@ impl ValidatedCoverageSlot {
         let b = &base.structure;
         let date = LocalDate::parse(&b.schedule_date)?;
         let (start, end) = (&shift.data.start_time, &shift.data.end_time);
-        let (end_offset, (interval, _)) = match coverage::shift_interval(date, start, end, 0, 0) {
-            Ok(found) => (0, found),
-            Err(_) => (1, coverage::shift_interval(date, start, end, 0, 1)?),
+        let timed =
+            |end_offset| coverage::shift_interval(date, start, end, start_offset, end_offset);
+        let (end_offset, (interval, _)) = match timed(start_offset) {
+            Ok(found) => (start_offset, found),
+            Err(_) => (1, timed(1)?),
         };
         let structure = AssignmentStructure {
             schedule_date: b.schedule_date.clone(),
@@ -613,7 +617,7 @@ impl ValidatedCoverageSlot {
             coverage_sort_order_snapshot: EXTRA_SORT_ORDER,
             coverage_required_count_snapshot: 1,
             coverage_slot_index_snapshot: 1,
-            coverage_start_offset_snapshot: 0,
+            coverage_start_offset_snapshot: start_offset,
             coverage_end_offset_snapshot: end_offset,
             position_seed_key_snapshot: position.seed_key.clone(),
             position_name_snapshot: position.data.name.clone(),

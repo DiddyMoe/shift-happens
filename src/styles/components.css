@@ -606,6 +606,8 @@
 
   /* ---------- Tables ---------- */
   .table-wrap {
+    /* Keeps visually hidden labels inside, so they can't widen the page. */
+    position: relative;
     width: 100%;
     overflow-x: auto;
     overscroll-behavior-x: none;
@@ -1287,6 +1289,15 @@
 /* Windows contrast themes drop backgrounds and shadows, so states shown only
    by a fill or an inset stripe get an outline in the system highlight colour. */
 @media (forced-colors: active) {
+  /* System colors replace the transparent ones that hide these buttons. */
+  .board-empty-btn:not(
+    .has-ghost,
+    :focus-visible,
+    [aria-expanded="true"],
+    td:hover > *
+  ) {
+    opacity: 0;
+  }
   .magnet[aria-pressed="true"],
   .magnet.is-multi-selected,
   .cmdk-item.is-active,

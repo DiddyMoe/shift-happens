@@ -8,49 +8,96 @@
     }
   }
 
-  /* ---------- Zero-Shift Floating Semantic Action Toast ---------- */
-  .ws-action-toast {
+  /* ---------- What the last edit did ----------
+   * Centred on the board, which leaves out a docked panel. It sits below the
+   * board when there is room, and otherwise just above the totals in the
+   * board's bottom rows and above the board's own floating bar. */
+  .ws-dock-main {
+    anchor-name: --ws-board;
+  }
+  .ws-dock-main :is(.sb-wrap, .board-wrap) {
+    anchor-name: --ws-board-grid;
+  }
+  .ws-dock-main :is(.sb-wrap, .board-wrap) tfoot {
+    anchor-name: --ws-board-totals;
+  }
+  /* The classic board's cards. The others are ringed in board-new.css. */
+  .magnet.is-changed {
+    z-index: 1;
+    box-shadow:
+      0 0 0 3px var(--highlight),
+      0 0 0 4px var(--ink-2);
+  }
+  .board-floating-dock {
+    anchor-name: --ws-board-dock;
+  }
+  .ws-result-bar {
     position: fixed;
-    right: 20px;
+    left: anchor(--ws-board left, 0px);
+    right: anchor(--ws-board right, 0px);
+    top: calc(
+      max(
+          anchor(--ws-board-grid bottom, 0px),
+          anchor(--ws-board-dock bottom, 0px)
+        ) +
+        10px
+    );
     bottom: 20px;
+    align-self: end;
+    position-try-fallbacks: --ws-above-totals;
     z-index: 38;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    max-width: min(520px, calc(100vw - 32px));
-    padding: 9px 13px;
-    border-radius: 10px;
-    border: 1px solid var(--ok);
-    background: var(--board);
-    color: var(--ink);
-    box-shadow: var(--overlay-shadow);
-    font-size: 13px;
-    transition:
-      right 180ms ease,
-      opacity 160ms ease,
-      transform 160ms ease;
+    width: fit-content;
+    margin-inline: auto;
   }
-  .ws-action-toast.has-dock {
-    right: calc(var(--dock-width, 390px) + 28px);
-  }
-  .ws-action-toast.is-error {
-    border-color: var(--danger);
-    background: color-mix(in oklab, var(--danger-soft) 55%, var(--board));
-  }
-  .ws-action-toast-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    flex: none;
-    background: var(--ok);
-  }
-  .ws-action-toast.is-error .ws-action-toast-dot {
-    background: var(--danger);
-  }
-  .ws-action-toast-msg {
-    flex: 1;
+  .ws-result-text {
     min-width: 0;
-    font-weight: 550;
+    overflow-wrap: anywhere;
+  }
+  /* The mark tells an error apart without color. */
+  .ws-result-bar.is-error::before {
+    content: "!";
+    flex: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--highlight);
+    color: var(--on-highlight);
+    font-weight: 800;
+    line-height: 22px;
+    text-align: center;
+  }
+  .ws-result-bar button {
+    white-space: nowrap;
+  }
+  .ws-result-bar button:focus-visible {
+    outline: 2px solid var(--bar-ink);
+    outline-offset: 2px;
+  }
+  .ws-result-bar .ws-result-close {
+    min-width: 32px;
+    padding: 5px 8px;
+    background: transparent;
+    color: inherit;
+  }
+  .ws-result-bar .ws-result-close:hover {
+    background: color-mix(in oklab, var(--bar-ink) 18%, transparent);
+  }
+  .ws-result-bar.in-sheet .ws-result-text {
+    flex: 1;
+  }
+  .ws-result-bar.in-sheet {
+    position: static;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding-left: 12px;
+    font-size: 13.5px;
+    box-shadow: none;
+  }
+
+  .board-ctx-result {
+    color: var(--ink-2);
+    font-weight: 400;
   }
 
   /* ---------- #1 Undo / Redo History Split Control ---------- */
@@ -71,6 +118,13 @@
   .ws-history-btn + .ws-history-btn {
     border-left: 1px solid var(--rule-alpha);
   }
+  /* Their containers clip anything outside a button, so the ring goes inside. */
+  .ws-history-btn:focus-visible,
+  .restriction-chip-toggle:focus-visible,
+  .restriction-chip-edit:focus-visible {
+    outline-offset: -2px;
+  }
+
   /* ---------- Plain-Language 3-Zone Board Toolbar Controls ---------- */
   .board-tb-sep {
     width: 1px;
@@ -118,27 +172,6 @@
     align-items: center;
     gap: 10px;
     padding: 12px 14px;
-  }
-  /* ---------- Streamlined Issues Dock Utility Row ---------- */
-  .iss-utility-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 6px;
-  }
-  .iss-group-select {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--ink-2);
-  }
-  .iss-group-select select {
-    width: auto;
-    min-height: 26px;
-    padding: 2px 24px 2px 8px;
-    font-size: 12px;
   }
   /* ---------- Sidebar Unified Lighting Indicator & Theme Modal Preset ---------- */
   .sidebar-lighting-dot {
@@ -195,6 +228,9 @@
     background: var(--board-2);
     font-size: 12px;
   }
+  .ws-history-item > :last-child:not(:first-child) {
+    flex: none;
+  }
   .ws-history-item.is-next {
     border: 1px solid var(--accent);
     font-weight: 600;
@@ -248,6 +284,9 @@
     border-bottom: 1px solid var(--rule-alpha);
     font-size: 12.5px;
   }
+  .shortcut-hud-group kbd {
+    flex: none;
+  }
 
   /* ---------- #32 Natural-Language Quick-Add Shift Bar ---------- */
   .nlp-quick-box {
@@ -257,7 +296,7 @@
     border-radius: 8px;
     border: 1px solid var(--rule);
     background: var(--board-2);
-    margin-bottom: 12px;
+    margin-block: 12px;
   }
   .nlp-quick-input {
     width: 100%;
@@ -278,6 +317,9 @@
     border-bottom: 1px solid var(--rule-alpha);
     background: var(--board);
     flex: none;
+  }
+  .bench-dock .sheet-feedback-pin {
+    padding-inline: 12px;
   }
   .bench-dock-body {
     flex: 1;
@@ -467,4 +509,18 @@
   .onduty-card.is-selected {
     box-shadow: inset 0 0 0 2px var(--highlight);
   }
+}
+
+/* The totals stick to the bottom of the grid, and an anchor position leaves
+ * that out, so this counts up from the grid's own edge. */
+@position-try --ws-above-totals {
+  top: auto;
+  bottom: max(
+    20px,
+    calc(
+      anchor(--ws-board-grid bottom, 0px) +
+        anchor-size(--ws-board-totals height, 0px) + 14px
+    ),
+    calc(anchor(--ws-board-dock top, 0px) + 10px)
+  );
 }

@@ -1,30 +1,186 @@
 import { useId, useMemo, useState, type SubmitEvent } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
-import { LoadError } from "../RecordControls";
+import { useDialogDraft } from "../hooks/useWindowDraft";
+import {
+  DirtySwitchDialog,
+  LoadError,
+  RecordFeedback,
+} from "../RecordControls";
 import { useAnnouncement } from "../lib/announce";
 import { ModalDialog } from "../components/ModalDialog";
+import { timings } from "../coverage/timings";
 import type { AssignmentIndex } from "../lib/board";
 import { formatHours } from "../lib/duration";
+import type { Employee } from "../lib/employees";
 import {
   addLocalDays,
   displayLocalDate,
   formatLocalDate,
   localWeekday,
+  moveDate,
   parseLocalDate,
 } from "../lib/localDate";
 import { parseFlexibleTime } from "../lib/localTime";
 import { colorStyle } from "../lib/magnetColor";
-import { listPositions } from "../lib/positionsCoverage";
+import {
+  isOvernightShift,
+  listPositions,
+  type Position,
+} from "../lib/positionsCoverage";
+import type { Feedback } from "../lib/recordFeedback";
 import { isActive } from "../lib/records";
 import type { AddShiftRequest } from "../lib/scheduleEditor";
-import type { Schedule } from "../lib/schedules";
+import type { Assignment, Schedule } from "../lib/schedules";
 import { shiftNameHasClock } from "../lib/shiftTime";
 import { listShiftTemplates, type ShiftTemplate } from "../lib/shiftTemplates";
+import { textSearchKey } from "../lib/text";
 
 type Request = Omit<AddShiftRequest, "acknowledged_warning_ids">;
 
 /** Quick-add tokens read as a clock time: "7:00", "0700", "700", "7a", "7:30pm". */
 const clockToken = /^(\d{1,2}:\d{2}|\d{3,4}|\d{1,2}(:\d{2})?(a|am|p|pm))$/;
+/** A word that a following "am" or "pm" makes a clock time: "7" or "7:30". */
+const clockHour = /^(0?[1-9]|1[0-2])(:\d{2})?$/;
+
+const weekdayWords = new Map([
+  ["sun", 0],
+  ["sunday", 0],
+  ["mon", 1],
+  ["monday", 1],
+  ["tue", 2],
+  ["tues", 2],
+  ["tuesday", 2],
+  ["wed", 3],
+  ["wednesday", 3],
+  ["thu", 4],
+  ["thur", 4],
+  ["thurs", 4],
+  ["thursday", 4],
+  ["fri", 5],
+  ["friday", 5],
+  ["sat", 6],
+  ["saturday", 6],
+]);
+/** Words with their own meaning, never taken as part of somebody's name. */
+const reservedWords = new Set([
+  ...weekdayWords.keys(),
+  "open",
+  "unassigned",
+  "day",
+  "evening",
+  "night",
+]);
+
+/** The words of quick-add text or of a name, spelled one way: "O'Neil-Ray" is
+ * "oneil" and "ray". A time range such as "0900–1730" stays one word. */
+const words = (text: string) =>
+  textSearchKey(text)
+    .replace(/['’]/g, "")
+    .replace(/[–—]/g, "-")
+    .split(/[^\p{L}\p{M}\p{N}#:-]+|(?<=\p{L})-(?=\p{L})/u)
+    .filter((word) => /[\p{L}\p{N}]/u.test(word));
+
+type NamesOf<T> = (record: T) => readonly string[];
+const staffNames: NamesOf<Employee> = (e) => [
+  e.display_name,
+  `${e.first_name} ${e.last_name}`,
+];
+const positionNames: NamesOf<Position> = (p) => [p.name, p.display_label ?? ""];
+const shiftNames: NamesOf<ShiftTemplate> = (t) => [t.name];
+
+/** A record the text names, and the words that are left without its name. */
+interface Match<T> {
+  readonly record: T;
+  readonly rest: readonly string[];
+}
+
+/** Every record with a name that stands in the text word for word. */
+function fullNames<T>(
+  text: readonly string[],
+  records: readonly T[],
+  namesOf: NamesOf<T>,
+) {
+  return records.flatMap((record) =>
+    namesOf(record).flatMap((name) => {
+      const parts = words(name);
+      const at = text.findIndex((_, start) =>
+        parts.every((part, i) => part === text[start + i]),
+      );
+      return parts.length > 0 && at >= 0
+        ? [{ record, at, size: parts.length }]
+        : [];
+    }),
+  );
+}
+
+/** The record with the longest full name in the text, so "T12" is not T1.
+ * Several when they share that name or the text has two such names. */
+function namedInFull<T>(
+  text: readonly string[],
+  records: readonly T[],
+  namesOf: NamesOf<T>,
+): readonly Match<T>[] {
+  const found = fullNames(text, records, namesOf);
+  const size = Math.max(...found.map((match) => match.size));
+  const longest = found.filter((match) => match.size === size);
+  return longest
+    .filter(
+      ({ record }, i) => longest.findIndex((m) => m.record === record) === i,
+    )
+    .map(({ record, at }) => ({
+      record,
+      rest: text.filter((_, i) => i < at || i >= at + size),
+    }));
+}
+
+/** The record with the most words of its name in the text. Several when that
+ * is a tie, such as a first name two people share. */
+function namedInPart<T>(
+  text: readonly string[],
+  records: readonly T[],
+  namesOf: NamesOf<T>,
+): readonly Match<T>[] {
+  // Full names that tie stay a tie: their parts can't tell them apart.
+  if (fullNames(text, records, namesOf).length > 0) return [];
+  const found = records.map((record) => ({
+    record,
+    said: [...new Set(namesOf(record).flatMap(words))].filter(
+      (word) =>
+        word.length >= 3 && !reservedWords.has(word) && text.includes(word),
+    ),
+  }));
+  const most = Math.max(...found.map(({ said }) => said.length));
+  if (most === 0) return [];
+  return found
+    .filter(({ said }) => said.length === most)
+    .map(({ record, said }) => ({
+      record,
+      rest: text.filter((word) => !said.includes(word)),
+    }));
+}
+
+/** The schedule's first day on this weekday, day of the month, or both. */
+function firstDate(
+  schedule: Schedule,
+  weekday: number | undefined,
+  day: number | undefined,
+) {
+  const start = parseLocalDate(schedule.start_date);
+  if (!start.ok || (weekday === undefined && day === undefined))
+    return undefined;
+  for (let offset = 0; offset <= 400; offset++) {
+    const date = addLocalDays(start.value, offset);
+    if (!date.ok) break;
+    const iso = formatLocalDate(date.value);
+    if (iso > schedule.end_date) break;
+    if (
+      (day === undefined || date.value.day === day) &&
+      (weekday === undefined || localWeekday(date.value) === weekday)
+    )
+      return iso;
+  }
+  return undefined;
+}
 
 const shiftLabel = (t: ShiftTemplate) => {
   const paid = formatHours(t.paid_minutes);
@@ -57,6 +213,32 @@ function usualShift(
   return shifts.find((t) => t.name.toLowerCase().startsWith(name))?.id ?? "";
 }
 
+/** Whether a shift in this schedule starts the day after its schedule date,
+ * going by its row on this day, or else its first row, preferring this
+ * position. */
+function usuallyNextDay(
+  roster: AssignmentIndex,
+  shiftId: string,
+  date: string,
+  positionId: string,
+) {
+  const nearness = (row: Assignment) =>
+    (row.schedule_date === date ? 2 : 0) +
+    (row.shift_position_id === positionId ? 1 : 0);
+  let nearest: Assignment | undefined;
+  for (const row of roster.rows)
+    if (
+      row.shift_template_id === shiftId &&
+      (!nearest || nearness(row) > nearness(nearest))
+    )
+      nearest = row;
+  return nearest?.coverage_start_offset_snapshot === 1;
+}
+
+/** The single item of a list, or none when there is a choice to make. */
+const only = <T,>(items: readonly T[]) =>
+  items.length === 1 ? items[0] : undefined;
+
 /** A one-off shift on one day of a draft, outside its coverage. */
 export function AddShift({
   schedule,
@@ -64,6 +246,8 @@ export function AddShift({
   initialDate,
   initialEmployeeId = "",
   busy,
+  feedback,
+  onReload,
   onAdd,
   onClose,
 }: {
@@ -72,21 +256,50 @@ export function AddShift({
   initialDate: string;
   initialEmployeeId?: string;
   busy: boolean;
+  feedback: Feedback | null;
+  onReload: () => void;
   onAdd: (request: Request) => void;
   onClose: () => void;
 }) {
   const titleId = useId();
+  const quickErrorId = useId();
   const positions = useCommandQuery("active", () => listPositions("active"));
   const templates = useCommandQuery("active", () =>
     listShiftTemplates("active"),
   );
   // One ID per dialog: a confirmation after warnings resends the same shift.
   const [assignmentId] = useState(() => crypto.randomUUID());
-  const [date, setDate] = useState(initialDate);
-  const [positionId, setPositionId] = useState("");
-  const [shiftId, setShiftId] = useState("");
-  const [employeeId, setEmployeeId] = useState(initialEmployeeId);
+  const [initial] = useState({
+    date: initialDate,
+    positionId: "",
+    shiftId: "",
+    employeeId: initialEmployeeId,
+  });
+  const [fields, setFields] = useState(initial);
+  const { date, positionId, shiftId, employeeId } = fields;
+  // The values set outside quick add. A field returns to its own when the
+  // quick-add text stops naming one, as when "7" becomes "7:00".
+  const [chosen, setChosen] = useState(fields);
+  // What the quick-add text says about a field without settling it.
+  const [unsettled, setUnsettled] = useState({ date: "", employeeId: "" });
+  function choose(change: Partial<typeof fields>) {
+    setFields({ ...fields, ...change });
+    setChosen({ ...chosen, ...change });
+    setUnsettled({
+      date: "date" in change ? "" : unsettled.date,
+      employeeId: "employeeId" in change ? "" : unsettled.employeeId,
+    });
+  }
   const [quickText, setQuickText] = useState("");
+  const { requestClose, confirmation } = useDialogDraft(
+    quickText.trim() !== "" ||
+      date !== initial.date ||
+      positionId !== initial.positionId ||
+      shiftId !== initial.shiftId ||
+      employeeId !== initial.employeeId,
+    "the extra shift",
+    onClose,
+  );
   const activePositions = useMemo(
     () => (positions.data ?? []).filter(isActive),
     [positions.data],
@@ -121,7 +334,23 @@ export function AddShift({
   const error = positions.error || templates.error;
   const inRange =
     Boolean(date) && date >= schedule.start_date && date <= schedule.end_date;
-  const ready = inRange && Boolean(selectedPos) && Boolean(selectedShift);
+  const quickError = [unsettled.employeeId, unsettled.date]
+    .filter(Boolean)
+    .join(" ");
+  const ready =
+    inRange && Boolean(selectedPos) && Boolean(selectedShift) && !quickError;
+
+  const choosesTiming =
+    selectedShift !== undefined && !isOvernightShift(selectedShift);
+  // A timing picked by hand holds until the day, position or shift changes.
+  const timingKey = [date, positionId, shiftId].join("/");
+  const [timing, setTiming] = useState({ key: "", nextDay: false });
+  const nextDay =
+    choosesTiming &&
+    (timing.key === timingKey
+      ? timing.nextDay
+      : usuallyNextDay(roster, shiftId, date, positionId));
+
   // Like the other record fields, the date error is read out on leaving the
   // field, not while the date is being typed.
   const [dateTouched, setDateTouched] = useState(false);
@@ -130,6 +359,8 @@ export function AddShift({
       ? `Choose a date between ${displayLocalDate(schedule.start_date)} and ${displayLocalDate(schedule.end_date)}.`
       : "";
   useAnnouncement(dateTouched ? dateError : "");
+  const [quickTouched, setQuickTouched] = useState(false);
+  useAnnouncement(quickTouched ? quickError : "");
 
   function add() {
     if (!ready || busy) return;
@@ -140,6 +371,7 @@ export function AddShift({
       schedule_date: date,
       shift_position_id: positionId,
       shift_template_id: shiftId,
+      starts_next_day: nextDay,
       employee_id: employeeId || null,
     });
   }
@@ -155,109 +387,116 @@ export function AddShift({
   // #32 Natural-Language Quick-Add Shift Parser (syncs straight into form fields)
   function applyQuickText(raw: string) {
     setQuickText(raw);
-    const text = raw.trim().toLowerCase();
-    if (!text) return;
-    const tokens = text.split(/\s+/);
-
-    // 1. Staff match ("open" clears employee; otherwise match display/first/last name)
-    if (tokens.includes("open") || tokens.includes("unassigned")) {
-      setEmployeeId("");
-    } else {
-      const matchedEmp = staff.find((e) => {
-        const name = e.display_name.toLowerCase();
-        const parts = name.split(/\s+/);
-        return (
-          text.includes(name) ||
-          parts.some((p) => p.length >= 3 && tokens.includes(p))
-        );
-      });
-      if (matchedEmp) setEmployeeId(matchedEmp.id);
+    setQuickTouched(false);
+    const typed = words(raw);
+    let left: readonly string[] = typed;
+    const open = left.includes("open") || left.includes("unassigned");
+    // Every word is read once: a match takes its words out of what is left.
+    function take<T>(match: Match<T> | undefined) {
+      if (match) left = match.rest;
+      return match?.record;
     }
 
-    // 2. Position match
-    const matchedPos = activePositions.find((p) => {
-      const n = p.name.toLowerCase();
-      const lbl = (p.display_label ?? "").toLowerCase();
-      return (
-        text.includes(n) ||
-        (lbl && text.includes(lbl)) ||
-        n.split(/\s+/).some((w) => w.length >= 3 && tokens.includes(w))
-      );
+    // 1. Full names, then a word or two of a name that fits only one record.
+    let people = open ? [] : namedInFull(left, staff, staffNames);
+    let person = take(only(people));
+    const withShift = left;
+    let shift = take(only(namedInFull(left, shifts, shiftNames)));
+    let position = take(
+      only(namedInFull(left, activePositions, positionNames)),
+    );
+    // A shift such as "T3 0900–1730" also names its position.
+    position ??= only(
+      namedInFull(withShift, activePositions, positionNames),
+    )?.record;
+    if (!open && people.length === 0) {
+      people = namedInPart(left, staff, staffNames);
+      person = take(only(people));
+    }
+    position ??= take(only(namedInPart(left, activePositions, positionNames)));
+    // Of several people the text fits, the one already chosen is meant.
+    person ??= people.find((m) => m.record.id === chosen.employeeId)?.record;
+
+    // "7 pm" is one clock time, not the 7th. Joined after the names are out, so
+    // "Unit 4 PM" keeps its 4, and only as typed: "Fri 7 T3 PM" is the 7th.
+    left = left.map((word, i) => {
+      const next = left[i + 1] ?? "";
+      return clockHour.test(word) &&
+        /^[ap]m\b/.test(next) &&
+        typed.some((w, at) => w === word && typed[at + 1] === next)
+        ? word + next
+        : word;
     });
-    if (matchedPos) {
-      setPositionId(matchedPos.id);
-    }
 
-    // 3. Shift template match: by name, then start time, then time of day.
-    // Only clock-like tokens ("7:00", "0700", "7a") are times; a bare "17"
+    // 2. A shift by start time, by time of day, or the position's usual one.
+    // Only clock-like words ("7:00", "0700", "7a") are times; a bare "17"
     // is a day of the month.
-    const clocks = tokens
-      .filter((t) => clockToken.test(t))
-      .map(parseFlexibleTime)
-      .filter((t) => t !== null);
-    const matchedShift =
-      shifts.find((s) => text.includes(s.name.toLowerCase())) ??
-      shifts.find((s) => clocks.includes(s.start_time)) ??
-      shifts.find(
+    if (!shift) {
+      const clocks = left
+        .filter((word) => clockToken.test(word))
+        .map(parseFlexibleTime);
+      const starting = shifts.filter((s) => clocks.includes(s.start_time));
+      const inPeriod = (starting.length > 0 ? starting : shifts).filter(
         (s) =>
-          (tokens.includes("night") && s.is_night_shift) ||
-          (tokens.includes("day") && s.time_of_day === "day") ||
-          ((tokens.includes("eve") || tokens.includes("evening")) &&
+          (left.includes("night") && s.is_night_shift) ||
+          (left.includes("day") && s.time_of_day === "day") ||
+          ((left.includes("eve") || left.includes("evening")) &&
             s.time_of_day === "evening"),
       );
-    if (matchedShift) {
-      setShiftId(matchedShift.id);
-    } else if (matchedPos) {
-      const usual = usualShift(matchedPos.id, matchedPos.name, roster, shifts);
-      if (usual) setShiftId(usual);
+      const fits = inPeriod.length > 0 ? inPeriod : starting;
+      const usual =
+        position && usualShift(position.id, position.name, roster, shifts);
+      const usualFit = (fits.length > 0 ? fits : shifts).find(
+        (s) => s.id === usual,
+      );
+      // Of several day shifts, "Day" can still name "Day 0645–1515".
+      shift =
+        usualFit ??
+        only(fits) ??
+        only(inPeriod.filter((s) => words(s.name).includes(s.time_of_day)));
     }
 
-    // 4. Date match (ISO date, weekday abbreviation, or day-of-month inside schedule range)
-    const isoMatch = /\b\d{4}-\d{2}-\d{2}\b/.exec(text);
-    if (isoMatch) {
-      setDate(isoMatch[0]);
-      return;
-    }
-    const wdMap: Record<string, number> = {
-      sun: 0,
-      sunday: 0,
-      mon: 1,
-      monday: 1,
-      tue: 2,
-      tues: 2,
-      tuesday: 2,
-      wed: 3,
-      wednesday: 3,
-      thu: 4,
-      thur: 4,
-      thurs: 4,
-      thursday: 4,
-      fri: 5,
-      friday: 5,
-      sat: 6,
-      saturday: 6,
-    };
-    const wdTok = tokens.find((t) => Object.hasOwn(wdMap, t));
-    const weekday = wdTok === undefined ? undefined : wdMap[wdTok];
-    // A whole token, so the hour in "7:00" is not read as the 7th.
-    const dayNumber = tokens.find((t) => /^([1-9]|[12]\d|3[01])$/.test(t));
-    const startParsed = parseLocalDate(schedule.start_date);
-    if (startParsed.ok && (weekday !== undefined || dayNumber)) {
-      // "Thu 17" needs both to agree; the loop ends at the schedule's last day.
-      for (let offset = 0; offset <= 400; offset++) {
-        const cand = addLocalDays(startParsed.value, offset);
-        if (!cand.ok) break;
-        const iso = formatLocalDate(cand.value);
-        if (iso > schedule.end_date) break;
-        if (
-          (!dayNumber || cand.value.day === Number(dayNumber)) &&
-          (weekday === undefined || localWeekday(cand.value) === weekday)
-        ) {
-          setDate(iso);
-          break;
-        }
-      }
-    }
+    // 3. A date: ISO, or a weekday, a day of the month, or both.
+    const iso = /\b\d{4}-\d{2}-\d{2}\b/.exec(raw)?.[0];
+    const weekdaysIn = (text: readonly string[]) => [
+      ...new Set(text.flatMap((word) => weekdayWords.get(word) ?? [])),
+    ];
+    // A shift such as "Wednesday T2" names its day unless the text has another.
+    const weekdays = weekdaysIn(left).length
+      ? weekdaysIn(left)
+      : weekdaysIn(withShift);
+    const days = [
+      ...new Set(
+        left
+          .filter((word) => /^([1-9]|[12]\d|3[01])(st|nd|rd|th)?$/.test(word))
+          .map((word) => parseInt(word, 10)),
+      ),
+    ];
+    const oneDate = weekdays.length <= 1 && days.length <= 1;
+    const named = iso
+      ? parseLocalDate(iso).ok && iso
+      : oneDate && firstDate(schedule, weekdays[0], days[0]);
+    // A person or date the text leaves open stays empty. Going back to the
+    // chosen one would add the shift for somebody else or on another day.
+    const unclearPerson = !person && people.length > 1;
+    const unclearDate =
+      !named && Boolean(iso || weekdays.length || days.length);
+
+    setFields({
+      date: named || (unclearDate ? "" : chosen.date),
+      positionId: position?.id ?? chosen.positionId,
+      shiftId: shift?.id ?? chosen.shiftId,
+      employeeId:
+        open || unclearPerson ? "" : (person?.id ?? chosen.employeeId),
+    });
+    setUnsettled({
+      date: unclearDate
+        ? "No single day of this schedule fits that date. Check it, or choose the date below."
+        : "",
+      employeeId: unclearPerson
+        ? `${people.length} people fit that name. Type more of it, or choose the employee below.`
+        : "",
+    });
   }
 
   return (
@@ -265,10 +504,13 @@ export function AddShift({
       className="dialog add-shift-dialog"
       aria-labelledby={titleId}
       busy={busy}
-      onClose={onClose}
+      onClose={requestClose}
     >
+      {confirmation && <DirtySwitchDialog {...confirmation} />}
       <div className="add-shift-head">
-        <h2 id={titleId}>Add extra shift</h2>
+        <h2 id={titleId} tabIndex={-1}>
+          Add extra shift
+        </h2>
         <span className="fine-print">
           {displayLocalDate(schedule.start_date)} –{" "}
           {displayLocalDate(schedule.end_date)}
@@ -276,8 +518,8 @@ export function AddShift({
       </div>
       <p className="field-help">
         Adds a one-off shift on a single day of this draft (for example a
-        Project day or second shift of a double) without changing coverage
-        templates.
+        Project day or second shift of a double) without changing your weekly
+        needs.
       </p>
 
       {/* #32 Single-Line Natural-Language Quick-Add Bar */}
@@ -289,17 +531,28 @@ export function AddShift({
           id="nlp-quick-add"
           type="text"
           className="nlp-quick-input"
-          placeholder="e.g. Maria Charge Thu 17 Day  or  Open Night Fri 18"
+          placeholder="e.g. Maria T3 Thu 17 Day  or  Open Buyer Fri 18"
           value={quickText}
-          disabled={busy}
+          disabled={!positions.data || !templates.data}
+          // Unlike disabling it, this keeps focus here if the add is refused.
+          readOnly={busy}
+          aria-invalid={quickError ? true : undefined}
+          aria-describedby={quickError ? quickErrorId : undefined}
           onChange={(e) => applyQuickText(e.target.value)}
+          onBlur={() => setQuickTouched(true)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
+              setQuickTouched(true);
               add();
             }
           }}
         />
+        {quickError && (
+          <span id={quickErrorId} className="field-error">
+            {quickError}
+          </span>
+        )}
       </div>
 
       {/* Live magnet preview */}
@@ -313,27 +566,34 @@ export function AddShift({
       >
         <div className="add-shift-preview-main">
           <strong>
-            {selectedStaff ? selectedStaff.display_name : "Open shift"}
+            {selectedStaff
+              ? selectedStaff.display_name
+              : unsettled.employeeId
+                ? "Choose an employee"
+                : "Open shift"}
             {selectedPos
               ? ` · ${selectedPos.display_label ?? selectedPos.name}`
               : ""}
           </strong>
           <span className="fine-print">
             {inRange ? displayLocalDate(date) : "Pick a date in range"}
+            {inRange && nextDay
+              ? `, starts ${displayLocalDate(moveDate(date, 1))}`
+              : ""}
             {selectedShift
               ? ` · ${shiftLabel(selectedShift)}`
               : " · Choose a position and shift"}
           </span>
         </div>
-        {selectedStaff ? (
-          <span className={sameDayCount > 0 ? "tag tag-warn" : "tag tag-ok"}>
-            {sameDayCount > 0
-              ? `Already working ${sameDayCount} shift${sameDayCount === 1 ? "" : "s"}`
-              : "Free this day"}
-          </span>
-        ) : (
-          <span className="tag">Unassigned</span>
-        )}
+        {selectedStaff
+          ? inRange && (
+              <span className={sameDayCount > 0 ? "tag tag-warn" : "tag"}>
+                {sameDayCount > 0
+                  ? `Already working ${sameDayCount} shift${sameDayCount === 1 ? "" : "s"}`
+                  : "No other shift this day"}
+              </span>
+            )
+          : !unsettled.employeeId && <span className="tag">Unassigned</span>}
       </div>
 
       {error ? (
@@ -357,7 +617,7 @@ export function AddShift({
                   max={schedule.end_date}
                   aria-invalid={date !== "" && !inRange ? true : undefined}
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  onChange={(e) => choose({ date: e.target.value })}
                   onBlur={() => setDateTouched(true)}
                 />
                 {dateError && <span className="field-error">{dateError}</span>}
@@ -371,16 +631,13 @@ export function AddShift({
                     const position = activePositions.find(
                       (p) => p.id === e.target.value,
                     );
-                    setPositionId(e.target.value);
-                    if (position) {
-                      const usual = usualShift(
-                        position.id,
-                        position.name,
-                        roster,
-                        shifts,
-                      );
-                      if (usual) setShiftId(usual);
-                    }
+                    const usual =
+                      position &&
+                      usualShift(position.id, position.name, roster, shifts);
+                    choose({
+                      positionId: e.target.value,
+                      ...(usual && { shiftId: usual }),
+                    });
                   }}
                 >
                   <option value="" disabled>
@@ -398,7 +655,7 @@ export function AddShift({
                 <select
                   required
                   value={shiftId}
-                  onChange={(e) => setShiftId(e.target.value)}
+                  onChange={(e) => choose({ shiftId: e.target.value })}
                 >
                   <option value="" disabled>
                     {templates.data ? "Choose a shift" : "Loading…"}
@@ -410,11 +667,31 @@ export function AddShift({
                   ))}
                 </select>
               </label>
+              {choosesTiming && (
+                <label>
+                  Timing
+                  <select
+                    value={nextDay ? timings[2].value : timings[0].value}
+                    onChange={(e) =>
+                      setTiming({
+                        key: timingKey,
+                        nextDay: e.target.value === timings[2].value,
+                      })
+                    }
+                  >
+                    {[timings[0], timings[2]].map((t) => (
+                      <option value={t.value} key={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 Employee
                 <select
                   value={employeeId}
-                  onChange={(e) => setEmployeeId(e.target.value)}
+                  onChange={(e) => choose({ employeeId: e.target.value })}
                 >
                   <option value="">Leave open</option>
                   {staff.map((e) => {
@@ -439,15 +716,30 @@ export function AddShift({
         <p>Adding an extra shift clears the current board undo history.</p>
       </div>
 
+      {feedback?.failed && (
+        <RecordFeedback
+          feedback={feedback}
+          busy={busy}
+          onReload={onReload}
+          reloadLabel="Reload schedule"
+        />
+      )}
+
       <div className="dialog-actions">
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={requestClose}
+        >
           Cancel
         </button>
         <button
           type="submit"
           form="add-shift-form"
           className="btn btn-primary"
-          disabled={busy || !ready}
+          disabled={!ready}
+          aria-disabled={busy || undefined}
         >
           {busy ? "Adding…" : "Add shift"}
         </button>

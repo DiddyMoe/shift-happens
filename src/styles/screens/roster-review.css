@@ -10,9 +10,6 @@
     font-size: 13px;
     overflow-wrap: anywhere;
   }
-  .roster-review > h3 {
-    margin: 0;
-  }
   .boundary-kpi-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -179,10 +176,6 @@
   .weekday-choices .btn[aria-pressed="true"] {
     background: var(--highlight);
     color: var(--on-highlight);
-  }
-  .timeline-table tbody td:focus-visible {
-    outline: 3px solid var(--highlight);
-    outline-offset: -3px;
   }
   .dialog.roster-import {
     width: min(940px, 94vw);

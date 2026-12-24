@@ -2,9 +2,11 @@ import { useMemo } from "react";
 import { LoadError } from "../RecordControls";
 import { useAnnouncement } from "../lib/announce";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { shiftsForRest, type AssignmentIndex } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { editorFindingLabel } from "../lib/editorText";
-import { displayLocalDate, inclusiveEnd } from "../lib/localDate";
+import { dayTitle } from "../lib/handoffWeeks";
+import { inclusiveEnd } from "../lib/localDate";
 import {
   getCandidates,
   type Analysis,
@@ -24,12 +26,12 @@ import { FindingDetails } from "./FindingDetails";
 export function CandidateRest({
   id,
   row,
-  rows,
+  roster,
   policy,
 }: {
   id: string;
   row: Assignment;
-  rows: readonly Assignment[];
+  roster: Pick<AssignmentIndex, "byPerson" | "beside">;
   policy: SchedulingPolicy;
 }) {
   const {
@@ -42,10 +44,10 @@ export function CandidateRest({
     () =>
       computeCandidateRestContext(
         id,
-        rows,
+        shiftsForRest(roster, id),
         prepareRestCalculation(row, policy),
       ),
-    [id, row, rows, policy],
+    [id, row, roster, policy],
   );
   return (
     <div className={`cand-rest${short || overlap ? " is-short" : ""}`}>
@@ -66,13 +68,13 @@ export function CandidateRest({
               : `${formatHours(after)} after`}
         </span>
         <span className="cand-rest-nights">
-          {nights} {nights === 1 ? "night" : "nights"}/wk
+          {nights} {nights === 1 ? "night" : "nights"} that week
         </span>
       </div>
       {short && (
         <p className="cand-rest-note">
-          Below {formatHours(policy.minimumRestMinutes)} minimum rest. Manual
-          assignments allow override.
+          Less than the {formatHours(policy.minimumRestMinutes)} minimum rest.
+          You can still assign it by hand.
         </p>
       )}
     </div>
@@ -86,28 +88,42 @@ export function CandidateRest({
 function counterfactualHint(code: string): string | null {
   switch (code) {
     case "employee_assignment_overlap":
-      return "How to unlock: Trade the overlapping shift to someone free, using Swap shift.";
+      return "What helps: Trade the overlapping shift to someone free, using Swap.";
     case "approved_pto_conflict":
-      return "How to unlock: This employee has approved PTO. Pick someone from Free staff (F).";
+      return "What helps: This employee has approved time off. Pick someone from Free staff (F).";
     case "night_capability_missing":
-      return "How to unlock: Turn on night shifts for this employee in the Role matrix, or swap with someone set up for nights.";
+      return "What helps: In People, under Who can work what, turn on night shifts for this person, or swap with someone set up for nights.";
     case "position_restriction":
-      return "How to unlock: Check this employee’s position restrictions in the Role matrix, or assign someone who can work this position.";
+      return "What helps: In People, under Who can work what, check which positions this person can work, or assign someone who can work this position.";
     case "max_consecutive_workdays":
-      return "How to unlock: Swap away one shift in their run of workdays to stay within the consecutive workday limit.";
+      return "What helps: Swap away one shift in their run of workdays to stay within the consecutive workday limit.";
     case "projected_overtime":
-      return "How to unlock: Trade an earlier shift this week to someone without overtime.";
+      return "What helps: Trade an earlier shift this week to someone without overtime.";
     default:
       return null;
   }
 }
 
+/** A finding's label. A swap is about two people, so with their names known,
+ * the label says whose finding it is. */
+function findingLabel(finding: Finding, names?: ReadonlyMap<string, string>) {
+  const id = finding.context.employee_id;
+  const name = typeof id === "string" && names?.get(id);
+  const label = editorFindingLabel(finding.code);
+  if (!name) return label;
+  return finding.code === "source_employee_minimum_shortfall_worsened"
+    ? `Removing this shift leaves ${name} further short of their minimum`
+    : `${name}: ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
+
 export function Findings({
   findings,
   tone,
+  employeeNames,
 }: {
   findings: readonly Finding[];
   tone: "blocker" | "warning";
+  employeeNames?: ReadonlyMap<string, string> | undefined;
 }) {
   return (
     <ul className={`finding-list is-${tone}`}>
@@ -120,7 +136,7 @@ export function Findings({
                 className={`finding-tone-dot is-${tone}`}
                 aria-hidden="true"
               />
-              <strong>{editorFindingLabel(f.code)}</strong>
+              <strong>{findingLabel(f, employeeNames)}</strong>
             </div>
             <FindingDetails finding={f} />
             {hint && <p className="finding-hint">{hint}</p>}
@@ -134,9 +150,11 @@ export function Findings({
 export function Minimum({
   value,
   source = false,
+  employeeNames,
 }: {
   value: Projection | null;
   source?: boolean;
+  employeeNames?: ReadonlyMap<string, string> | undefined;
 }) {
   if (!value) return null;
   const amount = (n: number) =>
@@ -148,11 +166,16 @@ export function Minimum({
       ? Math.min(100, Math.round((value.after / required) * 100))
       : null;
   const met = value.complete && value.shortfall_after === 0;
+  const name = employeeNames?.get(value.employee_id);
   return (
     <div className="cand-min-card">
       <div className="cand-min-head">
         <span className="cand-min-title">
-          {source ? "Previous employee target" : "Minimum target"}
+          {name
+            ? `Minimum target for ${name}`
+            : source
+              ? "Previous employee target"
+              : "Minimum target"}
         </span>
         <span
           className={`cand-min-val${met ? " is-ok" : value.complete && value.shortfall_after > 0 ? " is-warn" : ""}`}
@@ -171,8 +194,8 @@ export function Minimum({
         </div>
       )}
       <p className="cand-min-sub">
-        {displayLocalDate(value.period_start)}
-        {end ? ` – ${displayLocalDate(end)}` : ""}
+        {dayTitle(value.period_start)}
+        {end ? ` – ${dayTitle(end)}` : ""}
         {value.complete
           ? ` · Gap: ${amount(value.shortfall_before)} → ${amount(value.shortfall_after)}`
           : " · Partial period (not enforced)"}
@@ -248,7 +271,7 @@ export function AnalysisDetails({ value }: { value: Analysis }) {
           </span>
           <span className="fine-print">
             {hasOt
-              ? `${formatHours(value.weekly_overtime_minutes)} OT total`
+              ? `${formatHours(value.weekly_overtime_minutes)} overtime`
               : "No overtime"}
           </span>
         </div>
@@ -275,19 +298,19 @@ export function AnalysisDetails({ value }: { value: Analysis }) {
       )}
       <p className="fine-print">
         {value.workweek_start
-          ? `Workweek ${displayLocalDate(value.workweek_start)}${weekEnd ? ` – ${displayLocalDate(weekEnd)}` : ""} (${value.workweek_complete ? "full" : "partial"}). `
+          ? `Workweek ${dayTitle(value.workweek_start)}${weekEnd ? ` – ${dayTitle(weekEnd)}` : ""}${value.workweek_complete ? "" : ", only partly in this schedule"}. `
           : ""}
         Counts this schedule only.
       </p>
       {value.blockers.length > 0 && (
         <>
-          <h4 className="cand-findings-heading">Cannot assign</h4>
+          <h4 className="cand-findings-heading">Why it can’t be assigned</h4>
           <Findings findings={value.blockers} tone="blocker" />
         </>
       )}
       {value.warnings.length > 0 && (
         <>
-          <h4 className="cand-findings-heading">Warnings to confirm</h4>
+          <h4 className="cand-findings-heading">Warnings</h4>
           <Findings findings={value.warnings} tone="warning" />
         </>
       )}

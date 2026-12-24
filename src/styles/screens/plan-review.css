@@ -138,17 +138,29 @@
   .hist-sort-btn.is-active {
     color: var(--ink);
   }
+  /* The figures share one right edge and the tracks one left edge, with or
+     without a list of dates to open. */
   .hist-share-cell {
     display: inline-flex;
+    vertical-align: top;
     align-items: center;
     gap: 7px;
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 400;
+    line-height: inherit;
+  }
+  .hist-share-cell > .display {
+    min-width: 76px;
+    text-align: right;
+    white-space: nowrap;
   }
   .hist-share-track {
     display: inline-block;
-    width: 44px;
-    height: 6px;
+    width: 34px;
+    height: 7px;
     border-radius: 999px;
-    background: var(--well);
+    background: color-mix(in oklab, var(--rule-strong) 55%, transparent);
     overflow: hidden;
   }
   .hist-share-bar {
@@ -164,6 +176,17 @@
   }
   .hist-share-bar.is-high {
     background: var(--warn);
+  }
+  .hist-group {
+    white-space: nowrap;
+  }
+  .hist-hard {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-block: -3px;
+    white-space: nowrap;
   }
   .review-sources legend {
     font-weight: 600;
@@ -195,7 +218,24 @@
     font-variant-numeric: tabular-nums;
   }
   .fairness-dates summary {
-    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    max-width: none;
+    padding-block: 0;
+    margin-block: 0;
+    line-height: inherit;
+  }
+  .num .fairness-dates summary {
+    justify-content: flex-end;
+  }
+  .fairness-dates summary::before {
+    content: "▸" / "";
+    font-size: 11px;
+  }
+  .fairness-dates[open] summary::before {
+    content: "▾" / "";
   }
   .fairness-dates div {
     margin-top: 4px;
@@ -266,15 +306,16 @@
   .change-pill + .change-pill {
     margin-top: 4px;
   }
+  /* The change sheet is white paper in every theme, so its colours are fixed. */
   .change-pill.is-removed {
-    background: var(--danger-soft);
-    color: var(--danger);
-    border-left: 2.5px solid var(--danger);
+    background: #fdecea;
+    color: #b42318;
+    border-left: 2.5px solid #b42318;
   }
   .change-pill.is-added {
-    background: var(--ok-soft);
-    color: var(--ok);
-    border-left: 2.5px solid var(--ok);
+    background: #e4f4ea;
+    color: #1d6b3f;
+    border-left: 2.5px solid #1d6b3f;
   }
   .change-pill-sign {
     font-weight: 800;
@@ -286,7 +327,7 @@
   }
   .publication-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(135px, auto);
+    grid-template-columns: minmax(0, 1fr) auto minmax(108px, auto);
     gap: 10px;
     align-items: center;
     border-top: 1px solid var(--rule);
@@ -298,6 +339,9 @@
   }
   .publication-row p {
     grid-column: 1/-1;
+  }
+  .publication-row > .tag {
+    justify-self: start;
   }
   @media (max-width: 760px) {
     .publication-row {
@@ -313,7 +357,7 @@
   }
   .diff-kpi-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     gap: 8px;
   }
   .diff-kpi-card {

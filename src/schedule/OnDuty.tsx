@@ -1,19 +1,27 @@
-import { displayShiftInterval } from "../lib/localDateTime";
 import { shortWeekdays } from "../lib/calendar";
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { previousDate } from "../availability/intervalPreview";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useAnnouncement } from "../lib/announce";
 import { plural } from "../lib/text";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
-import { employeeLabel, isOpen, positionWithSlot } from "../lib/board";
-import { displayLocalDateWithWeekday } from "../lib/localDate";
+import {
+  dateSpanLabel,
+  employeeLabel,
+  isOpen,
+  positionWithSlot,
+} from "../lib/board";
+import { clockAt, dayTitle } from "../lib/handoffWeeks";
+import { useLayoutPreference } from "../lib/layout";
 import { minutesClock } from "../lib/localTime";
+import { moveDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
 import { staffLabels } from "../lib/staffLabels";
+import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
 import {
   planChoiceDetails,
-  planLabel,
+  scheduleHref,
   type Assignment,
   type Schedule,
 } from "../lib/schedules";
@@ -25,10 +33,26 @@ import {
 } from "../lib/validation";
 import { LoadError } from "../RecordControls";
 import { TimeInput } from "../components/RecordFields";
+import { planLabel } from "../year/yearPlan";
 
 function localClock() {
   const now = new Date();
   return now.getHours() * 60 + now.getMinutes();
+}
+
+const none = { filled: 0, needed: 0 };
+
+const hhmm = (time: string) => time.replace(":", "");
+
+/** Names the dates only when the shift is not wholly on the day shown. */
+function interval(a: Assignment, date: string) {
+  const from = a.actual_start_datetime;
+  const to = a.actual_end_datetime;
+  const start = clockAt(from);
+  const end = clockAt(to);
+  return from.slice(0, 10) === date && to.slice(0, 10) === date
+    ? `${start}–${end}`
+    : `${dayTitle(from.slice(0, 10))} ${start} – ${dayTitle(to.slice(0, 10))} ${end}`;
 }
 
 async function loadPrevious(schedule: Schedule, date: string) {
@@ -44,14 +68,17 @@ async function loadPrevious(schedule: Schedule, date: string) {
 }
 
 export function OnDuty({
+  scheduleId,
   clockMode,
   positionRank,
   date,
   days,
   startDate,
   endDate,
+  today,
+  todayInRange,
   schedules,
-  assignments,
+  assignments: shown,
   issues,
   coverageNotice,
   onDate,
@@ -60,12 +87,15 @@ export function OnDuty({
   selectedId,
   focusRequest,
 }: {
+  scheduleId: string;
   clockMode: boolean;
   positionRank: (id: string) => number;
   date: string;
   days: readonly { date: string; inRange: boolean; weekday: number }[];
   startDate: string;
   endDate: string;
+  today: string;
+  todayInRange: boolean;
   schedules: readonly Schedule[];
   assignments: readonly Assignment[];
   issues: ReadonlyMap<string, AssignmentIssue> | undefined;
@@ -76,10 +106,18 @@ export function OnDuty({
   selectedId: string;
   focusRequest: number;
 }) {
+  const layout = useLayoutPreference();
+  // The weeks beside this schedule come with only some of their shifts, so
+  // nobody is counted from them.
+  const assignments = useMemo(
+    () => shown.filter((a) => a.schedule_id === scheduleId),
+    [shown, scheduleId],
+  );
   const [chosenMinute, setMinute] = useState<number | null>(null);
   const [choice, setChoice] = useState("");
   const first = date === startDate;
   const carryOut = date > endDate;
+  const outside = date < startDate || date > moveDate(endDate, 1);
   const previousDay = previousDate(startDate);
   const options = useMemo(
     () =>
@@ -139,6 +177,19 @@ export function OnDuty({
       ? staffLabels([], combined).assignments(combined)
       : combined;
   }, [byDate, date, extra, positionRank]);
+  // A day counts its own shifts, as in the other views, not every shift that
+  // reaches into it.
+  const totals = useMemo(() => {
+    const map = new Map<string, { filled: number; needed: number }>();
+    if (!clockMode) return map;
+    for (const a of shown) {
+      const total = map.get(a.schedule_date) ?? { ...none };
+      total.needed++;
+      if (!isOpen(a)) total.filled++;
+      map.set(a.schedule_date, total);
+    }
+    return map;
+  }, [shown, clockMode]);
   const [followed, setFollowed] = useState("");
   if (!clockMode) {
     // The date can change back to the shift's start day on reopening.
@@ -179,45 +230,69 @@ export function OnDuty({
   const missing = active.length - people.size;
   const provisional =
     coverageNotice || extra?.provisional || (first && !extra) || carryOut;
+  const dayStrip = (
+    <div className="handoff-day-strip" role="group" aria-label="Calendar day">
+      {days.map((d) => {
+        const { filled, needed } = totals.get(d.date) ?? none;
+        return (
+          <button
+            key={d.date}
+            type="button"
+            className="handoff-day-pill"
+            title={`${dayTitle(d.date)} · ${filled} of ${plural(needed, "shift")} filled`}
+            disabled={!d.inRange}
+            aria-pressed={date === d.date}
+            onClick={() => onDate(d.date)}
+          >
+            <strong>
+              {shortWeekdays[d.weekday]} {Number(d.date.slice(-2))}
+            </strong>
+            <span className="handoff-day-meta display">
+              {filled}/{needed}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+  if (outside) {
+    const id = shown.find((a) => a.schedule_date === date)?.schedule_id;
+    const other = schedules.find((s) => s.id === id);
+    return (
+      <div className="handoff-unified">
+        {dayStrip}
+        <div className="handoff-main">
+          <p className="notice notice-info">
+            {dayTitle(date)} is not in this schedule.{" "}
+            {other && (
+              <>
+                Open{" "}
+                <Link to={scheduleHref(other.id)}>
+                  {dateSpanLabel(other.start_date, other.end_date)}
+                </Link>{" "}
+                to see who is on duty.
+              </>
+            )}
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="handoff-unified">
-      <div className="handoff-day-strip" role="group" aria-label="Calendar day">
-        {days.map((d) => {
-          const count = (byDate.get(d.date) ?? []).length;
-          return (
-            <button
-              key={d.date}
-              type="button"
-              className="handoff-day-pill"
-              disabled={!d.inRange}
-              aria-pressed={date === d.date}
-              onClick={() => onDate(d.date)}
-            >
-              <strong>
-                {shortWeekdays[d.weekday]} {Number(d.date.slice(-2))}
-              </strong>
-              <span className="handoff-day-meta display">
-                {count} {count === 1 ? "shift" : "shifts"}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {dayStrip}
 
       <div className="handoff-main">
         <div className="handoff-scrubber-bar duty-scrubber-bar">
           <div className="duty-bar-top">
             <div className="cluster">
-              <h3 className="duty-heading">
-                {displayLocalDateWithWeekday(date)}
-              </h3>
-              <span className="handoff-live-badge display">{time}</span>
+              <h3 className="duty-heading">On duty at {hhmm(time)}</h3>
             </div>
             <div className="cluster">
               <label className="duty-time-field">
                 <span>Jump to</span>
                 <TimeInput
-                  value={time.replace(":", "")}
+                  value={hhmm(time)}
                   onChange={(hhmm) => {
                     if (hhmm)
                       setMinute(
@@ -229,7 +304,14 @@ export function OnDuty({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setMinute(localClock())}
+                disabled={!todayInRange}
+                title={
+                  todayInRange ? undefined : "Today is outside this schedule"
+                }
+                onClick={() => {
+                  onDate(today);
+                  setMinute(localClock());
+                }}
               >
                 Now
               </button>
@@ -242,7 +324,7 @@ export function OnDuty({
             max={1439}
             value={minute}
             aria-label="Time of day"
-            aria-valuetext={`${time}, ${provisional ? "provisional, " : ""}${plural(people.size, "person", "people")} on duty, ${missing} uncovered`}
+            aria-valuetext={`${hhmm(time)}, ${provisional ? "provisional, " : ""}${people.size} of ${plural(active.length, "position")} covered`}
             onChange={(e) => setMinute(e.target.valueAsNumber)}
           />
           <div className="duty-hours">
@@ -253,7 +335,7 @@ export function OnDuty({
                 key={m}
                 onClick={() => setMinute(m)}
               >
-                {minutesClock(m)}
+                {hhmm(minutesClock(m))}
               </button>
             ))}
           </div>
@@ -263,7 +345,7 @@ export function OnDuty({
           <div className="panel-quiet duty-carryin">
             {options.length > 0 && (
               <label>
-                Carry in from previous final
+                Also count shifts from the schedule before
                 <select
                   value={choice}
                   onChange={(e) => setChoice(e.target.value)}
@@ -284,24 +366,24 @@ export function OnDuty({
               <LoadError message={adjacent.error} onRetry={adjacent.reload} />
             ) : !extra ? (
               <p className="field-help">
-                Previous-day shifts are missing from these totals.{" "}
+                Night shifts that began the day before are missing here.{" "}
                 {options.length
-                  ? "Choose a final to include them."
-                  : "There is no adjacent final schedule."}
+                  ? "Choose the schedule before to count them."
+                  : "No finalized schedule ends the day before this one starts."}
               </p>
             ) : (
               <p className="field-help">
-                Previous shifts are read-only.{" "}
+                Shifts from the schedule before cannot be changed here.{" "}
                 {extra.provisional &&
-                  "Coverage from the previous schedule is provisional. Review its issues."}
+                  "That schedule has problems to check, so this count may be wrong."}
               </p>
             )}
           </div>
         )}
         {carryOut && (
           <p className="notice notice-warn">
-            Only shifts from this schedule are shown. Totals exclude shifts from
-            the next schedule.
+            This list has only this schedule’s shifts. People working from the
+            next schedule are not in it.
           </p>
         )}
         {coverageNotice && (
@@ -312,12 +394,15 @@ export function OnDuty({
             slider's value text already reads these counts. */}
         <div className="duty-status-bar">
           <strong>
-            {provisional ? "Provisional · " : ""}
-            {people.size} {people.size === 1 ? "person" : "people"} on duty ·{" "}
-            {active.length} {active.length === 1 ? "position" : "positions"}
+            {provisional ? "Provisional: " : ""}
+            {active.length > 0
+              ? `${people.size}/${active.length} on duty`
+              : provisional
+                ? "no shifts at this time"
+                : "No shifts at this time"}
           </strong>
           {missing > 0 ? (
-            <span className="tag tag-warn">{missing} uncovered</span>
+            <span className="tag tag-warn">{missing} not covered</span>
           ) : (
             !provisional &&
             active.length > 0 && (
@@ -326,11 +411,6 @@ export function OnDuty({
           )}
         </div>
 
-        {active.length === 0 && (
-          <p className="muted">
-            No shifts at this time in the loaded schedule data.
-          </p>
-        )}
         <div className="onduty-cards-grid">
           {active.map((a) => {
             const external = a.schedule_id === prior?.id;
@@ -339,8 +419,12 @@ export function OnDuty({
               <button
                 key={a.id}
                 type="button"
-                className={`onduty-card${isOpen(a) ? " is-open" : ""}${a.id === selectedId ? " is-selected" : ""}`}
-                style={magnetStyle(a.shift_color_snapshot)}
+                className={`onduty-card${layout === "new" ? ` is-tod ${timeOfDayClass[timeOfDayOf(a)]}` : ""}${isOpen(a) ? " is-open" : ""}${a.id === selectedId ? " is-selected" : ""}`}
+                style={
+                  layout === "classic"
+                    ? magnetStyle(a.shift_color_snapshot)
+                    : undefined
+                }
                 aria-pressed={a.id === selectedId}
                 disabled={disabled || external || !onSelect}
                 onClick={() => onSelect?.(a)}
@@ -355,24 +439,22 @@ export function OnDuty({
                   <span className="cluster">
                     {a.schedule_date < date && (
                       <span className="tag">
-                        {external ? "Previous final" : "Carry-in"}
+                        {external
+                          ? "Schedule before"
+                          : a.actual_start_datetime.slice(0, 10) < date
+                            ? "Began the day before"
+                            : "Listed on the day before"}
                       </span>
                     )}
                     {blocked(a) ? (
                       <span className="tag tag-danger">Blocked</span>
                     ) : overlap ? (
                       <span className="tag tag-warn">Double-booked</span>
-                    ) : isOpen(a) ? (
-                      <span className="tag tag-warn">Open</span>
                     ) : null}
                   </span>
                 </div>
-                <strong>
-                  {isOpen(a) ? "Open shift — needs cover" : employeeLabel(a)}
-                </strong>
-                <span className="display fine-print">
-                  {displayShiftInterval(a)}
-                </span>
+                <strong>{isOpen(a) ? "Open" : employeeLabel(a)}</strong>
+                <span className="display fine-print">{interval(a, date)}</span>
               </button>
             );
           })}

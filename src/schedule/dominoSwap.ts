@@ -1,14 +1,20 @@
-import type { AssignmentIndex } from "../lib/board";
+import {
+  assignmentsInRange,
+  shiftsForRest,
+  type AssignmentIndex,
+} from "../lib/board";
 import type { Employee } from "../lib/employees";
-import { localWeekday, parseLocalDate } from "../lib/localDate";
+import { localWeekday, moveDate, parseLocalDate } from "../lib/localDate";
 import { isActive } from "../lib/records";
 import type { Candidates } from "../lib/scheduleEditor";
 import type { Assignment } from "../lib/schedules";
 import {
   computeCandidateRestContext,
+  daysInARowWith,
   paidOnce,
   prepareRestCalculation,
   workweekRange,
+  type PeriodRange,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 
@@ -21,9 +27,6 @@ export interface DominoChain {
   readonly shiftA: Assignment;
   readonly empBId: string;
   readonly empBName: string;
-  readonly bWeeklyBefore: number;
-  readonly bWeeklyAfter: number;
-  readonly reason: string;
 }
 
 function employeeMatchesShiftBasics(emp: Employee, shift: Assignment): boolean {
@@ -55,13 +58,9 @@ function employeeMatchesShiftBasics(emp: Employee, shift: Assignment): boolean {
   return true;
 }
 
-function restBelowMinimum(
-  rest: { restBeforeMinutes: number | null; restAfterMinutes: number | null },
-  minimum: number,
-): boolean {
+function isInWeek(shift: Assignment, week: PeriodRange): boolean {
   return (
-    (rest.restBeforeMinutes !== null && rest.restBeforeMinutes < minimum) ||
-    (rest.restAfterMinutes !== null && rest.restAfterMinutes < minimum)
+    shift.schedule_date >= week.start && shift.schedule_date < week.endExclusive
   );
 }
 
@@ -69,23 +68,12 @@ function restBelowMinimum(
 // is paid once, as in every other hours total.
 function weekPaidMinutes(
   shifts: readonly Assignment[],
-  weekKey: string,
-  policy: SchedulingPolicy,
+  week: PeriodRange,
 ): number {
   const paid = paidOnce(shifts);
   let total = 0;
-  for (const s of shifts) {
-    if (
-      workweekRange(s.schedule_date, policy.workweekStart)?.start === weekKey
-    ) {
-      total += paid(s);
-    }
-  }
+  for (const s of shifts) if (isInWeek(s, week)) total += paid(s);
   return total;
-}
-
-function heldBy(shift: Assignment, employeeId: string): Assignment {
-  return { ...shift, assigned_employee_id: employeeId, open_shift: false };
 }
 
 /**
@@ -93,21 +81,24 @@ function heldBy(shift: Assignment, employeeId: string): Assignment {
  * `target` has no clean eligible candidates (or only overtime-triggering fits):
  *   Step 1: Employee B covers an unlocked shift `shiftA` currently held by Employee A
  *   Step 2: Employee A (now relieved of `shiftA`) takes `target`
- * This is only a pre-filter. Applying a chain saves both steps as one change,
- * and the server's analysis decides what blocks or needs confirmation.
+ * This is only a pre-filter: `useTwoPersonMoves` has the editor check B, and
+ * puts a chain that does not hold up in `refused` for the next person's turn.
+ * Applying a chain saves both steps as one change, and the server's analysis
+ * decides what blocks or needs confirmation.
  */
 export function findDominoChains(
   target: Assignment,
   candidateRead: Candidates | null,
   roster: AssignmentIndex,
   policy: SchedulingPolicy,
+  /** Ids of chains not to suggest. */
+  refused: ReadonlySet<string> = new Set(),
   maxChains = 2,
 ): readonly DominoChain[] {
   if (!candidateRead || target.locked) return [];
 
-  const targetWeek =
-    workweekRange(target.schedule_date, policy.workweekStart)?.start ?? "";
-  if (!targetWeek) return [];
+  const week = workweekRange(target.schedule_date, policy.workweekStart);
+  if (!week) return [];
   const targetRestCalc = prepareRestCalculation(target, policy);
   const otLimit = policy.weeklyOvertimeThresholdMinutes;
 
@@ -129,7 +120,26 @@ export function findDominoChains(
   );
   if (warnCandidates.length === 0) return [];
 
-  const activeStaff = [...roster.employeesById.values()].filter(isActive);
+  // A shift can start or end the day after its schedule date, so one dated
+  // just outside the week can still share time with a shift in it.
+  const nearFirst = moveDate(week.start, -1);
+  const nearLast = moveDate(week.endInclusive, 1);
+  const shiftsNearWeek = (employeeId: string) =>
+    assignmentsInRange(
+      roster.byPerson.get(employeeId) ?? [],
+      nearFirst,
+      nearLast,
+    );
+
+  // Fewest hours first, so the first person who can cover a shift is the best
+  // choice, and once one person would go over the limit, so would the rest.
+  const activeStaff = [...roster.employeesById.values()]
+    .filter(isActive)
+    .map((emp) => {
+      const near = shiftsNearWeek(emp.id);
+      return { emp, near, before: weekPaidMinutes(near, week) };
+    })
+    .sort((a, b) => a.before - b.before);
 
   const chains: DominoChain[] = [];
   const usedPairs = new Set<string>();
@@ -137,117 +147,112 @@ export function findDominoChains(
   for (const candA of warnCandidates) {
     const empA = roster.employeesById.get(candA.employee_id);
     if (!empA) continue;
-    const shiftsA = roster.byPerson.get(candA.employee_id) ?? [];
+    const shiftsA = shiftsForRest(roster, candA.employee_id);
+    const nearA = shiftsNearWeek(candA.employee_id);
     const aSameDayConflict = candA.warnings.some(
       (w) =>
         w.code === "multiple_shifts_same_day" ||
         w.code === "employee_assignment_overlap",
-    );
-    const aOvertime = candA.warnings.some(
-      (w) => w.code === "projected_overtime",
     );
     // The candidate read's week already pays shared time once.
     const aWeeklyBefore = Math.max(
       0,
       candA.weekly_paid_minutes - candA.added_paid_minutes,
     );
-    const targetForA = heldBy(target, candA.employee_id);
+    const targetForA: Assignment = {
+      ...target,
+      assigned_employee_id: candA.employee_id,
+      open_shift: false,
+    };
 
-    for (const shiftA of shiftsA) {
+    for (const shiftA of nearA) {
       if (shiftA.id === target.id || shiftA.locked) continue;
-      if (
-        workweekRange(shiftA.schedule_date, policy.workweekStart)?.start !==
-        targetWeek
-      )
-        continue;
+      if (!isInWeek(shiftA, week)) continue;
       if (aSameDayConflict && shiftA.schedule_date !== target.schedule_date)
         continue;
-      const remainingA = shiftsA.filter((s) => s.id !== shiftA.id);
-      if (remainingA.some((s) => s.schedule_date === target.schedule_date))
+      const remainingNearA = nearA.filter((s) => s.id !== shiftA.id);
+      if (remainingNearA.some((s) => s.schedule_date === target.schedule_date))
         continue;
       // Recount A's week with `shiftA` gone and `target` added. Time
       // `shiftA` shared with another of A's shifts stays paid.
       const aWeeklyAfter = weekPaidMinutes(
-        [...remainingA, targetForA],
-        targetWeek,
-        policy,
+        [...remainingNearA, targetForA],
+        week,
       );
       if (aWeeklyAfter > otLimit) continue;
 
       // Ensure Employee A has valid rest around `target` once `shiftA` is moved off them.
+      const keptA = shiftsA.filter((s) => s.id !== shiftA.id);
       const restA = computeCandidateRestContext(
         candA.employee_id,
-        remainingA,
+        keptA,
         targetRestCalc,
       );
-      if (restBelowMinimum(restA, policy.minimumRestMinutes)) continue;
+      if (restA.overlap || restA.short) continue;
+      if (
+        shiftA.schedule_date !== target.schedule_date &&
+        daysInARowWith(target.schedule_date, keptA) >
+          policy.maxConsecutiveWorkdays
+      )
+        continue;
 
       const shiftARestCalc = prepareRestCalculation(shiftA, policy);
-      let bestB: {
-        emp: Employee;
-        before: number;
-        after: number;
-      } | null = null;
+      const idWith = (cover: Employee) =>
+        `${candA.employee_id}:${shiftA.id}:${cover.id}`;
+      let bestB: Employee | null = null;
 
-      for (const empB of activeStaff) {
+      for (const { emp: empB, near, before } of activeStaff) {
+        // Anyone whose shifts overlap `shiftA` fails the rest check below, so
+        // it always adds its full paid time here.
+        const after = before + shiftA.shift_paid_minutes_snapshot;
+        if (after > otLimit) break;
         if (
           empB.id === candA.employee_id ||
           empB.id === target.assigned_employee_id
         )
           continue;
-        if (!employeeMatchesShiftBasics(empB, shiftA)) continue;
-
-        const shiftsB = roster.byPerson.get(empB.id) ?? [];
-        if (shiftsB.some((s) => s.schedule_date === shiftA.schedule_date))
-          continue;
-
-        const bBefore = weekPaidMinutes(shiftsB, targetWeek, policy);
-        const bAfter = weekPaidMinutes(
-          [...shiftsB, heldBy(shiftA, empB.id)],
-          targetWeek,
-          policy,
-        );
-        if (bAfter > otLimit) continue;
+        if (refused.has(idWith(empB))) continue;
         if (
           empB.maximum_period === "week" &&
           empB.maximum_paid_minutes !== null &&
-          bAfter > empB.maximum_paid_minutes
+          after > empB.maximum_paid_minutes
         ) {
           continue;
         }
+        if (near.some((s) => s.schedule_date === shiftA.schedule_date))
+          continue;
+        if (!employeeMatchesShiftBasics(empB, shiftA)) continue;
 
+        const shiftsB = shiftsForRest(roster, empB.id);
         const restB = computeCandidateRestContext(
           empB.id,
           shiftsB,
           shiftARestCalc,
         );
-        if (restBelowMinimum(restB, policy.minimumRestMinutes)) continue;
+        if (restB.overlap || restB.short) continue;
+        if (
+          daysInARowWith(shiftA.schedule_date, shiftsB) >
+          policy.maxConsecutiveWorkdays
+        )
+          continue;
 
-        if (!bestB || bBefore < bestB.before) {
-          bestB = { emp: empB, before: bBefore, after: bAfter };
-        }
+        bestB = empB;
+        break;
       }
 
       if (bestB) {
-        const pairKey = `${candA.employee_id}|${bestB.emp.id}`;
+        const pairKey = `${candA.employee_id}|${bestB.id}`;
         if (usedPairs.has(pairKey)) continue;
         usedPairs.add(pairKey);
         chains.push({
-          id: `${candA.employee_id}:${shiftA.id}:${bestB.emp.id}`,
+          id: idWith(bestB),
           empAId: candA.employee_id,
           empAName: candA.display_name,
           aWeeklyBefore,
           aWeeklyAfter,
           shiftA,
-          empBId: bestB.emp.id,
-          empBName: bestB.emp.display_name,
-          bWeeklyBefore: bestB.before,
-          bWeeklyAfter: bestB.after,
-          reason: !aSameDayConflict
-            ? `Avoids overtime for ${candA.display_name}`
-            : aOvertime
-              ? `Clears same-day conflict and overtime for ${candA.display_name}`
-              : `Clears same-day conflict for ${candA.display_name}`,
+          empBId: bestB.id,
+          empBName: bestB.display_name,
         });
         if (chains.length >= maxChains) return chains;
       }

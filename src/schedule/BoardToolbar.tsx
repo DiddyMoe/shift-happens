@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import { MenuChevron, Popover } from "../Popover";
 import { displayLocalDate } from "../lib/localDate";
 import type { useBoardNavigation } from "./useBoardNavigation";
@@ -120,29 +120,20 @@ function PeriodControls({ navigation, preferences, gridView }: PeriodProps) {
   );
 }
 
-export interface BrushOption {
-  readonly key: string;
-  readonly label: string;
-  readonly count: number;
-}
-
 interface ToolbarProps extends PeriodProps {
   filters: Omit<ReturnType<typeof useBoardRows>, "rows" | "matchingStaff">;
-  readOnly: boolean;
   overlay: { loading: boolean };
   filterInputRef?: RefObject<HTMLInputElement | null> | undefined;
-  brushMode?: string | null | undefined;
-  brushOptions?: readonly BrushOption[] | undefined;
-  onBrushChange?: ((next: string | null) => void) | undefined;
+  stamping?: boolean | undefined;
+  onToggleStamps?: (() => void) | undefined;
   benchOpen?: boolean | undefined;
   onToggleBench?: (() => void) | undefined;
-  callOffOpen?: boolean | undefined;
   onOpenCallOff?: (() => void) | undefined;
   handoffClockMode?: boolean | undefined;
   onHandoffClockMode?: ((clock: boolean) => void) | undefined;
 }
 
-function QuickFillIcon() {
+function StampIcon() {
   return (
     <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">
       <path
@@ -179,15 +170,12 @@ export function BoardToolbar({
   preferences,
   filters,
   gridView,
-  readOnly,
   overlay,
   filterInputRef,
-  brushMode = null,
-  brushOptions = [],
-  onBrushChange,
+  stamping = false,
+  onToggleStamps,
   benchOpen = false,
   onToggleBench,
-  callOffOpen = false,
   onOpenCallOff,
   handoffClockMode = false,
   onHandoffClockMode,
@@ -207,15 +195,13 @@ export function BoardToolbar({
     setCardStyle,
     multiWeekLayout,
     setMultiWeekLayout,
-  } = preferences;
-  const {
-    filterText,
-    setFilter,
     quickFilter,
     setQuickFilter,
     hideEmpty,
     setHideEmpty,
-  } = filters;
+  } = preferences;
+  const { filterText, setFilter } = filters;
+  const allShiftsButton = useRef<HTMLButtonElement>(null);
   const hasBoardFilters =
     filterText.trim() !== "" || quickFilter !== "all" || hideEmpty;
   const isMultiWeek = horizon === "4w" || horizon === "6w";
@@ -249,14 +235,14 @@ export function BoardToolbar({
               aria-pressed={!handoffClockMode}
               onClick={() => onHandoffClockMode(false)}
             >
-              24h timeline &amp; scrubber
+              All shifts
             </button>
             <button
               type="button"
               aria-pressed={handoffClockMode}
               onClick={() => onHandoffClockMode(true)}
             >
-              Cross-schedule clock
+              On duty
             </button>
           </div>
         )}
@@ -294,6 +280,7 @@ export function BoardToolbar({
             ).map(([val, label]) => (
               <button
                 key={val}
+                ref={val === "all" ? allShiftsButton : undefined}
                 type="button"
                 aria-pressed={quickFilter === val}
                 onClick={() => setQuickFilter(val)}
@@ -311,6 +298,9 @@ export function BoardToolbar({
               setFilter("");
               setQuickFilter("all");
               setHideEmpty(false);
+              // This button goes away with the filters. In the filter box,
+              // the board's one-key shortcuts would be typed instead.
+              allShiftsButton.current?.focus();
             }}
           >
             Reset
@@ -318,35 +308,29 @@ export function BoardToolbar({
         )}
 
         {/* Zone 2: Plain-language editing actions (separated from filters) */}
-        {((view === "employees" && !readOnly && onBrushChange) ||
-          onOpenCallOff) && (
+        {(onToggleStamps || onOpenCallOff) && (
           <>
             <span className="board-tb-sep" aria-hidden="true" />
-            {view === "employees" && !readOnly && onBrushChange && (
+            {onToggleStamps && (
               <button
                 type="button"
                 className="btn btn-sm board-tb-btn"
-                aria-pressed={brushMode !== null}
-                onClick={() =>
-                  onBrushChange(
-                    brushMode !== null
-                      ? null
-                      : (brushOptions[0]?.key ?? "__any__"),
-                  )
-                }
-                title="Quick-fill mode (B) — click empty staff cells to assign open shifts fast"
+                aria-pressed={stamping}
+                onClick={onToggleStamps}
+                title="Stamp open shifts onto people (B)"
+                data-stamps-start
               >
-                <QuickFillIcon />
-                <span>Quick-fill</span>
+                <StampIcon />
+                <span>Stamp open shifts</span>
               </button>
             )}
             {onOpenCallOff && (
               <button
                 type="button"
                 className="btn btn-sm board-tb-btn"
-                aria-pressed={callOffOpen}
                 onClick={onOpenCallOff}
-                title="Find compliant replacements for an absent staff member"
+                title="Someone cannot come in: find who can take the shift"
+                data-call-off
               >
                 Cover call-off
               </button>

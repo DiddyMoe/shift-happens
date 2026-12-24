@@ -1,327 +1,372 @@
 @layer components {
-  /* ---------- Workload Fairness & Equity view ---------- */
+  /* ---------- Fairness: everyone in one table ---------- */
   .fairness-view {
-    display: grid;
-    gap: 14px;
+    --fair-cell: 20px;
+    --fair-gap: 1.5px;
+    --fair-track: 92px;
+    --fair-row: 44px;
+    --fair-empty: color-mix(in oklab, var(--ink) 8%, var(--board));
+    --fair-mark: color-mix(in oklab, var(--ink) 52%, var(--board));
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    min-height: 0;
+    padding-top: 10px;
+    container: fairness / inline-size;
   }
-  .fairness-scope-bar {
+  .fairness-view[data-weeks="4"] {
+    --fair-cell: 10px;
+  }
+  .fairness-view[data-weeks="5"],
+  .fairness-view[data-weeks="6"] {
+    --fair-cell: 8px;
+    --fair-track: 70px;
+  }
+  /* The table fills the window and scrolls in its own box, not the page. */
+  .board:not(.has-grid) > .fairness-view {
+    height: calc(100dvh - 146px);
+    min-height: 460px;
+  }
+  /* The classic board shows no second toolbar row here. */
+  :root[data-layout="classic"] .board:not(.has-grid) > .fairness-view {
+    height: calc(100dvh - 120px);
+  }
+  .fairness-heading {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 25px;
+    font-weight: 700;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+  .fairness-tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px 16px;
+    gap: 6px 8px;
   }
-  .fairness-scope-pill {
-    border-color: color-mix(in oklab, var(--marker) 40%, transparent);
-    background: var(--info-soft);
-    color: var(--marker);
-  }
-  .fairness-kpis {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 10px;
-  }
-  .fairness-kpi {
-    display: grid;
-    gap: 4px;
-    padding: 12px 14px;
-    border: 1px solid color-mix(in oklab, var(--rule) 75%, transparent);
-    border-radius: 10px;
-    background: var(--board);
-  }
-  .fairness-kpi-top {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .fairness-kpi-label {
-    color: var(--ink-3);
-    font-size: 11.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-  .fairness-kpi-value {
-    font-family: var(--font-display);
-    font-size: 22px;
-    font-weight: 700;
-    line-height: 1.1;
-    font-variant-numeric: tabular-nums;
-  }
-  .fairness-kpi-value.is-danger {
-    color: var(--danger);
-  }
-  .fairness-kpi-value.is-ok {
-    color: var(--ok);
-  }
-  .fairness-kpi-sub {
+  .fairness-tools > p {
+    flex: 1 1 300px;
+    margin: 0;
     color: var(--ink-2);
-    font-size: 12px;
+    font-size: 13px;
+  }
+  .fairness-view > .notice {
+    margin: 0;
   }
 
-  /* Interactive Distribution Strip (Tufte / Munzner Dot-Plot) */
-  .fairness-strip-wrap {
-    margin-top: 4px;
-    display: grid;
-    gap: 2px;
-  }
-  .fairness-strip-track {
-    position: relative;
-    height: 28px;
-    display: flex;
-    align-items: center;
-  }
-  .fairness-strip-rail {
-    width: 100%;
-    height: 2px;
-    border-radius: 999px;
-    background: var(--rule);
-  }
-  .fairness-strip-ref {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    width: 0;
-    border-left: 1.5px dashed var(--ink-3);
-    pointer-events: none;
-  }
-  /* 24x24px WCAG 2.2 SC 2.5.8 hit target wrapping a crisp 10px visual dot */
-  .fairness-dot {
-    --dot-bg: var(--marker);
-    position: absolute;
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    transform: translate(-50%, -50%);
-    cursor: pointer;
-  }
-  .fairness-dot::after {
-    content: "";
-    width: 10px;
-    height: 10px;
-    border-radius: 999px;
-    border: 1.5px solid var(--board);
-    background: var(--dot-bg);
-    transition:
-      transform 120ms ease,
-      box-shadow 120ms ease;
-  }
-  .fairness-dot:hover {
-    z-index: 2;
-  }
-  .fairness-dot:hover::after {
-    transform: scale(1.3);
-  }
-  .fairness-dot.is-active {
-    z-index: 3;
-  }
-  .fairness-dot.is-active::after {
-    transform: scale(1.45);
-    box-shadow: 0 0 0 2px var(--highlight);
-  }
-  .fairness-dot.is-ok {
-    --dot-bg: var(--ok);
-  }
-  .fairness-dot.is-marker {
-    --dot-bg: var(--marker);
-  }
-  .fairness-dot.is-warn {
-    --dot-bg: var(--warn);
-  }
-  .fairness-dot.is-danger {
-    --dot-bg: var(--danger);
-  }
-  .fairness-dot.is-muted {
-    --dot-bg: var(--ink-3);
-  }
-  .fairness-strip-axis {
-    display: flex;
-    justify-content: space-between;
-    font-size: 10.5px;
-    color: var(--ink-3);
-    font-variant-numeric: tabular-nums;
-  }
-
+  /* Positioned, so hidden text inside it cannot widen the page. */
   .fairness-table-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
     overflow: auto;
     overscroll-behavior-x: none;
-    border: 1px solid var(--rule);
-    border-radius: 10px;
-    background: var(--board);
-  }
-  :root[data-theme^="high-contrast"] .fairness-table-wrap,
-  :root[data-theme^="high-contrast"] .fairness-kpi {
-    border-color: var(--rule-strong);
   }
   .fairness-table {
     width: 100%;
-    min-width: 780px;
-    border-collapse: collapse;
-    font-size: 13px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
   }
-  .fairness-table th,
-  .fairness-table td {
-    padding: 8px 10px;
-    border-bottom: 1px solid color-mix(in oklab, var(--rule) 58%, transparent);
+  .fairness-table :is(th, td) {
+    padding: 0 10px;
     text-align: left;
-    vertical-align: middle;
-  }
-  .fairness-table thead th {
-    background: var(--board-2);
-    border-bottom-color: var(--rule);
-    font-weight: 650;
-  }
-  .fairness-table th.is-num,
-  .fairness-table td.is-num {
-    text-align: right;
-  }
-  .fairness-table thead th.is-sorted {
-    background: var(--highlight-soft);
-    color: var(--highlight-ink);
-  }
-  .fairness-col-ref {
-    font-weight: 400;
-    font-size: 10.5px;
-    color: var(--ink-3);
-  }
-  .fairness-sort-btn.is-num {
-    justify-content: flex-end;
-    width: 100%;
-  }
-  .fairness-metric-cell {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-  .fairness-ref-track {
-    position: relative;
-    width: 100%;
-    max-width: 112px;
-    height: 6px;
-    border-radius: 999px;
-    background: color-mix(in oklab, var(--rule) 55%, var(--board-2));
-    overflow: visible;
-  }
-  .fairness-ref-track.is-metric {
-    width: 56px;
-  }
-  .fairness-ref-fill {
-    display: block;
-    height: 100%;
-    border-radius: 999px;
-    background: var(--marker);
-  }
-  .fairness-ref-fill.is-ok {
-    background: var(--ok);
-  }
-  .fairness-ref-fill.is-warn {
-    background: var(--warn);
-  }
-  .fairness-ref-fill.is-danger {
-    background: var(--danger);
-  }
-  .fairness-ref-fill.is-night {
-    background: var(--ink-2);
-  }
-  .fairness-ref-tick {
-    position: absolute;
-    top: -2px;
-    bottom: -2px;
-    width: 1.5px;
-    background: var(--ink-2);
-    opacity: 0.78;
-    pointer-events: none;
-  }
-  .fairness-ref-tick.is-dashed {
-    width: 0;
-    background: transparent;
-    border-left: 1.5px dashed var(--ink-2);
-  }
-  .fairness-min-note {
-    font-size: 11px;
-    color: var(--warn);
-    font-weight: 600;
-  }
-  .fairness-outlier {
-    color: var(--warn);
-    font-weight: 700;
-  }
-  .fairness-strain-pill {
-    display: inline-block;
-    padding: 1px 7px;
-    border-radius: 999px;
-    font-size: 11.5px;
-    font-weight: 650;
     white-space: nowrap;
   }
-  .fairness-strain-pill.is-danger {
-    background: var(--danger-soft);
-    color: var(--danger);
+  .fairness-table small {
+    display: block;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 1.25;
   }
-  .fairness-strain-pill.is-warn {
-    background: var(--warn-soft);
-    color: var(--warn);
+  .fairness-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding-block: 0 4px;
+    background: var(--board);
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 1.25;
+    vertical-align: bottom;
   }
-  .fairness-strain-pill.is-ok {
-    background: var(--ok-soft);
-    color: var(--ok);
-  }
-  .fairness-strain-pill.is-muted {
-    color: var(--ink-3);
-  }
-  .fairness-row {
-    cursor: pointer;
-    transition: background-color 110ms ease;
-  }
-  .fairness-row:hover {
-    background: var(--board-2);
-  }
-  .fairness-row.is-focused {
-    background: var(--highlight-soft);
-    box-shadow: inset 3px 0 0 var(--highlight);
-  }
-  .fairness-sort-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+  .fairness-table thead button {
+    display: block;
+    min-height: 28px;
+    margin-left: -10px;
+    padding: 4px 10px;
     border: 0;
-    padding: 0;
-    background: transparent;
+    border-radius: 6px;
+    background: none;
     color: inherit;
     font: inherit;
+    text-align: left;
     cursor: pointer;
   }
-  .fairness-sort-caret {
-    color: var(--ink-3);
-    font-size: 11px;
+  .fairness-table thead button:hover {
+    background: var(--cell-hover);
   }
-  .fairness-staff-btn {
-    font-weight: 650;
-    margin-right: 6px;
+  .fairness-table thead th.is-on button {
+    background: var(--highlight);
+    color: var(--on-highlight);
   }
-  .fairness-group-pill {
+  .fairness-table thead th.is-on small {
+    color: inherit;
+  }
+  .fairness-caret {
     display: inline-block;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--board-2);
-    border: 1px solid var(--rule);
-    color: var(--ink-2);
-    font-size: 11px;
+    width: 1em;
+    margin-left: 3px;
+  }
+  .fairness-table tbody :is(th, td) {
+    height: var(--fair-row);
+    border-top: 1px solid var(--cell-line);
+  }
+  .fairness-table tbody tr:not(.is-empty) {
+    cursor: pointer;
+  }
+  .fairness-table tbody tr:not(.is-empty):hover {
+    --board: var(--cell-hover);
+    background: var(--cell-hover);
+  }
+  .fairness-table tbody td.is-on {
+    background: var(--highlight-soft);
+  }
+  /* The names stay put when a narrow window scrolls the table sideways. */
+  .fairness-table tr > th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding-left: 2px;
+    background: var(--board);
+  }
+  .fairness-table thead tr > th:first-child {
+    z-index: 3;
+  }
+  .fairness-table tbody th button {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font-size: 14.5px;
     font-weight: 600;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
   }
-  .fairness-hours-cell {
-    display: grid;
-    gap: 4px;
-    min-width: 140px;
+  .fairness-table tbody tr:hover th button {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
-  .fairness-hours-text {
-    font-variant-numeric: tabular-nums;
+  .fairness-table tbody th small {
+    line-height: 1.15;
+  }
+
+  /* Each person's days, seven to a group. */
+  .fairness-strip {
+    display: flex;
+    gap: 7px;
+  }
+  .fairness-strip > span {
+    display: flex;
+    gap: var(--fair-gap);
+  }
+  .fairness-strip i,
+  .fairness-strip-head i {
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
+    border-radius: 2px;
+  }
+  .fairness-strip i {
+    width: var(--fair-cell);
+    height: 22px;
+    background-color: var(--fair-empty);
+  }
+  .fairness-strip i.hatch-off {
+    background-color: transparent;
+  }
+  .fairness-strip i.is-blank {
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--cell-line);
+  }
+  /* A little stronger than the cards: these are small marks without text. */
+  .fairness-view {
+    --fair-day: color-mix(in oklab, var(--tod-day), var(--tod-day-line) 30%);
+    --fair-evening: color-mix(
+      in oklab,
+      var(--tod-eve),
+      var(--tod-eve-line) 48%
+    );
+    --fair-night: var(--tod-nig);
+  }
+  :is(.fairness-strip, .fairness-strip-head) .tod-day {
+    background: var(--fair-day);
+  }
+  :is(.fairness-strip, .fairness-strip-head) .tod-evening {
+    background: var(--fair-evening);
+  }
+  :is(.fairness-strip, .fairness-strip-head) .tod-night {
+    background: var(--fair-night);
+    box-shadow: inset 0 0 0 1px var(--tod-nig-line);
+  }
+  .fairness-strip i > s {
+    position: absolute;
+    inset: 50% 0 0;
+    border-top: 2px solid var(--board);
+    border-radius: 0 0 2px 2px;
+  }
+  .fairness-strip i.is-cut::before {
+    content: "";
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    left: -5px;
+    width: 2px;
+    background: var(--ink);
+  }
+  .fairness-strip-head small {
+    display: flex;
+    gap: 10px;
+    margin-top: 2px;
+  }
+  .fairness-strip-head small > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .fairness-strip-head i {
+    width: 10px;
+    height: 10px;
+  }
+
+  .fairness-hours {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .fairness-track {
+    flex: none;
+    width: var(--fair-track);
+    height: 10px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--fair-empty);
+  }
+  .fairness-track.is-none {
+    visibility: hidden;
+  }
+  .fairness-track > s {
+    display: block;
+    height: 100%;
+    background: var(--fair-mark);
+  }
+  .fairness-table .is-low {
+    color: var(--warn);
+  }
+
+  .fairness-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .fairness-count > b {
+    min-width: 20px;
+    text-align: right;
+  }
+  .fairness-count > b.is-zero,
+  .fairness-none {
+    color: var(--ink-3);
+    font-weight: 400;
+  }
+  .fairness-none {
+    display: inline-block;
+    min-width: 20px;
+    text-align: right;
+  }
+  .fairness-table td:last-child .fairness-none {
+    min-width: 0;
+  }
+  /* One mark for each shift. */
+  .fairness-marks {
+    --mark: 5px;
+    display: inline-flex;
+    gap: 2px;
+  }
+  .fairness-marks > i {
+    width: var(--mark);
+    height: 14px;
+    border-radius: 1.5px;
+    background: var(--mark-ink);
+  }
+  .fairness-marks.is-weekend {
+    --mark: 8px;
+    --mark-ink: var(--fair-mark);
+  }
+  .fairness-marks.is-evening {
+    --mark-ink: var(--fair-evening);
+  }
+  /* The night edge color shows on dark boards, where the fill does not. */
+  .fairness-marks.is-night {
+    --mark-ink: var(--tod-nig-line);
+  }
+  .fairness-view:is([data-weeks="4"], [data-weeks="5"]) .fairness-marks {
+    --mark: 4px;
+  }
+  .fairness-view[data-weeks="6"] .fairness-marks {
+    --mark: 3px;
+  }
+  .fairness-view:is([data-weeks="4"], [data-weeks="5"], [data-weeks="6"])
+    .fairness-marks.is-weekend {
+    --mark: 5px;
+  }
+
+  /* Six weeks still fit beside the counts at 1180 pixels. */
+  @container fairness (width < 1200px) {
+    .fairness-table :is(th, td) {
+      padding-inline: 7px;
+    }
+    .fairness-table thead button {
+      margin-left: -7px;
+      padding-inline: 7px;
+    }
+    .fairness-hours {
+      gap: 7px;
+    }
+    .fairness-track {
+      width: 44px;
+    }
+    .fairness-count {
+      gap: 7px;
+    }
+    .fairness-view:is([data-weeks="5"], [data-weeks="6"]) .fairness-strip {
+      --fair-cell: 6px;
+      --fair-gap: 1px;
+    }
+    .fairness-view:is([data-weeks="4"], [data-weeks="5"], [data-weeks="6"])
+      .fairness-marks {
+      --mark: 3px;
+      gap: 1px;
+    }
+    .fairness-view[data-weeks="6"] .fairness-marks:is(.is-evening, .is-night) {
+      --mark: 2px;
+    }
+  }
+
+  /* Windows contrast themes drop fills, which are all these marks have. */
+  @media (forced-colors: active) {
+    :is(.fairness-strip, .fairness-strip-head, .fairness-marks) i,
+    .fairness-track {
+      forced-color-adjust: none;
+    }
+    .fairness-table th.is-on button {
+      outline: 2px solid Highlight;
+    }
   }
 }

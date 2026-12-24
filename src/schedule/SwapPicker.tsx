@@ -1,25 +1,41 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import {
   type AssignmentIndex,
-  employeeLabel,
-  positionWithSlot,
   boardShiftClock,
+  employeeLabel,
+  positionLabel,
+  positionWithSlot,
   shiftClock,
+  shiftsForRest,
 } from "../lib/board";
 import { formatHours } from "../lib/duration";
-import { displayLocalDate } from "../lib/localDate";
-import { shiftNameHasClock } from "../lib/shiftTime";
-import { colorStyle } from "../lib/magnetColor";
+import { dayTitle } from "../lib/handoffWeeks";
 import {
   computeCandidateRestContext,
+  daysInARowWith,
   prepareRestCalculation,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 import type { Assignment } from "../lib/schedules";
+import { shortNames } from "../lib/shortNames";
 import { plural } from "../lib/text";
 
 const SWAP_PAGE_SIZE = 24;
 const BLOCKED_PAGE_SIZE = 16;
+
+/** The warnings a row already shows: an overlap in its heading, days in a row
+ * beside the name. The editor has no warning for a short rest. */
+function shownCodes(preview: SwapEntry["preview"]): readonly string[] {
+  if (!preview) return [];
+  return [
+    ...(preview.tier === 3
+      ? ["employee_assignment_overlap", "multiple_shifts_same_day"]
+      : []),
+    ...(preview.rowDays || preview.otherDays
+      ? ["max_consecutive_workdays"]
+      : []),
+  ];
+}
 
 function createSwapSearch() {
   const cache = new WeakMap<Assignment, string>();
@@ -30,6 +46,7 @@ function createSwapSearch() {
         shift.open_shift ? "Open shift" : employeeLabel(shift),
         positionWithSlot(shift),
         shift.schedule_date,
+        dayTitle(shift.schedule_date),
         shiftClock(shift),
         boardShiftClock(shift),
         shift.shift_name_snapshot,
@@ -44,62 +61,49 @@ function createSwapSearch() {
   };
 }
 
-function rowsByEmployee(rows: readonly Assignment[]) {
-  const byEmployee = new Map<string, Assignment[]>();
-  for (const item of rows) {
-    const id = item.assigned_employee_id;
-    if (!id) continue;
-    const list = byEmployee.get(id);
-    if (list) list.push(item);
-    else byEmployee.set(id, [item]);
-  }
-  return byEmployee;
+/** The days in a row that taking `gets` for `gives` leads to, if too many. */
+function tooManyDays(
+  gets: Assignment,
+  gives: Assignment,
+  kept: readonly Assignment[],
+  policy: SchedulingPolicy,
+): number | null {
+  const date = gets.schedule_date;
+  // The same days as before.
+  if (
+    gives.schedule_date === date ||
+    kept.some((s) => s.schedule_date === date)
+  )
+    return null;
+  const days = daysInARowWith(date, kept);
+  return days > policy.maxConsecutiveWorkdays ? days : null;
 }
 
+// `rowRest` is prepared for the shift being traded, and `rowKept` is what the
+// person giving it up keeps. Both are the same whichever shift it goes for.
 function swapRestPreview(
-  row: Assignment,
+  rowRest: ReturnType<typeof prepareRestCalculation>,
+  rowKept: readonly Assignment[],
   other: Assignment,
-  byEmployee: ReadonlyMap<string, readonly Assignment[]>,
-  policy: SchedulingPolicy,
+  roster: AssignmentIndex,
 ) {
-  // Rest only depends on the two people's own shifts. After the swap, those
-  // are their current shifts other than the two being traded, plus the two.
-  const nearby = [row, other];
-  for (const id of new Set([
-    row.assigned_employee_id,
-    other.assigned_employee_id,
-  ])) {
-    if (!id) continue;
-    for (const item of byEmployee.get(id) ?? [])
-      if (item.id !== row.id && item.id !== other.id) nearby.push(item);
-  }
-  const simulated = nearby.map((item) => {
-    if (item.id === row.id) {
-      return {
-        ...item,
-        assigned_employee_id: other.assigned_employee_id,
-        open_shift: other.open_shift,
-      };
-    }
-    if (item.id === other.id) {
-      return {
-        ...item,
-        assigned_employee_id: row.assigned_employee_id,
-        open_shift: row.open_shift,
-      };
-    }
-    return item;
-  });
+  const { targetShift: row, policy } = rowRest;
   let overlap = false;
   let short = false;
   let rowRestMin: number | null = null;
   let otherRestMin: number | null = null;
+  let rowDays: number | null = null;
+  let otherDays: number | null = null;
   if (other.assigned_employee_id) {
+    const otherKept = shiftsForRest(roster, other.assigned_employee_id).filter(
+      (item) => item.id !== other.id,
+    );
     const ctx = computeCandidateRestContext(
       other.assigned_employee_id,
-      simulated,
-      prepareRestCalculation(row, policy),
+      otherKept,
+      rowRest,
     );
+    otherDays = tooManyDays(row, other, otherKept, policy);
     const mins = [ctx.restBeforeMinutes, ctx.restAfterMinutes].filter(
       (v): v is number => v !== null,
     );
@@ -107,10 +111,12 @@ function swapRestPreview(
     if (ctx.overlap) overlap = true;
     else if (ctx.short) short = true;
   }
+  if (row.assigned_employee_id)
+    rowDays = tooManyDays(other, row, rowKept, policy);
   if (!overlap && row.assigned_employee_id) {
     const ctx = computeCandidateRestContext(
       row.assigned_employee_id,
-      simulated,
+      rowKept,
       prepareRestCalculation(other, policy),
     );
     const mins = [ctx.restBeforeMinutes, ctx.restAfterMinutes].filter(
@@ -123,35 +129,33 @@ function swapRestPreview(
   const deltaMin =
     other.shift_paid_minutes_snapshot - row.shift_paid_minutes_snapshot;
   const samePos = other.shift_position_id === row.shift_position_id;
-  if (overlap)
-    return {
-      tier: 3 as const,
-      label: "Overlap",
-      tone: "tag-danger" as const,
-      rowRestMin,
-      otherRestMin,
-      deltaMin,
-      samePos,
-    };
-  if (short)
-    return {
-      tier: 2 as const,
-      label: "Short rest",
-      tone: "tag-warn" as const,
-      rowRestMin,
-      otherRestMin,
-      deltaMin,
-      samePos,
-    };
   return {
-    tier: 1 as const,
-    label: "Rest OK",
-    tone: "tag-ok" as const,
+    tier: overlap
+      ? (3 as const)
+      : short || rowDays || otherDays
+        ? (2 as const)
+        : (1 as const),
+    rowDays,
+    otherDays,
     rowRestMin,
     otherRestMin,
     deltaMin,
     samePos,
   };
+}
+
+/** "Jo: 2 h more, 15.5 h rest, 6 days in a row" */
+function tradeText(
+  name: string,
+  delta: number,
+  rest: number | null,
+  days: number | null,
+) {
+  const hours = delta
+    ? `${formatHours(Math.abs(delta))} ${delta > 0 ? "more" : "less"}`
+    : "same hours";
+  const gap = rest !== null && rest > 0 ? formatHours(rest) : "no";
+  return `${name}: ${hours}${rest === null ? "" : `, ${gap} rest`}${days ? `, ${days} days in a row` : ""}`;
 }
 
 type SwapEntry = {
@@ -174,11 +178,9 @@ function groupCount(shown: number, total: number) {
   return shown < total ? `${shown} of ${total}` : String(total);
 }
 
-/**
- * #29 Bilateral Shift Swap Workbench:
- * Pinned header for the shift being traded, same-position filter, 3-tier ranking
- * (recommended / short rest / collapsed overlaps), and 2-person hours+rest summary.
- */
+/** Every shift this one can trade places with: first those with enough rest
+ * and no long run of days, then the others, then overlaps. The panel around it
+ * names the shift. */
 export function SwapPicker({
   row,
   roster,
@@ -190,7 +192,8 @@ export function SwapPicker({
   roster: AssignmentIndex;
   policy?: SchedulingPolicy | undefined;
   disabled: boolean;
-  onSwap: (target: Assignment) => void;
+  /** With the codes of the warnings that were on screen. */
+  onSwap: (target: Assignment, shown: readonly string[]) => void;
 }) {
   const { findRosterIds, rows: swapTargets } = roster;
   const [swapSearch, setSwapSearch] = useState("");
@@ -200,7 +203,10 @@ export function SwapPicker({
   const [blockedLimit, setBlockedLimit] = useState(BLOCKED_PAGE_SIZE);
 
   const swapText = useMemo(() => createSwapSearch(), []);
-  const byEmployee = useMemo(() => rowsByEmployee(swapTargets), [swapTargets]);
+  const short = useMemo(
+    () => shortNames([...roster.employeesById.values()]),
+    [roster.employeesById],
+  );
   // Rate every possible trade once. Typing and the role filter only narrow
   // these results; the search runs a render behind so typing stays smooth.
   const rated = useMemo(() => {
@@ -208,6 +214,11 @@ export function SwapPicker({
     const caut: SwapEntry[] = [];
     const blk: SwapEntry[] = [];
     if (row.locked) return { rec, caut, blk };
+    const rowRest = policy ? prepareRestCalculation(row, policy) : null;
+    const rowKept = shiftsForRest(
+      roster,
+      row.assigned_employee_id ?? "",
+    ).filter((item) => item.id !== row.id);
     for (const other of swapTargets) {
       if (other.id === row.id || other.locked) continue;
       if (
@@ -215,8 +226,8 @@ export function SwapPicker({
         other.open_shift === row.open_shift
       )
         continue;
-      const preview = policy
-        ? swapRestPreview(row, other, byEmployee, policy)
+      const preview = rowRest
+        ? swapRestPreview(rowRest, rowKept, other, roster)
         : null;
       const entry = { other, preview };
       if (preview?.tier === 3) blk.push(entry);
@@ -226,7 +237,7 @@ export function SwapPicker({
     rec.sort(byFit);
     caut.sort(byFit);
     return { rec, caut, blk };
-  }, [swapTargets, byEmployee, row, policy]);
+  }, [swapTargets, roster, row, policy]);
 
   const query = useDeferredValue(swapSearch);
   const matches = useMemo(() => {
@@ -262,179 +273,137 @@ export function SwapPicker({
   const blocked = matches.blk;
   const totalVisible = matches.rec.length + matches.caut.length;
 
-  const renderCard = ({ other, preview }: SwapEntry) => {
-    const giver = row.open_shift ? "Open shift" : employeeLabel(row);
-    const receiver = other.open_shift ? "Open shift" : employeeLabel(other);
+  const shortName = (shift: Assignment) =>
+    short.get(shift.assigned_employee_id ?? "") ?? employeeLabel(shift);
+  const renderRow = ({ other, preview }: SwapEntry) => {
+    const who = other.open_shift ? "Open shift" : employeeLabel(other);
+    const what = `${positionWithSlot(other)}, ${dayTitle(other.schedule_date)}, ${shiftClock(other)}`;
+    const trade = preview
+      ? [
+          !other.open_shift &&
+            tradeText(
+              shortName(other),
+              -preview.deltaMin,
+              preview.otherRestMin,
+              preview.otherDays,
+            ),
+          !row.open_shift &&
+            tradeText(
+              shortName(row),
+              preview.deltaMin,
+              preview.rowRestMin,
+              preview.rowDays,
+            ),
+        ].filter(Boolean)
+      : [];
     return (
-      <div
-        key={other.id}
-        className="swap-row"
-        style={colorStyle("--swatch", other.shift_color_snapshot)}
-      >
-        <div className="swap-row-main">
-          <div className="swap-row-top">
-            <strong>{receiver}</strong>
-            <span className="fine-print">
-              {displayLocalDate(other.schedule_date)}
-            </span>
-            {preview && (
-              <span className={`tag ${preview.tone}`}>{preview.label}</span>
-            )}
-            {preview?.samePos && (
-              <span className="tag tag-info">Same role</span>
-            )}
-          </div>
-          <div className="swap-row-meta">
-            <span className="cand-rest-seg">{positionWithSlot(other)}</span>
-            <span className="cand-rest-seg">{other.shift_name_snapshot}</span>
-            {!shiftNameHasClock(
-              other.shift_name_snapshot,
-              other.actual_start_datetime.slice(11, 16),
-              other.actual_end_datetime.slice(11, 16),
-            ) && (
-              <span className="cand-rest-seg display">
-                {boardShiftClock(other)}
-              </span>
-            )}
-          </div>
-          {preview && (
-            <div className="fine-print" style={{ marginTop: 3 }}>
-              {giver}:{" "}
-              {preview.deltaMin === 0
-                ? `${formatHours(0)} change`
-                : `${preview.deltaMin > 0 ? "+" : "−"}${formatHours(Math.abs(preview.deltaMin))}`}
-              {preview.rowRestMin !== null
-                ? ` (${formatHours(Math.max(0, preview.rowRestMin))} rest)`
-                : ""}
-              {" · "}
-              {receiver}:{" "}
-              {preview.deltaMin === 0
-                ? `${formatHours(0)} change`
-                : `${preview.deltaMin < 0 ? "+" : "−"}${formatHours(Math.abs(preview.deltaMin))}`}
-              {preview.otherRestMin !== null
-                ? ` (${formatHours(Math.max(0, preview.otherRestMin))} rest)`
-                : ""}
-            </div>
-          )}
+      <li key={other.id} className="as-row as-swap-row">
+        <div>
+          <b>{who}</b>
+          <span>{what}</span>
+          {trade.length > 0 && <small>{trade.join(". ")}</small>}
         </div>
         <button
           type="button"
-          className={`btn btn-sm cand-quick-assign${preview?.tier === 1 ? " btn-primary" : ""}`}
-          aria-label={`Swap with ${receiver} · ${positionWithSlot(other)} · ${other.shift_name_snapshot} · ${displayLocalDate(other.schedule_date)} · ${boardShiftClock(other)}`}
-          disabled={disabled}
-          onClick={() => onSwap(other)}
+          className="btn btn-sm"
+          aria-label={`Swap with ${who}, ${what}`}
+          aria-disabled={disabled || undefined}
+          onClick={(event) => {
+            // The second click of a double click would answer the next question.
+            if (!disabled && event.detail <= 1)
+              onSwap(other, shownCodes(preview));
+          }}
         >
           Swap
         </button>
-      </div>
+      </li>
     );
   };
 
   return (
     <div className="swap-picker">
-      {/* Pinned Give Shift Context */}
-      <div
-        className="panel-quiet"
-        style={{
-          padding: "8px 10px",
-          marginBottom: 8,
-          borderLeft: "3px solid var(--accent)",
-        }}
-      >
-        <div className="fine-print">Shift being traded</div>
-        <strong>
-          {row.open_shift ? "Open shift" : employeeLabel(row)} ·{" "}
-          {positionWithSlot(row)} · {displayLocalDate(row.schedule_date)} (
-          {boardShiftClock(row)} ·{" "}
-          {formatHours(row.shift_paid_minutes_snapshot)})
-        </strong>
-      </div>
-
-      <div className="cluster" style={{ marginBottom: 8 }}>
-        <div className="cand-search" style={{ flex: 1 }}>
-          <input
-            type="search"
-            placeholder="Search by staff, position, or date…"
-            aria-label="Search shift to swap with"
-            value={swapSearch}
-            onChange={(e) => {
-              setSwapSearch(e.target.value);
-              setSwapLimit(SWAP_PAGE_SIZE);
-              setBlockedLimit(BLOCKED_PAGE_SIZE);
-            }}
-          />
-        </div>
+      <div className="as-search">
+        <input
+          type="search"
+          placeholder="Name, position or date…"
+          aria-label="Find a shift to swap with"
+          value={swapSearch}
+          onChange={(e) => {
+            setSwapSearch(e.target.value);
+            setSwapLimit(SWAP_PAGE_SIZE);
+            setBlockedLimit(BLOCKED_PAGE_SIZE);
+          }}
+        />
         <button
           type="button"
           className={`btn btn-sm${samePositionOnly ? " btn-primary" : ""}`}
           aria-pressed={samePositionOnly}
           onClick={() => setSamePositionOnly((v) => !v)}
         >
-          Same role
+          Only {positionLabel(row)}
         </button>
       </div>
 
-      <div className="cand-list">
-        {recommended.length > 0 && (
-          <div className="swap-date-group">
-            <div className="swap-date-head">
-              Recommended trades (
-              {groupCount(recommended.length, matches.rec.length)})
-            </div>
-            {recommended.map(renderCard)}
-          </div>
-        )}
-        {caution.length > 0 && (
-          <div className="swap-date-group">
-            <div className="swap-date-head">
-              Soft caution · short rest (
-              {groupCount(caution.length, matches.caut.length)})
-            </div>
-            {caution.map(renderCard)}
-          </div>
-        )}
-        {recommended.length + caution.length < totalVisible && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setSwapLimit((limit) => limit + SWAP_PAGE_SIZE)}
-          >
-            Show more trades ({recommended.length + caution.length} of{" "}
-            {totalVisible} shown)
-          </button>
-        )}
-        {blocked.length > 0 && (
-          <div className="swap-date-group">
-            <button
-              type="button"
-              className="btn btn-sm btn-quiet"
-              aria-expanded={showBlocked}
-              onClick={() => setShowBlocked((v) => !v)}
-            >
-              {showBlocked ? "Hide " : "Show "}
-              {plural(blocked.length, "blocked overlap")}
-              <span aria-hidden="true">{showBlocked ? " ▴" : " ▾"}</span>
-            </button>
-            {showBlocked && blocked.slice(0, blockedLimit).map(renderCard)}
-            {showBlocked && blocked.length > blockedLimit && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() =>
-                  setBlockedLimit((limit) => limit + BLOCKED_PAGE_SIZE)
-                }
-              >
-                Show more overlaps ({blockedLimit} of {blocked.length} shown)
-              </button>
-            )}
-          </div>
-        )}
-        {recommended.length === 0 &&
-          caution.length === 0 &&
-          blocked.length === 0 && (
-            <p className="muted">No unlocked shifts match your filter.</p>
+      {recommended.length > 0 && (
+        <>
+          <h4>
+            Rest and days in a row are fine (
+            {groupCount(recommended.length, matches.rec.length)})
+          </h4>
+          <ol className="as-list">{recommended.map(renderRow)}</ol>
+        </>
+      )}
+      {caution.length > 0 && (
+        <>
+          <h4>
+            Short rest or too many days in a row (
+            {groupCount(caution.length, matches.caut.length)})
+          </h4>
+          <ol className="as-list">{caution.map(renderRow)}</ol>
+        </>
+      )}
+      {recommended.length + caution.length < totalVisible && (
+        <button
+          type="button"
+          className="btn btn-sm as-more"
+          onClick={() => setSwapLimit((limit) => limit + SWAP_PAGE_SIZE)}
+        >
+          Show more swaps ({recommended.length + caution.length} of{" "}
+          {totalVisible} shown)
+        </button>
+      )}
+      {blocked.length > 0 && (
+        <details
+          className="as-fold"
+          open={showBlocked}
+          onToggle={(event) => setShowBlocked(event.currentTarget.open)}
+        >
+          <summary>
+            {plural(blocked.length, "shift overlaps", "shifts overlap")}
+          </summary>
+          {showBlocked && (
+            <>
+              <ol className="as-list">
+                {blocked.slice(0, blockedLimit).map(renderRow)}
+              </ol>
+              {blocked.length > blockedLimit && (
+                <button
+                  type="button"
+                  className="btn btn-sm as-more"
+                  onClick={() =>
+                    setBlockedLimit((limit) => limit + BLOCKED_PAGE_SIZE)
+                  }
+                >
+                  Show more ({blockedLimit} of {blocked.length} shown)
+                </button>
+              )}
+            </>
           )}
-      </div>
+        </details>
+      )}
+      {recommended.length + caution.length + blocked.length === 0 && (
+        <p className="as-no">No unlocked shift matches.</p>
+      )}
     </div>
   );
 }

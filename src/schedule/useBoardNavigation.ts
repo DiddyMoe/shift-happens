@@ -14,6 +14,13 @@ import type { Assignment } from "../lib/schedules";
 import { weekdayOffset } from "../lib/calendar";
 import { anchoredTwoWeekRange } from "../lib/schedulingPolicy";
 
+import type { PeriodWeeks } from "../lib/periods";
+import {
+  boardWeeks,
+  turnedPage,
+  type NeighborSchedules,
+  type NeighborSide,
+} from "./boardWeeks";
 import type { BoardView, BoardHorizon } from "./useBoardPreferences";
 
 export interface BoardDay {
@@ -21,6 +28,14 @@ export interface BoardDay {
   weekday: number;
   inRange: boolean;
   startsWeek: boolean;
+  /**
+   * The 1W picker's number for the first schedule day in this 7-day column,
+   * null when the column has none.
+   */
+  week: number | null;
+  /** Which neighboring schedule covers a day outside the open one. Always
+   * null in the classic layout, which shows the open schedule alone. */
+  side: NeighborSide | null;
 }
 
 export function useBoardNavigation({
@@ -35,6 +50,8 @@ export function useBoardNavigation({
   focusRequest,
   focusShift,
   previewAnchor,
+  stripWeeks,
+  neighbors,
 }: {
   assignments: readonly Assignment[];
   startDate: string;
@@ -47,6 +64,10 @@ export function useBoardNavigation({
   focusRequest: number;
   focusShift: Assignment | undefined;
   previewAnchor: string | undefined;
+  /** The new layout's length, whose strip can lead into the neighboring
+   * schedules. Null for the classic layout's numbered pages. */
+  stripWeeks: PeriodWeeks | null;
+  neighbors: NeighborSchedules;
 }) {
   const today = useLocalToday();
 
@@ -78,9 +99,9 @@ export function useBoardNavigation({
     const end = parseLocalDate(visibleEnd);
     if (!start.ok || !end.ok) return null;
 
+    const back = weekdayOffset(start.value, effectiveWorkweekStart);
     let originDate = start.value;
     if (horizonDays === 7) {
-      const back = weekdayOffset(start.value, effectiveWorkweekStart);
       const shifted = addLocalDays(start.value, -back);
       if (shifted.ok) originDate = shifted.value;
     } else {
@@ -96,14 +117,18 @@ export function useBoardNavigation({
     }
 
     const origin = localDateOrdinal(originDate);
-    const span = localDateOrdinal(end.value) - origin;
+    const firstDay = localDateOrdinal(start.value);
+    const lastDay = localDateOrdinal(end.value);
+    const span = lastDay - origin;
     if (span < 0) return null;
-    const totalDays =
-      localDateOrdinal(end.value) - localDateOrdinal(start.value) + 1;
+    const totalDays = lastDay - firstDay + 1;
     const pages = Math.max(1, Math.floor(span / horizonDays) + 1);
     return {
       origin,
       originDate,
+      firstDay,
+      lastDay,
+      firstWeek: firstDay - back,
       pages,
       totalDays,
       start: startDate,
@@ -136,7 +161,33 @@ export function useBoardNavigation({
   );
   // Changing between the operational day and the clock can change the
   // selected shift's date. Don't follow it again on manual date navigation.
-  if (anchor > visibleEnd) setAnchor(visibleEnd);
+  const strip = useMemo(
+    () =>
+      stripWeeks === null
+        ? null
+        : boardWeeks({
+            start: startDate,
+            end: visibleEnd,
+            weekStart: effectiveWorkweekStart,
+            payPeriodStart: twoWeekAnchorDate,
+            weeks: stripWeeks,
+            anchor,
+            neighbors,
+          }),
+    [
+      stripWeeks,
+      startDate,
+      visibleEnd,
+      effectiveWorkweekStart,
+      twoWeekAnchorDate,
+      anchor,
+      neighbors,
+    ],
+  );
+  if (strip === null || !strip.reached) {
+    if (anchor > visibleEnd) setAnchor(visibleEnd);
+    else if (anchor < startDate) setAnchor(startDate);
+  }
   const focusKey = `${focusRequest}:${selectedId}:${focusDate}`;
   const [wasOnClock, setWasOnClock] = useState(onClock);
   const [followed, setFollowed] = useState(focusKey);
@@ -177,9 +228,11 @@ export function useBoardNavigation({
     setFollowedPreview(previewAnchor);
     if (previewAnchor) setAnchor(previewAnchor);
   }
-  const shownPage = range
-    ? Math.min(Math.max(pageOf(anchor) ?? 0, 0), range.pages - 1)
-    : 0;
+  const shownPage = strip
+    ? strip.from
+    : range
+      ? Math.min(Math.max(pageOf(anchor) ?? 0, 0), range.pages - 1)
+      : 0;
 
   const jumpToPage = (pageIndex: number) => {
     if (!range) return;
@@ -190,7 +243,21 @@ export function useBoardNavigation({
       setAnchor(iso < range.start ? range.start : iso);
     }
   };
-  const movePage = (step: number) => jumpToPage(shownPage + step);
+  /** Opens the week that starts on this date. */
+  const showWeek = (first: string) =>
+    setAnchor(
+      first < startDate && moveDate(first, 6) >= startDate ? startDate : first,
+    );
+  const movePage = (step: number) => {
+    if (!strip) {
+      const target = shownPage + step;
+      // Past either end, stay on the week the Focus layout shows.
+      if (range && target >= 0 && target < range.pages) jumpToPage(target);
+      return;
+    }
+    const first = turnedPage(strip, step);
+    if (first) showWeek(first);
+  };
 
   const pageOptions = useMemo(() => {
     if (!range) return [];
@@ -219,21 +286,37 @@ export function useBoardNavigation({
   const todayInRange = today >= startDate && today <= visibleEnd;
 
   const days = useMemo(() => {
+    if (strip) return strip.days;
     if (!range) return [];
     const result: BoardDay[] = [];
+    // The 1W picker and the wall grid count workweeks from the one that holds
+    // the first day. Longer views start at the pay period, which Rules lets
+    // start on another weekday, so a column takes the number of the workweek
+    // that holds its first schedule day, the week that zooming into it opens.
+    let week: number | null = null;
     for (let d = 0; d < horizonDays; d += 1) {
       const value = addLocalDays(range.originDate, shownPage * horizonDays + d);
       if (!value.ok) continue;
       const date = formatLocalDate(value.value);
+      if (d % 7 === 0) {
+        const first = localDateOrdinal(value.value);
+        const firstShown = Math.max(first, range.firstDay);
+        week =
+          first + 6 >= range.firstDay && first <= range.lastDay
+            ? Math.floor((firstShown - range.firstWeek) / 7) + 1
+            : null;
+      }
       result.push({
         date,
         weekday: localWeekday(value.value),
         startsWeek: d > 0 && d % 7 === 0,
+        week,
         inRange: date >= range.start && date <= range.end,
+        side: null,
       });
     }
     return result;
-  }, [range, shownPage, horizonDays]);
+  }, [strip, range, shownPage, horizonDays]);
 
   const firstVisible = days.find((d) => d.inRange)?.date;
   const lastVisible = days.filter((d) => d.inRange).at(-1)?.date;
@@ -258,6 +341,8 @@ export function useBoardNavigation({
     pageOptions,
     anchor,
     setAnchor,
+    strip,
+    showWeek,
     clockMode,
     setClockMode,
     days,

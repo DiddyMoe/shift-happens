@@ -17,27 +17,28 @@ import type { BoardView } from "./useBoardPreferences";
 type ShiftAction = (shift: Assignment) => void;
 
 export function useBoardInteractions({
-  wrapRef,
+  boardRef,
   roster,
   view,
   schedule,
   candidateRefresh,
   reviewedCandidates,
   readOnly,
-  disabled,
+  disabledRef,
   onSelect,
   onQuickOpen,
   onQuickLockToggle,
   onSwapShifts,
 }: {
-  wrapRef: RefObject<HTMLDivElement | null>;
+  boardRef: RefObject<HTMLDivElement | null>;
   roster: AssignmentIndex;
   view: BoardView;
   schedule: Schedule;
   candidateRefresh: number | null;
   reviewedCandidates: () => Candidates | null;
   readOnly: boolean;
-  disabled: boolean;
+  /** Read when an event fires, so a save changes no card. */
+  disabledRef: RefObject<boolean>;
   onSelect: ShiftAction | undefined;
   onQuickOpen: ShiftAction | undefined;
   onQuickLockToggle: ShiftAction | undefined;
@@ -46,13 +47,32 @@ export function useBoardInteractions({
   // Drag-and-drop & keyboard swap state
   const [draggingShift, setDraggingShift] = useState<Assignment | null>(null);
   // Hover is purely visual. Moving across cells should not render the roster.
-  const dragOverCell = useRef<HTMLTableCellElement | null>(null);
-  const highlightDropCell = useCallback((cell: HTMLTableCellElement | null) => {
+  const dragOverCell = useRef<HTMLElement | null>(null);
+  const highlightDropCell = useCallback((cell: HTMLElement | null) => {
     if (dragOverCell.current === cell) return;
     dragOverCell.current?.removeAttribute("data-drag-over");
     dragOverCell.current = cell;
     cell?.setAttribute("data-drag-over", "");
   }, []);
+  const hoverColumn = useRef<HTMLTableCellElement[]>([]);
+  function highlightColumn(cell: HTMLTableCellElement | null) {
+    if (cell?.hasAttribute("data-hover-col")) return;
+    // React rewrites class names, so a class added here could disappear.
+    for (const old of hoverColumn.current)
+      old.removeAttribute("data-hover-col");
+    hoverColumn.current = [];
+    if (!cell) return;
+    // The week bands and the coverage footer are not highlighted.
+    for (const row of cell
+      .closest("table")
+      ?.querySelectorAll<HTMLTableRowElement>(".board-day-row, tbody tr") ??
+      []) {
+      const match = row.cells[cell.cellIndex];
+      if (!match) continue;
+      match.setAttribute("data-hover-col", "");
+      hoverColumn.current.push(match);
+    }
+  }
   const [swapSelection, setKeyboardSwapSource] = useState<Assignment | null>(
     null,
   );
@@ -72,13 +92,16 @@ export function useBoardInteractions({
       cancelButton.current &&
       document.activeElement === cancelButton.current
     ) {
-      const wrap = wrapRef.current;
-      const stop = wrap?.querySelector<HTMLButtonElement>(
-        'button[data-board-key][tabindex="0"]:enabled',
+      const board = boardRef.current;
+      // Pattern has no card tab stop, so go to its selected day.
+      const stop = board?.querySelector<HTMLElement>(
+        'button[data-board-key][tabindex="0"]:enabled, .mw-day-tile[aria-pressed="true"]',
       );
-      (stop ?? wrap)?.focus();
+      (
+        stop ?? board?.querySelector<HTMLElement>(".board-wrap, .sb-wrap")
+      )?.focus();
     }
-  }, [wrapRef]);
+  }, [boardRef]);
 
   // A swap can span pages. Escape still cancels from the pager, filters,
   // and banner, before the workspace handles it as "close inspector".
@@ -86,7 +109,7 @@ export function useBoardInteractions({
     if (!keyboardSwapSource) return;
     function escape(event: KeyboardEvent) {
       // An Escape that already closed something (the card hover details, or
-      // a brush or selection) stops there; the next one cancels the swap.
+      // a selection) stops there; the next one cancels the swap.
       if (
         event.key !== "Escape" ||
         event.defaultPrevented ||
@@ -118,6 +141,7 @@ export function useBoardInteractions({
 
   const handleCardClick = useCallback(
     (a: Assignment) => {
+      if (disabledRef.current) return;
       if (keyboardSwapSource) {
         setKeyboardSwapSource(null);
         if (keyboardSwapSource.id === a.id) return;
@@ -128,7 +152,7 @@ export function useBoardInteractions({
       }
       onSelect?.(a);
     },
-    [keyboardSwapSource, onSelect, onSwapShifts],
+    [disabledRef, keyboardSwapSource, onSelect, onSwapShifts],
   );
 
   const handleCardKeyDown = useCallback(
@@ -136,7 +160,7 @@ export function useBoardInteractions({
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       const key = e.key.toLowerCase();
       if (e.repeat && ["r", "l", "o", "s"].includes(key)) return;
-      if (!readOnly && !disabled) {
+      if (!readOnly && !disabledRef.current) {
         if (key === "r") {
           e.preventDefault();
           setKeyboardSwapSource(null);
@@ -166,7 +190,7 @@ export function useBoardInteractions({
       handleCardClick,
       keyboardSwapSource,
       readOnly,
-      disabled,
+      disabledRef,
       onSelect,
       onQuickLockToggle,
       onQuickOpen,
@@ -181,12 +205,12 @@ export function useBoardInteractions({
     setDraggingShift(null);
     highlightDropCell(null);
   }, [highlightDropCell]);
-  function dragOverTarget(event: DragEvent<HTMLTableCellElement>) {
+  function dragOverTarget(event: DragEvent<HTMLElement>) {
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     highlightDropCell(event.currentTarget);
   }
-  function leaveTarget(event: DragEvent<HTMLTableCellElement>) {
+  function leaveTarget(event: DragEvent<HTMLElement>) {
     if (dragOverCell.current === event.currentTarget) highlightDropCell(null);
   }
   const dropOnCard = useCallback(
@@ -194,9 +218,9 @@ export function useBoardInteractions({
       if (!draggingShift || draggingShift.id === target.id || !onSwapShifts)
         return;
       endCardDrag();
-      onSwapShifts(draggingShift, target);
+      if (!disabledRef.current) onSwapShifts(draggingShift, target);
     },
-    [draggingShift, endCardDrag, onSwapShifts],
+    [disabledRef, draggingShift, endCardDrag, onSwapShifts],
   );
 
   return {
@@ -213,5 +237,6 @@ export function useBoardInteractions({
     dragOverTarget,
     leaveTarget,
     dropOnCard,
+    highlightColumn,
   };
 }

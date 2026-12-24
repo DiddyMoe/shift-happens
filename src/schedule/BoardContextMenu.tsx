@@ -5,8 +5,9 @@ import {
   isOpen,
   positionWithSlot,
 } from "../lib/board";
-import { displayLocalDate } from "../lib/localDate";
+import { dayTitle } from "../lib/handoffWeeks";
 import type { Assignment } from "../lib/schedules";
+import { coverageAfter } from "./editSentence";
 
 export type BoardMenuState =
   | {
@@ -32,6 +33,20 @@ export type BoardMenuState =
       openOnDay: readonly Assignment[];
     };
 
+/** ": evening on Tue Jan 12 would be 2/3", after the name of a choice. */
+function Result(props: {
+  rows: readonly Assignment[];
+  shift: Assignment;
+  change: 1 | -1;
+}) {
+  if (props.rows.length === 0) return null;
+  return (
+    <span className="board-ctx-result">
+      : {coverageAfter(props.rows, props.shift, props.change)}
+    </span>
+  );
+}
+
 /**
  * Cursor-anchored context menu for shifts, staff rows, and empty cells.
  * Stays inside the viewport, closes on Escape, Tab, or an outside click, and
@@ -39,6 +54,7 @@ export type BoardMenuState =
  */
 export function BoardContextMenu({
   menu,
+  rows = [],
   readOnly,
   disabled,
   onClose,
@@ -52,8 +68,11 @@ export function BoardContextMenu({
   onRemoveShift,
   onFocusStaff,
   onOpenPto,
+  onOpenPerson,
 }: {
   menu: BoardMenuState;
+  /** All shifts of the schedule, to say what a choice would do to the day. */
+  rows?: readonly Assignment[];
   readOnly: boolean;
   disabled: boolean;
   onClose: () => void;
@@ -67,6 +86,7 @@ export function BoardContextMenu({
   onRemoveShift?: ((a: Assignment) => void) | undefined;
   onFocusStaff: (employeeId: string, displayName: string) => void;
   onOpenPto: (employeeId: string) => void;
+  onOpenPerson?: ((employeeId: string) => void) | undefined;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -102,6 +122,17 @@ export function BoardContextMenu({
   // shortcuts ("b", "f", "/") don't fire behind the open menu.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      // An app shortcut (F1, Ctrl+K) opens a dialog over the menu. Close the
+      // menu first, so it neither takes the dialog's keys nor stays behind it,
+      // and the dialog later returns focus to the card.
+      const shortcut =
+        /^F\d+$/.test(e.key) ||
+        ((e.ctrlKey || e.altKey || e.metaKey) &&
+          !["Control", "Alt", "AltGraph", "Meta", "Shift"].includes(e.key));
+      if (shortcut || document.querySelector("dialog[open]")) {
+        onClose();
+        return;
+      }
       if (e.key === "Escape" || e.key === "Tab") {
         e.preventDefault();
         e.stopPropagation();
@@ -237,7 +268,10 @@ export function BoardContextMenu({
                   disabled={disabled}
                   onClick={() => act(() => onQuickOpen(menu.assignment))}
                 >
-                  <span>Mark shift open</span>
+                  <span>
+                    Mark open
+                    <Result rows={rows} shift={menu.assignment} change={-1} />
+                  </span>
                   <kbd>O</kbd>
                 </button>
               )}
@@ -277,7 +311,7 @@ export function BoardContextMenu({
                   disabled={disabled}
                   onClick={() => act(() => onRemoveShift(menu.assignment))}
                 >
-                  <span>Remove added shift</span>
+                  <span>Remove added shift…</span>
                 </button>
               )}
           </>
@@ -307,13 +341,23 @@ export function BoardContextMenu({
             >
               <span>Focus only {menu.employeeName}</span>
             </button>
+            {onOpenPerson && (
+              <button
+                type="button"
+                role="menuitem"
+                className="board-ctx-item"
+                onClick={() => act(() => onOpenPerson(menu.employeeId))}
+              >
+                <span>Open {menu.employeeName}’s page</span>
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
               className="board-ctx-item"
               onClick={() => act(() => onOpenPto(menu.employeeId))}
             >
-              <span>Availability &amp; PTO…</span>
+              <span>Time off…</span>
             </button>
           </>
         )}
@@ -321,7 +365,7 @@ export function BoardContextMenu({
         {menu.kind === "empty" && (
           <>
             <div className="board-ctx-head">
-              {menu.employeeName} · {displayLocalDate(menu.date)}
+              {menu.employeeName} · {dayTitle(menu.date)}
             </div>
             {!readOnly &&
               onQuickAssign &&
@@ -337,8 +381,9 @@ export function BoardContextMenu({
                   }
                 >
                   <span>
-                    Fill open: {positionWithSlot(slot)} (
-                    {boardShiftClock(slot, true)})
+                    Fill open: {positionWithSlot(slot)} ({boardShiftClock(slot)}
+                    )
+                    <Result rows={rows} shift={slot} change={1} />
                   </span>
                 </button>
               ))}

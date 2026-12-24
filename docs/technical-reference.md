@@ -286,8 +286,10 @@ A new version opens the same database only while these stay the same:
   `%LOCALAPPDATA%\<identifier>` (`app_local_data_dir()` in
   `src-tauri/src/lib.rs`). Tauri also stores WebView `localStorage` there, which
   caches the theme for instant first paint alongside lightweight UI conveniences
-  (sidebar collapse state, board view mode, and dismissed setup banner); the
-  authoritative theme and Welcome Guide settings live in SQLite `app_settings`.
+  (sidebar collapse state, board view mode, dismissed setup banner, and who was
+  marked as notified in a schedule's changes); the authoritative theme and
+  Welcome Guide settings live in SQLite `app_settings`. A person's notified mark
+  clears when their changes differ from the ones they were told about.
   A new identifier means a new, empty data folder. The product name, program
   file name, and install folder do not affect it.
 - **File names:** `shift-happens.sqlite` (`DATABASE_FILENAME` in
@@ -784,17 +786,21 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   details exceed the remaining space, expanding that candidate loads their
   evidence separately. Saving always evaluates the assignment again.
 - **Cover a call-off** finds shifts whose actual intervals overlap the selected
-  employee's absence, including overnight work. A link from PTO review checks
-  that the selected shift still belongs to the employee requesting leave when
-  the dialog opens. It uses the existing assignment
-  editor for each replacement, including warning confirmation and undo. Locked
-  shifts require review and final schedules require reopening. Changing the
-  results page or refreshing the candidates clears the selection. Projected hours
-  and rest cover the open schedule. Check adjacent rosters during finalization.
+  employee's absence, including overnight work. **Whole day** and **3 days**
+  count shifts that start in those days. A link from time off checks that the
+  shift still belongs to that person. The clock shows who is working without
+  the missing person. **Yes** saves through the assignment editor and accepts
+  the warnings shown beside the name; a new warning is asked about. Undo works
+  as for any edit. Locked shifts must be unlocked and final schedules reopened.
+  The list shows 50 people at a time. Who said **No** or **No answer** is kept
+  in memory only, and cleared when the shift is filled, the call-off is closed
+  or the app closes. Projected hours and rest cover the open schedule. Check
+  adjacent rosters during finalization.
 - **Compare drafts** accepts two active drafts with identical date ranges.
   It reads assignments and current validation for each, then checks revisions.
   Multi-slot shifts show their slot number. Differences in saved notes count
   as changes. The comparison links to the shift for the note text.
+  **Warnings** leaves out open shifts, which have their own count.
   Uncovered hours count missing people multiplied by the interval duration.
   An employee counts once per interval. Incomplete validation produces
   provisional totals. Shift links open a draft without setting it as current.
@@ -895,7 +901,9 @@ the workbook are never opened, because they can hold private details.
   Reopening replaces the previous comparison baseline in the same transaction.
   **More schedule actions → Changes since last final** compares employee IDs by
   immutable assignment slot. It lists removals, additions and newly open shifts
-  and remains available after finalizing again. It excludes notes and locks.
+  and remains available after finalizing again. It excludes notes and locks,
+  and an extra shift removed and added back with the same person, times and
+  position.
   Only the most recent reopening is retained. Older history cannot be
   reconstructed for schedules already reopened before migration 0011.
 - **Archived:** Permanently read-only (can still be viewed, validated, printed,
@@ -937,7 +945,12 @@ Canceled, failed and unchanged operations keep the existing history.
 - **Extra shifts:** `add_schedule_shift` adds a one-off shift to a draft day,
   open or for one employee, with the usual warning confirmation. It has no
   coverage line and copies the day's coverage and holiday facts from that
-  day's slots. Generation never makes one and Copy a week leaves it out.
+  day's slots. With `starts_next_day`, the whole shift falls on the day after
+  its schedule day (offsets `1, 1`), like a 0015–0700 Midnight; a shift that
+  runs past midnight is refused. The form offers this choice as **Timing** and
+  starts with the choice the roster already uses for that shift: the one on
+  that day, or else the first one in the roster, preferring the same position.
+  Generation never makes one and Copy a week leaves it out.
   `remove_schedule_shift` deletes only these shifts; coverage slots are marked
   open instead. Both restart the undo history.
 - **Rest & recovery on manual shifts:** Generation strictly enforces rest and
@@ -981,9 +994,14 @@ Canceled, failed and unchanged operations keep the existing history.
 - Runs full validation inside a `BEGIN IMMEDIATE` transaction.
 - Any error, incomplete check, or truncated finding list blocks finalization.
 - Warnings and open shifts require acknowledging the exact current warning IDs.
+  A warning can be accepted while the schedule is still a draft, with a note
+  (`accepted_findings.rs`). The entry names that exact finding, so it no longer
+  counts once the people, hours or dates behind the warning change. Giving an
+  open shift to someone also ends its acceptance.
 - Marks `status = 'final'` and `finalized_once = 1`, increments revision, and
-  clears editor history. No acknowledgements are stored; later validation always
-  checks current rules.
+  clears editor history. Accepted warnings and their notes stay in
+  `accepted_findings`. Later validation still checks current rules, and a
+  warning whose facts change is open again.
 
 ---
 

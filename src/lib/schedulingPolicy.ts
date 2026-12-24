@@ -295,6 +295,20 @@ function shortRests<T extends RestShift>(
   return found;
 }
 
+/** Every rest in one person's shifts that the rest rule applies to, long or
+ * short, measured as `shortRests` does. The rule applies after every shift,
+ * or only after recovery shifts. */
+export function ruledRests<T extends RestShift>(
+  shifts: Iterable<T>,
+  everyShift: boolean,
+) {
+  return shortRests(shifts, {
+    ...DEFAULT_POLICY,
+    quickTurnaroundRuleEnabled: everyShift,
+    minimumRestMinutes: Infinity,
+  });
+}
+
 function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
   const list = map.get(key);
   if (list) list.push(value);
@@ -327,6 +341,32 @@ function consecutiveRuns(ordinals: Iterable<number>): number[][] {
   return runs;
 }
 
+/** Runs of consecutive dates, earliest first. */
+export function workRuns(dates: Iterable<string>) {
+  const byDay = new Map<number, string>();
+  for (const date of dates) {
+    const parsed = parseLocalDate(date);
+    if (parsed.ok) byDay.set(localDateOrdinal(parsed.value), date);
+  }
+  return consecutiveRuns(byDay.keys()).map((run) => ({
+    start: byDay.get(run[0]!)!,
+    end: byDay.get(run.at(-1)!)!,
+    days: run.length,
+  }));
+}
+
+/** How many days in a row someone works once a shift on `date` joins the ones
+ * they keep. */
+export function daysInARowWith(
+  date: string,
+  kept: readonly Pick<Assignment, "schedule_date">[],
+): number {
+  const run = workRuns([date, ...kept.map((s) => s.schedule_date)]).find(
+    ({ start, end }) => start <= date && date <= end,
+  );
+  return run?.days ?? 0;
+}
+
 /**
  * Computes circadian & fatigue strain metrics (consecutive workdays, consecutive
  * night shifts, and quick turnarounds shorter than `policy.minimumRestMinutes`)
@@ -350,6 +390,11 @@ function computeCircadianStrain(
   };
 }
 
+/** The shortest run of workdays flagged as a long streak. */
+function longStreakDays(policy: SchedulingPolicy) {
+  return Math.max(4, policy.maxConsecutiveWorkdays);
+}
+
 export interface FatigueHighlight {
   readonly kind: "clopening" | "night_streak" | "consecutive_streak";
   readonly label: string;
@@ -367,7 +412,6 @@ export function computeFatigueHighlights(
   policy: SchedulingPolicy,
 ): Map<string, FatigueHighlight> {
   const result = new Map<string, FatigueHighlight>();
-  const consecLimit = Math.max(4, policy.maxConsecutiveWorkdays);
   const markRuns = (
     days: ReadonlyMap<number, readonly Assignment[]>,
     minLen: number,
@@ -396,7 +440,7 @@ export function computeFatigueHighlights(
     // 1. Consecutive working days & consecutive nights
     const { all, nights } = shiftsByDay(shifts);
     markRuns(nights, 3, "night_streak");
-    markRuns(all, consecLimit, "consecutive_streak");
+    markRuns(all, longStreakDays(policy), "consecutive_streak");
 
     // 2. Quick turnarounds (highest priority — overrides streak highlights)
     for (const { prior, next, minutes } of shortRests(shifts, policy)) {
@@ -655,8 +699,8 @@ export function computeStaffWindowMetrics(
       windowShifts: [] as Assignment[],
     };
     totals.set(id, staff);
-    staff.windowShifts.push(a);
     if (visible.has(a.schedule_date)) {
+      staff.windowShifts.push(a);
       staff.minutes += paid;
       staff.shifts++;
     }
@@ -694,52 +738,26 @@ export function computeStaffWindowMetrics(
   return result;
 }
 
-export interface FairnessRow {
+/** One person's hours in a whole schedule. */
+export interface PersonHours {
   readonly employeeId: string;
   readonly displayName: string;
+  /** Null for former staff. */
   readonly employmentType: Employee["employment_type"] | null;
-  readonly holidayGroup: Employee["holiday_group"] | null;
   readonly paidMinutes: number;
   readonly targetPaidMinutes: number | null;
   // Paid minutes in the complete periods the target covers.
   readonly targetPeriodPaidMinutes: number | null;
-  readonly minimum: ReturnType<typeof minimumProgress>;
   readonly overtimeMinutes: number;
-  readonly shiftCount: number;
-  readonly weekendEligible: boolean;
-  readonly weekendShifts: number;
-  readonly nightShifts: number;
-  readonly holidayShifts: number;
-  readonly preferenceMatchPct: number | null;
-  readonly maxConsecutiveDays: number;
-  readonly maxNightStreak: number;
-  readonly quickTurnarounds: number;
-  readonly shortestQuickTurnaroundMinutes: number | null;
 }
 
-export interface FairnessSummary {
-  readonly totalSlots: number;
-  readonly filledSlots: number;
-  readonly coveragePct: number;
-  readonly totalOvertimeMinutes: number;
-  readonly weekendRange: { min: number; max: number } | null;
-  readonly overallPreferencePct: number | null;
-  readonly rows: readonly FairnessRow[];
-}
-
-/**
- * Computes schedule-wide workload fairness and equity metrics, including active
- * employees with 0 shifts (matching Rust validation completeness).
- */
-export function computeFairnessSummary(
+/** Everyone's hours in the schedule, also of active staff without a shift. */
+export function scheduleHours(
   roster: AssignmentIndex,
   policy: SchedulingPolicy,
   scheduleStart: string,
   scheduleEnd: string,
-): FairnessSummary {
-  const totalSlots = roster.rows.length;
-  const filledSlots = totalSlots - roster.openRows.length;
-
+): readonly PersonHours[] {
   const dates: string[] = [];
   const startParsed = parseLocalDate(scheduleStart);
   const endParsed = parseLocalDate(scheduleEnd);
@@ -752,92 +770,35 @@ export function computeFairnessSummary(
     }
   }
   const calendar = periodCalendar(dates, policy, scheduleStart, scheduleEnd);
-  const weekends = new Set(dates.filter(isWeekendOperationalDate));
 
-  let prefTotal = 0;
-  let prefMatched = 0;
-  let totalOvertimeMinutes = 0;
-  let weekendRange: FairnessSummary["weekendRange"] = null;
-  const rows: FairnessRow[] = [];
-
-  for (const [employeeId, displayName] of roster.employeeNames) {
+  return [...roster.employeeNames].map(([employeeId, displayName]) => {
     const emp = roster.employeesById.get(employeeId);
     const shifts = roster.byPerson.get(employeeId) ?? [];
     const byWeek: Totals = new Map();
     const byTwoWeek: Totals = new Map();
     const paidOf = paidOnce(shifts);
     let paidMinutes = 0;
-    let weekendShifts = 0;
-    let nightShifts = 0;
-    let holidayShifts = 0;
-    let prefHits = 0;
     for (const a of shifts) {
       const paid = paidOf(a);
       paidMinutes += paid;
-      if (weekends.has(a.schedule_date)) weekendShifts++;
-      if (a.shift_night_snapshot) nightShifts++;
-      if (a.holiday_id) holidayShifts++;
-      if (emp?.preferred_time_of_day === a.shift_category_snapshot) prefHits++;
       const { week, twoWeek } = calendar.lookup(a.schedule_date);
       if (week) recordShift(byWeek, week, paid);
       if (twoWeek) recordShift(byTwoWeek, twoWeek, paid);
     }
-
-    const overtimeMinutes = weeklyOvertime(byWeek, policy);
-    totalOvertimeMinutes += overtimeMinutes;
-    const prefChecked = emp?.preferred_time_of_day ? shifts.length : 0;
-    prefTotal += prefChecked;
-    prefMatched += prefHits;
-    const weekendEligible = emp?.can_work_weekends ?? false;
-    if (weekendEligible) {
-      weekendRange ??= { min: weekendShifts, max: weekendShifts };
-      weekendRange.min = Math.min(weekendRange.min, weekendShifts);
-      weekendRange.max = Math.max(weekendRange.max, weekendShifts);
-    }
-
     const minimum = minimumProgress(emp, calendar, byWeek, byTwoWeek);
     const targetPaidMinutes =
       minimum && minimum.hours ? minimum.required * minimum.count : null;
-    const strain = computeCircadianStrain(shifts, policy);
-
-    rows.push({
+    return {
       employeeId,
       displayName,
       employmentType: emp?.employment_type ?? null,
-      holidayGroup: emp?.holiday_group ?? null,
       paidMinutes,
       targetPaidMinutes,
       targetPeriodPaidMinutes:
         targetPaidMinutes === null ? null : (minimum?.paidMinutes ?? 0),
-      minimum,
-      overtimeMinutes,
-      shiftCount: shifts.length,
-      weekendEligible,
-      weekendShifts,
-      nightShifts,
-      holidayShifts,
-      preferenceMatchPct:
-        prefChecked > 0 ? Math.round((prefHits / prefChecked) * 100) : null,
-      maxConsecutiveDays: strain.maxConsecutiveDays,
-      maxNightStreak: strain.maxNightStreak,
-      quickTurnarounds: strain.quickTurnaroundCount,
-      shortestQuickTurnaroundMinutes: strain.shortestQuickTurnaroundMinutes,
-    });
-  }
-
-  return {
-    totalSlots,
-    filledSlots,
-    coveragePct:
-      filledSlots === totalSlots
-        ? 100
-        : Math.min(99, Math.round((filledSlots / totalSlots) * 100)),
-    totalOvertimeMinutes,
-    weekendRange,
-    overallPreferencePct:
-      prefTotal > 0 ? Math.round((prefMatched / prefTotal) * 100) : null,
-    rows,
-  };
+      overtimeMinutes: weeklyOvertime(byWeek, policy),
+    };
+  });
 }
 
 // The target's local timestamps and week are shared by the entire candidate list.
@@ -866,9 +827,9 @@ export function computeCandidateRestContext(
   }: ReturnType<typeof prepareRestCalculation>,
 ) {
   let workweekNightCount = Number(targetShift.shift_night_snapshot);
-  let latestEnd: string | null = null;
+  let previousShift: Assignment | null = null;
   let recoveryBefore = false;
-  let earliestStart: string | null = null;
+  let nextShift: Assignment | null = null;
   for (const a of allAssignments) {
     if (
       a.id === targetShift.id ||
@@ -888,33 +849,43 @@ export function computeCandidateRestContext(
     const from = a.actual_start_datetime;
     const to = a.actual_end_datetime;
     if (from <= targetShift.actual_start_datetime) {
-      if (latestEnd === null || to > latestEnd) {
-        latestEnd = to;
+      if (previousShift === null || to > previousShift.actual_end_datetime) {
+        previousShift = a;
         recoveryBefore = a.shift_recovery_snapshot;
-      } else if (to === latestEnd) recoveryBefore ||= a.shift_recovery_snapshot;
-    } else if (earliestStart === null || from < earliestStart)
-      earliestStart = from;
+      } else if (to === previousShift.actual_end_datetime)
+        recoveryBefore ||= a.shift_recovery_snapshot;
+    } else if (nextShift === null || from < nextShift.actual_start_datetime)
+      nextShift = a;
   }
-  const prior = latestEnd === null ? null : wallClockMinutes(latestEnd);
-  const next = earliestStart === null ? null : wallClockMinutes(earliestStart);
+  const prior = previousShift
+    ? wallClockMinutes(previousShift.actual_end_datetime)
+    : null;
+  const next = nextShift
+    ? wallClockMinutes(nextShift.actual_start_datetime)
+    : null;
   const before = prior === null || start === null ? null : start - prior;
   const after = next === null || end === null ? null : next - end;
   const overlap =
     (before !== null && before < 0) || (after !== null && after < 0);
-  const short =
-    !overlap &&
-    ((before !== null &&
-      before < policy.minimumRestMinutes &&
-      (policy.quickTurnaroundRuleEnabled || recoveryBefore)) ||
-      (after !== null &&
-        after < policy.minimumRestMinutes &&
-        (policy.quickTurnaroundRuleEnabled ||
-          targetShift.shift_recovery_snapshot)));
+  // With the minimum rest rule off, only a recovery shift still needs the rest.
+  const isShort = (gap: number | null, recovery: boolean) =>
+    gap !== null &&
+    gap >= 0 &&
+    gap < policy.minimumRestMinutes &&
+    (policy.quickTurnaroundRuleEnabled || recovery);
+  const shortBefore = isShort(before, recoveryBefore);
+  const shortAfter = isShort(after, targetShift.shift_recovery_snapshot);
   return {
+    /** The shift that ends last of those starting by the time this one does. */
+    previousShift,
+    /** The first shift that starts later than this one. */
+    nextShift,
     restBeforeMinutes: before,
     restAfterMinutes: after,
     workweekNightCount,
     overlap,
-    short,
+    shortBefore,
+    shortAfter,
+    short: !overlap && (shortBefore || shortAfter),
   };
 }

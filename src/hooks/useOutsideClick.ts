@@ -14,12 +14,15 @@ export function useOutsideClick(
     function outside(event: MouseEvent) {
       const target = event.target;
       // The app sidebar re-lays out when the dock closes, which would move
-      // a menu opened by the same click.
+      // a menu opened by the same click. The result bar belongs to the edit
+      // made in the panel. Choosing weeks only moves the board beside it.
       return (
         target instanceof Element &&
         !panel.current?.contains(target) &&
         !trigger.current?.contains(target) &&
-        !target.closest("dialog, [popover], .sidebar")
+        !target.closest(
+          "dialog, [popover], .sidebar, .result-bar, .week-tiles, .period-switch",
+        )
       );
     }
     function press(event: PointerEvent) {

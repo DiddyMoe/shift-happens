@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Popover } from "../Popover";
 import { shortWeekdays, shortMonths } from "../lib/calendar";
-import { boardShiftClock, isOpen, weekSpanLabel } from "../lib/board";
+import { boardShiftClock, isOpen, weekLabel } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { employmentShortLabels } from "../lib/employees";
 import { magnetStyle } from "../lib/magnetColor";
@@ -24,8 +24,8 @@ export function BoardHeader({
   view,
   today,
   previewDate,
-  hoverDate,
   dailyCoverage,
+  coverageNotice,
   onZoomToWeek,
   theadRef,
 }: CoverageProps & {
@@ -33,7 +33,6 @@ export function BoardHeader({
   view: BoardView;
   today: string;
   previewDate: string | undefined;
-  hoverDate?: string | undefined;
   onZoomToWeek?: ((date: string) => void) | undefined;
   theadRef?: React.RefObject<HTMLTableSectionElement | null> | undefined;
 }) {
@@ -51,13 +50,12 @@ export function BoardHeader({
       const slice = days.slice(i, i + 7);
       if (!slice.length) continue;
       const a = slice[0]!;
-      const wk = Math.floor(i / 7) + 1;
       bands.push({
         key: a.date,
-        label: `Wk ${wk} · ${weekSpanLabel(a.date, slice.at(-1)!.date)}`,
+        label: weekLabel(a.week, a.date, slice.at(-1)!.date),
         span: slice.length,
         zoomDate: slice.find((d) => d.inRange)?.date,
-        even: wk % 2 === 0,
+        even: i % 14 === 7,
       });
     }
     return bands;
@@ -116,7 +114,6 @@ export function BoardHeader({
         </th>
         {days.map((d, idx) => {
           const isWeekStart = d.startsWeek;
-          const weekNum = Math.floor(idx / 7) + 1;
           const coverage = dailyCoverage.get(d.date);
           const holiday = coverage?.holiday;
           const showMonth =
@@ -142,9 +139,10 @@ export function BoardHeader({
               scope="col"
               className={[
                 d.weekday === 0 || d.weekday === 6 ? "is-weekend" : "",
-                weekNum % 2 === 0 && showWeekBands ? "is-week-even" : "",
+                Math.floor(idx / 7) % 2 === 1 && showWeekBands
+                  ? "is-week-even"
+                  : "",
                 d.date === previewDate ? "is-focused-col" : "",
-                d.date === hoverDate ? "is-hover-col" : "",
                 d.date === today ? "is-today" : "",
                 isWeekStart ? "is-week-start" : "",
               ]
@@ -157,8 +155,8 @@ export function BoardHeader({
                 {showMonth ? (
                   <span className="board-month-pill">{monthLabel}</span>
                 ) : null}
-                {isWeekStart ? (
-                  <span className="board-week-tag">Wk {weekNum}</span>
+                {isWeekStart && d.week !== null ? (
+                  <span className="board-week-tag">Wk {d.week}</span>
                 ) : null}
               </span>
               <span className="board-day">
@@ -178,7 +176,9 @@ export function BoardHeader({
                         ? "is-error"
                         : p.open > 0
                           ? "is-warn"
-                          : "is-ok";
+                          : coverageNotice
+                            ? "is-pending"
+                            : "is-ok";
                     return (
                       <span
                         key={key}
@@ -208,18 +208,14 @@ export function BoardFooter({
   days,
   dailyCoverage,
   coverageNotice,
-  disabled,
   onSelect,
-  cancelSwap,
 }: CoverageProps & {
-  disabled: boolean;
   onSelect: ((assignment: Assignment) => void) | undefined;
-  cancelSwap: () => void;
 }) {
   return (
     <tfoot>
       <tr>
-        <th scope="row">Daily coverage</th>
+        <th scope="row">Shifts filled</th>
         {days.map((d) => {
           const isWeekStart = d.startsWeek;
           const cov = dailyCoverage.get(d.date);
@@ -276,13 +272,10 @@ export function BoardFooter({
                 className={`cov-foot-btn is-${state}`}
                 data-board-key={"coverage-" + d.date}
                 tabIndex={-1}
-                disabled={!jump || !onSelect || disabled}
+                disabled={!jump || !onSelect}
                 title={summary}
                 aria-label={summary}
-                onClick={() => {
-                  cancelSwap();
-                  if (jump) onSelect?.(jump);
-                }}
+                onClick={() => jump && onSelect?.(jump)}
               >
                 <span className="cov-foot-row">
                   <span aria-hidden="true">{symbol}</span>
@@ -600,7 +593,7 @@ export function BoardLegend({
       if (isOpen(a)) continue;
       const name = a.shift_name_snapshot;
       const color = a.shift_color_snapshot;
-      const clock = boardShiftClock(a, true);
+      const clock = boardShiftClock(a);
       const key = `${name}|${color ?? ""}|${clock}`;
       if (!seen.has(key)) {
         if (names.has(name)) repeated.add(name);
@@ -640,7 +633,7 @@ export function BoardLegend({
             className="btn-link board-legend-more"
             label={`+${legendChips.length - 6} more`}
             panelClassName="menu board-legend-overflow"
-            panelLabel="More shift templates"
+            panelLabel="More shifts"
           >
             {legendChips.slice(6)}
           </Popover>

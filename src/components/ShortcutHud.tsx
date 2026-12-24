@@ -47,7 +47,7 @@ export function ShortcutHud({ onClose }: { onClose: () => void }) {
           ref={inputRef}
           type="search"
           aria-label="Filter keyboard shortcuts"
-          placeholder="Filter shortcuts (e.g. swap, undo, free staff, quick-fill)…"
+          placeholder="Filter shortcuts (e.g. swap, undo, free staff, stamp)…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />

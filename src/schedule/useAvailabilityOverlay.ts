@@ -1,13 +1,14 @@
-import { useMemo } from "react";
+import { useEffect, useEffectEvent, useMemo } from "react";
 import {
   entryDatesInWindow,
   entryHoursOnDate,
 } from "../availability/intervalPreview";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
+import { onAppEvent } from "../lib/appEvents";
 import { loadSchedulingEntries } from "../lib/availabilityPto";
 
-type CellGhost =
+export type CellGhost =
   | { kind: "pto-approved"; label: "PTO"; title: string }
   | { kind: "unavailable"; label: "Unavail"; title: string }
   | { kind: "pto-requested"; label: "PTO?"; title: string }
@@ -30,6 +31,21 @@ export function useAvailabilityOverlay(
     }),
   );
   useOtherScreenChanges(overlay.reload);
+  // Time off can also be typed in over the board itself.
+  const reload = useEffectEvent(overlay.reload);
+  useEffect(
+    () =>
+      onAppEvent("operation", ({ command, origin, status }) => {
+        if (
+          status === "success" &&
+          origin === window.location.hash &&
+          command.endsWith("_pto_entry") &&
+          !command.startsWith("get_")
+        )
+          reload();
+      }),
+    [],
+  );
   const overlayData = overlay.currentData;
   // Build lookup map of ghost availability/PTO badges by `${employeeId}|${date}`
   const ghostMap = useMemo(() => {

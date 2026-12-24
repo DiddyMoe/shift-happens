@@ -35,12 +35,13 @@
     padding-left: 10px;
     border: 1px solid var(--rule-alpha);
     background: color-mix(in oklab, var(--card-accent) 10%, var(--board-2));
-    box-shadow: none;
+    /* Set through the token so the state rings below still show. */
+    --magnet-shadow: none;
     color: var(--ink);
     overflow: hidden;
   }
   :root:not([data-shift-cards="solid"])
-    button.magnet:not(.is-open, .has-warning, .has-error):hover:not(:disabled) {
+    button.magnet:not(.is-open, .has-warning, .has-error):hover {
     filter: none;
     border-color: color-mix(
       in oklab,
@@ -93,14 +94,14 @@
   }
   /* Circadian Fatigue Lens overlays — works cleanly on 1W, 2W, Focus+Context,
      and non-intrusively on the untouched 4W/6W Compact Code Grid. */
-  .magnet.is-fatigue-clopening:not(.is-open) {
+  .magnet.is-fatigue-clopening:where(:not(.is-open)) {
     box-shadow:
       0 0 0 2px var(--danger),
       0 2px 6px color-mix(in oklab, var(--danger) 28%, transparent);
     border-color: var(--danger);
   }
-  .magnet.is-fatigue-night_streak:not(.is-open),
-  .magnet.is-fatigue-consecutive_streak:not(.is-open) {
+  .magnet.is-fatigue-night_streak:where(:not(.is-open)),
+  .magnet.is-fatigue-consecutive_streak:where(:not(.is-open)) {
     box-shadow: inset 0 -3px 0 0 var(--warn);
     border-bottom-color: var(--warn);
   }
@@ -153,11 +154,8 @@
     opacity: 1;
   }
 
-  button.magnet:hover:not(:disabled) {
+  button.magnet:hover {
     filter: brightness(0.96) saturate(1.08);
-  }
-  .magnet:disabled {
-    cursor: default;
   }
   .magnet[draggable="true"] {
     cursor: grab;
@@ -358,10 +356,6 @@
     font-size: 10px;
     font-weight: 800;
     line-height: 1;
-  }
-  .magnet.is-calloff-affected {
-    border-color: var(--danger);
-    box-shadow: 0 0 0 2px var(--danger);
   }
   .board-table button.magnet {
     /* The scroll container already reserves the pinned headers and footer. */

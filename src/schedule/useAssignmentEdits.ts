@@ -1,8 +1,12 @@
-import { useCallback, useState } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { batchEditApplies } from "../lib/board";
-import { editorFindingLabels } from "../lib/editorText";
 import { describeError } from "../lib/errors";
-import { displayLocalDate } from "../lib/localDate";
 import {
   unreachableResult,
   type AppError,
@@ -21,49 +25,74 @@ import {
   type EditorAction,
   type EditorOutcome,
   type Head,
+  type HistoryState,
   type PairRequest,
   type RemovedShift,
   type ReplayRequest,
   type SwapRequest,
 } from "../lib/scheduleEditor";
+import { rememberChange, rememberRemoval } from "../lib/recentChanges";
 import type { Assignment, Schedule } from "../lib/schedules";
+import { plural } from "../lib/text";
+import {
+  changedIds,
+  describeBatch,
+  describeBlocked,
+  describeEdit,
+  describeShift,
+  type PlanBefore,
+  type SavedEdit,
+} from "./editSentence";
 import type { RunOperation, IsCurrent } from "./useWorkspaceOperation";
 
 export type EditCommand =
-  | { kind: "edit"; request: Omit<ActionRequest, "acknowledged_warning_ids"> }
-  | { kind: "swap"; request: Omit<SwapRequest, "acknowledged_warning_ids"> }
   | {
-      kind: "pair";
-      request: Omit<PairRequest, "acknowledged_warning_ids">;
-      /** Shown when the pair is saved, including after confirmation. */
-      message: string;
+      kind: "edit";
+      /** Who had the shift before this edit. */
+      previousId: string | null;
+      request: Omit<ActionRequest, "acknowledged_warning_ids">;
     }
+  | { kind: "swap"; request: Omit<SwapRequest, "acknowledged_warning_ids"> }
+  | { kind: "pair"; request: Omit<PairRequest, "acknowledged_warning_ids"> }
   | {
       kind: "replay";
       request: Omit<ReplayRequest, "acknowledged_warning_ids">;
     }
   | { kind: "add"; request: Omit<AddShiftRequest, "acknowledged_warning_ids"> };
-type Pending = EditCommand & { outcome: EditorOutcome; advance: boolean };
+/** Undo cannot take an added shift back, so its warnings are asked about first. */
+export type PendingAdd = Extract<EditCommand, { kind: "add" }> & {
+  outcome: EditorOutcome;
+};
+/** An assignment, a swap or a move of two people with a warning that was not
+ * shown before the click. */
+export type PendingAssign = Extract<
+  EditCommand,
+  { kind: "edit" | "swap" | "pair" }
+> & {
+  outcome: EditorOutcome;
+  /** The warnings to ask about: the ones that were not shown. */
+  unseen: EditorOutcome["analysis"]["warnings"];
+  /** Go to the next shift once it is saved. */
+  advance: boolean;
+};
 /** A save that changes rows already on the board. */
 export type RowEditCommand = Exclude<EditCommand, { kind: "add" }>;
-type StepCommand = Extract<EditCommand, { kind: "edit" }>;
 
-function countShifts(count: number) {
-  return `${count} ${count === 1 ? "shift" : "shifts"}`;
+export interface EditFeedback extends Feedback {
+  /** What the tool in use does next. It is not part of what was saved. */
+  then?: string;
+  /** How many steps Undo takes back for what the message reports. */
+  undoSteps?: number;
+  /** The message is about a shift note, which saves by itself. */
+  note?: boolean;
 }
 
-function editError(error: AppError) {
-  if (error.code !== "employee_ineligible") return describeError(error);
-  // Both legs of a swap can report the same blocker.
-  const reasons = Array.from(
-    new Set(error.context.dependency_ids),
-    (code) => editorFindingLabels[code] ?? code.replaceAll("_", " "),
-  );
-  return [error.message, ...reasons.map((reason) => reason + ".")].join(" ");
+export function isNoteEdit(command: EditCommand) {
+  return command.kind === "edit" && command.request.action.kind === "note";
 }
 
-// Confirmation replays the exact request, including the original revisions.
-function send(
+// A second try repeats the exact request, including the original revisions.
+function request(
   command: EditCommand,
   acknowledged_warning_ids: readonly string[] | null,
 ) {
@@ -81,20 +110,67 @@ function send(
   }
 }
 
+/** Every saved edit passes here, so the Inbox can show where work stopped. */
+async function send(command: EditCommand, ids: readonly string[] | null) {
+  const result = await request(command, ids);
+  rememberChange(command, result);
+  return result;
+}
+
+/** The warnings the user has not seen by id or by code. */
+const unseenOf = (outcome: EditorOutcome, shown: readonly string[]) =>
+  outcome.analysis.warnings.filter(
+    (w) => !shown.includes(w.warning_id) && !shown.includes(w.code),
+  );
+
+/**
+ * Saves an edit that Undo can take back. Its warnings are told afterwards, in
+ * the result bar, so they are accepted here. They can change between two tries
+ * when something else was saved in the meantime. With `shown`, the warnings
+ * the user has seen, any other one is left to ask about.
+ */
+async function saveNow(
+  command: RowEditCommand,
+  shown: readonly string[] | null = null,
+) {
+  let result = await send(command, shown);
+  for (let tries = 0; tries < 3; tries++) {
+    if (result.status !== "requires_confirmation") break;
+    if (shown && unseenOf(result.data, shown).length > 0) break;
+    const ids = result.data.analysis.warnings.map((w) => w.warning_id);
+    result = await send(command, ids);
+  }
+  return result;
+}
+
+function replayOf(scheduleId: string, head: Head) {
+  const { action: _action, summary: _summary, ...request } = head;
+  void _action;
+  void _summary;
+  return { schedule_id: scheduleId, ...request };
+}
+
+const warningTexts = (result: CommandResult<unknown>) =>
+  "warnings" in result ? (result.warnings ?? []).map((w) => w.message) : [];
+
 export function useAssignmentEdits({
-  schedule,
+  plan,
   runOperation,
   setFeedback,
   onSaved,
+  onChanged,
   onApplied,
   onRemoved,
   onAdvance,
   onOutdated,
 }: {
-  schedule: Schedule | undefined;
+  /** The plan as it is on the board, before the next edit. */
+  plan: (PlanBefore & { schedule: Schedule; history: HistoryState }) | null;
   runOperation: RunOperation;
-  setFeedback: (feedback: Feedback | null) => void;
+  setFeedback: Dispatch<SetStateAction<EditFeedback | null>>;
   onSaved: (command: EditCommand, data: EditorOutcome) => void;
+  /** The shifts the last edit changed, for their outline on the board. */
+  onChanged: (ids: ReadonlySet<string>) => void;
   /**
    * Records one save of a chain without moving the selection. Selecting a
    * row starts a new operation, which would abandon the rest of the chain.
@@ -104,60 +180,59 @@ export function useAssignmentEdits({
   onAdvance: (isCurrent: IsCurrent) => Promise<void>;
   onOutdated: () => void;
 }) {
-  const [pending, setPending] = useState<Pending | null>(null);
+  const schedule = plan?.schedule;
+  const [pending, setPending] = useState<PendingAdd | PendingAssign | null>(
+    null,
+  );
   const cancelPending = useCallback(() => setPending(null), []);
+  // The shift whose note is being saved now.
+  const savingNote = useRef<string | null>(null);
+  const [noteSaving, setNoteSaving] = useState(false);
+
+  function editError(error: AppError, command: EditCommand) {
+    return error.code === "employee_ineligible" && plan
+      ? describeBlocked(command, error.context.dependency_ids ?? [], plan)
+      : describeError(error);
+  }
 
   function outcome(
     result: CommandResult<EditorOutcome>,
     command: EditCommand,
-    advance: boolean,
+    /** The warnings shown before it was saved, so another one asks. */
+    shown: readonly string[] | null = null,
+    advance = false,
   ) {
     switch (result.status) {
       case "success":
       case "no_change": {
         cancelPending();
-        // After replay the entry just applied heads the opposite stack.
-        const undone =
-          command.kind === "replay" && command.request.direction === "undo";
-        const replayed = undone
-          ? result.data.history.redo
-          : result.data.history.undo;
-        const defaultMsg =
-          command.kind === "swap"
-            ? "Shifts swapped."
-            : command.kind === "pair"
-              ? command.message
-              : command.kind === "add"
-                ? "Shift added."
-                : command.kind === "replay"
-                  ? replayed?.summary
-                    ? `${undone ? "Undid" : "Redid"}: ${replayed.summary}`
-                    : undone
-                      ? "Undone."
-                      : "Redone."
-                  : result.data.history.undo?.summary
-                    ? result.data.history.undo.summary
-                    : command.request.action.kind === "lock"
-                      ? "Shift locked."
-                      : command.request.action.kind === "unlock"
-                        ? "Shift unlocked."
-                        : command.request.action.kind === "open"
-                          ? "Shift marked open."
-                          : command.request.action.kind === "assign"
-                            ? "Shift assigned."
-                            : "Saved.";
-        setFeedback({
-          message: [
-            result.status === "success"
-              ? defaultMsg
-              : "No changes were needed.",
-            ...(result.status === "success"
-              ? (result.warnings ?? []).map((w) => w.message)
-              : []),
-          ].join(" "),
+        const made = result.status === "success" && plan;
+        const saved: EditFeedback = {
+          message: made
+            ? [
+                describeEdit(command, result.data, plan),
+                ...(command.kind === "add" && plan.history.undo
+                  ? ["Changes before it can’t be undone any more."]
+                  : []),
+                ...warningTexts(result),
+              ].join(" ")
+            : "No changes were needed.",
           stale: false,
           failed: false,
-        });
+          undoSteps:
+            made &&
+            command.kind !== "add" &&
+            !(command.kind === "replay" && command.request.direction === "undo")
+              ? 1
+              : 0,
+        };
+        // A note that saves by itself must not hide why another edit failed.
+        setFeedback((current) =>
+          isNoteEdit(command) && current?.failed && !current.note
+            ? current
+            : saved,
+        );
+        if (made && !isNoteEdit(command)) onChanged(changedIds(result.data));
         onSaved(command, result.data);
         return;
       }
@@ -174,7 +249,23 @@ export function useAssignmentEdits({
         });
         return;
       case "requires_confirmation":
-        setPending({ ...command, outcome: result.data, advance });
+        if (command.kind === "add")
+          setPending({ ...command, outcome: result.data });
+        else if (shown && command.kind !== "replay")
+          setPending({
+            ...command,
+            outcome: result.data,
+            unseen: unseenOf(result.data, shown),
+            advance,
+          });
+        else
+          setFeedback({
+            message:
+              "Nothing was changed, because the schedule kept changing. Try again.",
+            stale: true,
+            failed: true,
+            note: isNoteEdit(command),
+          });
         return;
       case "stale_revision":
       case "blocked":
@@ -182,9 +273,12 @@ export function useAssignmentEdits({
       case "failure":
         cancelPending();
         setFeedback({
-          message: editError(result.error),
-          stale: result.status === "stale_revision",
+          message: editError(result.error, command),
+          stale:
+            result.status === "stale_revision" ||
+            result.error.code === "history_stale",
           failed: true,
+          note: isNoteEdit(command),
         });
         return;
       default:
@@ -198,20 +292,97 @@ export function useAssignmentEdits({
     ids: readonly string[] | null = null,
   ) {
     return runOperation(async (isCurrent) => {
-      setFeedback(null);
+      if (command.kind === "edit" && isNoteEdit(command)) {
+        savingNote.current = command.request.assignment_id;
+        setNoteSaving(true);
+      } else setFeedback(null);
       try {
-        const result = await send(command, ids);
+        const result =
+          command.kind === "add"
+            ? await send(command, ids)
+            : await saveNow(command, ids);
         if (!isCurrent()) {
           if (result.status === "success") onOutdated();
           return;
         }
-        outcome(result, command, advance);
+        outcome(result, command, ids, advance);
         if (result.status === "success" && advance) await onAdvance(isCurrent);
       } catch (e) {
         if (isCurrent()) {
           cancelPending();
+          setFeedback({
+            message: errorText(e),
+            stale: true,
+            failed: true,
+            note: isNoteEdit(command),
+          });
+        }
+      } finally {
+        savingNote.current = null;
+        setNoteSaving(false);
+      }
+    });
+  }
+
+  /**
+   * Saves one edit after another. Each is its own undo step. It stops at the
+   * first one that fails and says how far it came.
+   */
+  function submitAll(
+    total: number,
+    /** The next edit, given what the one before it returned. */
+    next: (index: number, last: EditorOutcome | null) => RowEditCommand | null,
+    describe: (saved: readonly SavedEdit[]) => EditFeedback,
+  ) {
+    void runOperation(async (isCurrent) => {
+      setFeedback(null);
+      cancelPending();
+      const saved: SavedEdit[] = [];
+      function stopped(reason: string, stale: boolean) {
+        const made = `Made ${saved.length} of ${plural(total, "change")}, then stopped.`;
+        setFeedback({
+          message: saved.length > 0 ? `${made} ${reason}`.trim() : reason,
+          stale,
+          failed: true,
+        });
+      }
+      let last: EditorOutcome | null = null;
+      try {
+        for (let i = 0; i < total; i++) {
+          const command = next(i, last);
+          if (!command) break;
+          const result = await saveNow(command);
+          if (result.status === "success")
+            saved.push({ command, outcome: result.data });
+          if (!isCurrent()) {
+            if (saved.length > 0) {
+              onOutdated();
+              stopped("", false);
+            }
+            return;
+          }
+          if (result.status !== "success" && result.status !== "no_change") {
+            if ("error" in result)
+              stopped(
+                editError(result.error, command),
+                result.status === "stale_revision" ||
+                  result.error.code === "history_stale",
+              );
+            else outcome(result, command);
+            return;
+          }
+          last = result.data;
+          onApplied(command, result.data);
+        }
+        setFeedback(describe(saved));
+      } catch (e) {
+        if (isCurrent()) {
+          if (saved.length > 0) onOutdated();
           setFeedback({ message: errorText(e), stale: true, failed: true });
         }
+      } finally {
+        if (saved.length > 0)
+          onChanged(new Set(saved.flatMap((s) => [...changedIds(s.outcome)])));
       }
     });
   }
@@ -220,11 +391,14 @@ export function useAssignmentEdits({
     targetRow: Assignment,
     action: EditorAction,
     advance = false,
+    /** Ids of the warnings shown before the click. Any other one asks. */
+    shown: readonly string[] | null = null,
   ) {
     if (!schedule) return;
     void submit(
       {
         kind: "edit",
+        previousId: targetRow.assigned_employee_id,
         request: {
           schedule_id: schedule.id,
           assignment_id: targetRow.id,
@@ -234,37 +408,59 @@ export function useAssignmentEdits({
         },
       },
       advance,
+      shown,
     );
   }
 
-  function performSwap(first: Assignment, second: Assignment) {
+  function performSwap(
+    first: Assignment,
+    second: Assignment,
+    /** Codes of the warnings shown before the click. Any other one asks. */
+    shown: readonly string[] | null = null,
+  ) {
     if (!schedule || first.id === second.id) return;
-    void submit({
-      kind: "swap",
-      request: {
-        schedule_id: schedule.id,
-        first_assignment_id: first.id,
-        second_assignment_id: second.id,
-        expected_first_assignment_revision: first.revision,
-        expected_second_assignment_revision: second.revision,
-        expected_schedule_revision: schedule.revision,
+    void submit(
+      {
+        kind: "swap",
+        request: {
+          schedule_id: schedule.id,
+          first_assignment_id: first.id,
+          second_assignment_id: second.id,
+          expected_first_assignment_revision: first.revision,
+          expected_second_assignment_revision: second.revision,
+          expected_schedule_revision: schedule.revision,
+        },
       },
-    });
+      false,
+      shown,
+    );
   }
 
   function replay(head: Head | null) {
-    if (head && schedule) {
-      const { action: _action, summary: _summary, ...request } = head;
-      void _action;
-      void _summary;
-      void submit({
-        kind: "replay",
-        request: {
-          schedule_id: schedule.id,
-          ...request,
-        },
-      });
+    if (head && schedule)
+      void submit({ kind: "replay", request: replayOf(schedule.id, head) });
+  }
+
+  /** Takes back the last edits one by one, newest first. */
+  function undoSteps(steps: number) {
+    if (!plan) return;
+    const { schedule, history } = plan;
+    if (steps === 1) {
+      replay(history.undo);
+      return;
     }
+    submitAll(
+      steps,
+      (_, last) => {
+        const head = (last?.history ?? history).undo;
+        return head && { kind: "replay", request: replayOf(schedule.id, head) };
+      },
+      (undone) => ({
+        message: `${plural(undone.length, "change")} undone.`,
+        stale: false,
+        failed: false,
+      }),
+    );
   }
 
   function addFor(request: Omit<AddShiftRequest, "acknowledged_warning_ids">) {
@@ -272,7 +468,8 @@ export function useAssignmentEdits({
   }
 
   function remove(targetRow: Assignment) {
-    if (!schedule) return;
+    if (!plan || !schedule) return;
+    const what = describeShift(targetRow, plan);
     const request = {
       schedule_id: schedule.id,
       expected_schedule_revision: schedule.revision,
@@ -284,16 +481,16 @@ export function useAssignmentEdits({
       cancelPending();
       try {
         const result = await removeShift(request);
+        if (result.status === "success") rememberRemoval(targetRow);
         if (!isCurrent()) {
           if (result.status === "success") onOutdated();
           return;
         }
         if (result.status === "success") {
           setFeedback({
-            message: [
-              "Shift removed.",
-              ...(result.warnings ?? []).map((w) => w.message),
-            ].join(" "),
+            message: [`${what} was removed.`, ...warningTexts(result)].join(
+              " ",
+            ),
             stale: false,
             failed: false,
           });
@@ -327,13 +524,16 @@ export function useAssignmentEdits({
     )
       return;
     const ids = pending.outcome.analysis.warnings.map((w) => w.warning_id);
-    void submit(pending, pending.advance, ids);
+    void submit(pending, pending.kind !== "add" && pending.advance, ids);
   }
+
   function batchEdit(
     targets: readonly Assignment[],
     kind: "lock" | "unlock" | "open",
+    /** False when something else has to be taken back first. */
+    offersUndo = true,
   ) {
-    if (!schedule || targets.length === 0) return;
+    if (!plan || !schedule || targets.length === 0) return;
     const eligible = targets.filter((row) => batchEditApplies(kind, row));
     if (eligible.length === 0) {
       setFeedback({
@@ -343,118 +543,85 @@ export function useAssignmentEdits({
       });
       return;
     }
-    void runOperation(async (isCurrent) => {
-      setFeedback(null);
-      cancelPending();
-      let scheduleRevision = schedule.revision;
-      let applied = 0;
-      const action: EditorAction = { kind };
-      try {
-        for (const row of eligible) {
-          const command: StepCommand = {
-            kind: "edit",
-            request: {
-              schedule_id: schedule.id,
-              assignment_id: row.id,
-              expected_assignment_revision: row.revision,
-              expected_schedule_revision: scheduleRevision,
-              action,
-            },
-          };
-          const result = await send(command, null);
-          if (!isCurrent()) {
-            if (result.status === "success" || applied > 0) onOutdated();
-            return;
-          }
-          if (result.status === "success") {
-            applied += 1;
-            scheduleRevision = result.data.schedule.revision;
-            onApplied(command, result.data);
-          } else if (result.status === "no_change") {
-            scheduleRevision = result.data.schedule.revision;
-            onApplied(command, result.data);
-          } else if (result.status === "requires_confirmation") {
-            setPending({ ...command, outcome: result.data, advance: false });
-            if (applied > 0) {
-              setFeedback({
-                message: `Updated ${applied} of ${countShifts(eligible.length)}. Review the warnings for the next one; the rest were not changed.`,
-                stale: false,
-                failed: false,
-              });
-            }
-            return;
-          } else {
-            outcome(result, command, false);
-            if (applied > 0 && "error" in result) {
-              setFeedback({
-                message: `Updated ${applied} of ${countShifts(eligible.length)}, then stopped. ${editError(result.error)}`,
-                stale: result.status === "stale_revision",
-                failed: true,
-              });
-            }
-            return;
-          }
-        }
-        const verb =
-          kind === "lock"
-            ? "Locked"
-            : kind === "unlock"
-              ? "Unlocked"
-              : "Marked open";
-        setFeedback({
-          message: `${verb} ${countShifts(applied)}.`,
-          stale: false,
-          failed: false,
-        });
-      } catch (e) {
-        if (isCurrent()) {
-          cancelPending();
-          if (applied > 0) onOutdated();
-          setFeedback({ message: errorText(e), stale: true, failed: true });
-        }
-      }
-    });
+    submitAll(
+      eligible.length,
+      (index, last) => {
+        const row = eligible[index]!;
+        return {
+          kind: "edit",
+          previousId: row.assigned_employee_id,
+          request: {
+            schedule_id: schedule.id,
+            assignment_id: row.id,
+            expected_assignment_revision: row.revision,
+            expected_schedule_revision: (last?.schedule ?? schedule).revision,
+            action: { kind },
+          },
+        };
+      },
+      (saved) => ({
+        message:
+          saved.length > 0
+            ? describeBatch(kind === "open" ? "open" : `${kind}ed`, saved, plan)
+            : "No changes were needed.",
+        stale: false,
+        failed: false,
+        // Undo keeps a limited number of steps.
+        undoSteps:
+          offersUndo &&
+          saved.length <= (saved.at(-1)?.outcome.history.undo_count ?? 0)
+            ? saved.length
+            : 0,
+      }),
+    );
   }
 
-  // The server analyzes, confirms and saves both moves together, so the
-  // chain is never half applied and one undo reverts it.
+  // The server analyzes and saves both moves together, so the chain is never
+  // half applied and one undo reverts it.
   function applyDominoChain(
     target: Assignment,
     empAId: string,
-    empAName: string,
     shiftA: Assignment,
     empBId: string,
-    empBName: string,
+    /** Codes of the warnings shown before the click. Any other one asks. */
+    shown: readonly string[] | null = null,
   ) {
     if (!schedule || target.id === shiftA.id) return;
-    void submit({
-      kind: "pair",
-      request: {
-        schedule_id: schedule.id,
-        expected_schedule_revision: schedule.revision,
-        first: {
-          assignment_id: target.id,
-          expected_assignment_revision: target.revision,
-          employee_id: empAId,
-        },
-        second: {
-          assignment_id: shiftA.id,
-          expected_assignment_revision: shiftA.revision,
-          employee_id: empBId,
+    void submit(
+      {
+        kind: "pair",
+        request: {
+          schedule_id: schedule.id,
+          expected_schedule_revision: schedule.revision,
+          first: {
+            assignment_id: target.id,
+            expected_assignment_revision: target.revision,
+            employee_id: empAId,
+          },
+          second: {
+            assignment_id: shiftA.id,
+            expected_assignment_revision: shiftA.revision,
+            employee_id: empBId,
+          },
         },
       },
-      message: `Domino chain applied: ${empBName} covered ${displayLocalDate(shiftA.schedule_date)} and ${empAName} took this shift.`,
-    });
+      false,
+      shown,
+    );
   }
 
   return {
     pending,
     cancelPending,
+    isSavingNote: (id: string) => savingNote.current === id,
+    /** The write in progress is a note saving by itself. */
+    noteSaving,
     editFor,
     batchEdit,
     applyDominoChain,
     performSwap,
     replay,
+    undoSteps,
     addFor,
     remove,
     confirm,

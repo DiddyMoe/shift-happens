@@ -1,0 +1,188 @@
+import { useMemo, useState, type ReactNode, type Ref } from "react";
+import {
+  boardShiftClock,
+  employeeLabel,
+  positionLabel,
+  type AssignmentIndex,
+} from "../lib/board";
+import { dayTitle } from "../lib/handoffWeeks";
+import { moveDate } from "../lib/localDate";
+import type { Assignment } from "../lib/schedules";
+import { plural } from "../lib/text";
+import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
+import { nextWorkingDays, personName, type WorkingDay } from "./absence";
+import { TimeOffLink } from "./TimeOffLink";
+
+/** More people than this and the search needs another letter. */
+const MOST_PEOPLE = 8;
+const FEW_SHIFTS = 6;
+
+function ShiftCard({
+  shift,
+  withDay = false,
+  onPick,
+}: {
+  shift: Assignment;
+  /** Under a name, the date says more than the name again. */
+  withDay?: boolean;
+  onPick: (shift: Assignment) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`tod-card co-card ${timeOfDayClass[timeOfDayOf(shift)]}`}
+      onClick={() => onPick(shift)}
+    >
+      <b>{withDay ? dayTitle(shift.schedule_date) : employeeLabel(shift)}</b>
+      <small>
+        {positionLabel(shift)} {boardShiftClock(shift)}
+      </small>
+    </button>
+  );
+}
+
+/** The start of a call-off: one click on the shift someone cannot work. */
+export function WhoIsOut({
+  headline,
+  roster,
+  now,
+  notice,
+  onPick,
+  onClose,
+}: {
+  headline: Ref<HTMLHeadingElement>;
+  roster: AssignmentIndex;
+  now: string;
+  notice: ReactNode;
+  onPick: (shift: Assignment) => void;
+  onClose: () => void;
+}) {
+  const { rows, byPerson, findRosterIds } = roster;
+  const [search, setSearch] = useState("");
+  const [allOf, setAllOf] = useState<string | null>(null);
+  const today = now.slice(0, 10);
+  const days = useMemo(() => nextWorkingDays(rows, now), [rows, now]);
+  const found = useMemo(() => {
+    const ids = findRosterIds(search);
+    return ids && [...ids];
+  }, [findRosterIds, search]);
+
+  function dayName({ date, running }: WorkingDay) {
+    const day = dayTitle(date);
+    if (running) return `${day}, still working`;
+    if (date === today) return `Today, ${day}`;
+    return date === moveDate(today, 1) ? `Tomorrow, ${day}` : day;
+  }
+
+  return (
+    <section className="co-start">
+      <header>
+        <div>
+          <h2 ref={headline} tabIndex={-1}>
+            Who is out?
+          </h2>
+          <p>Pick the shift they cannot work.</p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-quiet"
+          aria-label="Close the call-off"
+          title="Close"
+          onClick={onClose}
+        >
+          ✕
+        </button>
+      </header>
+      {notice}
+      {byPerson.size === 0 ? (
+        <p className="muted">This schedule has no assigned shifts.</p>
+      ) : (
+        <>
+          <input
+            type="search"
+            placeholder="Find anyone by name"
+            aria-label="Find who is out"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setAllOf(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || !search) return;
+              e.preventDefault();
+              setSearch("");
+            }}
+          />
+          {!found ? (
+            days.map((day) => (
+              <section key={`${day.date}${day.running ? " running" : ""}`}>
+                <h3>{dayName(day)}</h3>
+                <div className="co-cards">
+                  {day.shifts.map((shift) => (
+                    <ShiftCard key={shift.id} shift={shift} onPick={onPick} />
+                  ))}
+                </div>
+              </section>
+            ))
+          ) : (
+            <>
+              {!found.length && (
+                <p className="muted">Nobody matches this search.</p>
+              )}
+              {found.slice(0, MOST_PEOPLE).map((id) => {
+                const all = byPerson.get(id) ?? [];
+                const ahead = all.filter((a) => a.actual_end_datetime > now);
+                const first = ahead.length ? ahead : all.slice(-FEW_SHIFTS);
+                const shifts = allOf === id ? all : first.slice(0, FEW_SHIFTS);
+                return (
+                  <section key={id}>
+                    <h3>{personName(roster, id)}</h3>
+                    {all.length ? (
+                      <div className="co-cards">
+                        {shifts.map((shift) => (
+                          <ShiftCard
+                            key={shift.id}
+                            shift={shift}
+                            withDay
+                            onPick={onPick}
+                          />
+                        ))}
+                        {shifts.length < all.length && (
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => setAllOf(id)}
+                          >
+                            All {plural(all.length, "shift")}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="muted">
+                        No shifts in this schedule.{" "}
+                        <TimeOffLink
+                          employeeId={id}
+                          name={personName(roster, id)}
+                        />
+                      </p>
+                    )}
+                  </section>
+                );
+              })}
+              {found.length > MOST_PEOPLE && (
+                <p className="muted">
+                  {plural(
+                    found.length - MOST_PEOPLE,
+                    "more person",
+                    "more people",
+                  )}{" "}
+                  match. Type more of the name.
+                </p>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

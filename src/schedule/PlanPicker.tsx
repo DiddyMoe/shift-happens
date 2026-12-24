@@ -15,7 +15,9 @@ export function PlanPicker({
   currentId,
   onSwitch,
   onGenerate,
+  onImport,
   triggerLabel,
+  triggerTitle,
   triggerClassName,
 }: {
   schedules: readonly Schedule[];
@@ -24,7 +26,9 @@ export function PlanPicker({
   currentId: string | null;
   onSwitch: () => void;
   onGenerate?: (() => void) | undefined;
+  onImport?: (() => void) | undefined;
   triggerLabel?: ReactNode;
+  triggerTitle?: string;
   triggerClassName?: string;
 }) {
   const [query, setQuery] = useState("");
@@ -59,9 +63,15 @@ export function PlanPicker({
             className="plan-picker-item"
             to={scheduleHref(schedule.id)}
             aria-current={schedule.id === openId ? "true" : undefined}
-            onClick={() => {
+            onClick={(event) => {
               setQuery("");
-              if (schedule.id !== openId) onSwitch();
+              // With one of these keys held, the link doesn't switch the plan.
+              const modified =
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.metaKey;
+              if (schedule.id !== openId && !modified) onSwitch();
             }}
           >
             <span className="plan-picker-name">{schedule.name}</span>
@@ -96,7 +106,10 @@ export function PlanPicker({
           </>
         )
       }
-      ariaLabel="Switch schedule"
+      ariaLabel={
+        triggerTitle ? `${triggerTitle} · Switch schedule` : "Switch schedule"
+      }
+      title={triggerTitle}
       align="left"
       className={triggerClassName}
       panelLabel="Schedules"
@@ -145,13 +158,25 @@ export function PlanPicker({
             <button
               type="button"
               className="menu-item"
-              aria-haspopup="dialog"
               onClick={() => {
                 setQuery("");
                 onGenerate();
               }}
             >
-              + Generate new draft…
+              + New schedule…
+            </button>
+          )}
+          {onImport && (
+            <button
+              type="button"
+              className="menu-item"
+              aria-haspopup="dialog"
+              onClick={() => {
+                setQuery("");
+                onImport();
+              }}
+            >
+              Import schedule…
             </button>
           )}
           <Link

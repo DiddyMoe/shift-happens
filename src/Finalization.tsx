@@ -1,189 +1,79 @@
-import { onAppEvent } from "./lib/appEvents";
-import type { SchedulingPolicy } from "./lib/schedulingPolicy";
-import { displayLocalDate } from "./lib/localDate";
-import { displayLocalDateTime } from "./lib/localDateTime";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { ModalDialog } from "./components/ModalDialog";
-import {
-  positionLabel,
-  type AssignmentIndex,
-  boardShiftClock,
-} from "./lib/board";
-import { readCommandResult, unreachableResult } from "./lib/ipc";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
+import { useWindowDraft } from "./hooks/useWindowDraft";
+import { useAnnouncement } from "./lib/announce";
+import type { AssignmentIndex } from "./lib/board";
+import { unreachableResult } from "./lib/ipc";
 import { errorText } from "./lib/recordFeedback";
 import type { Schedule } from "./lib/schedules";
-import { useFindingPages } from "./schedule/useFindingPages";
-import { FindingDetails } from "./schedule/FindingDetails";
-import {
-  finalizeSchedule,
-  validateSchedule,
-  type FinalizationOutcome,
-  type Finding,
-  type ValidationResult,
-} from "./lib/validation";
+import type { SchedulingPolicy } from "./lib/schedulingPolicy";
 import { plural } from "./lib/text";
-import { useAnnouncement } from "./lib/announce";
+import { finalizeSchedule, type ValidationResult } from "./lib/validation";
+import { AcceptedNotes } from "./schedule/CauseParts";
+import { ReviewPage, type ReviewView } from "./schedule/ReviewPage";
+import type { Issues } from "./schedule/useIssues";
 
-const BoundaryReview = lazy(() =>
-  import("./schedule/BoundaryReview").then((m) => ({
-    default: m.BoundaryReview,
-  })),
-);
-
-function assignmentFor(f: Finding, rows: AssignmentIndex) {
-  return (
-    rows.get(f.assignment_id ?? "") ??
-    rows.get(f.counterpart_assignment_id ?? "")
-  );
-}
-
-function Findings({
-  findings,
-  rows,
-  names,
-  jump,
-  busy,
-}: {
-  findings: readonly Finding[];
-  rows: AssignmentIndex;
-  names: ReadonlyMap<string, string>;
-  jump: (id: string) => void;
-  busy: boolean;
-}) {
-  const [selection, setSelection] = useState({ findings, page: 0 });
-  const pages = useFindingPages(
-    findings,
-    selection.findings === findings ? selection.page : 0,
-    (page) => setSelection({ findings, page }),
-    findings[0]?.severity === "error" ? "errors" : "warnings",
-    busy,
-  );
-  return (
-    <>
-      {pages.top}
-      <ul className="finding-list">
-        {pages.visible.map((f) => {
-          const row = assignmentFor(f, rows);
-          const date = f.operational_date ?? row?.schedule_date;
-          const name = names.get(
-            f.employee_id ?? row?.assigned_employee_id ?? "",
-          );
-          const label = (
-            <span>
-              <strong>
-                <span aria-hidden="true">
-                  {f.severity === "error" ? "!" : "▲"}{" "}
-                </span>
-                <span className="visually-hidden">
-                  {f.severity === "error" ? "Error: " : "Warning: "}
-                </span>
-                {f.code === "open_shift" ? "Open shift" : f.message}
-              </strong>
-              <small>
-                {[
-                  date && displayLocalDate(date),
-                  row && positionLabel(row),
-                  name,
-                  row
-                    ? boardShiftClock(row)
-                    : f.actual_datetime &&
-                      displayLocalDateTime(f.actual_datetime),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
-            </span>
-          );
-          return (
-            <li
-              key={f.id}
-              className={
-                f.severity === "error" ? "is-error" : "is-warning-item"
-              }
-            >
-              {row ? (
-                <button
-                  type="button"
-                  className="review-jump"
-                  disabled={busy}
-                  onClick={() => jump(row.id)}
-                >
-                  {label}
-                  <span aria-hidden="true">›</span>
-                </button>
-              ) : (
-                label
-              )}
-              <FindingDetails finding={f} />
-            </li>
-          );
-        })}
-      </ul>
-      {pages.bottom}
-    </>
-  );
-}
+const freshView: ReviewView = {
+  selected: null,
+  notes: new Map(),
+  page: 0,
+  opened: null,
+};
 
 /**
- * Single-step pre-validated Finalize for one schedule. Clicking Finalize checks
- * rules upfront so managers see either blocking errors immediately or a single
- * unified confirmation dialog with any warnings already listed.
+ * Finalizing one schedule: the button that starts it, the review that takes the
+ * place of the board, and what came of it. Typed notes live here, so they last
+ * while a shift is opened from the review.
  */
 export function Finalization({
   schedule,
   schedules,
   planDetail,
   policy,
+  issues,
   unsavedNotes,
+  isReviewing,
+  onReview,
+  onLeaveReview,
   disabled = false,
   onChanged,
   roster,
   onOpenAssignment,
+  onAddShift,
   onOpenPrintPreview,
-  onValidation,
   children,
 }: {
   schedule: Schedule;
   schedules: readonly Schedule[];
   planDetail: string | undefined;
   policy: SchedulingPolicy;
+  issues: Issues;
   unsavedNotes: ReadonlyMap<string, string>;
+  isReviewing: boolean;
+  onReview: () => void;
+  onLeaveReview: () => void;
   disabled?: boolean;
   onChanged: (schedule: Schedule, historyUnavailable?: boolean) => void;
   roster: AssignmentIndex;
-  onOpenAssignment: (id: string) => void;
+  onOpenAssignment: (id: string, isSwap?: boolean) => void;
+  onAddShift: () => void;
   onOpenPrintPreview: () => void;
-  /** Receives the validation result that finalization checked. */
-  onValidation?: ((result: ValidationResult) => void) | undefined;
   children: (finalizeButton: ReactNode) => ReactNode;
 }) {
-  const [checking, setChecking] = useState(false);
+  const [view, setView] = useState(freshView);
+  const [discardNotes, setDiscardNotes] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const sequence = useRef(0);
-  const [review, setReview] = useState<{
-    schedule: Schedule;
-    validation: ValidationResult | null;
-    outcome: FinalizationOutcome | null;
-  } | null>(null);
-  const [discardNotes, setDiscardNotes] = useState(false);
-  const [acknowledged, setAcknowledged] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
-  const reviewValidation =
-    review?.outcome?.validation ?? review?.validation ?? null;
-  const incomplete = !reviewValidation?.complete || reviewValidation.truncated;
-  const warningCount = reviewValidation?.warning_count ?? 0;
-  const errorCount = reviewValidation?.error_count ?? 0;
+  const button = useRef<HTMLButtonElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+  useWindowDraft(
+    [...view.notes.values()].some((note) => note.trim()),
+    `review notes for ${schedule.name}`,
+  );
 
   useEffect(
     () => () => {
@@ -197,68 +87,43 @@ export function Finalization({
     return () => window.clearTimeout(timer);
   }, [celebrate]);
 
-  async function beginFinalize() {
-    if (inFlight.current || disabled || busy || review) return;
-    const captured = schedule;
-    const serial = ++sequence.current;
-    inFlight.current = true;
-    setChecking(true);
-    setMessage("");
-    setFailed(false);
-    setAcknowledged(false);
-    setDiscardNotes(false);
-    // The board remains editable during this read. A saved change also
-    // invalidates useIssues, so don't seed it again with the older result.
-    let changed = false;
-    const invalidate = () => {
-      changed = true;
-    };
-    const unsubscribe = onAppEvent("data-changed", invalidate);
-    try {
-      const validation = readCommandResult(await validateSchedule(captured.id));
-      if (sequence.current !== serial) return;
-      if (changed) {
-        setFailed(true);
-        setMessage(
-          "The schedule or its rules changed during the check. Select Finalize again to review the latest changes.",
-        );
-        return;
-      }
-      onValidation?.(validation);
-      setReview({ schedule: captured, validation, outcome: null });
-    } catch (error) {
-      if (sequence.current === serial) {
-        setFailed(true);
-        setMessage(errorText(error));
-      }
-    } finally {
-      unsubscribe();
-      inFlight.current = false;
-      if (sequence.current === serial) setChecking(false);
-    }
+  function fail(text: string) {
+    setFailed(true);
+    setMessage(text);
+  }
+
+  /** The review now shows what the last check did not know about. */
+  function showChanges(found: ValidationResult) {
+    issues.seed(found);
+    setView((view) => ({ ...view, selected: null, page: 0 }));
+    fail(
+      "Something changed since the last check. Look at what is left, then finalize.",
+    );
   }
 
   async function submit() {
-    if (!review || inFlight.current || disabled) return;
-    const captured = review.schedule;
+    const { result, counts } = issues;
     if (
-      !reviewValidation ||
-      incomplete ||
-      errorCount ||
-      (unsavedNotes.size && !discardNotes) ||
-      (warningCount && !acknowledged)
+      inFlight.current ||
+      disabled ||
+      !result?.complete ||
+      result.truncated ||
+      !counts ||
+      counts.toFix + counts.toCheck + counts.open > 0 ||
+      (unsavedNotes.size && !discardNotes)
     )
       return;
-    const ids = reviewValidation.findings
+    // Every warning goes along, the ones that time off explains too.
+    const ids = result.findings
       .filter((f) => f.severity === "warning")
       .map((f) => f.id);
+    const captured = schedule;
+    const openCount = roster.openRows.length;
     const serial = ++sequence.current;
     inFlight.current = true;
     setBusy(true);
     setMessage("");
     setFailed(false);
-    setAcknowledged(false);
-    setDiscardNotes(false);
     try {
       const result = await finalizeSchedule(
         captured.id,
@@ -268,83 +133,59 @@ export function Finalization({
       if (sequence.current !== serial) return;
       switch (result.status) {
         case "success": {
-          const value = result.data;
-          const validation = value.validation;
-          const extra = result.warnings?.map((w) => w.message).join(" ") ?? "";
-          setReview(null);
+          const { schedule: final, validation } = result.data;
+          setView(freshView);
+          setDiscardNotes(false);
           setMessage(
             [
-              validation?.warning_count
-                ? `${captured.name} was finalized with ${plural(validation.warning_count, "warning", "warnings")}.`
-                : `${captured.name} is now finalized and ready to share.`,
-              extra,
-            ]
-              .filter(Boolean)
-              .join(" "),
+              openCount
+                ? `${captured.name} is final, with ${plural(openCount, "open shift")}.`
+                : `${captured.name} is final and ready to share.`,
+              ...(result.warnings ?? []).map((w) => w.message),
+            ].join(" "),
           );
           setCelebrate(
             validation !== null &&
               validation.error_count === 0 &&
               validation.warning_count === 0 &&
+              openCount === 0 &&
               validation.complete,
           );
           onChanged(
-            value.schedule,
-            result.warnings?.some(
-              (warning) => warning.code === "history_unavailable",
-            ) ?? false,
+            final,
+            result.warnings?.some((w) => w.code === "history_unavailable") ??
+              false,
           );
           break;
         }
         case "no_change":
-          setReview(null);
           setMessage(`${captured.name} is already finalized.`);
           onChanged(result.data.schedule);
           break;
         case "requires_confirmation":
-          setReview({
-            schedule: result.data.schedule,
-            validation: result.data.validation,
-            outcome: result.data,
-          });
-          if (result.data.validation) onValidation?.(result.data.validation);
+          if (result.data.validation) showChanges(result.data.validation);
+          else fail("Something changed since the last check. Finalize again.");
           break;
-        case "blocked":
-          setReview(null);
-          setFailed(true);
-          setMessage(result.error.message);
-          if (result.error.code === "finalization_blocked") {
-            const validation = result.error.context
-              .diagnostics as ValidationResult;
-            if (validation) {
-              setMessage("");
-              setReview({ schedule: captured, validation, outcome: null });
-              onValidation?.(validation);
-            }
-          }
+        case "blocked": {
+          const found =
+            result.error.code === "finalization_blocked" &&
+            (result.error.context.diagnostics as ValidationResult | undefined);
+          if (found) showChanges(found);
+          else fail(result.error.message);
           break;
+        }
         case "stale_revision":
-          setReview(null);
-          setFailed(true);
-          setMessage(
-            `${result.error.message} Reload this schedule, then try again.`,
-          );
+          fail(`${result.error.message} Reload this schedule, then try again.`);
           onChanged(captured);
           break;
         case "validation_error":
         case "failure":
-          setReview(null);
-          setFailed(true);
-          setMessage(result.error.message);
+          fail(result.error.message);
           break;
         case "canceled":
-          // The manager chose to cancel; closing the review is the feedback.
-          setReview(null);
           break;
         case "requires_overwrite":
-          setReview(null);
-          setFailed(true);
-          setMessage(
+          fail(
             "Something unexpected happened while finalizing. Reload the app and try again.",
           );
           break;
@@ -352,92 +193,80 @@ export function Finalization({
           unreachableResult(result);
       }
     } catch (error) {
-      if (sequence.current === serial) {
-        setReview(null);
-        setFailed(true);
-        setMessage(errorText(error));
-      }
+      if (sequence.current === serial) fail(errorText(error));
     } finally {
       inFlight.current = false;
       if (sequence.current === serial) setBusy(false);
     }
   }
 
-  const finalizeButton = schedule.status === "draft" &&
-    !schedule.archived_at && (
-      <button
-        type="button"
-        className="btn btn-sm btn-primary"
-        // Stays focusable while it works, so focus returns here when the
-        // review closes.
-        disabled={disabled}
-        aria-disabled={busy || checking || review !== null}
-        onClick={() => void beginFinalize()}
-      >
-        {checking ? "Checking rules…" : "Finalize…"}
-      </button>
-    );
-
-  const {
-    errors,
-    reviewWarnings,
-    ruleWarnings,
-    overtimeFindings,
-    restFindings,
-  } = useMemo(() => {
-    const errors: Finding[] = [];
-    const reviewWarnings: Finding[] = [];
-    let ruleWarnings = 0;
-    let overtimeFindings = 0;
-    let restFindings = 0;
-    for (const finding of reviewValidation?.findings ?? []) {
-      if (finding.code === "overtime_week_exceeded") overtimeFindings++;
-      if (
-        finding.code === "minimum_rest_violation" ||
-        finding.code === "recovery_rule_violation" ||
-        finding.code === "consecutive_workdays_exceeded"
-      )
-        restFindings++;
-      if (finding.severity === "error") errors.push(finding);
-      else {
-        reviewWarnings.push(finding);
-        if (finding.code !== "open_shift") ruleWarnings++;
-      }
-    }
-    return {
-      errors,
-      reviewWarnings,
-      ruleWarnings,
-      overtimeFindings,
-      restFindings,
-    };
-  }, [reviewValidation]);
-  const { rows: assignments, employeeNames } = roster;
-  const openCount = review?.outcome?.open_shift_count ?? roster.openRows.length;
-  const filledCount = assignments.length - openCount;
-  const filledPercent =
-    assignments.length > 0
-      ? Math.round((filledCount / assignments.length) * 100)
-      : null;
-  const firstBlocker = errors
-    .map((f) => assignmentFor(f, roster))
-    .find(Boolean);
-  const jump = (id: string) => {
-    setReview(null);
-    onOpenAssignment(id);
-  };
-  const listProps = { rows: roster, names: employeeNames, jump, busy };
-  const showMessage =
-    !!message && !review && (failed || schedule.status === "final");
+  const isDraft = schedule.status === "draft" && !schedule.archived_at;
+  const showsReview = isReviewing && isDraft;
+  const showsMessage =
+    !!message && !showsReview && (failed || schedule.status === "final");
   useAnnouncement(
-    showMessage ? message : null,
+    showsMessage ? message : null,
     failed ? "assertive" : "polite",
   );
+  function clearMessage() {
+    setMessage("");
+    setFailed(false);
+  }
+  function openReview() {
+    clearMessage();
+    setView({ ...view, opened: null });
+    onReview();
+  }
+  if (showsReview)
+    return (
+      <ReviewPage
+        schedule={schedule}
+        schedules={schedules}
+        planDetail={planDetail}
+        roster={roster}
+        policy={policy}
+        issues={issues}
+        view={view}
+        onViewChange={(next) => {
+          // Moving on from a failed attempt retires its message.
+          clearMessage();
+          setView(next);
+        }}
+        unsavedNotes={unsavedNotes}
+        discardNotes={discardNotes}
+        onDiscardNotes={setDiscardNotes}
+        busy={busy}
+        disabled={disabled}
+        message={failed ? message : ""}
+        onFinalize={() => void submit()}
+        onBack={() => {
+          focusAfterRender(() => button.current);
+          onLeaveReview();
+        }}
+        onOpenAssignment={onOpenAssignment}
+        onAddShift={onAddShift}
+        onOpenPrintPreview={onOpenPrintPreview}
+      />
+    );
   return (
     <div className="finalization-panel">
-      {children(finalizeButton || null)}
-      {showMessage && (
-        <div className={`notice ${failed ? "notice-error" : "notice-success"}`}>
+      {children(
+        isDraft && (
+          <button
+            ref={button}
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={disabled}
+            onClick={openReview}
+          >
+            Review and finalize
+          </button>
+        ),
+      )}
+      {showsMessage && (
+        <div
+          className={`notice finalize-notice ${failed ? "notice-error" : "notice-success"}`}
+        >
           <p>
             {celebrate && schedule.status === "final" && (
               <span className="celebration-badge" aria-hidden="true">
@@ -455,254 +284,8 @@ export function Finalization({
           </button>
         </div>
       )}
-
-      {review && (
-        <ModalDialog
-          className="dialog finalize-review-dialog"
-          aria-labelledby="review-title"
-          busy={busy}
-          onClose={() => setReview(null)}
-        >
-          <h2 id="review-title">
-            Review &amp; finalize · {review.schedule.name}
-            {planDetail && " · " + planDetail}
-          </h2>
-          <div className="review-split">
-            <section className="review-queue" aria-label="Issue queue">
-              <div className="review-section-head">
-                <h3>Blocking ({errorCount})</h3>
-                {errorCount > 0 ? (
-                  <span className="tag tag-danger">Blocks lock</span>
-                ) : incomplete ? (
-                  <span className="tag">Not fully checked</span>
-                ) : (
-                  <span className="tag tag-ok">✓ Clear</span>
-                )}
-              </div>
-              {errors.length > 0 && (
-                <>
-                  <Findings findings={errors} {...listProps} />
-                  <p className="notice notice-error">
-                    Resolve blocking errors before finalizing.
-                  </p>
-                </>
-              )}
-
-              <div className="review-section-head">
-                <h3>Warnings ({warningCount})</h3>
-                {warningCount === 0 ? (
-                  <span className="tag tag-ok">✓ None</span>
-                ) : (
-                  <span className="tag tag-warn">Review</span>
-                )}
-              </div>
-              {reviewWarnings.length > 0 && (
-                <Findings findings={reviewWarnings} {...listProps} />
-              )}
-
-              <div className="review-section-head">
-                <h3>Adjacent schedules</h3>
-                <span className="tag">Advisory</span>
-              </div>
-              <Suspense
-                fallback={<p role="status">Loading adjacent schedules…</p>}
-              >
-                <BoundaryReview
-                  schedule={schedule}
-                  schedules={schedules}
-                  assignments={assignments}
-                  policy={policy}
-                />
-              </Suspense>
-            </section>
-            <section className="review-summary">
-              <h3>Readiness scorecard</h3>
-              <div className="review-fill-meter">
-                <div className="review-fill-row">
-                  <span>1. Coverage filled</span>
-                  <strong className="display">
-                    {filledCount} / {assignments.length}
-                    {filledPercent !== null ? ` (${filledPercent}%)` : ""}
-                  </strong>
-                </div>
-                <div className="review-fill-track" aria-hidden="true">
-                  <div
-                    className={`review-fill-bar${openCount === 0 ? " is-ok" : " is-warn"}`}
-                    style={{ width: `${filledPercent ?? 100}%` }}
-                  />
-                </div>
-              </div>
-              <dl>
-                <div>
-                  <dt>2. Blocking safety rules</dt>
-                  <dd
-                    className={
-                      errorCount
-                        ? "tag tag-danger"
-                        : incomplete
-                          ? "tag"
-                          : "tag tag-ok"
-                    }
-                  >
-                    {errorCount
-                      ? `${errorCount} blocking`
-                      : incomplete
-                        ? "Not fully checked"
-                        : "✓ Clear"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>3. Overtime warnings</dt>
-                  <dd
-                    className={
-                      overtimeFindings
-                        ? "tag tag-warn"
-                        : incomplete
-                          ? "tag"
-                          : "tag tag-ok"
-                    }
-                  >
-                    {overtimeFindings
-                      ? `${overtimeFindings} OT ${overtimeFindings === 1 ? "flag" : "flags"}`
-                      : incomplete
-                        ? "Not fully checked"
-                        : "✓ 0 OT flags"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>4. Rest &amp; streak health</dt>
-                  <dd
-                    className={
-                      restFindings
-                        ? "tag tag-warn"
-                        : incomplete
-                          ? "tag"
-                          : "tag tag-ok"
-                    }
-                  >
-                    {restFindings
-                      ? `${restFindings} rest/streak`
-                      : incomplete
-                        ? "Not fully checked"
-                        : "✓ Clear"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>5. Open &amp; advisory items</dt>
-                  <dd
-                    className={
-                      openCount || ruleWarnings ? "tag tag-warn" : "tag tag-ok"
-                    }
-                  >
-                    {openCount} open · {ruleWarnings} warn
-                  </dd>
-                </div>
-              </dl>
-              {incomplete && (
-                <p className="notice notice-error">
-                  Rule checks couldn’t finish, so this schedule can’t be
-                  finalized yet.
-                </p>
-              )}
-              {errorCount > 0 ? (
-                firstBlocker ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => jump(firstBlocker.id)}
-                  >
-                    Resolve first blocker →
-                  </button>
-                ) : (
-                  <p className="notice notice-error">
-                    Resolve the schedule-level errors before finalizing.
-                  </p>
-                )
-              ) : (
-                !incomplete && (
-                  <>
-                    <p className="notice notice-success">
-                      Finalizing makes this schedule read-only for printing and
-                      sharing. You can reopen it as a draft anytime.
-                    </p>
-                    {unsavedNotes.size > 0 && (
-                      <div className="notice notice-warn">
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busy}
-                          onClick={() => {
-                            const first = unsavedNotes.keys().next().value;
-                            if (first) jump(first);
-                          }}
-                        >
-                          Review unsaved notes ({unsavedNotes.size})
-                        </button>
-                        <label className="review-ack">
-                          <input
-                            type="checkbox"
-                            checked={discardNotes}
-                            disabled={busy}
-                            onChange={(e) => setDiscardNotes(e.target.checked)}
-                          />{" "}
-                          Discard unsaved notes when finalizing
-                        </label>
-                      </div>
-                    )}
-                    {warningCount > 0 && (
-                      <label className="review-ack">
-                        <input
-                          type="checkbox"
-                          checked={acknowledged}
-                          disabled={busy}
-                          onChange={(e) => setAcknowledged(e.target.checked)}
-                        />
-                        I’ve reviewed all{" "}
-                        {plural(warningCount, "warning", "warnings")}
-                        {openCount > 0
-                          ? ` (including ${plural(openCount, "open shift", "open shifts")})`
-                          : ""}
-                        .
-                      </label>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={
-                        busy ||
-                        disabled ||
-                        (unsavedNotes.size > 0 && !discardNotes) ||
-                        (warningCount > 0 && !acknowledged)
-                      }
-                      onClick={() => void submit()}
-                    >
-                      {busy ? "Finalizing…" : "Finalize schedule"}
-                    </button>
-                  </>
-                )
-              )}
-              <button
-                type="button"
-                className="btn"
-                disabled={busy || disabled}
-                onClick={() => {
-                  setReview(null);
-                  onOpenPrintPreview();
-                }}
-              >
-                Preview print &amp; export
-              </button>
-              <button
-                type="button"
-                className="btn btn-quiet"
-                disabled={busy}
-                onClick={() => setReview(null)}
-              >
-                Back to board
-              </button>
-            </section>
-          </div>
-        </ModalDialog>
+      {schedule.status === "final" && (
+        <AcceptedNotes accepted={issues.accepts.accepted} />
       )}
     </div>
   );

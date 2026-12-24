@@ -395,10 +395,11 @@ async fn get_pto_impact(
     state: tauri::State<'_, AppState>,
     request: availability_pto::PtoData,
     edited_id: Option<String>,
+    count_only: Option<bool>,
 ) -> Result<CommandResult<crate::roster_review::ImpactReview>, ()> {
     logged(
         "get_pto_impact",
-        crate::roster_review::impact(&state.pool, request, edited_id)
+        crate::roster_review::impact(&state.pool, request, edited_id, count_only.unwrap_or(false))
             .await
             .into(),
     )

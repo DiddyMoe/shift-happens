@@ -38,7 +38,7 @@ export const previewSeries = (row: EntryMetadata) =>
   });
 export type PtoEntry = PtoData & EntryMetadata;
 export type Entry = AvailabilityEntry | PtoEntry;
-type UpcomingEntry = Pick<
+export type UpcomingEntry = Pick<
   Entry,
   "id" | "start_date" | "end_date" | "start_time" | "end_time"
 > & { total: number } & (
@@ -69,16 +69,16 @@ export const ptoLabels: Record<PtoStatus, string> = {
   denied: "Denied",
   canceled: "Canceled",
 };
-// Tags follow the Availability Timeline: ok supplies coverage, plain is a soft
-// preference, warn is requested PTO, block marks unavailable or hard block,
-// danger is reserved for approved PTO, and muted has no scheduling effect.
+// Tags follow the Time off calendar: ok supplies coverage, plain is a soft
+// preference, warn (amber) is a request, block (grey) keeps the person off the
+// schedule, and muted has no scheduling effect.
 export const entryTagClass: Record<AvailabilityType | PtoStatus, string> = {
   available: "tag tag-ok",
   preferred: "tag",
   unavailable: "tag tag-block",
   hard_block: "tag tag-block",
   requested: "tag tag-warn",
-  approved: "tag tag-danger",
+  approved: "tag tag-block",
   denied: "tag tag-muted",
   canceled: "tag tag-muted",
 };
@@ -116,7 +116,7 @@ export const listPto = (
   desktopInvoke<readonly PtoEntry[]>("list_pto_entries", {
     request: { ...filters, status, page },
   });
-/** Both the timeline and the board use the scheduling subset of PTO. */
+/** Both the Time off calendar and the board use the scheduling subset of PTO. */
 export async function loadSchedulingEntries(filters: EntryRead) {
   const [availability, pto] = await Promise.all([
     listAvailability(filters, null),
