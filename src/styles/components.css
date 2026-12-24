@@ -1145,6 +1145,8 @@
     background: var(--highlight-soft);
   }
   .theme-card-mini-ui {
+    /* A picture of the theme, so it keeps its colors under contrast mode. */
+    forced-color-adjust: none;
     display: flex;
     height: 54px;
     border-radius: 7px;
@@ -1285,26 +1287,49 @@
   .record-item.is-selected,
   .plan-picker-item[aria-current="true"],
   .tpl-swatch-btn.is-active,
-  .fairness-dot.is-active,
   .fc-week-btn.is-active,
   .welcome-step-btn[aria-current="step"],
   .import-names button[aria-current="true"],
   .weekday-choices .btn[aria-pressed="true"],
+  .segmented button[aria-pressed="true"],
+  .tab[aria-selected="true"],
+  .tab.is-active,
+  .pill[aria-pressed="true"],
+  .pill[aria-selected="true"],
+  .pill.is-active,
+  .entry-pill[aria-pressed="true"],
+  .nav-link.active,
+  .rail-item.is-active,
+  .setup-nav-item.is-active,
+  .week-tile[aria-pressed="true"],
+  .help-nav-item[aria-current="true"],
+  .theme-card.is-active,
+  .time-preset.is-active,
+  .pc-template-pill.is-active,
+  .hol-set-filter-btn.is-selected,
+  .hol-month-pill.is-selected,
+  .import-day[aria-pressed="true"],
+  .board-tb-btn[aria-pressed="true"],
+  .mw-day-tile[aria-pressed="true"],
+  .handoff-day-pill[aria-pressed="true"],
+  .as-row.is-on,
+  .onduty-card.is-selected,
   .mw-rhythm-table .is-selected-col,
   .avail-table tbody tr.is-selected {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+    /* This outline replaces the focus ring, so focus makes it thicker. */
+    &:focus-visible {
+      outline-width: 4px;
+    }
   }
-  .set-switch input:checked + .set-switch-track,
   .fluent-switch[aria-checked="true"] {
     border-color: Highlight;
     background: Highlight;
   }
-  .set-switch-thumb,
   .fluent-switch::after {
     background: ButtonText;
   }
-  .set-switch input:checked + .set-switch-track .set-switch-thumb,
   .fluent-switch[aria-checked="true"]::after {
     background: HighlightText;
   }
