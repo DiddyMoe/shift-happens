@@ -490,10 +490,6 @@ export const privacy = [
     text: "All staff, rules, and schedules remain on this computer inside your Windows user profile. Shift Happens requires no accounts, makes no network connections, and sends no telemetry. You can inspect or copy the exact storage path on About.",
   },
   {
-    title: "No patient or medical details",
-    text: "Shift and schedule notes are strictly for administrative staffing context. Never enter patient details, diagnoses, or medical leave reasons—those belong in your hospital's clinical and HR systems.",
-  },
-  {
     title: "Protecting your files",
     text: "Windows account sign-in and full-disk encryption (such as BitLocker) protect your local data, so always lock your computer (Windows+L) when stepping away. Saved backups, exports, and printouts are standard unencrypted files—store them only in hospital-approved locations.",
   },
@@ -509,7 +505,3 @@ export const limitations = [
   "Automatic generation and rule enforcement use the active schedule. Finalize also offers a separate advisory review of overlaps, rest and weekly overtime across selected adjacent final rosters.",
   "Shift Happens is an administrative scheduling aid and supplements—rather than replaces—your hospital's official scheduling, timekeeping, and payroll systems.",
 ] as const;
-
-/** Shared scheduling-notes compliance reminder used across forms. */
-export const NOTES_PLACEHOLDER =
-  "Scheduling notes only — do not enter patient or medical details.";

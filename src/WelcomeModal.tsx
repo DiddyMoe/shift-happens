@@ -134,10 +134,9 @@ export function WelcomeModal({
                     </h2>
                     <p className="welcome-lede">
                       Build clear, fair hospital staff schedules right on this
-                      computer. Everything stays private and offline—no cloud
-                      accounts, no patient information, and ready-to-use shift
-                      templates, positions, and holidays are already loaded for
-                      you.
+                      computer. Everything stays private and offline, with no
+                      cloud accounts. Ready-to-use shift templates, positions,
+                      and holidays are already loaded for you.
                     </p>
                   </div>
                 </div>

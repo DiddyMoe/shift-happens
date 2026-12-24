@@ -1,7 +1,6 @@
 import { useId, useState } from "react";
 import { activeStatusLabels, type ActiveStatus } from "../lib/records";
 import { parseFlexibleTime } from "../lib/localTime";
-import { NOTES_PLACEHOLDER } from "../lib/appManifest";
 import { notesError } from "../lib/text";
 import { useAnnouncement } from "../lib/announce";
 
@@ -112,7 +111,6 @@ export function NotesInput({
         rows={rows}
         maxLength={8000}
         ref={(input) => input?.setCustomValidity(error)}
-        placeholder={NOTES_PLACEHOLDER}
         value={value ?? ""}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}

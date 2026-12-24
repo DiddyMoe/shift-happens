@@ -183,10 +183,8 @@ export function About({ startup }: { startup: StartupReport }) {
           <div className="fluent-card-body">
             <p className="set-intended-use">
               Shift Happens is an administrative staff-scheduling tool for one
-              department manager. It holds no patient data, offers no clinical
-              advice, and is not a medical device. Your hospital&rsquo;s
-              official scheduling, timekeeping, and payroll systems remain the
-              system of record.
+              department manager. Your hospital&rsquo;s official scheduling,
+              timekeeping, and payroll systems remain the system of record.
             </p>
           </div>
         </section>

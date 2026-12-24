@@ -334,9 +334,8 @@ export function HelpQuickReference() {
       ))}
       <h3>Data and privacy</h3>
       <p>
-        Data stays on this computer with no cloud sync. Keep notes free of
-        patient and medical details, and store backups and printouts in
-        hospital-approved locations.
+        Data stays on this computer with no cloud sync. Store backups and
+        printouts in hospital-approved locations.
       </p>
     </div>
   );

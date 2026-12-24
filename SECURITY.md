@@ -34,9 +34,6 @@ as standard unencrypted files, safe use relies on your workplace environment:
   when stepping away.
 - **Full-disk encryption:** The computer uses operating-system drive encryption
   such as BitLocker to protect data if the device is lost or stolen.
-- **No patient or medical details:** Notes are used strictly for administrative
-  scheduling context and never hold patient information or medical leave
-  reasons.
 - **Approved storage for copies:** Backups, Excel/PDF exports, and printouts are
   kept in access-controlled department drives or encrypted removable storage.
 

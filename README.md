@@ -10,9 +10,8 @@ Everything stays privately on your computer in a local SQLite workspace. There
 is no server, cloud account, or internet connection required.
 
 > **Intended use:** Shift Happens is an administrative planning aid for one
-> department manager. It holds no patient information, offers no clinical
-> advice, and is not a medical device. It supplements—rather than replaces—your
-> workplace's official scheduling, timekeeping, and payroll systems.
+> department manager. It supplements—rather than replaces—your workplace's
+> official scheduling, timekeeping, and payroll systems.
 
 ---
 
