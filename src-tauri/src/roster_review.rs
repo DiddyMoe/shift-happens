@@ -818,6 +818,10 @@ pub struct PositionDay {
     date: String,
     position_id: String,
     position: String,
+    #[serde(skip)]
+    code: Option<String>,
+    #[serde(skip)]
+    seed_key: Option<String>,
     slots: i64,
     open_slots: i64,
     edited: i64,
@@ -838,9 +842,11 @@ pub async fn coverage_history(
         windows,
         publications,
     } = history_ranges(&mut tx, request).await?;
-    let days = sqlx::query_as::<_, PositionDay>(
+    let mut days = sqlx::query_as::<_, PositionDay>(
         "SELECT a.schedule_date AS date, a.shift_position_id AS position_id,
-         max(coalesce(a.position_display_snapshot,a.position_name_snapshot)) AS position,
+         max(a.position_name_snapshot) AS position,
+         max(a.position_display_snapshot) AS code,
+         max(a.position_seed_key_snapshot) AS seed_key,
          count(*) AS slots, sum(a.open_shift) AS open_slots, sum(a.manually_edited) AS edited
          FROM json_each(?) AS w CROSS JOIN schedule_assignments AS a
          WHERE a.schedule_id=(w.value->>'id')
@@ -858,6 +864,16 @@ pub async fn coverage_history(
         ));
     }
     tx.commit().await?;
+    // One name for each position, also across shifts saved before the codes.
+    for day in &mut days {
+        let built_in = day.seed_key.as_deref().and_then(|key| {
+            let code = crate::positions::built_in_code(key, &day.position)?;
+            Some(code.to_owned())
+        });
+        if let Some(code) = day.code.take().or(built_in) {
+            day.position = code;
+        }
+    }
     Ok(CoverageHistory { days, publications })
 }
 
