@@ -7,6 +7,7 @@ import {
   DATE_WORDS,
   readDateItems,
   readDates,
+  WEEKDAY_WORDS,
   type DateReading,
   type Span,
 } from "./dates";
@@ -75,6 +76,20 @@ function phraseList<T>(entries: Iterable<readonly [string, T]>): Phrases<T> {
   for (const list of byWord.values())
     list.sort((a, b) => b.words.length - a.words.length);
   return { byWord };
+}
+/** Whether these words, without dashes, are one whole phrase. */
+const hasPhrase = ({ byWord }: Phrases<unknown>, text: string) =>
+  byWord
+    .get(text.split(" ")[0]!)
+    ?.some(({ words }) => words.filter((w) => w !== "-").join(" ") === text) ??
+  false;
+/** The longer phrases with this word in them, the first for each meaning. */
+function phrasesWith<T>({ byWord }: Phrases<T>, word: string) {
+  const found = new Map<T, string>();
+  for (const { words, value } of [...byWord.values()].flat())
+    if (words.length > 1 && words.includes(word) && !found.has(value))
+      found.set(value, words.join(" ").replaceAll(" - ", "-"));
+  return [...found.values()];
 }
 
 const VERBS: Readonly<Record<Verb, readonly string[]>> = {
@@ -392,16 +407,62 @@ export function parse(text: string, book: Book): Meaning {
   }
 
   const nameWords = new Set(book.people.flatMap(({ words }) => words));
-  const isShift = (key: string) => book.shifts.byWord.has(key);
-  let items = readDateItems(keyAt, tokens.length, book, {
-    isPerson: (key) => nameWords.has(key),
-    isShift,
-    isClock: (key) =>
-      book.roster.rows.some(
-        (row) =>
-          row.shift_start_snapshot === key || row.shift_end_snapshot === key,
-      ),
-  });
+  const isShift = (key: string) => hasPhrase(book.shifts, key);
+  const readItems = (hidden: readonly number[]) =>
+    readDateItems(
+      (i) => (hidden.includes(i) ? null : keyAt(i)),
+      tokens.length,
+      book,
+      {
+        isPerson: (key) => nameWords.has(key),
+        isShift,
+        isClock: (key) =>
+          book.roster.rows.some(
+            (row) =>
+              row.shift_start_snapshot === key ||
+              row.shift_end_snapshot === key,
+          ),
+      },
+    );
+  let items = readItems([]);
+  const inDate = (i: number, other = i) =>
+    items.some(({ at }) => at.includes(i) && at.includes(other));
+  const isWeekday = (i: number) => WEEKDAY_WORDS.has(keyAt(i) ?? "");
+  // The 2 of a "Tech 2" and all of a "3-11" can be read as days too.
+  const unsure: { readonly name: string; readonly at: readonly number[] }[] =
+    [];
+  for (let i = 0; i < tokens.length; i++) {
+    const shift = phraseAt(book.shifts, i);
+    if (!shift || shift.end === i + 1) continue;
+    const at = range(i, shift.end);
+    // "jan 3-11" is a date that starts before it. "fri 3-11" can be Friday.
+    if (at.some((n) => inDate(n)) && (!inDate(i - 1, i) || isWeekday(i - 1)))
+      unsure.push({ name: shift.value, at });
+    i = shift.end - 1;
+  }
+  if (unsure.length > 0) {
+    const hasOther = readItems(unsure.flatMap(({ at }) => at)).length > 0;
+    const isTheShift = ({ name, at }: (typeof unsure)[number]) => {
+      const rest = at
+        .filter((i) => !inDate(i) && keyAt(i) !== "-")
+        .map(keyAt)
+        .join(" ");
+      if (rest && !isShift(rest)) return true;
+      // With a Tech beside the Tech 2, "tech 2 jan" and "tech 2-5 jan" are
+      // days of the Tech. As the shift they would leave "jan" or "-" behind.
+      const beside = readItems(at).flatMap((item) => item.at);
+      const isWhole = items
+        .flatMap((item) => item.at)
+        .every((i) => at.includes(i) || beside.includes(i));
+      if (!isWhole) return false;
+      // "wednesday t2" is the T2 on that day, also when a shift has that name.
+      // A choice for a position with such a name always adds another day.
+      if (at.some(isWeekday)) return hasOther && book.codes.has(name);
+      return hasOther || !inDate(at[0]!);
+    };
+    const shifts = unsure.filter(isTheShift);
+    items = readItems(shifts.flatMap(({ at }) => at));
+  }
   // A shift called "5" beside a date is the shift.
   if (items.length > 1)
     items = items.filter(
@@ -523,6 +584,10 @@ export function parse(text: string, book: Book): Meaning {
     .map((at): Unknown => {
       const { raw, key } = tokens[at]!;
       const near = [
+        ...[
+          ...phrasesWith(SMALL_WORDS, key),
+          ...phrasesWith(book.shifts, key),
+        ].map((phrase) => ({ label: phrase, typed: phrase })),
         ...book.people
           .filter(({ words }) =>
             words.some((word) =>
@@ -531,7 +596,9 @@ export function parse(text: string, book: Book): Meaning {
           )
           .map(({ label, typed }) => ({ label, typed })),
         ...book.vocabulary
-          .filter((word) => word.length > 2 && isNear(key, word))
+          .filter(
+            (word) => word !== key && word.length > 2 && isNear(key, word),
+          )
           .map((word) => ({ label: word, typed: word })),
       ];
       return { at, raw, near: near.slice(0, 4) };

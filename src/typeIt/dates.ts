@@ -47,7 +47,7 @@ interface DateItem {
   readonly at: readonly number[];
 }
 
-const WEEKDAY_WORDS: ReadonlyMap<string, number> = new Map(
+export const WEEKDAY_WORDS: ReadonlyMap<string, number> = new Map(
   [
     ["sun", "sunday"],
     ["mon", "monday"],
