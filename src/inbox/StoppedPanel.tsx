@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { LoadingLine } from "../components/LoadingLine";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
@@ -195,6 +195,15 @@ function ChangePanel({
       return { ...read, beside: shiftsByPerson(beside) };
     },
   );
+  // Time off changes who could take the shift but not the schedule's revision,
+  // so a refreshed panel asks again. The board stays on screen meanwhile.
+  const { reload } = query;
+  const asked = useRef(loaded);
+  useEffect(() => {
+    if (asked.current === loaded) return;
+    asked.current = loaded;
+    reload();
+  }, [loaded, reload]);
   // Rows depend on the candidates, so the board waits for them once.
   const ready = !askable || !query.loading || (query.data && !query.stale);
   const read = askable && !query.error && !query.stale ? query.data : null;
