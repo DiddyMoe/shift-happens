@@ -330,8 +330,8 @@ function shiftsByDay(shifts: readonly Assignment[]) {
   return { all, nights };
 }
 
-/** Runs of consecutive day ordinals, earliest first. */
-function consecutiveRuns(ordinals: Iterable<number>): number[][] {
+/** Runs of consecutive numbers, such as day ordinals, lowest first. */
+export function consecutiveRuns(ordinals: Iterable<number>): number[][] {
   const runs: number[][] = [];
   for (const ord of [...ordinals].sort((a, b) => a - b)) {
     const run = runs.at(-1);

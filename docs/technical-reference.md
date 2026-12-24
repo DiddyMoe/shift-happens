@@ -887,8 +887,9 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
 
 **Import a schedule** on All schedules turns an Excel grid into a new draft.
 The grid has one row per person, one column per date and position codes in
-the cells. Only cell values and fill colours are read. Comments and notes in
-the workbook are never opened, because they can hold private details.
+the cells. Only cell values, merged cells and fill colours are read. Comments
+and notes in the workbook are never opened, because they can hold private
+details.
 
 - **Reading:** An unencrypted XLSX of at most 2 MB (with the roster import's
   zip limits), 20 visible sheets, 300 rows, 128 columns and 200,000 cells.
@@ -896,8 +897,15 @@ the workbook are never opened, because they can hold private details.
   sheet that reads as a grid is used. The header is the longest run of at
   least seven consecutive day numbers in the top 30 rows. Day numbers carry no
   month or year, so the dates must agree with the weekday and month labels
-  above them.
-  A year the sheet mentions wins, then the dates nearest to today.
+  above them. When several months fit, a year the sheet mentions wins. Then
+  come real dates in the header or the row below it, a row of weekdays below
+  it, a real date above it and, without month labels over the days, a month
+  named in the sheet name, the cell above the names or a title. The dates
+  nearest to today come last. Days merged along a row all hold its value. A
+  repeated row of the same dates or of weekdays is not a person. The names
+  end at "Open", at a label with `=`, at two rows without a name or at a row
+  of other dates. Up to "Open" or the `=` label, rows that hold a position or
+  PTO code but were not read are listed by number in the dialog.
 - **Cells:** A code is a position name or display label, or a short code:
   B (Buyer), P (Project), M (Midnight night shift) and OR (ORTHO & OR). A code
   ending in T, such as T1T, is that position. A cell with several codes is a
@@ -911,7 +919,15 @@ the workbook are never opened, because they can hold private details.
   one position goes by matches neither and imports nothing. The dialog names
   it, even as one word of a cell such as `T3 T5`, so a position can be
   renamed. Codes come first, then the fill: blue is a day off and grey is
-  unavailable. OFF and blank cells import nothing. Anything else is listed as an unknown code and imports nothing.
+  unavailable. Other colours and very pale tints are decoration. So is a pale
+  blue or grey along most of a day's column or most of a row. Most means
+  three quarters. A column counts the rows that hold a fill or letters, so
+  not totals. A row leaves out shaded columns and stronger fills, and keeps
+  its days off when all its codes stand outside the shade. A row left with
+  nothing but shading is not listed. OFF and blank cells import nothing.
+  Anything else, including a date, time, TRUE or error value, is listed as an
+  unknown code and imports nothing. A row that holds only such values is not
+  a person.
 - **Matching names:** A remembered name wins, then one active employee whose
   first, display or full name equals the label. Otherwise the dialog suggests
   up to five people: first a name that matches once notes in parentheses and

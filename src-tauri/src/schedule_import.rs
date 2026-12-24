@@ -32,12 +32,13 @@ use crate::{
     text::{name_key, normalize_required_text, stable_text_order_key},
     workbook::{self, Refused},
 };
-use calamine::{DataRef, Reader, SheetType, SheetVisible, Xlsx};
+use calamine::{DataRef, Dimensions, Reader, SheetType, SheetVisible, Xlsx};
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     io::Cursor,
+    ops::Range,
 };
 
 const CELL_LIMIT: usize = 200_000;
@@ -99,17 +100,29 @@ enum Fill {
     Grey,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Cell {
     text: String,
     date: Option<LocalDate>,
+    /// How a date, time, TRUE or error reads. Excel often made it from a code
+    /// such as "7-3", so a day lists it as unknown.
+    shown: String,
     fill: Fill,
+    /// A light shade, which rows and columns also use as decoration.
+    pale: bool,
+}
+impl Cell {
+    /// A day number shown through a date format is dated 1900 or 1904.
+    fn real_date(&self) -> Option<LocalDate> {
+        self.date.filter(|d| d.year() > 1904)
+    }
 }
 
 #[derive(Default)]
 struct Grid {
     cells: HashMap<(u32, u32), Cell>,
     last_row: u32,
+    merged: Vec<Dimensions>,
 }
 impl Grid {
     fn get(&self, row: u32, col: u32) -> Option<&Cell> {
@@ -136,45 +149,72 @@ fn clip(text: &str, limit: usize) -> String {
 }
 
 /// The schedule's colour legend: blue marks a day off, grey marks a day the
-/// person is unavailable. Other fills are decoration.
-fn classify_fill(fill: Option<&calamine::Fill>) -> Fill {
+/// person is unavailable. Other fills are decoration. True marks a pale shade,
+/// such as Excel's BDD7EE and E7E6E6. Purple and paler tints stay decoration.
+fn classify_fill(fill: Option<&calamine::Fill>) -> (Fill, bool) {
     let Some(color) = fill.filter(|f| f.is_visible()).and_then(|f| f.get_color()) else {
-        return Fill::Plain;
+        return (Fill::Plain, false);
     };
     let (r, g, b) = (
         i32::from(color.red),
         i32::from(color.green),
         i32::from(color.blue),
     );
-    if b > 150 && b > r + 60 {
-        return Fill::Blue;
-    }
     let spread = r.max(g).max(b) - r.min(g).min(b);
     let average = (r + g + b) / 3;
-    if spread < 16 && average > 64 && average < 230 {
-        Fill::Grey
+    if b > 150 && b > r + 60 {
+        (Fill::Blue, false)
+    } else if b > 150 && b > r + 40 && b > g && g >= r {
+        (Fill::Blue, true)
+    } else if spread < 16 && average > 64 && average < 230 {
+        (Fill::Grey, false)
+    } else if spread < 4 && (230..=235).contains(&average) {
+        (Fill::Grey, true)
     } else {
-        Fill::Plain
+        (Fill::Plain, false)
     }
 }
 
-fn cell_value(value: &DataRef<'_>) -> (String, Option<LocalDate>) {
+fn cell_value(value: &DataRef<'_>) -> Cell {
+    let text = |text: String| Cell {
+        text,
+        ..Cell::default()
+    };
+    let shown = |shown: String| Cell {
+        shown,
+        ..Cell::default()
+    };
+    // A slash would part the day and month into two codes.
+    let dated = |date: LocalDate| Cell {
+        date: Some(date),
+        shown: format!("{} {}", &MONTHS[date.month() as usize - 1][..3], date.day()),
+        ..Cell::default()
+    };
     match value {
-        DataRef::String(s) => (clip(s, TEXT_LIMIT), None),
-        DataRef::SharedString(s) => (clip(s, TEXT_LIMIT), None),
-        DataRef::Int(i) => (i.to_string(), None),
-        DataRef::Float(f) if f.fract() == 0.0 && f.abs() < 1e9 => ((*f as i64).to_string(), None),
-        DataRef::Float(f) => (clip(&f.to_string(), TEXT_LIMIT), None),
-        DataRef::DateTime(d) if d.is_datetime() => {
+        DataRef::String(s) => text(clip(s, TEXT_LIMIT)),
+        DataRef::SharedString(s) => text(clip(s, TEXT_LIMIT)),
+        DataRef::Int(i) => text(i.to_string()),
+        DataRef::Float(f) if f.fract() == 0.0 && f.abs() < 1e9 => text((*f as i64).to_string()),
+        DataRef::Float(f) => text(clip(&f.to_string(), TEXT_LIMIT)),
+        DataRef::DateTime(d) if d.is_datetime() && d.as_f64() >= 1.0 => {
             let (y, m, day, ..) = d.to_ymd_hms_milli();
-            let date = LocalDate::from_parts(i64::from(y), i64::from(m), i64::from(day)).ok();
-            (String::new(), date)
+            LocalDate::from_parts(i64::from(y), i64::from(m), i64::from(day))
+                .map_or_else(|_| Cell::default(), dated)
         }
-        DataRef::DateTimeIso(s) => (
-            String::new(),
-            s.get(..10).and_then(|v| LocalDate::parse(v).ok()),
-        ),
-        _ => (String::new(), None),
+        // A time of day, or hours and minutes.
+        DataRef::DateTime(d) => {
+            let minutes = (d.as_f64() * 1440.0).round() as i64;
+            shown(format!("{:02}{:02}", minutes / 60, minutes % 60))
+        }
+        DataRef::DateTimeIso(s) => s
+            .get(..10)
+            .and_then(|v| LocalDate::parse(v).ok())
+            .map_or_else(|| shown(clip(s, TEXT_LIMIT)), dated),
+        DataRef::DurationIso(s) => shown(clip(s, TEXT_LIMIT)),
+        DataRef::Bool(b) => shown(b.to_string().to_uppercase()),
+        // The error's own text, such as #N/A, would also part into codes.
+        DataRef::Error(_) => shown("Error".to_owned()),
+        DataRef::Empty => Cell::default(),
     }
 }
 
@@ -184,7 +224,7 @@ fn read_grid(book: &mut Book<'_>, name: &str) -> AppResult<Grid> {
     let mut reader = book
         .worksheet_cells_reader(name)
         .map_err(|_| unreadable())?;
-    let fills: Vec<Fill> = reader
+    let fills: Vec<(Fill, bool)> = reader
         .styles()
         .iter()
         .map(|s| classify_fill(s.fill.as_ref()))
@@ -206,21 +246,28 @@ fn read_grid(book: &mut Book<'_>, name: &str) -> AppResult<Grid> {
         if col >= COLUMN_LIMIT {
             continue;
         }
-        let (text, date) = cell_value(cell.get_value());
-        let fill = fills.get(style).copied().unwrap_or_default();
-        if text.is_empty() && date.is_none() && fill == Fill::Plain {
+        let mut value = cell_value(cell.get_value());
+        (value.fill, value.pale) = fills.get(style).copied().unwrap_or_default();
+        if value.text.is_empty() && value.shown.is_empty() && value.fill == Fill::Plain {
             continue;
         }
         grid.last_row = grid.last_row.max(row);
-        grid.cells.insert((row, col), Cell { text, date, fill });
+        grid.cells.insert((row, col), value);
     }
+    drop(reader);
+    grid.merged = book
+        .merge_cells_by_sheet_name(name)
+        .map_err(|_| unreadable())?;
     Ok(grid)
 }
 
 struct Day {
     date: LocalDate,
     text: String,
+    /// False when the text only shows a date, time, TRUE or error.
+    typed: bool,
     fill: Fill,
+    pale: bool,
 }
 struct Person {
     label: String,
@@ -230,12 +277,19 @@ struct Parsed {
     sheet: String,
     dates: Vec<LocalDate>,
     people: Vec<Person>,
+    /// Rows below the dates that no person was read from, numbered as in Excel.
+    left_out: Vec<(u32, Vec<Day>)>,
 }
 
 struct Header {
     row: u32,
     first_col: u32,
     days: Vec<i64>,
+}
+impl Header {
+    fn cols(&self) -> Range<u32> {
+        self.first_col..self.first_col + self.days.len() as u32
+    }
 }
 
 fn day_number(cell: &Cell) -> Option<i64> {
@@ -249,40 +303,46 @@ fn day_number(cell: &Cell) -> Option<i64> {
     text.parse().ok().filter(|d| (1..=31).contains(d))
 }
 
-/// The longest run of at least seven consecutive day numbers near the top.
-fn find_header(grid: &Grid) -> Option<Header> {
+/// The longest run of at least seven consecutive day numbers in a row.
+fn day_run(grid: &Grid, row: u32) -> Option<Header> {
     let mut best: Option<Header> = None;
-    for row in 0..HEADER_ROWS.min(grid.last_row + 1) {
-        let mut col = 0;
-        while col < COLUMN_LIMIT {
-            let Some(first) = grid.get(row, col).and_then(day_number) else {
-                col += 1;
-                continue;
+    let mut col = 0;
+    while col < COLUMN_LIMIT {
+        let Some(first) = grid.get(row, col).and_then(day_number) else {
+            col += 1;
+            continue;
+        };
+        let mut days = vec![first];
+        let mut next = col + 1;
+        while next < COLUMN_LIMIT {
+            let Some(day) = grid.get(row, next).and_then(day_number) else {
+                break;
             };
-            let mut days = vec![first];
-            let mut next = col + 1;
-            while next < COLUMN_LIMIT {
-                let Some(day) = grid.get(row, next).and_then(day_number) else {
-                    break;
-                };
-                let previous = days[days.len() - 1];
-                if day != previous + 1 && !(day == 1 && previous >= 28) {
-                    break;
-                }
-                days.push(day);
-                next += 1;
+            let previous = days[days.len() - 1];
+            if day != previous + 1 && !(day == 1 && previous >= 28) {
+                break;
             }
-            if days.len() >= 7 && best.as_ref().is_none_or(|b| days.len() > b.days.len()) {
-                best = Some(Header {
-                    row,
-                    first_col: col,
-                    days,
-                });
-            }
-            col = next;
+            days.push(day);
+            next += 1;
         }
+        if days.len() >= 7 && best.as_ref().is_none_or(|b| days.len() > b.days.len()) {
+            best = Some(Header {
+                row,
+                first_col: col,
+                days,
+            });
+        }
+        col = next;
     }
     best
+}
+
+/// The longest run near the top, and the upper one of two as long.
+fn find_header(grid: &Grid) -> Option<Header> {
+    (0..HEADER_ROWS.min(grid.last_row + 1))
+        .rev()
+        .filter_map(|row| day_run(grid, row))
+        .max_by_key(|h| h.days.len())
 }
 
 fn weekday_label(text: &str) -> Option<&'static [Weekday]> {
@@ -317,6 +377,57 @@ fn month_label(text: &str) -> Option<i64> {
         .iter()
         .position(|m| m.starts_with(&word))
         .map(|i| i as i64 + 1)
+}
+
+/// Months named by a whole word, so "Marlene" is not March, each with the day
+/// written after it.
+fn named_months(text: &str) -> Vec<(i64, Option<i64>)> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(char::is_alphabetic) {
+        let start = &rest[at..];
+        let end = start
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(start.len());
+        let word = start[..end].to_uppercase();
+        rest = &start[end..];
+        let Some(month) = MONTHS
+            .iter()
+            .position(|m| *m == word || m[..3] == word || (word == "SEPT" && *m == "SEPTEMBER"))
+        else {
+            continue;
+        };
+        let day: String = rest
+            .trim_start_matches([' ', '.'])
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let day = day.parse().ok().filter(|d| (1..=31).contains(d));
+        found.push((month as i64 + 1, day));
+    }
+    found
+}
+
+/// The weekdays a row below the day numbers names. A few alike are more likely
+/// a person's codes, because M is also the code for Midnight.
+fn weekday_row(grid: &Grid, header: &Header, row: u32) -> Option<Vec<(usize, &'static [Weekday])>> {
+    let mut labels = Vec::new();
+    let mut texts = BTreeSet::new();
+    for (i, col) in header.cols().enumerate() {
+        let text = grid.text(row, col);
+        if !text.is_empty() {
+            labels.push((i, weekday_label(text)?));
+            texts.insert(text);
+        }
+    }
+    (labels.len() >= 7 && texts.len() >= 5).then_some(labels)
+}
+
+/// Keep the dates that agree with the most of what the sheet says. When it
+/// says nothing, every one stays.
+fn prefer(fits: &mut Vec<Vec<LocalDate>>, agrees: impl Fn(&[LocalDate]) -> usize) {
+    let best = fits.iter().map(|d| agrees(d)).max().unwrap_or(0);
+    fits.retain(|d| agrees(d) == best);
 }
 
 /// A year written as 20xx, or the two-digit year that ends a m-d-yy date.
@@ -360,19 +471,18 @@ fn year_hints(text: &str, hints: &mut BTreeSet<i64>) {
 }
 
 /// Day numbers carry no month or year. Choose the dates that agree with the
-/// weekday and month labels above them, prefer a year the sheet mentions,
-/// then take the dates nearest to today.
+/// weekday and month labels above them. Prefer a year the sheet mentions, then
+/// real dates in the header, a row of weekdays below it, a date above it and
+/// the months in a title, then take the dates nearest to today.
 fn header_dates(
     grid: &Grid,
     header: &Header,
     sheet: &str,
     today: LocalDate,
 ) -> AppResult<Vec<LocalDate>> {
-    let cols = header.first_col..header.first_col + header.days.len() as u32;
-    let exact: Option<Vec<LocalDate>> = cols
-        .clone()
-        .map(|c| grid.get(header.row, c).and_then(|cell| cell.date))
-        .collect();
+    let cols = header.cols();
+    let real_date = |row, col| grid.get(row, col).and_then(Cell::real_date);
+    let exact: Option<Vec<LocalDate>> = cols.clone().map(|c| real_date(header.row, c)).collect();
     if let Some(dates) = exact
         && dates
             .windows(2)
@@ -399,9 +509,24 @@ fn header_dates(
     }
     let mut hints = BTreeSet::new();
     year_hints(sheet, &mut hints);
+    // Any month in the sheet's name or the cell above the names counts.
+    let corner = grid.text(header.row, header.first_col - 1);
+    let mut named: Vec<(i64, Option<i64>)> = [sheet, corner]
+        .into_iter()
+        .flat_map(named_months)
+        .map(|(month, _)| (month, None))
+        .collect();
+    let mut titles = Vec::new();
     for ((row, _), cell) in &grid.cells {
         if *row < header.row {
-            year_hints(&cell.text, &mut hints);
+            let mut years = BTreeSet::new();
+            year_hints(&cell.text, &mut years);
+            // With other words and no year, "May" can be a name.
+            if !years.is_empty() || cell.text.chars().all(char::is_alphabetic) {
+                named.extend(named_months(&cell.text));
+            }
+            hints.extend(years);
+            titles.extend(cell.real_date());
         }
     }
     let mut fits = Vec::new();
@@ -427,18 +552,54 @@ fn header_dates(
             fits.push(dates);
         }
     }
-    let ends = |d: &Vec<LocalDate>| (d[0], d[d.len() - 1]);
-    let hinted: Vec<_> = fits
-        .iter()
-        .filter(|d| {
-            let (s, e) = ends(d);
-            hints.contains(&s.year()) || hints.contains(&e.year())
-        })
-        .cloned()
-        .collect();
-    let candidates = if hinted.is_empty() { fits } else { hinted };
-    candidates
-        .into_iter()
+    let ends = |d: &[LocalDate]| (d[0], d[d.len() - 1]);
+    prefer(&mut fits, |d| {
+        let (s, e) = ends(d);
+        usize::from(hints.contains(&s.year()) || hints.contains(&e.year()))
+    });
+    prefer(&mut fits, |dates| {
+        let real = |col, date| {
+            [header.row, header.row + 1]
+                .into_iter()
+                .any(|row| real_date(row, col) == Some(date))
+        };
+        cols.clone()
+            .zip(dates)
+            .filter(|&(c, &d)| real(c, d))
+            .count()
+    });
+    if let Some(below) = weekday_row(grid, header, header.row + 1) {
+        prefer(&mut fits, |dates| {
+            below
+                .iter()
+                .filter(|&&(i, allowed)| allowed.contains(&dates[i].weekday()))
+                .count()
+        });
+    }
+    // Excel keeps a typed "March 2027" as the first of that month. Any other
+    // date must be the first day, because it can also say when the sheet was
+    // printed.
+    prefer(&mut fits, |dates| {
+        let month = |d: &LocalDate| (d.year(), d.month());
+        titles
+            .iter()
+            .filter(|&t| {
+                *t == dates[0] || (t.day() == 1 && dates.iter().any(|d| month(d) == month(t)))
+            })
+            .count()
+    });
+    if months.is_empty() {
+        prefer(&mut fits, |dates| {
+            named
+                .iter()
+                .filter(|&&(month, day)| match day {
+                    Some(day) => (dates[0].month(), dates[0].day()) == (month, day),
+                    None => dates.iter().any(|d| d.month() == month),
+                })
+                .count()
+        });
+    }
+    fits.into_iter()
         .min_by_key(|d| {
             let (s, e) = ends(d);
             let distance = if today < s {
@@ -457,8 +618,147 @@ fn header_dates(
         })
 }
 
-fn parse_grid(grid: &Grid, sheet: &str, today: LocalDate) -> AppResult<Parsed> {
-    let header = find_header(grid).ok_or_else(|| {
+/// Excel keeps the value of merged cells in the first one. Days merged along
+/// one row all hold it.
+fn fill_merged(grid: &mut Grid, header: &Header) {
+    let cols = header.cols();
+    for range in std::mem::take(&mut grid.merged) {
+        let (row, first) = range.start;
+        if row <= header.row || range.end.0 != row || !cols.contains(&first) {
+            continue;
+        }
+        let Some(value) = grid.get(row, first).cloned() else {
+            continue;
+        };
+        for col in first + 1..cols.end.min(range.end.1 + 1) {
+            let cell = grid.cells.entry((row, col)).or_default();
+            if cell.text.is_empty() && cell.shown.is_empty() {
+                cell.text.clone_from(&value.text);
+                cell.shown.clone_from(&value.shown);
+            }
+            if cell.fill == Fill::Plain {
+                (cell.fill, cell.pale) = (value.fill, value.pale);
+            }
+        }
+    }
+}
+
+/// Whether a row of day numbers below the header, `again`, shows the same
+/// dates. The same numbers can also be another month, so real dates in it and
+/// months named since the last person must agree.
+fn same_dates(
+    grid: &Grid,
+    header: &Header,
+    dates: &[LocalDate],
+    again: &Header,
+    last_person: u32,
+) -> bool {
+    let shown = |month: i64| dates.iter().any(|d| d.month() == month);
+    again.first_col == header.first_col
+        && again.days == header.days
+        && header.cols().zip(dates).all(|(col, date)| {
+            grid.get(again.row, col)
+                .and_then(Cell::real_date)
+                .is_none_or(|d| d == *date)
+        })
+        && (last_person + 1..again.row).all(|row| {
+            header
+                .cols()
+                .all(|col| month_label(grid.text(row, col)).is_none_or(shown))
+        })
+        && named_months(grid.text(again.row, header.first_col - 1))
+            .into_iter()
+            .all(|(month, _)| shown(month))
+}
+
+/// A row of nothing but times or dates, such as hours, is not a person's.
+fn marks_days(days: &[Day]) -> bool {
+    days.iter().any(|d| d.typed || d.fill != Fill::Plain)
+}
+
+/// The days a row fills in.
+fn read_days(grid: &Grid, header: &Header, dates: &[LocalDate], row: u32) -> Vec<Day> {
+    let days: Vec<Day> = header
+        .cols()
+        .zip(dates)
+        .filter_map(|(col, &date)| {
+            let cell = grid.get(row, col)?;
+            let typed = !cell.text.is_empty();
+            let text = if typed { &cell.text } else { &cell.shown };
+            Some(Day {
+                date,
+                text: text.chars().take(TEXT_LIMIT).collect(),
+                typed,
+                fill: cell.fill,
+                pale: cell.pale,
+            })
+        })
+        .collect();
+    if marks_days(&days) { days } else { Vec::new() }
+}
+
+/// A pale shade is decoration when it runs down most of a column, such as a
+/// weekend, or along most of a row, such as every other person's. A few cells
+/// can differ: one is highlighted or cleared, or holds a stronger colour.
+fn drop_shading(people: &mut Vec<Person>, dates: &[LocalDate]) {
+    let most = |part: usize, whole: usize| part * 4 >= whole * 3;
+    // Totals, which are numbers without a fill, say nothing about a shade.
+    let rows: Vec<&Person> = people
+        .iter()
+        .filter(|p| {
+            p.days
+                .iter()
+                .any(|d| d.fill != Fill::Plain || d.text.contains(char::is_alphabetic))
+        })
+        .collect();
+    let columns: BTreeSet<LocalDate> = dates
+        .iter()
+        .copied()
+        .filter(|&date| {
+            let filled = |p: &&&Person| {
+                p.days
+                    .iter()
+                    .any(|d| d.date == date && d.fill != Fill::Plain)
+            };
+            rows.len() > 1 && most(rows.iter().filter(filled).count(), rows.len())
+        })
+        .collect();
+    for person in people.iter_mut() {
+        let clear = |day: &mut Day| {
+            if day.pale {
+                (day.fill, day.pale) = (Fill::Plain, false);
+            }
+        };
+        person
+            .days
+            .iter_mut()
+            .filter(|d| columns.contains(&d.date))
+            .for_each(clear);
+        let days = &person.days;
+        let pale = days.iter().filter(|d| d.pale).count();
+        let strong = days
+            .iter()
+            .filter(|d| d.fill != Fill::Plain && !d.pale && !columns.contains(&d.date))
+            .count();
+        let has_code = |pale: bool| {
+            days.iter().any(|d| {
+                d.pale == pale && !matches!(code_key(&d.text).as_str(), "" | "OFF" | "PTO")
+            })
+        };
+        // Codes that all stand outside the shade mean it marks a long leave.
+        if most(pale, dates.len() - columns.len() - strong) && (has_code(true) || !has_code(false))
+        {
+            person.days.iter_mut().for_each(clear);
+        }
+        person
+            .days
+            .retain(|d| !d.text.is_empty() || d.fill != Fill::Plain);
+    }
+    people.retain(|p| marks_days(&p.days));
+}
+
+fn parse_grid(mut grid: Grid, sheet: &str, today: LocalDate) -> AppResult<Parsed> {
+    let header = find_header(&grid).ok_or_else(|| {
         import_error(
             "Could not find a row of day numbers. Choose the sheet that holds the schedule grid.",
         )
@@ -468,49 +768,64 @@ fn parse_grid(grid: &Grid, sheet: &str, today: LocalDate) -> AppResult<Parsed> {
             "Put the names in the column just left of the first day.",
         ));
     }
-    let dates = header_dates(grid, &header, sheet, today)?;
+    let dates = header_dates(&grid, &header, sheet, today)?;
+    fill_merged(&mut grid, &header);
     let label_col = header.first_col - 1;
     let mut people = Vec::new();
+    let mut left_out = Vec::new();
     let mut blanks = 0;
+    let mut ended = false;
+    let mut last_dates = header.row;
+    let mut last_person = header.row;
     for row in header.row + 1..=grid.last_row {
         let label = grid.text(row, label_col);
-        if label.is_empty() {
-            blanks += 1;
-            if blanks == 2 {
-                break;
-            }
-            continue;
-        }
-        blanks = 0;
         // Open shifts, totals and the colour legend follow the people.
         let first_word = label.split(|c: char| !c.is_alphanumeric()).next();
         if first_word.is_some_and(|w| w.eq_ignore_ascii_case("open")) || label.contains('=') {
             break;
         }
-        if clean_label(label).chars().count() > LABEL_LIMIT
-            || !label.chars().any(char::is_alphabetic)
-        {
+        // The dates again, above another group, or the weekdays below them.
+        let again = day_run(&grid, row).filter(|r| header.cols().contains(&r.first_col));
+        let mut days = if again.is_some() || weekday_row(&grid, &header, row).is_some() {
+            Vec::new()
+        } else {
+            read_days(&grid, &header, &dates, row)
+        };
+        if let Some(again) = again {
+            if same_dates(&grid, &header, &dates, &again, last_person) {
+                last_dates = row;
+            } else if last_person > last_dates {
+                // Another schedule. Its shifts must not land on these dates.
+                ended = true;
+            }
+        }
+        if label.is_empty() {
+            blanks += 1;
+            ended |= blanks == 2;
+        } else {
+            blanks = 0;
+        }
+        if days.is_empty() {
             continue;
         }
-        let days: Vec<Day> = dates
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &date)| {
-                let cell = grid.get(row, header.first_col + i as u32)?;
-                (!cell.text.is_empty() || cell.fill != Fill::Plain).then(|| Day {
-                    date,
-                    text: cell.text.chars().take(TEXT_LIMIT).collect(),
-                    fill: cell.fill,
-                })
-            })
-            .collect();
-        if !days.is_empty() {
+        if ended
+            || clean_label(label).chars().count() > LABEL_LIMIT
+            || !label.chars().any(char::is_alphabetic)
+        {
+            // Totals and legends are coloured too, so only their codes count.
+            for day in &mut days {
+                day.fill = Fill::Plain;
+            }
+            left_out.push((row + 1, days));
+        } else {
+            last_person = row;
             people.push(Person {
                 label: label.to_owned(),
                 days,
             });
         }
     }
+    drop_shading(&mut people, &dates);
     if people.is_empty() {
         return Err(import_error("No names were found below the day numbers."));
     }
@@ -518,6 +833,7 @@ fn parse_grid(grid: &Grid, sheet: &str, today: LocalDate) -> AppResult<Parsed> {
         sheet: sheet.to_owned(),
         dates,
         people,
+        left_out,
     })
 }
 
@@ -549,13 +865,13 @@ fn parse_book(
                 "That sheet is not in the workbook. Choose the file again.",
             ));
         }
-        let parsed = parse_grid(&read_grid(&mut book, name)?, name, today)?;
+        let parsed = parse_grid(read_grid(&mut book, name)?, name, today)?;
         return Ok((sheets, parsed));
     }
     let mut first_error = None;
     let mut found = None;
     for name in &sheets {
-        match read_grid(&mut book, name).and_then(|grid| parse_grid(&grid, name, today)) {
+        match read_grid(&mut book, name).and_then(|grid| parse_grid(grid, name, today)) {
             Ok(parsed) => {
                 found = Some(parsed);
                 break;
@@ -1063,6 +1379,8 @@ pub struct Workbook {
     unknown_codes: Vec<String>,
     /// Codes on the sheet that more than one position goes by.
     shared_codes: Vec<String>,
+    /// Rows with codes that no person was read from, numbered as in Excel.
+    unread_rows: Vec<u32>,
     employees: Vec<EmployeeOut>,
 }
 #[derive(Serialize)]
@@ -1122,6 +1440,15 @@ pub async fn read(pool: &SqlitePool, request: ReadRequest) -> AppResult<Workbook
             matched: match_label(&person.label, &named, &links),
         })
         .collect();
+    let unread_rows = parsed
+        .left_out
+        .iter()
+        .filter(|(_, days)| {
+            days.iter()
+                .any(|day| matches!(classify(day, &codes).kind, DayKind::Shift | DayKind::DayOff))
+        })
+        .map(|&(row, _)| row)
+        .collect();
     let mut shared_codes = BTreeSet::new();
     let mut unknown_codes = Vec::new();
     for part in unknown {
@@ -1140,6 +1467,7 @@ pub async fn read(pool: &SqlitePool, request: ReadRequest) -> AppResult<Workbook
         people,
         shared_codes: shared_codes.into_iter().collect(),
         unknown_codes,
+        unread_rows,
         employees: staff
             .into_iter()
             .map(|e| EmployeeOut {

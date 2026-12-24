@@ -5,7 +5,6 @@ import {
   type MouseEvent,
   type RefObject,
 } from "react";
-import { Navigate } from "react-router";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useDialogDraft } from "../hooks/useWindowDraft";
 import { useAnnouncement } from "../lib/announce";
@@ -22,9 +21,11 @@ import {
   moveDate,
   parseLocalDate,
 } from "../lib/localDate";
-import { scheduleHref, type Schedule } from "../lib/schedules";
+import type { Schedule } from "../lib/schedules";
+import { consecutiveRuns } from "../lib/schedulingPolicy";
 import { staffLabels } from "../lib/staffLabels";
 import { plural } from "../lib/text";
+import { OpenCreated } from "./OpenCreated";
 import { ReviewDialog, ReviewTable } from "./ReviewDialog";
 
 type DayKind = "shift" | "day_off" | "unavailable" | "off" | "unknown";
@@ -57,6 +58,7 @@ interface Workbook {
   people: Person[];
   unknown_codes: string[];
   shared_codes: string[];
+  unread_rows: number[];
   employees: StaffMember[];
 }
 interface NewPerson {
@@ -179,6 +181,16 @@ function undecided(person: Person, targets: Record<string, string>) {
   return person.days.filter((d) => importable(d) && !targets[d.date]);
 }
 
+/** "Row 4 holds" or "Rows 18 to 25, 30 hold". */
+function rowsHold(rows: number[]) {
+  const runs = consecutiveRuns(rows).map((run) =>
+    run.length === 1 ? `${run[0]}` : `${run[0]} to ${run.at(-1)}`,
+  );
+  return rows.length === 1
+    ? `Row ${runs[0]} holds`
+    : `Rows ${runs.join(", ")} hold`;
+}
+
 /** Every date a calendar row needs, Sunday first. */
 function calendarWeeks(start: string, end: string): string[][] {
   const parsed = parseLocalDate(start);
@@ -202,7 +214,13 @@ async function readFile(file: File) {
   return Array.from(new Uint8Array(await file.arrayBuffer()));
 }
 
-export function ImportSchedule({ onClose }: { onClose: () => void }) {
+export function ImportSchedule({
+  onCreated,
+  onClose,
+}: {
+  onCreated?: (() => void) | undefined;
+  onClose: () => void;
+}) {
   const [bytes, setBytes] = useState<number[] | null>(null);
   const [book, setBook] = useState<Workbook | null>(null);
   const [targets, setTargets] = useState<Targets>([]);
@@ -497,6 +515,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
       );
       // Retire the draft before the router checks for unsaved edits.
       setCreatedId(plan.id);
+      onCreated?.();
     } catch (e) {
       setError(errorText(e));
       setPreview(null);
@@ -521,7 +540,7 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
   useAnnouncement(book && !preview ? null : busy || null);
   useAnnouncement(error || null, "assertive");
 
-  if (createdId) return <Navigate to={scheduleHref(createdId)} />;
+  if (createdId) return <OpenCreated id={createdId} onClose={onClose} />;
   const person = book?.people[current];
   const matchedCount = book ? book.people.length - waiting : 0;
   const step: 1 | 2 | 3 = !book ? 1 : preview ? 3 : 2;
@@ -645,7 +664,9 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
           <p>
             Choose an Excel schedule with names down the side and days across
             the top. Cell text and fill colors are read: blue cells become days
-            off and grey cells become unavailable. Comments are never read.
+            off and grey cells become unavailable. Very pale tints count as
+            decoration, and so does a pale shade along most of a row or column.
+            Comments are never read.
           </p>
           <div
             className={`roster-dropzone${dragOver ? " is-dragover" : ""}`}
@@ -737,6 +758,16 @@ export function ImportSchedule({ onClose }: { onClose: () => void }) {
                 More than one position goes by {book.shared_codes.join(", ")},
                 so those shifts are not read. Rename a position on Positions
                 &amp; coverage, then choose the file again.
+              </span>
+            </p>
+          )}
+          {book.unread_rows.length > 0 && (
+            <p className="notice notice-warn">
+              <span>
+                {rowsHold(book.unread_rows)} codes that are not read. Each row
+                needs a name beside the first day, and the names end at two rows
+                without one or at a row of other dates. If these are shifts, fix
+                the sheet, then choose the file again.
               </span>
             </p>
           )}
