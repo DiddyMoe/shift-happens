@@ -15,6 +15,7 @@ import {
   type PagesRange,
   type PrintPages as Pages,
 } from "../lib/exports";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
 import type { PeriodWeeks } from "../lib/periods";
 import type { Schedule } from "../lib/schedules";
 import { shortNames } from "../lib/shortNames";
@@ -394,7 +395,10 @@ export function PrintPages({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={query.reload}
+                onClick={(event) => {
+                  focusNearestHeading(event);
+                  query.reload();
+                }}
               >
                 Try again
               </button>
