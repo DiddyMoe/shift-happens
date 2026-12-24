@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router";
 import { CheckIcon, QuestionIcon } from "../components/icons";
 import { LoadingLine } from "../components/LoadingLine";
@@ -83,10 +83,11 @@ function StaysOpen({ ready }: { ready: GenerationReadiness }) {
           {gaps.map((gap) => (
             <li key={gap.at}>
               {dayAndTime(gap.at)}: {gap.required} needed at once.{" "}
-              {gap.coverage_dates.map((date) => (
-                <Link key={date} to={needsDay(date)}>
-                  {dayTitle(date)}
-                </Link>
+              {gap.coverage_dates.map((date, index) => (
+                <Fragment key={date}>
+                  {index > 0 && ", "}
+                  <Link to={needsDay(date)}>{dayTitle(date)}</Link>
+                </Fragment>
               ))}
             </li>
           ))}
