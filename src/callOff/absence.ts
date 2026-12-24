@@ -17,6 +17,8 @@ export interface Absence {
   readonly from: string;
   readonly to: string;
   readonly shiftId: string;
+  /** When that shift was chosen. It can be over since, or was already. */
+  readonly chosenAt: string;
   /** Shifts already dealt with here. They stay listed once covered. */
   readonly handled: readonly string[];
 }
@@ -112,7 +114,25 @@ export function absenceFrom(
     preset,
     ...presetTimes(preset, shift),
     shiftId: shift.id,
+    chosenAt: localNow(),
     handled: [],
+  };
+}
+
+/**
+ * On to another of their shifts. One that was left open no longer has their
+ * name on it, so it goes with the handled ones to stay listed.
+ */
+export function movedTo(absence: Absence, shiftId: string): Absence {
+  const { shiftId: previous, handled } = absence;
+  return {
+    ...absence,
+    shiftId,
+    chosenAt: localNow(),
+    handled:
+      previous === shiftId || handled.includes(previous)
+        ? handled
+        : [...handled, previous],
   };
 }
 
@@ -132,7 +152,8 @@ export type EntryNotice =
 
 /**
  * Where the call-off starts. A link names the shift, a staff row only the
- * person, and the button neither: that carries on with what was left open.
+ * person, and the button neither: that carries on with what was left open,
+ * unless its shifts are over since.
  */
 export function enterCallOff(
   roster: AssignmentIndex,
@@ -145,11 +166,24 @@ export function enterCallOff(
     if (!remembered || (person !== null && remembered.person !== person))
       return null;
     const affected = affectedShifts(remembered, roster);
-    if (!affected.some((a) => needsCover(a, remembered.person))) return null;
-    if (!id) return remembered;
-    return affected.some((a) => a.id === id)
-      ? { ...remembered, shiftId: id }
-      : null;
+    const needed = affected.filter((a) => needsCover(a, remembered.person));
+    if (!needed.length) return null;
+    if (id)
+      return affected.some((a) => a.id === id) ? movedTo(remembered, id) : null;
+    const isComing = (a: Assignment) => a.actual_end_datetime > now;
+    const shown =
+      affected.find((a) => a.id === remembered.shiftId) ?? needed[0]!;
+    const next = needed.find(isComing);
+    if (person === null) {
+      // One that was over when it was chosen is still the one that is meant.
+      const wasOver = shown.actual_end_datetime <= remembered.chosenAt;
+      if (isComing(shown) || wasOver) return remembered;
+    } else if (
+      // A staff row is about what is to come, and goes back if nothing is.
+      next ? isComing(shown) : !roster.byPerson.get(person)?.some(isComing)
+    )
+      return movedTo(remembered, remembered.shiftId);
+    return next ? movedTo(remembered, next.id) : null;
   };
   if (shiftId) {
     const shift = roster.get(shiftId);

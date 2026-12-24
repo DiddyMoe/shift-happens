@@ -3,6 +3,7 @@ import { dayTitle } from "../lib/handoffWeeks";
 import type { Assignment } from "../lib/schedules";
 import {
   absenceFrom,
+  movedTo,
   needsCover,
   type Absence,
   type AbsencePreset,
@@ -59,7 +60,7 @@ export function AbsenceControls({
                     ? { ...absence, preset: value }
                     : {
                         ...absenceFrom(base, absence.person, value),
-                        handled: absence.handled,
+                        handled: movedTo(absence, base.id).handled,
                       },
                 )
               }

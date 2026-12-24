@@ -13,6 +13,7 @@ import {
   affectedShifts,
   enterCallOff,
   localNow,
+  movedTo,
   needsCover,
   nextShift,
   personName,
@@ -297,7 +298,6 @@ export function CallOff({
       </div>
     );
 
-  const { shiftId, handled } = absence;
   const fullName = personName(roster, person);
   // Their name was changed since: then both are said.
   const name =
@@ -321,18 +321,13 @@ export function CallOff({
     />
   );
   function select(shift: Assignment) {
-    setAbsence({
-      ...absence!,
-      shiftId: shift.id,
-      // One that was left open no longer has their name on it. Keep it listed.
-      handled: handled.includes(shiftId) ? handled : [...handled, shiftId],
-    });
+    setAbsence(movedTo(absence!, shift.id));
   }
 
   /** Saves an edit, and keeps the shift listed when the times chosen moved the
    * call-off on to another shift than the one it began with. */
   function save(...edit: Parameters<typeof onEdit>) {
-    if (edit[0].id !== shiftId) select(edit[0]);
+    select(edit[0]);
     onEdit(...edit);
   }
 
