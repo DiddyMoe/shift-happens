@@ -1,4 +1,6 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { localNow } from "../callOff/absence";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   type AssignmentIndex,
   boardShiftClock,
@@ -161,11 +163,17 @@ function tradeText(
 type SwapEntry = {
   other: Assignment;
   preview: ReturnType<typeof swapRestPreview> | null;
+  /** Its shift is over, and the one being traded is not. */
+  isOver: boolean;
 };
+
+const overLast = (a: SwapEntry, b: SwapEntry) =>
+  Number(a.isOver) - Number(b.isOver);
 
 // Same role first, then shorter or equal hours (helps reduce overtime).
 function byFit(a: SwapEntry, b: SwapEntry) {
   return (
+    overLast(a, b) ||
     Number(b.preview?.samePos ?? false) - Number(a.preview?.samePos ?? false) ||
     (a.preview?.deltaMin ?? 0) - (b.preview?.deltaMin ?? 0) ||
     a.other.schedule_date.localeCompare(b.other.schedule_date)
@@ -179,8 +187,8 @@ function groupCount(shown: number, total: number) {
 }
 
 /** Every shift this one can trade places with: first those with enough rest
- * and no long run of days, then the others, then overlaps. The panel around it
- * names the shift. */
+ * and no long run of days, then the others, then overlaps. In each group the
+ * shifts that are over come last. The panel around it names the shift. */
 export function SwapPicker({
   row,
   roster,
@@ -201,6 +209,9 @@ export function SwapPicker({
   const [showBlocked, setShowBlocked] = useState(false);
   const [swapLimit, setSwapLimit] = useState(SWAP_PAGE_SIZE);
   const [blockedLimit, setBlockedLimit] = useState(BLOCKED_PAGE_SIZE);
+  const [now] = useState(() => localNow());
+  const picker = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
 
   const swapText = useMemo(() => createSwapSearch(), []);
   const short = useMemo(
@@ -219,6 +230,7 @@ export function SwapPicker({
       roster,
       row.assigned_employee_id ?? "",
     ).filter((item) => item.id !== row.id);
+    const isComing = row.actual_end_datetime > now;
     for (const other of swapTargets) {
       if (other.id === row.id || other.locked) continue;
       if (
@@ -229,15 +241,17 @@ export function SwapPicker({
       const preview = rowRest
         ? swapRestPreview(rowRest, rowKept, other, roster)
         : null;
-      const entry = { other, preview };
+      const isOver = isComing && other.actual_end_datetime <= now;
+      const entry = { other, preview, isOver };
       if (preview?.tier === 3) blk.push(entry);
       else if (preview?.tier === 2) caut.push(entry);
       else rec.push(entry);
     }
     rec.sort(byFit);
     caut.sort(byFit);
+    blk.sort(overLast);
     return { rec, caut, blk };
-  }, [swapTargets, roster, row, policy]);
+  }, [swapTargets, roster, row, policy, now]);
 
   const query = useDeferredValue(swapSearch);
   const matches = useMemo(() => {
@@ -273,6 +287,19 @@ export function SwapPicker({
   const blocked = matches.blk;
   const totalVisible = matches.rec.length + matches.caut.length;
 
+  /** The button goes with the last page, so the first shift that page adds
+   * takes the focus. */
+  function focusAdded(added: SwapEntry | undefined) {
+    if (added)
+      focusAfterRender(
+        () =>
+          picker.current?.querySelector<HTMLElement>(
+            `[data-shift="${CSS.escape(added.other.id)}"]`,
+          ),
+        true,
+      );
+  }
+
   const shortName = (shift: Assignment) =>
     short.get(shift.assigned_employee_id ?? "") ?? employeeLabel(shift);
   const renderRow = ({ other, preview }: SwapEntry) => {
@@ -306,6 +333,7 @@ export function SwapPicker({
         <button
           type="button"
           className="btn btn-sm"
+          data-shift={other.id}
           aria-label={`Swap with ${who}, ${what}`}
           aria-disabled={disabled || undefined}
           onClick={(event) => {
@@ -321,7 +349,7 @@ export function SwapPicker({
   };
 
   return (
-    <div className="swap-picker">
+    <div ref={picker} className="swap-picker">
       <div className="as-search">
         <input
           type="search"
@@ -374,7 +402,12 @@ export function SwapPicker({
         <button
           type="button"
           className="btn btn-sm as-more"
-          onClick={() => setSwapLimit((limit) => limit + SWAP_PAGE_SIZE)}
+          onClick={() => {
+            setSwapLimit((limit) => limit + SWAP_PAGE_SIZE);
+            focusAdded(
+              matches.rec[recommended.length] ?? matches.caut[caution.length],
+            );
+          }}
         >
           Show more swaps ({recommended.length + caution.length} of{" "}
           {totalVisible} shown)
@@ -398,9 +431,10 @@ export function SwapPicker({
                 <button
                   type="button"
                   className="btn btn-sm as-more"
-                  onClick={() =>
-                    setBlockedLimit((limit) => limit + BLOCKED_PAGE_SIZE)
-                  }
+                  onClick={() => {
+                    setBlockedLimit((limit) => limit + BLOCKED_PAGE_SIZE);
+                    focusAdded(blocked[blockedLimit]);
+                  }}
                 >
                   Show more ({blockedLimit} of {blocked.length} shown)
                 </button>
