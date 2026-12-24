@@ -4,6 +4,7 @@
     --magnet: var(--magnet-default);
     --card-accent: var(--magnet-accent-dark, var(--marker));
     position: relative;
+    isolation: isolate; /* See .sb-plus: hovering must not lay out the table. */
     display: grid;
     gap: 1px;
     width: 100%;

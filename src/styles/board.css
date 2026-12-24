@@ -976,6 +976,7 @@
     font-size: 13px;
     line-height: 1;
     opacity: 0;
+    isolation: isolate; /* See .sb-plus: showing it must not lay out the table. */
     transition: opacity 120ms ease;
   }
   .board-table th[scope="row"]:hover .board-row-ctx-trigger,
