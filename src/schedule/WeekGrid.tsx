@@ -1232,7 +1232,7 @@ export function WeekGrid({
       onDragStartCapture={onDragStartCapture}
     >
       <table
-        className={`sb-table is-w${weeks}${compact ? " is-compact" : ""}${besideOthers ? " has-schedules" : ""}${sections?.length ? " has-sections" : ""}${asksWho ? " is-asking" : stamps ? " is-stamping" : ""}${rows.length < 11 ? " is-few" : ""}`}
+        className={`sb-table is-w${weeks}${compact ? " is-compact" : ""}${besideOthers ? " has-schedules" : ""}${bands ? " has-bands" : ""}${sections?.length ? " has-sections" : ""}${asksWho ? " is-asking" : stamps ? " is-stamping" : ""}${rows.length < 11 ? " is-few" : ""}`}
         aria-label={caption}
       >
         <caption className="visually-hidden">{caption}</caption>

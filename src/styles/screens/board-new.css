@@ -31,6 +31,7 @@
   .sb-table {
     --sb-name-w: 210px;
     --sb-head-top: 0px;
+    --sb-bands: 0px;
     width: 100%;
     height: 100%;
     /* Rounded row heights can add a pixel, and with it a scrollbar. */
@@ -60,6 +61,14 @@
   .sb-table.is-compact,
   .sb-table.is-few {
     height: auto;
+  }
+  /* The box keeps clear of the day names and the total. These add the schedule
+     names, the rows by time of day and the rest of the name column. */
+  .sb-table :where(tbody :is(button, .sb-card)) {
+    scroll-margin-block: var(--sb-head-top) var(--sb-bands);
+  }
+  .sb-table :where(tbody td :is(button, .sb-card)) {
+    scroll-margin-left: calc(var(--sb-name-w) - 154px);
   }
   .sb-col-name {
     width: var(--sb-name-w);
@@ -909,6 +918,9 @@
   .is-w6 tfoot td {
     font-size: 12px;
   }
+  .sb-table.has-bands {
+    --sb-bands: 87px;
+  }
   .sb-table tfoot .sb-band > * {
     height: 29px;
     border-top: 1px solid var(--cell-line);
@@ -918,6 +930,9 @@
   }
   /* A short window keeps the row in question and the day's total. */
   @media (max-height: 620px) {
+    .sb-table.has-bands {
+      --sb-bands: 29px;
+    }
     .sb-table tfoot .sb-band:not(.is-chosen) {
       display: none;
     }
