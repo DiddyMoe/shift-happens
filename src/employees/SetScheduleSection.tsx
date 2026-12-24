@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useRecordMutation } from "../hooks/useRecordMutation";
@@ -18,6 +18,10 @@ import {
 } from "../lib/setSchedules";
 import { listShiftTemplates, type ShiftTemplate } from "../lib/shiftTemplates";
 import { timeOfDayClass } from "../lib/timeOfDay";
+import {
+  loadWeeklyUsage,
+  type WeeklyUsage,
+} from "../shift-templates/shiftUsage";
 import { hoursSentence } from "./sentences";
 
 interface Draft {
@@ -38,30 +42,40 @@ export function SetScheduleSection({
 }) {
   const saved = useCommandQuery(employee.id, () => getSetSchedule(employee.id));
   const templates = useCommandQuery("all", () => listShiftTemplates("all"));
+  // It only picks the shift of the quick patterns, so the schedule can still be
+  // edited when it can't be read.
+  const usage = useAsyncQuery("usage", () =>
+    loadWeeklyUsage().then(
+      ({ shifts }) => shifts,
+      (): WeeklyUsage["shifts"] => new Map(),
+    ),
+  );
   const mutation = useRecordMutation();
   // Reading back a save remounts the form and takes away the Save button, so
   // focus the heading afterwards.
   const heading = useRef<HTMLHeadingElement>(null);
   const refocus = useRef(false);
   useEffect(() => {
-    if (saved.loading || templates.loading || !refocus.current) return;
+    if (saved.loading || templates.loading || usage.loading || !refocus.current)
+      return;
     refocus.current = false;
     const active = document.activeElement;
     if (!active || active === document.body)
       heading.current?.focus({ preventScroll: true });
-  }, [saved.loading, templates.loading]);
+  }, [saved.loading, templates.loading, usage.loading]);
   function readBack() {
     refocus.current = true;
     saved.reload();
   }
   useOtherScreenChanges(() => {
     templates.reload();
+    usage.reload();
     if (!edits.dirty) saved.reload();
   });
   // Keep the last read while refreshing so an open draft stays mounted.
   const schedule = saved.stale ? null : saved.data;
   const error = saved.error || templates.error;
-  const loading = !error && (!schedule || !templates.data);
+  const loading = !error && (!schedule || !templates.data || !usage.data);
   useAnnouncement(loading ? "Loading set schedule…" : null);
   return (
     <section>
@@ -80,7 +94,7 @@ export function SetScheduleSection({
             }}
           />
         </>
-      ) : !schedule || !templates.data ? (
+      ) : !schedule || !templates.data || !usage.data ? (
         <>
           <header>
             <h3 ref={heading} tabIndex={-1}>
@@ -97,6 +111,7 @@ export function SetScheduleSection({
           employee={employee}
           saved={schedule}
           templates={templates.data}
+          usage={usage.data}
           edits={edits}
           // Stay busy until the saved revision has been read back.
           busy={mutation.busy || saved.loading}
@@ -145,6 +160,7 @@ function SetScheduleForm({
   employee,
   saved,
   templates,
+  usage,
   edits,
   busy,
   onSave,
@@ -154,6 +170,7 @@ function SetScheduleForm({
   employee: Employee;
   saved: SetSchedule;
   templates: readonly ShiftTemplate[];
+  usage: WeeklyUsage["shifts"];
   edits: DraftSwitch;
   busy: boolean;
   onSave: (draft: Draft) => void;
@@ -207,13 +224,19 @@ function SetScheduleForm({
     evening: employee.can_work_evening_shift,
     night: employee.can_work_night_shift,
   };
-  const preferredTemplate =
-    activeTemplates.find(
+  // The shift the weekly needs ask for most often. A set shift that is not
+  // needed on a day does nothing, and the first by name may be a rare one.
+  const perWeek = (t: ShiftTemplate) => usage.get(t.id)?.perWeek ?? 0;
+  const workable = activeTemplates
+    .filter(
       (t) =>
-        employee.preferred_time_of_day &&
-        t.time_of_day === employee.preferred_time_of_day,
-    ) ??
-    activeTemplates.find((t) => canWork[t.time_of_day]) ??
+        canWork[t.time_of_day] &&
+        (!t.is_night_shift || employee.can_work_night_shift),
+    )
+    .sort((a, b) => perWeek(b) - perWeek(a));
+  const preferredTemplate =
+    workable.find((t) => t.time_of_day === employee.preferred_time_of_day) ??
+    workable[0] ??
     activeTemplates[0] ??
     null;
 
