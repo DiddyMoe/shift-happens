@@ -1139,8 +1139,10 @@ Shared by manual backups, pre-migration backups, and XLSX/PDF exports:
   closes all handles, verifies the destination hasn't changed, and publishes
   under a shared lock.
 - Replacing an existing file requires a one-time in-memory overwrite token tied
-  to the exact observed file state. On Windows, replacement creates a recovery
-  hard link first and uses `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`.
+  to the exact observed file state. On Windows, replacement first checks that
+  the file is not read-only and can be opened for deletion, so a file that is
+  open in Excel fails without leaving a recovery file behind. It then creates a
+  recovery hard link and uses `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`.
 - Owned temporary files keep a directory handle so cleanup still succeeds if the
   parent folder is renamed (if the filesystem cannot resolve the moved folder, a
   cleanup warning is reported with the path).

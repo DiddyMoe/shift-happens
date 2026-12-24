@@ -592,6 +592,8 @@ impl SafeDestinationService {
                 return Err(changed(destination.final_path()));
             }
             self.revalidate(destination, sqlite, None)?;
+            #[cfg(windows)]
+            require_replaceable(destination)?;
             // The hard link protects prior bytes even if a native rename reports
             // failure with changed pathnames. No delete-then-rename fallback.
             for _ in 0..TEMPORARY_NAME_ATTEMPTS {
@@ -704,12 +706,7 @@ impl SafeDestinationService {
                         // Do not clean original: it contains the prior destination.
                         return Err(error);
                     }
-                    let mut error = file_error(
-                        ErrorCode::FilePublicationFailed,
-                        "The file could not be replaced. Your existing file was not changed.",
-                        destination.final_path(),
-                    );
-                    error.context.publication_state = Some("unpublished_original_preserved");
+                    let mut error = not_replaced(destination.final_path());
                     error.context.cleanup_warnings.extend(original.cleanup());
                     return Err(error);
                 }
@@ -763,6 +760,45 @@ fn retain_temporary_parent(destination: &PreparedDestination) -> AppResult<File>
         return Err(changed(destination.final_path()));
     }
     Ok(parent)
+}
+/// The recovery link is a second name for the same file. A file that is read-only
+/// or in use elsewhere would refuse both the replacement and the removal of that
+/// link, leaving it in the manager's folder, so check before creating the link.
+#[cfg(windows)]
+fn require_replaceable(destination: &PreparedDestination) -> AppResult<()> {
+    let readonly = destination
+        .observed
+        .state
+        .as_ref()
+        .is_some_and(|state| state.readonly);
+    if readonly || open_for_deletion(destination.final_path()).is_err() {
+        return Err(not_replaced(destination.final_path()));
+    }
+    Ok(())
+}
+#[cfg(windows)]
+fn open_for_deletion(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        // Hold the name against deletion/rename while this handle is open.
+        // Existing incompatible users fail closed.
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+fn not_replaced(path: &Path) -> AppError {
+    let mut error = file_error(
+        ErrorCode::FilePublicationFailed,
+        "The file could not be replaced. Your existing file was not changed. It may be open in another program or read-only. Close it or choose a new filename, then try again.",
+        path,
+    );
+    error.context.publication_state = Some("unpublished_original_preserved");
+    error
 }
 fn recovery_error(path: &Path, recovery: &Path) -> AppError {
     let mut error = file_error(
@@ -874,19 +910,11 @@ impl OwnedTemporary {
     fn remove_owned(&self) -> AppResult<()> {
         #[cfg(windows)]
         {
-            use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+            use std::os::windows::io::AsRawHandle;
             use windows_sys::Win32::Storage::FileSystem::{
-                DELETE, FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-                FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo, SetFileInformationByHandle,
+                FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
             };
-            let file = OpenOptions::new()
-                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
-                // Hold the name against deletion/rename while checking and
-                // marking this handle. Existing incompatible users fail closed.
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(&self.path)
-                .map_err(|_| io_failure(&self.path))?;
+            let file = open_for_deletion(&self.path).map_err(|_| io_failure(&self.path))?;
             let metadata = file.metadata().map_err(|_| io_failure(&self.path))?;
             if !metadata.is_file()
                 || is_reparse(&metadata)
