@@ -6,8 +6,10 @@
 //! date and not only on the later ones.
 //!
 //! 1. A shift that is open, or whose holder the rules no longer allow, goes to
-//!    the generator's first choice. When nobody can take it as things stand, one
-//!    other unlocked shift may change hands to free someone.
+//!    the generator's first choice. A shift whose holder only has too much work
+//!    comes after the others, whose moves may already cure that. When nobody can
+//!    take a shift as things stand, one other unlocked shift may change hands to
+//!    free someone.
 //! 2. A holder the rules allow gives way only to someone who avoids requested
 //!    time off, a break with a set schedule, overtime, or a shortfall in minimum
 //!    hours. Preferences and even shares alone never move a shift.
@@ -162,6 +164,16 @@ impl Goals {
             RebuildReason::MinimumHours
         }
     }
+}
+/// How far one look at the shifts that need a new person goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sweep {
+    /// Passes over a shift whose holder only has too much work around it. The
+    /// other shifts that have to move may be the ones in its way.
+    Certain,
+    Direct,
+    /// Also moves one other shift to free someone.
+    MakeRoom,
 }
 type Move = (RebuildReason, Vec<ExclusionReason>);
 /// Who takes a slot, the shift they let go, and who takes that one.
@@ -357,8 +369,11 @@ impl<'a> Draft<'a> {
         Ok(())
     }
     /// Fill the slot if it is open or its holder may not work it. Making room
-    /// tries every trade, so it stops at the limit all generation shares.
-    fn repair(&mut self, index: usize, make_room: bool) -> AppResult<bool> {
+    /// tries every trade, so it stops at the limit all generation shares, and
+    /// comes only after a look for someone who can take the slot as it is: an
+    /// earlier trade in the same sweep may have freed them.
+    fn repair(&mut self, index: usize, sweep: Sweep) -> AppResult<bool> {
+        let make_room = sweep == Sweep::MakeRoom;
         if make_room && self.evaluations >= GENERATION_CANDIDATE_LIMIT as i64 {
             return Ok(false);
         }
@@ -366,14 +381,20 @@ impl<'a> Draft<'a> {
             Standing::Allowed(_) => return Ok(false),
             Standing::Open => (RebuildReason::OpenFilled, Vec::new()),
             Standing::Gone => (RebuildReason::NotActive, Vec::new()),
+            Standing::Excluded(exclusions)
+                if sweep == Sweep::Certain
+                    && exclusions.iter().all(|reason| depends_on_workload(*reason)) =>
+            {
+                return Ok(false);
+            }
             Standing::Excluded(exclusions) => (RebuildReason::RulesBroken, exclusions),
         };
-        if !make_room {
-            let Some((employee, _)) = self.best(index, None)? else {
-                return Ok(false);
-            };
+        if let Some((employee, _)) = self.best(index, None)? {
             self.give(index, employee, reason, exclusions)?;
             return Ok(true);
+        }
+        if !make_room {
+            return Ok(false);
         }
         let Some((employee, freed, substitute)) = self.room(index)? else {
             return Ok(false);
@@ -480,9 +501,9 @@ impl<'a> Draft<'a> {
             .collect();
         for _ in 0..PASS_LIMIT {
             let mut changed = false;
-            for make_room in [false, true] {
+            for sweep in [Sweep::Certain, Sweep::Direct, Sweep::MakeRoom] {
                 for &index in &unlocked {
-                    changed |= self.repair(index, make_room)?;
+                    changed |= self.repair(index, sweep)?;
                 }
             }
             for &index in &unlocked {

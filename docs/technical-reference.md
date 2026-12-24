@@ -1158,16 +1158,18 @@ changes as little as it can. It uses the hard exclusions and the ranking above,
 with the finished roster in view, so locked shifts count on every date.
 
 - An open shift, or one whose holder the rules no longer allow, goes to the
-  generator's first choice. If nobody can take it, one other unlocked shift may
-  change hands to free someone.
+  generator's first choice. A shift whose holder only has too much work around
+  it comes after the others, because their moves may already cure that. If
+  nobody can take a shift, one other unlocked shift may change hands to free
+  someone.
 - A holder the rules allow gives way only to someone who avoids requested time
   off, a break with a set schedule, overtime or a shortfall in minimum hours.
   Preferences and even shares alone never move a shift.
 - A rebuild never opens a filled shift. If the new plan would be worse, the
   draft stays as it is. A second rebuild finds nothing left to do.
 - `rebuild_schedule` returns every changed shift with its reason, and the filled
-  shifts that break a rule but were left alone. One undo takes the whole rebuild
-  back.
+  shifts that still break a rule, each with the person who holds it after the
+  rebuild. One undo takes the whole rebuild back.
 
 `generation/ingredients.rs` adds up what goes into a new schedule before it is
 built: shifts and paid hours for each week, the staff's weekly minimums, night
