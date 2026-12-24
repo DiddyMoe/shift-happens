@@ -361,10 +361,19 @@ export function daysInARowWith(
   date: string,
   kept: readonly Pick<Assignment, "schedule_date">[],
 ): number {
-  const run = workRuns([date, ...kept.map((s) => s.schedule_date)]).find(
-    ({ start, end }) => start <= date && date <= end,
-  );
-  return run?.days ?? 0;
+  if (!parseLocalDate(date).ok) return 0;
+  // Counted outward from the date: the swap list asks this for every shift, so
+  // sorting all of a person's dates each time would be slow in a long schedule.
+  const days = new Set(kept.map((s) => s.schedule_date));
+  let count = 1;
+  for (const step of [-1, 1])
+    for (
+      let day = moveDate(date, step);
+      days.has(day);
+      day = moveDate(day, step)
+    )
+      count++;
+  return count;
 }
 
 /**
