@@ -28,6 +28,26 @@ export function rememberTheme(theme: ThemePreference) {
   writePreference(KEY, theme);
 }
 
+/** "true" while Auto shift lighting picks the theme by the time of day. */
+export const CIRCADIAN_AUTO_KEY = "shifthappens.circadianAuto";
+
+export function circadianThemeForNow(): ThemePreference {
+  const hour = new Date().getHours();
+  if (hour >= 7 && hour < 17) return "clinical-calm";
+  if (hour >= 17 && hour < 20) return "paper-sepia";
+  return "dark";
+}
+
+/** The theme to open with: the saved one, or the one for this time of day
+ *  while Auto shift lighting is on. */
+export function startingTheme(
+  fallback: ThemePreference = "dark",
+): ThemePreference {
+  return readPreference(CIRCADIAN_AUTO_KEY) === "true"
+    ? circadianThemeForNow()
+    : rememberedTheme(fallback);
+}
+
 export function rememberedShiftCardStyle(): ShiftCardStyle {
   return readPreference(CARD_STYLE_KEY) === "solid" ? "solid" : "tinted";
 }

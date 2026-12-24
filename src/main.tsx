@@ -9,7 +9,7 @@ import {
   applyShiftCardStyle,
   applyTheme,
   rememberedShiftCardStyle,
-  rememberedTheme,
+  startingTheme,
 } from "./lib/theme";
 import "./styles/index.css";
 
@@ -19,7 +19,7 @@ if (!root) {
 }
 
 // Before a database has supplied a theme, the startup screens follow Windows.
-applyTheme(rememberedTheme("system"));
+applyTheme(startingTheme("system"));
 applyShiftCardStyle(rememberedShiftCardStyle());
 applyLayout(rememberedLayout());
 // WebView2 handles HTML drag-and-drop for shift cards. Refuse files and links

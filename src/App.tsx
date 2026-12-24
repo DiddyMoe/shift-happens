@@ -25,12 +25,16 @@ import { readPreference, writePreference } from "./lib/preferences";
 import { isTypingTarget, trapDialogFocus } from "./lib/dialogFocus";
 import { errorText } from "./lib/recordFeedback";
 import { useAnnouncement } from "./lib/announce";
+import { focusNearestHeading } from "./lib/focusNearestHeading";
 import { HelpContent, HelpQuickReference } from "./HelpContent";
 import {
   applyTheme,
+  CIRCADIAN_AUTO_KEY,
+  circadianThemeForNow,
   followTheme,
   rememberTheme,
   rememberedTheme,
+  startingTheme,
 } from "./lib/theme";
 import {
   getThemeDefinition,
@@ -71,19 +75,21 @@ import {
   type ManagerRoute,
 } from "./lib/appManifest";
 import { SetupLayout } from "./setup/SetupLayout";
-import type { StartupReport } from "./lib/startup";
+import type { RestoreOutcome, StartupReport } from "./lib/startup";
 
 const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
-const CIRCADIAN_AUTO_KEY = "shifthappens.circadianAuto";
 // The rail folds on narrow windows, and on mid-width windows while the dock is open.
 const NARROW_QUERY = "(max-width: 960px)";
 const FOLD_WIDTH_QUERY = "(min-width:1080px) and (max-width:1380px)";
 
-function circadianThemeForNow(): ThemePreference {
-  const hour = new Date().getHours();
-  if (hour >= 7 && hour < 17) return "clinical-calm";
-  if (hour >= 17 && hour < 20) return "paper-sepia";
-  return "dark";
+/** How a restore went. It was confirmed on the Backup page, but the restart
+ *  that applies it opens another screen. */
+function restoreNotice(outcome: RestoreOutcome | null) {
+  if (!outcome) return "";
+  const file = outcome.source_name ?? "a backup";
+  return outcome.status === "abandoned"
+    ? `The restore from ${file} could not be applied. Your data was not changed.`
+    : `Restored from ${file}. See the Backup page for details.`;
 }
 
 // Keep the schedule and startup recovery path immediately available.
@@ -216,14 +222,16 @@ export function App({ startup }: { startup: StartupReport }) {
   const layout = useLayoutPreference();
 
   const [themeError, setThemeError] = useState("");
-  const [theme, setTheme] = useState<ThemePreference>(rememberedTheme);
+  const [theme, setTheme] = useState<ThemePreference>(() => startingTheme());
   const [themeWriter] = useState(() => preferenceWriter("theme_preference"));
   const [welcomeCompleted, setWelcomeCompleted] = useState<boolean>(true);
   const [welcomeWriter] = useState(() => preferenceWriter("welcome_completed"));
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const welcomeAutoChecked = useRef(false);
 
-  const [operationNotice, setOperationNotice] = useState("");
+  const [operationNotice, setOperationNotice] = useState(() =>
+    restoreNotice(startup.restore),
+  );
   const [themeToast, setThemeToast] = useState("");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [circadianAuto, setCircadianAuto] = useState(
@@ -733,7 +741,10 @@ export function App({ startup }: { startup: StartupReport }) {
                   <button
                     className="btn btn-sm"
                     type="button"
-                    onClick={() => setOperationNotice("")}
+                    onClick={(event) => {
+                      focusNearestHeading(event);
+                      setOperationNotice("");
+                    }}
                   >
                     Dismiss
                   </button>

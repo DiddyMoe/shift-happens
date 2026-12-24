@@ -6,7 +6,7 @@ import { readCommandResult } from "./lib/ipc";
 import { magnetStyle } from "./lib/magnetColor";
 import { errorText } from "./lib/recordFeedback";
 import { createDatabase, type StartupReport } from "./lib/startup";
-import { followTheme, rememberedTheme } from "./lib/theme";
+import { followTheme, startingTheme } from "./lib/theme";
 
 // Times and colors of the built-in shift templates.
 const SHIFTS = {
@@ -98,7 +98,7 @@ export function FirstLaunch({
   const restore = useRestore();
   const busy = creating || restore.phase !== "idle";
   useAnnouncement(error, "assertive");
-  useEffect(() => followTheme(rememberedTheme("system")), []);
+  useEffect(() => followTheme(startingTheme("system")), []);
   async function create() {
     setCreating(true);
     setError("");
