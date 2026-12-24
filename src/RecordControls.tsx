@@ -1,11 +1,16 @@
 import { type RecordFilter } from "./lib/records";
-import { pendingDrafts, useWindowDraft } from "./hooks/useWindowDraft";
-import { useBlocker } from "react-router";
+import {
+  pendingDrafts,
+  usePendingDrafts,
+  useWindowDraft,
+} from "./hooks/useWindowDraft";
+import { useBlocker, type BlockerFunction } from "react-router";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ModalDialog } from "./components/ModalDialog";
 import type { Feedback } from "./lib/recordFeedback";
 import { scrollIntoViewGently } from "./lib/reveal";
-import { useAnnouncement } from "./lib/announce";
+import { announceFeedback, useAnnouncement } from "./lib/announce";
+import { focusNearestHeading } from "./lib/focusNearestHeading";
 
 export function RecordFeedback({
   feedback,
@@ -79,26 +84,87 @@ export function DirtyPageGuard({
   return <DraftNavigationGuard guardSearch={guardSearch} />;
 }
 
-/** React Router supports one blocker per page. Include dialogs opened over
- * the page when navigating with Back, Help or Quick Jump. */
+/** Guards the edits of the page and of any dialog open over it when
+ * navigating with Back, Help or Find. */
 export function DraftNavigationGuard({
   guardSearch = false,
 }: {
   guardSearch?: boolean | ((next: URLSearchParams) => boolean);
 }) {
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
-    if (!pendingDrafts()) return false;
-    if (currentLocation.pathname !== nextLocation.pathname) return true;
-    if (currentLocation.search === nextLocation.search) return false;
-    return typeof guardSearch === "function"
-      ? guardSearch(new URLSearchParams(nextLocation.search))
-      : guardSearch;
+  return (
+    <NavigationGuard
+      losesEdits={({ currentLocation, nextLocation }) => {
+        if (!pendingDrafts()) return false;
+        if (currentLocation.pathname !== nextLocation.pathname) return true;
+        if (currentLocation.search === nextLocation.search) return false;
+        return typeof guardSearch === "function"
+          ? guardSearch(new URLSearchParams(nextLocation.search))
+          : guardSearch;
+      }}
+    />
+  );
+}
+
+/**
+ * Asks before a navigation that loses edits. React Router supports one blocker
+ * per page, so a page renders only one of these.
+ */
+export function NavigationGuard({
+  losesEdits,
+  onLeave,
+  onStay,
+}: {
+  losesEdits: BlockerFunction;
+  onLeave?: () => void;
+  onStay?: () => void;
+}) {
+  // The router asks about every navigation, and each one replaces the one it
+  // was holding. It throws when told to continue one that was already answered
+  // or replaced, and `blocker` can still show that one until the next render.
+  // For example, a draft can finish generating while the prompt is open.
+  const awaitingAnswer = useRef(false);
+  const blocker = useBlocker((navigation) => {
+    awaitingAnswer.current = losesEdits(navigation);
+    return awaitingAnswer.current;
   });
-  return blocker.state === "blocked" ? (
+  if (blocker.state !== "blocked") return null;
+  function answer(action: () => void) {
+    if (!awaitingAnswer.current) return;
+    awaitingAnswer.current = false;
+    action();
+  }
+  return (
+    <LeavePrompt
+      onCancel={() =>
+        answer(() => {
+          onStay?.();
+          blocker.reset();
+        })
+      }
+      onLeave={() =>
+        answer(() => {
+          onLeave?.();
+          blocker.proceed();
+        })
+      }
+    />
+  );
+}
+
+/** Mounted while the router holds back a navigation. */
+function LeavePrompt({
+  onLeave,
+  onCancel,
+}: {
+  onLeave: () => void;
+  onCancel: () => void;
+}) {
+  const subject = usePendingDrafts(onLeave);
+  return subject ? (
     <DirtySwitchDialog
-      subject={pendingDrafts()}
-      onCancel={blocker.reset}
-      onDiscard={blocker.proceed}
+      subject={subject}
+      onCancel={onCancel}
+      onDiscard={onLeave}
     />
   ) : null;
 }
@@ -197,18 +263,14 @@ function FeedbackNotice({
   const [dismissed, setDismissed] = useState<Feedback | null>(null);
   useEffect(() => {
     scrollIntoViewGently(notice.current);
+    announceFeedback(feedback);
   }, [feedback]);
-  useAnnouncement(
-    feedback.message,
-    feedback.failed ? "assertive" : "polite",
-    feedback,
-  );
-  if (!feedback.failed && !feedback.stale && dismissed === feedback)
-    return null;
+  const dismissible = !feedback.failed && !feedback.stale;
+  if (dismissible && dismissed === feedback) return null;
   return (
     <div
       ref={notice}
-      className={`notice ${feedback.failed ? "notice-error" : "notice-success"}`}
+      className={`notice ${feedback.failed ? "notice-error" : "notice-success"}${dismissible ? " is-dismissible" : ""}`}
     >
       <p>{feedback.message}</p>
       {feedback.stale && (
@@ -216,17 +278,23 @@ function FeedbackNotice({
           className="btn btn-sm"
           type="button"
           disabled={busy}
-          onClick={onReload}
+          onClick={(event) => {
+            focusNearestHeading(event);
+            onReload();
+          }}
         >
           {reloadLabel}
         </button>
       )}
-      {!feedback.failed && !feedback.stale && (
+      {dismissible && (
         <button
           type="button"
           className="btn btn-sm btn-quiet"
           aria-label="Dismiss notice"
-          onClick={() => setDismissed(feedback)}
+          onClick={(event) => {
+            focusNearestHeading(event);
+            setDismissed(feedback);
+          }}
         >
           ×
         </button>
@@ -277,6 +345,9 @@ export function RecordNameField({
         value={value}
         ref={(input) => {
           input?.setCustomValidity(error);
+          // React focuses the field but never writes the attribute, which
+          // useModalDialog needs because the dialog isn't open yet.
+          input?.toggleAttribute("autofocus", !!inputProps.autoFocus);
         }}
         onBlur={() => setTouched(true)}
         onChange={(event) => onChange(event.target.value)}
@@ -419,7 +490,14 @@ export function LoadError({
   return (
     <div className="notice notice-error">
       <p>{message}</p>
-      <button type="button" className="btn btn-sm" onClick={onRetry}>
+      <button
+        type="button"
+        className="btn btn-sm"
+        onClick={(event) => {
+          focusNearestHeading(event);
+          onRetry();
+        }}
+      >
         Try again
       </button>
     </div>

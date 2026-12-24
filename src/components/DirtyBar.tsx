@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { useAnnouncement } from "../lib/announce";
+import { announce, useAnnouncement } from "../lib/announce";
+import { focusNearestHeading } from "../lib/focusNearestHeading";
 
 /**
  * Floating zero-layout-shift unsaved-changes bar for master-detail forms.
@@ -60,7 +61,12 @@ export function DirtyBar({
           type="button"
           className="btn btn-sm btn-quiet"
           disabled={busy}
-          onClick={onDiscard}
+          onClick={(event) => {
+            // The bar goes away with the changes.
+            focusNearestHeading(event);
+            onDiscard();
+            announce("Changes discarded.");
+          }}
         >
           Discard
         </button>
@@ -68,8 +74,14 @@ export function DirtyBar({
           ref={saveRef}
           type={onSave ? "button" : "submit"}
           className="btn btn-sm btn-primary"
-          disabled={busy || saveDisabled}
-          onClick={onSave}
+          disabled={saveDisabled}
+          aria-disabled={busy || undefined}
+          onClick={(event) => {
+            // A native disabled button would lose keyboard focus, which a
+            // failed save has to return to.
+            if (busy) event.preventDefault();
+            else onSave?.();
+          }}
         >
           <span>{busy ? "Saving…" : saveLabel}</span>
           {!busy && <kbd className="dirty-bar-kbd">Ctrl+S</kbd>}

@@ -325,22 +325,27 @@
       background-color 120ms ease,
       border-color 120ms ease;
   }
-  .btn:hover:not(:disabled) {
+  .btn:hover:not(:disabled, [aria-disabled="true"]) {
     border-color: var(--ink-3);
     background: var(--board-2);
     text-decoration: none;
   }
   .btn:disabled,
   .btn[aria-disabled="true"],
-  .btn-link:disabled {
+  .btn-link:disabled,
+  .btn-link[aria-disabled="true"] {
     opacity: 0.45;
+  }
+  .btn[aria-disabled="true"],
+  .btn-link[aria-disabled="true"] {
+    cursor: not-allowed;
   }
   .btn-primary {
     border-color: var(--accent-fill, var(--accent));
     background: var(--accent-fill, var(--accent));
     color: var(--accent-ink);
   }
-  .btn-primary:hover:not(:disabled) {
+  .btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
     border-color: var(--accent-hover);
     background: var(--accent-hover);
   }
@@ -349,7 +354,7 @@
     background: transparent;
     color: var(--ink-2);
   }
-  .btn-quiet:hover:not(:disabled) {
+  .btn-quiet:hover:not(:disabled, [aria-disabled="true"]) {
     border-color: transparent;
     background: var(--board-2);
     color: var(--ink);
@@ -359,7 +364,7 @@
     background: transparent;
     color: var(--danger);
   }
-  .btn-danger:hover:not(:disabled) {
+  .btn-danger:hover:not(:disabled, [aria-disabled="true"]) {
     border-color: var(--danger);
     background: var(--danger-soft);
   }
@@ -382,7 +387,7 @@
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
   }
-  .btn-link:hover:not(:disabled) {
+  .btn-link:hover:not(:disabled, [aria-disabled="true"]) {
     text-decoration-thickness: 2px;
   }
   .btn .icon,
@@ -526,6 +531,10 @@
   }
   .notice .btn {
     justify-self: start;
+  }
+  .notice.is-dismissible {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
   }
   /* Progress text fades in only if work takes longer than a moment, so quick
      loads never pop a line of text. It stays in the accessibility tree. */

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import type { Feedback } from "./recordFeedback";
 
 /**
  * Screen reader announcements.
@@ -92,8 +93,21 @@ export function announce(message: string, politeness: Politeness = "polite") {
   wait(politeness);
 }
 
+const readFeedback = new WeakSet<Feedback>();
+
+/**
+ * Reads the result of a change aloud once, however many notices show it. The
+ * board can read a result before the shift sheet opens with the same one, and
+ * stepping to another shift opens a new sheet with it.
+ */
+export function announceFeedback(feedback: Feedback) {
+  if (readFeedback.has(feedback)) return;
+  readFeedback.add(feedback);
+  announce(feedback.message, feedback.failed ? "assertive" : "polite");
+}
+
 /** Drops `message` if it has not been read yet, such as a brief "Loading…". */
-function withdraw(message: string, politeness: Politeness) {
+export function withdraw(message: string, politeness: Politeness = "polite") {
   const queue = queues.get(politeness);
   const text = message.trim();
   if (!queue?.includes(text)) return;
