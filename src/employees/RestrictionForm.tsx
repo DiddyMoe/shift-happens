@@ -1,6 +1,6 @@
 import { TimeInput, StatusAndNotesFields } from "../components/RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useState, type RefObject } from "react";
 import {
   restrictionKindLabels,
   timeOfDayLabels,
@@ -29,6 +29,7 @@ function timeWindowBars(start: string | null, end: string | null) {
 }
 
 export function RestrictionForm({
+  formRef,
   edits,
   initial,
   isNew = false,
@@ -37,6 +38,7 @@ export function RestrictionForm({
   onSaveMany,
   onCancel,
 }: {
+  formRef: RefObject<HTMLFormElement | null>;
   edits: DraftSwitch;
   initial: RestrictionData;
   isNew?: boolean;
@@ -53,10 +55,15 @@ export function RestrictionForm({
   const kindLabelId = useId();
   const shiftLabelId = useId();
   const dayLabelId = useId();
-  const root = useRef<HTMLFormElement>(null);
-  useRevealOnMount(root);
+  useRevealOnMount(formRef);
+  // Opening the form disables the button that opened it, so focus moves here.
+  // The line above already scrolls to the form.
+  useEffect(() => {
+    formRef.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [formRef]);
 
   function changeKind(kind: RestrictionKind) {
+    if (kind === data.restriction_kind) return;
     const byTime = kind === "recurring_day_time_block";
     setData((d) => ({
       ...d,
@@ -91,7 +98,7 @@ export function RestrictionForm({
 
   return (
     <form
-      ref={root}
+      ref={formRef}
       className="panel-quiet emp-restriction-form"
       onSubmit={(e) => {
         e.preventDefault();

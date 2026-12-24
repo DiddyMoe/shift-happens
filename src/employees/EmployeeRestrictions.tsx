@@ -28,67 +28,26 @@ import {
   RecordFeedback,
   RecordFilterSelect,
 } from "../RecordControls";
+import { useAnnouncement } from "../lib/announce";
 import { formatHours } from "../lib/duration";
-import { mondayFirst, weekdayLabels } from "../lib/calendar";
-import type { Weekday } from "../lib/ipc";
-import type { TimeOfDay } from "../lib/employees";
+import { listShiftTemplates } from "../lib/shiftTemplates";
+import { plural } from "../lib/text";
+import { mondayFirst, sundayFirst, weekdayLabels } from "../lib/calendar";
+import type { AppError, CommandResult, Weekday } from "../lib/ipc";
 import { endsNextDay, restrictionDescription } from "./format";
 import { RestrictionForm } from "./RestrictionForm";
-
-const MATRIX_BANDS: readonly {
-  id: TimeOfDay;
-  label: string;
-  start: string;
-  end: string;
-}[] = [
-  { id: "day", label: "Day (07–15)", start: "0700", end: "1500" },
-  { id: "evening", label: "Eve (15–23)", start: "1500", end: "2300" },
-  { id: "night", label: "Night (23–07)", start: "2300", end: "0700" },
-];
-/** Times are HHMM, the only form the backend accepts and stores. */
-const WHOLE_DAY = { start: "0000", end: "2359" } as const;
-
-const SHORT_DAY: Record<Weekday, string> = {
-  monday: "Mon",
-  tuesday: "Tue",
-  wednesday: "Wed",
-  thursday: "Thu",
-  friday: "Fri",
-  saturday: "Sat",
-  sunday: "Sun",
-};
-
-function findCellRestriction(
-  list: readonly EmployeeRestriction[],
-  weekday: Weekday,
-  band: (typeof MATRIX_BANDS)[number],
-): { record: EmployeeRestriction; viaBand: boolean } | null {
-  const activeList = list.filter(
-    (r) => r.archived_at === null && r.active_status === "active",
-  );
-  const wholeBand = activeList.find(
-    (r) =>
-      r.restriction_kind === "time_of_day_block" && r.time_of_day === band.id,
-  );
-  if (wholeBand) return { record: wholeBand, viaBand: true };
-  const exactCell = activeList.find(
-    (r) =>
-      r.restriction_kind === "recurring_day_time_block" &&
-      r.weekday === weekday &&
-      r.start_time === band.start &&
-      r.end_time === band.end,
-  );
-  if (exactCell) return { record: exactCell, viaBand: false };
-  const wholeDay = activeList.find(
-    (r) =>
-      r.restriction_kind === "recurring_day_time_block" &&
-      r.weekday === weekday &&
-      r.start_time === WHOLE_DAY.start &&
-      r.end_time === WHOLE_DAY.end,
-  );
-  if (wholeDay) return { record: wholeDay, viaBand: true };
-  return null;
-}
+import {
+  bandRule,
+  dayNames,
+  hoursRule,
+  matrixCell,
+  MATRIX_BANDS,
+  sameRule,
+  SHORT_DAY,
+  WHOLE_DAY,
+  type Band,
+  type Rule,
+} from "./restrictionWeek";
 
 const newRestriction: RestrictionData = {
   restriction_kind: "time_of_day_block",
@@ -123,8 +82,8 @@ type SubTab = "times" | "templates" | "positions";
 const SUB_TABS: readonly SubTab[] = ["times", "templates", "positions"];
 
 /**
- * Unified Restrictions Hub for a single employee: manages Times & shift types,
- * Shift template blocks, and Position blocks in one place with live counts.
+ * What one person never works: times and shift types, shifts, and positions,
+ * each with its count.
  */
 export function EmployeeRestrictions({
   employee,
@@ -157,18 +116,36 @@ export function EmployeeRestrictions({
     () => positionRestrictions.list(employee.id, "current"),
   );
 
+  const templates = useCommandQuery("active-templates", () =>
+    listShiftTemplates("active"),
+  );
+
   const [draft, setDraft] = useState<{
     restriction: EmployeeRestriction | null;
     data: RestrictionData;
+    /** What this form saved before another weekday failed. */
+    saved: readonly RestrictionData[];
   } | null>(null);
   const [archive, setArchive] = useState<EmployeeRestriction | null>(null);
   const { busy, feedback, setFeedback, run } = useRecordMutation();
   const titleId = useId();
   const tabsId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const focusHeading = (onlyIfLost = false) =>
     focusAfterRender(() => heading.current, onlyIfLost);
+  /**
+   * Saving disables the form, which drops focus from it. The error above has
+   * just scrolled into view, so focus returns without scrolling away from it.
+   */
+  const focusSave = () =>
+    focusAfterRender(() => {
+      form.current
+        ?.querySelector<HTMLElement>('[type="submit"]')
+        ?.focus({ preventScroll: true });
+      return null;
+    }, true);
   function switchTab(next: SubTab) {
     if (subTab !== next && !busy)
       edits.change(() => {
@@ -193,18 +170,45 @@ export function EmployeeRestrictions({
       setDraft({
         restriction,
         data: restriction ? restrictionData(restriction) : newRestriction,
+        saved: [],
       });
     });
   }
+  const timeRules = timeCounts.data ?? [];
+  const activeRules = timeRules.filter(isActive);
+  /** Until the rows are read back, a click would act on old ones. */
+  const matrixBusy = busy || !timeCounts.currentData;
+  function cellFor(weekday: Weekday, band: Band) {
+    const cellWith = (rules: readonly EmployeeRestriction[]) =>
+      matrixCell(rules, templates.data ?? [], weekday, band);
+    const cell = cellWith(activeRules);
+    const left =
+      cell.own && cellWith(activeRules.filter((r) => r !== cell.own));
+    return {
+      ...cell,
+      /** What still blocks the slot once a click has removed `own`. */
+      stillBlocked:
+        left && left.state !== "open"
+          ? `still ${left.state === "partly" ? "partly " : ""}blocked by ${left.blockedBy}`
+          : null,
+    };
+  }
+
   function refreshTimes() {
     timeCounts.reload();
     if (filter !== "current") filteredTimes.reload();
   }
   useOtherScreenChanges(() => {
     refreshTimes();
+    templates.reload();
     tplCounts.reload();
     posCounts.reload();
   });
+  useAnnouncement(
+    subTab === "times" && !rows.error && (rows.data === null || rows.stale)
+      ? "Loading restrictions…"
+      : null,
+  );
   function save(data: RestrictionData) {
     const restriction = draft?.restriction ?? null;
     void run(
@@ -219,31 +223,71 @@ export function EmployeeRestrictions({
           refreshTimes();
           focusHeading(true);
         },
+        onFailure: focusSave,
       },
     );
   }
+  /** Saves one restriction per weekday. Days that already have it are left out. */
   function saveMany(items: readonly RestrictionData[]) {
-    void run(
-      async () => {
-        let last = await createRestriction(employee.id, items[0]!);
-        if (last.status !== "success") return last;
-        for (const item of items.slice(1)) {
-          last = await createRestriction(employee.id, item);
-          if (last.status !== "success") return last;
-        }
-        return last;
-      },
-      {
-        success: `${items.length} restrictions saved.`,
-        onSuccess: () => {
-          setDraft(null);
-          refreshTimes();
-          focusHeading(true);
-        },
-        // Days saved before the failure stay saved; show them in the list.
-        onFailure: refreshTimes,
-      },
+    const before = draft?.saved ?? [];
+    const saved = items.filter((item) =>
+      before.some(
+        (r) =>
+          sameRule(r, item) &&
+          r.active_status === item.active_status &&
+          r.notes === item.notes,
+      ),
     );
+    const existing: RestrictionData[] = [];
+    async function saveDays(): Promise<CommandResult<unknown>> {
+      let duplicate: AppError | null = null;
+      for (const item of items) {
+        if (saved.includes(item)) continue;
+        const result = await createRestriction(employee.id, item);
+        if (result.status === "success") {
+          saved.push(item);
+        } else if (
+          result.status === "validation_error" &&
+          result.error.code === "duplicate_restriction"
+        ) {
+          existing.push(item);
+          duplicate = result.error;
+        } else if ("error" in result) {
+          const done = saved.length > 0 ? `${dayNames(saved)} saved. ` : "";
+          const message = `${done}${dayNames([item])} not saved: ${result.error.message}`;
+          return { ...result, error: { ...result.error, message } };
+        } else {
+          return result;
+        }
+      }
+      if (duplicate && saved.length === 0) {
+        const message = `${dayNames(existing)} already have this restriction.`;
+        return {
+          status: "validation_error",
+          error: { ...duplicate, message },
+        };
+      }
+      return { status: "success", data: null };
+    }
+    void run(saveDays, {
+      success: () =>
+        `${plural(saved.length, "restriction")} saved.` +
+        (existing.length > 0
+          ? ` ${dayNames(existing)} already had this restriction, so nothing changed there.`
+          : ""),
+      onSuccess: () => {
+        setDraft(null);
+        refreshTimes();
+        focusHeading(true);
+      },
+      // Days saved before the failure stay saved. Saving again continues with
+      // the days that are left.
+      onFailure: () => {
+        setDraft((d) => d && { ...d, saved: [...d.saved, ...saved] });
+        refreshTimes();
+        focusSave();
+      },
+    });
   }
   function confirmArchive(restriction: EmployeeRestriction) {
     void run(() => archiveRestriction(restriction), {
@@ -258,131 +302,115 @@ export function EmployeeRestrictions({
     });
   }
 
-  const activeTimeRules = timeCounts.data ?? [];
+  const setStatus = (
+    r: EmployeeRestriction,
+    active_status: RestrictionData["active_status"],
+  ) => updateRestriction(r, { ...restrictionData(r), active_status });
 
-  function toggleMatrixBand(band: (typeof MATRIX_BANDS)[number]) {
-    if (busy || archived) return;
-    const existing = activeTimeRules.find(
-      (r) =>
-        r.archived_at === null &&
-        r.active_status === "active" &&
-        r.restriction_kind === "time_of_day_block" &&
-        r.time_of_day === band.id,
-    );
-    if (existing) {
-      void run(() => archiveRestriction(existing), {
-        success: `Allowed ${band.label} shifts.`,
-        onSuccess: refreshTimes,
-      });
-    } else {
-      void run(
-        () =>
-          createRestriction(employee.id, {
-            restriction_kind: "time_of_day_block",
-            time_of_day: band.id,
-            weekday: null,
-            start_time: null,
-            end_time: null,
-            active_status: "active",
-            notes: null,
-          }),
-        {
-          success: `Blocked all ${band.label} shifts.`,
-          onSuccess: refreshTimes,
-        },
-      );
+  /** Removes `existing`, or blocks `rule` when there is none. */
+  function toggleRule(
+    existing: EmployeeRestriction | undefined,
+    rule: Rule,
+    removed: string,
+    blocked: string,
+  ) {
+    const inactive = timeRules.find((r) => !isActive(r) && sameRule(r, rule));
+    const changed = existing ?? inactive;
+    const editing = !!changed && draft?.restriction?.id === changed.id;
+    function toggle() {
+      const onSuccess = () => {
+        if (editing) setDraft(null);
+        refreshTimes();
+      };
+      if (existing?.notes)
+        void run(() => setStatus(existing, "inactive"), {
+          success: `${removed} The removed restriction is kept as inactive, with its note.`,
+          onSuccess,
+        });
+      else if (existing)
+        void run(() => archiveRestriction(existing), {
+          success: removed,
+          onSuccess,
+        });
+      else
+        void run(
+          () =>
+            inactive
+              ? setStatus(inactive, "active")
+              : createRestriction(employee.id, {
+                  ...rule,
+                  active_status: "active",
+                  notes: null,
+                }),
+          { success: blocked, onSuccess },
+        );
     }
+    // The form for this restriction closes, so its unsaved edits ask first. A
+    // form for another restriction stays open.
+    if (editing) edits.change(toggle);
+    else toggle();
   }
 
-  function toggleMatrixCell(
-    weekday: Weekday,
-    band: (typeof MATRIX_BANDS)[number],
-  ) {
-    if (busy || archived) return;
-    const hit = findCellRestriction(activeTimeRules, weekday, band);
-    if (hit) {
-      if (hit.viaBand) {
-        void run(() => archiveRestriction(hit.record), {
-          success:
-            "Removed whole-band or full-day block so you can refine individual slots.",
-          onSuccess: refreshTimes,
-        });
-        return;
-      }
-      void run(() => archiveRestriction(hit.record), {
-        success: `Opened ${SHORT_DAY[weekday]} ${band.label}.`,
-        onSuccess: refreshTimes,
+  function toggleMatrixBand(band: Band) {
+    if (matrixBusy || archived) return;
+    const rule = bandRule(band);
+    toggleRule(
+      activeRules.find((r) => sameRule(r, rule)),
+      rule,
+      `Removed the block on all ${band.label} shifts.`,
+      `Blocked all ${band.label} shifts.`,
+    );
+  }
+
+  function toggleMatrixCell(weekday: Weekday, band: Band) {
+    if (matrixBusy || archived) return;
+    const { state, own, wide, blockedBy, stillBlocked } = cellFor(
+      weekday,
+      band,
+    );
+    const slot = `${SHORT_DAY[weekday]} ${band.label}`;
+    if (state === "blocked" && !own) {
+      setFeedback({
+        message: `${weekdayLabels[weekday]} ${band.label} is blocked by ${blockedBy}. Edit or archive that in the list to allow it.`,
+        stale: false,
+        failed: true,
       });
-    } else {
-      void run(
-        () =>
-          createRestriction(employee.id, {
-            restriction_kind: "recurring_day_time_block",
-            time_of_day: null,
-            weekday,
-            start_time: band.start,
-            end_time: band.end,
-            active_status: "active",
-            notes: null,
-          }),
-        {
-          success: `Blocked ${SHORT_DAY[weekday]} ${band.label}.`,
-          onSuccess: refreshTimes,
-        },
-      );
+      return;
     }
+    toggleRule(
+      own,
+      hoursRule(weekday, band),
+      (!wide
+        ? `Removed the block on ${slot}.`
+        : own?.weekday
+          ? `Removed the full-day block on ${weekdayLabels[weekday]}.`
+          : `Removed the block on all ${band.label} shifts.`) +
+        (stillBlocked ? ` ${slot} is ${stillBlocked}.` : ""),
+      `Blocked ${slot}.`,
+    );
   }
 
   function toggleMatrixDay(weekday: Weekday) {
-    if (busy || archived) return;
-    const existingDay = activeTimeRules.find(
-      (r) =>
-        r.archived_at === null &&
-        r.active_status === "active" &&
-        r.restriction_kind === "recurring_day_time_block" &&
-        r.weekday === weekday &&
-        r.start_time === WHOLE_DAY.start &&
-        r.end_time === WHOLE_DAY.end,
+    if (matrixBusy || archived) return;
+    const rule = hoursRule(weekday, WHOLE_DAY);
+    toggleRule(
+      activeRules.find((r) => sameRule(r, rule)),
+      rule,
+      `Removed the full-day block on ${weekdayLabels[weekday]}.`,
+      `Blocked all shifts on ${weekdayLabels[weekday]}.`,
     );
-    if (existingDay) {
-      void run(() => archiveRestriction(existingDay), {
-        success: `Opened ${weekdayLabels[weekday]}.`,
-        onSuccess: refreshTimes,
-      });
-    } else {
-      void run(
-        () =>
-          createRestriction(employee.id, {
-            restriction_kind: "recurring_day_time_block",
-            time_of_day: null,
-            weekday,
-            start_time: WHOLE_DAY.start,
-            end_time: WHOLE_DAY.end,
-            active_status: "active",
-            notes: null,
-          }),
-        {
-          success: `Blocked all shifts on ${weekdayLabels[weekday]}.`,
-          onSuccess: refreshTimes,
-        },
-      );
-    }
   }
 
-  // Schedulable capacity calculation for the live matrix meter.
-  const openDayCount = mondayFirst.filter((day) =>
-    MATRIX_BANDS.some(
-      (band) => !findCellRestriction(activeTimeRules, day, band),
-    ),
-  ).length;
-  const blockedSlotCount = mondayFirst.reduce(
-    (sum, day) =>
-      sum +
-      MATRIX_BANDS.filter((band) =>
-        Boolean(findCellRestriction(activeTimeRules, day, band)),
-      ).length,
-    0,
+  // Schedulable capacity for the live matrix meter. A partly blocked slot
+  // isn't an open slot, but its day still has a shift to give, so a short
+  // block doesn't set off the capacity warning.
+  const weekStates = mondayFirst.map((day) =>
+    MATRIX_BANDS.map((band) => cellFor(day, band).state),
   );
+  const openSlotCount = weekStates.flat().filter((s) => s === "open").length;
+  const openDayCount = weekStates.filter((day) =>
+    day.some((state) => state !== "blocked"),
+  ).length;
   const targetWeeklyMinutes =
     employee.minimum_period !== "none" &&
     employee.minimum_paid_minutes !== null &&
@@ -391,10 +419,8 @@ export function EmployeeRestrictions({
         (employee.minimum_period === "two_week" ? 2 : 1)
       : 0;
   const estimatedCapacityMinutes = openDayCount * 12 * 60;
-  const capacityPct = Math.min(
-    100,
-    Math.round(((21 - blockedSlotCount) / 21) * 100),
-  );
+  const matrixReady =
+    timeCounts.data && !timeCounts.error && templates.data && !templates.error;
   const capacityTight =
     targetWeeklyMinutes > 0 && estimatedCapacityMinutes < targetWeeklyMinutes;
 
@@ -426,7 +452,7 @@ export function EmployeeRestrictions({
           {...tabProps(subTab === "templates", `${tabsId}-templates`)}
           onClick={() => switchTab("templates")}
         >
-          Shift templates
+          Shifts
           {tplCounts.data && !tplCounts.error
             ? ` (${tplCounts.data.length})`
             : ""}
@@ -450,9 +476,8 @@ export function EmployeeRestrictions({
             {!isActive(employee) && (
               <div className="notice notice-warn">
                 <p>
-                  This employee is inactive or archived. Time restrictions stay
-                  saved but do not affect scheduling until the employee is
-                  active.
+                  This person is inactive or archived. Blocked times stay saved
+                  but do nothing until the person is active again.
                 </p>
               </div>
             )}
@@ -484,56 +509,36 @@ export function EmployeeRestrictions({
               }}
               reloadLabel="Reload restrictions and discard edits"
             />
-            {timeCounts.data && !timeCounts.error && (
-              <div className="restr-matrix-card">
-                <div
-                  className="cluster"
-                  style={{
-                    justifyContent: "space-between",
-                  }}
-                >
+            {templates.error && (
+              <LoadError message={templates.error} onRetry={templates.reload} />
+            )}
+            {matrixReady && (
+              <div className="person-parts-card">
+                <div className="person-parts-top">
                   <div>
-                    <strong style={{ fontSize: 13 }}>
-                      Weekly restriction matrix
-                    </strong>
-                    <span className="fine-print" style={{ marginLeft: 8 }}>
-                      Click any cell, day header, or shift row to block or allow
+                    <strong>Parts of the week</strong>
+                    <span className="fine-print">
+                      Press a part, a day or a row to block it or open it again.
                     </span>
                   </div>
-                  <span
-                    className={`tag ${capacityTight ? "tag-danger" : blockedSlotCount > 0 ? "tag-warn" : "tag-ok"}`}
-                  >
-                    {openDayCount}/7 days open · {21 - blockedSlotCount}/21
-                    slots
+                  <span className={`tag${capacityTight ? " tag-warn" : ""}`}>
+                    {openDayCount}/7 days open · {openSlotCount}/21 parts
                   </span>
                 </div>
                 <div
-                  className="restr-capacity-track"
-                  role="meter"
-                  aria-label="Open weekly shift slots"
-                  aria-valuenow={21 - blockedSlotCount}
-                  aria-valuemin={0}
-                  aria-valuemax={21}
-                  aria-valuetext={`${21 - blockedSlotCount} of 21 open`}
-                >
-                  <div
-                    className={`restr-capacity-fill${capacityTight ? " is-tight" : ""}`}
-                    style={{ width: `${capacityPct}%` }}
-                  />
-                </div>
-                <div
-                  className="restr-matrix-grid"
+                  className="person-parts"
                   role="group"
                   aria-label="Weekly shift restrictions"
                 >
-                  <div className="restr-matrix-head" aria-hidden="true" />
-                  {mondayFirst.map((day) => (
+                  <div className="person-parts-head" aria-hidden="true" />
+                  {sundayFirst.map((day) => (
                     <button
                       key={day}
                       type="button"
-                      className="restr-matrix-head"
-                      disabled={busy || archived}
-                      title={`Toggle full-day block for ${weekdayLabels[day]}`}
+                      className="person-parts-head"
+                      disabled={archived}
+                      aria-disabled={matrixBusy}
+                      title={`Block or open all of ${weekdayLabels[day]}`}
                       onClick={() => toggleMatrixDay(day)}
                     >
                       {SHORT_DAY[day]}
@@ -543,33 +548,53 @@ export function EmployeeRestrictions({
                     <div key={band.id} style={{ display: "contents" }}>
                       <button
                         type="button"
-                        className="restr-matrix-head"
-                        disabled={busy || archived}
-                        title={`Toggle all ${band.label} shifts`}
+                        className="person-parts-head"
+                        disabled={archived}
+                        aria-disabled={matrixBusy}
+                        title={`Block or open ${band.label} on every day`}
                         onClick={() => toggleMatrixBand(band)}
                       >
-                        {band.label}
+                        {band.name}{" "}
+                        <small>
+                          {band.start}–{band.end}
+                        </small>
                       </button>
-                      {mondayFirst.map((day) => {
-                        const hit = findCellRestriction(
-                          activeTimeRules,
-                          day,
-                          band,
-                        );
-                        const blocked = Boolean(hit);
+                      {sundayFirst.map((day) => {
+                        const { state, own, wide, blockedBy, stillBlocked } =
+                          cellFor(day, band);
+                        const ownBlock = !wide
+                          ? "this block"
+                          : own?.weekday
+                            ? "the full-day block"
+                            : `the block on all ${band.label} shifts`;
                         return (
                           <button
                             key={`${day}-${band.id}`}
                             type="button"
-                            className={`restr-matrix-cell${blocked ? " is-blocked" : ""}`}
-                            disabled={busy || archived}
-                            title={`${weekdayLabels[day]} ${band.label}: ${blocked ? "Blocked (click to allow)" : "Allowed (click to block)"}`}
+                            className={`person-parts-cell${state === "blocked" ? " is-blocked hatch-off" : state === "partly" ? " is-partial" : ""}`}
+                            disabled={archived}
+                            aria-disabled={matrixBusy}
+                            title={`${weekdayLabels[day]} ${band.label}: ${
+                              state === "blocked"
+                                ? !own
+                                  ? `Blocked by ${blockedBy}`
+                                  : stillBlocked
+                                    ? `Blocked (press to remove ${ownBlock}; ${stillBlocked})`
+                                    : "Blocked (press to open)"
+                                : state === "partly"
+                                  ? `Partly blocked by ${blockedBy} (press to ${own ? `remove ${ownBlock}` : "block"})`
+                                  : "Open (press to block)"
+                            }`}
                             onClick={() => toggleMatrixCell(day, band)}
                           >
                             <span className="visually-hidden">
                               {weekdayLabels[day]} {band.label}:{" "}
                             </span>
-                            {blocked ? "Blocked" : "Open"}
+                            {state === "blocked"
+                              ? "Blocked"
+                              : state === "partly"
+                                ? "Partly"
+                                : "Open"}
                           </button>
                         );
                       })}
@@ -577,15 +602,12 @@ export function EmployeeRestrictions({
                   ))}
                 </div>
                 {capacityTight && (
-                  <p
-                    className="notice notice-warn"
-                    style={{ marginTop: 4, marginBottom: 0 }}
-                  >
-                    <strong>Capacity warning:</strong> Only {openDayCount} open{" "}
-                    {openDayCount === 1 ? "day remains" : "days remain"} (~
-                    {formatHours(estimatedCapacityMinutes)} max), which may
-                    prevent meeting {employee.display_name}’s{" "}
-                    {formatHours(targetWeeklyMinutes)} weekly minimum.
+                  <p className="notice notice-warn">
+                    Only {openDayCount} open{" "}
+                    {openDayCount === 1 ? "day is" : "days are"} left, about{" "}
+                    {formatHours(estimatedCapacityMinutes)} a week. That may be
+                    too few for {employee.display_name}’s weekly minimum of{" "}
+                    {formatHours(targetWeeklyMinutes)}.
                   </p>
                 )}
               </div>
@@ -593,12 +615,10 @@ export function EmployeeRestrictions({
             {rows.error ? (
               <LoadError message={rows.error} onRetry={rows.reload} />
             ) : rows.data === null || rows.stale ? (
-              <p role="status" className="status-line">
-                Loading restrictions…
-              </p>
+              <p className="status-line">Loading restrictions…</p>
             ) : rows.data.length === 0 ? (
               <div className="empty">
-                <p>No time or shift-type restrictions match this filter.</p>
+                <p>No times or shift types match this filter.</p>
               </div>
             ) : (
               <ul className="ruled-list" aria-labelledby={titleId}>
@@ -652,6 +672,7 @@ export function EmployeeRestrictions({
             )}
             {draft && (
               <RestrictionForm
+                formRef={form}
                 key={`${draft.restriction?.id ?? "new"}:${draft.restriction?.revision ?? 0}`}
                 edits={edits}
                 initial={draft.data}

@@ -413,68 +413,9 @@
     height: 11px;
   }
 
-  /* ---------- Interactive Weekly Restriction Paint Grid ---------- */
-  .restr-matrix-card {
-    display: grid;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 10px;
-    border: 1px solid var(--rule);
-    background: var(--board);
-    margin-bottom: 12px;
-  }
-  .restr-matrix-grid {
-    display: grid;
-    grid-template-columns: 88px repeat(7, minmax(0, 1fr));
-    gap: 4px;
-    align-items: stretch;
-  }
-  .restr-matrix-head {
-    border: 0;
-    border-radius: 5px;
-    padding: 5px 4px;
-    background: var(--board-2);
-    color: var(--ink);
-    font-size: 12px;
-    font-weight: 650;
-    cursor: pointer;
-    text-align: center;
-  }
-  .restr-matrix-head:hover {
-    background: color-mix(in oklab, var(--accent) 18%, var(--board-2));
-  }
-  .restr-matrix-cell {
-    min-height: 34px;
-    border-radius: 6px;
-    border: 1px solid var(--rule-alpha);
-    background: var(--ok-soft);
-    color: var(--ok);
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-    transition:
-      background-color 110ms ease,
-      border-color 110ms ease;
-  }
-  .restr-matrix-cell.is-blocked {
-    background: var(--danger-soft);
-    border-color: color-mix(in oklab, var(--danger) 65%, transparent);
-    color: var(--danger);
-  }
-  .restr-capacity-track {
-    height: 8px;
-    border-radius: 999px;
-    background: var(--board-2);
-    overflow: hidden;
-  }
-  .restr-capacity-fill {
-    height: 100%;
-    border-radius: 999px;
-    background: var(--ok);
-    transition: width 150ms ease;
-  }
-  .restr-capacity-fill.is-tight {
-    background: var(--danger);
+  /* One save at a time: the staff matrix ignores clicks until it ends. */
+  .restriction-matrix-wrap[aria-busy="true"] .rm-toggle {
+    cursor: default;
   }
 
   /* ---------- Polished On-Duty Clock Cards ---------- */

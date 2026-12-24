@@ -581,7 +581,12 @@ and hour rules before generating.
   selected weekend.
 - **Restrictions:** Employees can have shift-type (`day`/`evening`/`night`) and
   recurring weekday/time blocks (an end time earlier than start time runs into
-  the next day), plus shift-template and position exclusions.
+  the next day), plus shift-template and position exclusions. The weekly matrix
+  compares active weekday blocks with the active shift templates of each type,
+  using the scheduler's overlap rule, and shows each day as **Open**, **Partly
+  blocked** or **Blocked**. Only open slots count toward the capacity meter. The capacity
+  warning counts every day that has at least one slot that is not blocked.
+  Clearing a block that has a note makes it inactive instead of archiving it.
 - **Archiving:** Archiving sets a record inactive permanently (no unarchive) and
   keeps historical references intact. All mutations require the expected
   revision; normalized no-change saves keep metadata unchanged.
