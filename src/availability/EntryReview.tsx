@@ -17,6 +17,7 @@ import { useAnnouncement } from "../lib/announce";
 import {
   approvedWindows,
   entryHours,
+  intervalPreview,
   overlappingCoworkers,
 } from "./intervalPreview";
 import type { useImpact, useRecurrence } from "./useEntryReview";
@@ -252,14 +253,21 @@ export function Recurrence({
 }) {
   const { active, days, matches, skip, selected, setRepeat, setDays, setSkip } =
     series;
-  const repeating = "entry_type" in data && active;
-  useAnnouncement(repeating && !matches ? RANGE_LIMIT : "");
-  useAnnouncement(
-    repeating && matches
-      ? `${selected?.length} ${selected?.length === 1 ? "date" : "dates"} · ${entryHours(data)}`
-      : "",
-  );
+  const noDates =
+    !data.start_date || !data.end_date || data.start_date > data.end_date;
+  const noHours =
+    !data.is_full_day &&
+    (!data.start_time || !data.end_time || data.start_time === data.end_time);
+  // Without dates or hours, the preview says what to choose.
+  const summary = !matches
+    ? RANGE_LIMIT
+    : noDates
+      ? intervalPreview(data)
+      : `${selected?.length} ${selected?.length === 1 ? "date" : "dates"} · ${noHours ? intervalPreview(data) : entryHours(data)}`;
+  useAnnouncement("entry_type" in data && active ? summary : "");
   if (!("entry_type" in data)) return null;
+  // `skip` also keeps dates that another range or weekday left out.
+  const skipped = matches?.filter((date) => skip.has(date)).length ?? 0;
   return (
     <>
       <label className="choice-line">
@@ -320,14 +328,11 @@ export function Recurrence({
               </button>
             </div>
           </div>
-          {!matches ? (
-            <p>{RANGE_LIMIT}</p>
+          {!matches || noDates ? (
+            <p>{summary}</p>
           ) : (
             <>
-              <strong>
-                {selected?.length} {selected?.length === 1 ? "date" : "dates"} ·{" "}
-                {entryHours(data)}
-              </strong>
+              <strong>{summary}</strong>
               <p className="field-help">
                 Uncheck exceptions. You can edit one saved date or change it and
                 the following dates together.
@@ -335,7 +340,7 @@ export function Recurrence({
               <details className="recurrence-dates-disclosure">
                 <summary>
                   Exclude specific dates
-                  {skip.size > 0 ? ` (${skip.size} skipped)` : ""}
+                  {skipped > 0 ? ` (${skipped} skipped)` : ""}
                 </summary>
                 <RecurrenceDates
                   matches={matches}
