@@ -44,6 +44,8 @@ export interface Home {
   readonly current: boolean;
   /** Week 0 starts here. */
   readonly anchor: string;
+  /** The page opens on the weeks with this day: today if the schedule has it. */
+  readonly opensOn: string;
   /** Weeks in one page of tiles. */
   readonly block: 4 | 6;
   readonly weeks: PeriodWeeks;
@@ -74,17 +76,18 @@ export function findHome(
       schedule,
       current: false,
       anchor: moveDate(today, -weekday) || today,
+      opensOn: today,
       block: 4,
       weeks: 4,
     };
   }
-  const length = Math.ceil(
-    (daysBetween(schedule.start_date, schedule.end_date) + 1) / 7,
-  );
+  const { start_date: start, end_date: end } = schedule;
+  const length = Math.ceil((daysBetween(start, end) + 1) / 7);
   return {
     schedule,
     current: chosen !== null,
-    anchor: schedule.start_date,
+    anchor: start,
+    opensOn: start <= today && today <= end ? today : start,
     block: length > 4 ? 6 : 4,
     weeks: length <= 1 ? 1 : length <= 2 ? 2 : length <= 4 ? 4 : 6,
   };

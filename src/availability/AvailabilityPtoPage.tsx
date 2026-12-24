@@ -131,7 +131,7 @@ export function AvailabilityPto() {
   );
 
   const view = useMemo(
-    () => home && weekWindow(home, date ?? home.anchor, weeks ?? home.weeks),
+    () => home && weekWindow(home, date ?? home.opensOn, weeks ?? home.weeks),
     [home, date, weeks],
   );
   const days = useMemo(
@@ -341,7 +341,7 @@ export function AvailabilityPto() {
               }}
               onPage={(direction) =>
                 setDate(
-                  moveDate(date ?? home.anchor, direction * view.step * 7) ||
+                  moveDate(date ?? home.opensOn, direction * view.step * 7) ||
                     date,
                 )
               }
