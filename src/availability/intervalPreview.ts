@@ -71,16 +71,23 @@ export function entryHoursOnDate(entry: EntryData, date: string) {
   return parts.join(" and ");
 }
 
-/** Index a contiguous calendar window once, including overnight carry-in. */
+/** Index ascending dates once, including overnight carry-in. A board can leave
+ * days out, so an entry may start or end on a day that is not listed. */
 export function entryDatesInWindow(dates: readonly string[]) {
   const index = new Map(dates.map((date, i) => [date, i]));
+  const firstAfter = (date: string) => {
+    const next = dates.findIndex((d) => d > date);
+    return next < 0 ? dates.length : next;
+  };
   return (entry: EntryData, last = lastTouchedDate(entry)) => {
     const first = dates[0];
     if (!first || last < first) return [];
-    const start = entry.start_date < first ? 0 : index.get(entry.start_date);
-    if (start === undefined) return [];
+    const start =
+      entry.start_date < first
+        ? 0
+        : (index.get(entry.start_date) ?? firstAfter(entry.start_date));
     const end = index.get(last);
-    return dates.slice(start, end === undefined ? dates.length : end + 1);
+    return dates.slice(start, end === undefined ? firstAfter(last) : end + 1);
   };
 }
 
