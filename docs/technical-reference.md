@@ -250,7 +250,7 @@ directly.
 ESLint also runs typescript-eslint's type-checked rules on `src/` and rejects
 `any`, deprecated APIs, and a `switch` with no `default` that misses a case.
 Rust denies `unsafe` code (`[lints.rust]` in `Cargo.toml`). Only the Windows
-calls in `lib.rs` and `safe_destination.rs` and the SQLite calls in
+calls in `lib.rs`, `cli.rs` and `safe_destination.rs` and the SQLite calls in
 `backup_sqlite.rs` allow it, each with a stated reason. Clippy warns on `dbg!`,
 `todo!` and `unimplemented!`, which `-D warnings` turns into errors.
 
@@ -1226,24 +1226,45 @@ includes its exceptions and notes appendix.
 ### Command-line utilities
 
 The Windows executable exposes five local CLI operations (plus a debug-only
-development database initializer; close other running instances first):
+development database initializer). Close Shift Happens first: a command that
+finds it or another command running reports `database_busy` and does nothing.
 
 ```powershell
+$app = "$env:LOCALAPPDATA\Shift Happens\ShiftHappens.exe"
+
 # Inspect bundled SQLite linkage and migration checksums (opens no user data)
-ShiftHappens.exe --sqlite-engine-info
+& $app --sqlite-engine-info | Out-Host
 
 # Read-only schedule validation (prints counts, codes, and finding IDs only)
-ShiftHappens.exe --validate-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID
+& $app --validate-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID | Out-Host
 
 # Manual consistent backup (prompts to type REPLACE if destination exists)
-ShiftHappens.exe --backup-database 'C:\path\shift-happens.sqlite' 'C:\Backups\backup.sqlite'
+& $app --backup-database 'C:\path\shift-happens.sqlite' 'C:\Backups\backup.sqlite' | Out-Host
 
 # Export schedule to xlsx or pdf (prompts to type REPLACE if destination exists)
-ShiftHappens.exe --export-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID xlsx 'C:\Exports\schedule.xlsx'
+& $app --export-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID xlsx 'C:\Exports\schedule.xlsx' | Out-Host
 
 # Generation diagnostic (creates a draft in an existing dev DB and prints timing/counts)
-ShiftHappens.exe --generation-diagnostic 'C:\path\development\shift-happens.sqlite' '{"name":"Diag","start_date":"2026-10-01","end_date":"2026-10-31","make_current":false,"expected_current_setting_revision":null}'
+& $app --generation-diagnostic 'C:\path\development\shift-happens.sqlite' '{\"name\":\"Diag\",\"start_date\":\"2026-10-01\",\"end_date\":\"2026-10-31\",\"make_current\":false,\"expected_current_setting_revision\":null}' | Out-Host
+
+# The result of the last command: 0 when it worked
+$LASTEXITCODE
 ```
+
+- **Waiting for the command:** Release builds are Windows GUI programs. They
+  attach to the terminal that started them, but PowerShell waits for one, and
+  sets `$LASTEXITCODE`, only when its output goes through a pipe. Without
+  `| Out-Host` the prompt returns at once and the next command may find this
+  one still running. To save the output, use `| Out-File`, not `>`. A cmd batch
+  file waits without a pipe.
+- **Streams:** Results are JSON on standard output. The overwrite prompt and
+  some errors go to standard error.
+- **Schedule ID:** `SCHEDULE_ID` is the UUID in the `id` column of the
+  `schedules` table.
+- **Quotes in JSON:** Windows PowerShell 5.1 and PowerShell 7.2 or older drop
+  double quotes inside an argument unless each has a backslash before it, as
+  above. PowerShell 7.3 and newer pass the argument unchanged, so leave the
+  backslashes out there.
 
 Backup and export exit with code 0 only after saving the file. Declining
 an overwrite or reaching the end of input prints a `canceled` result and

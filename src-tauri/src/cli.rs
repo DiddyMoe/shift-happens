@@ -19,6 +19,38 @@ pub(crate) fn local_cli() -> Option<fn()> {
     }
 }
 
+/// Release builds are GUI programs, which Windows starts without the terminal
+/// they were typed into. Attach to it, so results and the overwrite prompt are
+/// visible. Attaching gives a missing stream a console handle, but it can also
+/// replace a redirected one, as with `>` and `|` in cmd, so those are put back.
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "Windows console calls with no safe wrapper")]
+pub(crate) fn attach_console() {
+    use windows_sys::Win32::{
+        Storage::FileSystem::{FILE_TYPE_UNKNOWN, GetFileType},
+        System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+            STD_OUTPUT_HANDLE, SetStdHandle,
+        },
+    };
+    // Checked before attaching, which opens handles that could reuse a stale value.
+    let redirected = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        // SAFETY: no pointers.
+        .map(|stream| (stream, unsafe { GetStdHandle(stream) }))
+        .into_iter()
+        // SAFETY: a null or stale handle only makes GetFileType report unknown.
+        .filter(|&(_, handle)| unsafe { GetFileType(handle) } != FILE_TYPE_UNKNOWN)
+        .collect::<Vec<_>>();
+    // SAFETY: no pointers. It fails without effect when there is no terminal.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return;
+    }
+    for (stream, handle) in redirected {
+        // SAFETY: a live handle this process inherited and never closes.
+        unsafe { SetStdHandle(stream, handle) };
+    }
+}
+
 // std::env::args panics on a non-Unicode argument. Refuse one instead of
 // converting it lossily, which could name a different file.
 fn operands() -> std::vec::IntoIter<String> {

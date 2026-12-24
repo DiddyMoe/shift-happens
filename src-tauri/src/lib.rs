@@ -94,8 +94,11 @@ pub fn run() {
     let context = tauri::generate_context!();
     let cli = cli::local_cli();
     #[cfg(windows)]
-    if cli.is_some() && instance_window_exists(&context.config().identifier) {
-        cli_busy();
+    if cli.is_some() {
+        cli::attach_console();
+        if instance_window_exists(&context.config().identifier) {
+            cli_busy();
+        }
     }
     diagnostics::use_fallback_directory(&context.config().identifier);
     let default_hook = std::panic::take_hook();
