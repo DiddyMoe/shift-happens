@@ -59,6 +59,7 @@ export function usePlanData(
   const [refresh, setRefresh] = useState(0);
   const [loaded, setLoaded] = useState<LoadedPlan | null>(null);
   const [failure, setFailure] = useState<{
+    scheduleId: string;
     refresh: number;
     message: string;
   } | null>(null);
@@ -82,7 +83,11 @@ export function usePlanData(
       } catch (error) {
         if (signal.aborted) return;
         setLoaded(null);
-        setFailure({ refresh, message: errorText(error) });
+        setFailure({
+          scheduleId: scheduleId!,
+          refresh,
+          message: errorText(error),
+        });
       }
     }
     void load();
@@ -113,24 +118,32 @@ export function usePlanData(
     [loaded, roster, scheduleId],
   );
 
-  function applyEdit(expectedRevision: number, data: EditorOutcome) {
+  /** Draws saved edits, in the order they were saved. */
+  function applyEdits(
+    edits: readonly { expectedRevision: number; data: EditorOutcome }[],
+  ) {
     // Edits return every changed slot in the transaction. Slot ordering and
     // weekday labels are immutable. Never replace a newer load with a late edit.
     setLoaded((current) => {
-      if (
-        !current ||
-        current.schedule.id !== data.schedule.id ||
-        current.schedule.revision !== expectedRevision
-      )
-        return current;
-      const { schedule, history, assignment, secondary_assignment } = data;
-      const changed = new Map(
-        [
+      if (!current) return current;
+      let { schedule, history } = current;
+      const changed = new Map<string, EditorOutcome["assignment"]>();
+      for (const { expectedRevision, data } of edits) {
+        if (
+          schedule.id !== data.schedule.id ||
+          schedule.revision !== expectedRevision
+        )
+          continue;
+        ({ schedule, history } = data);
+        const { assignment, secondary_assignment } = data;
+        for (const row of [
           assignment,
           ...(secondary_assignment ? [secondary_assignment] : []),
           ...(data.replay?.rebuild?.other_assignments ?? []),
-        ].map((row) => [row.id, row]),
-      );
+        ])
+          changed.set(row.id, row);
+      }
+      if (changed.size === 0) return current;
       const rows = current.rows.map((item) => {
         const saved = changed.get(item.id);
         return saved
@@ -140,6 +153,8 @@ export function usePlanData(
       return { ...current, schedule, history, rows };
     });
   }
+  const applyEdit = (expectedRevision: number, data: EditorOutcome) =>
+    applyEdits([{ expectedRevision, data }]);
 
   function finalize(schedule: Schedule, historyUnavailable?: boolean) {
     setLoaded((current) =>
@@ -160,13 +175,16 @@ export function usePlanData(
   }
 
   const ready = detail !== null && loaded?.refresh === refresh;
+  // The caller can go on to another schedule after one could not be read.
+  const failed = failure?.scheduleId === scheduleId ? failure : null;
   return {
     detail,
     currentRefresh: ready ? refresh : null,
-    loading: scheduleId !== null && !ready && failure?.refresh !== refresh,
-    error: failure?.message ?? "",
+    loading: scheduleId !== null && !ready && failed?.refresh !== refresh,
+    error: failed?.message ?? "",
     reload,
     applyEdit,
+    applyEdits,
     finalize,
   };
 }
