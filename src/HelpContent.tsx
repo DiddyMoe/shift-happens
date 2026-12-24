@@ -8,6 +8,7 @@ import {
   setupSteps,
   shortcuts,
 } from "./lib/appManifest";
+import { plural } from "./lib/text";
 import { SetupChecklist } from "./schedule/SetupChecklist";
 
 const sections = [
@@ -230,13 +231,16 @@ export function HelpContent({ onNavigate }: { onNavigate: () => void }) {
                 Search results for &ldquo;{search}&rdquo;
               </h3>
               <span className="tag">
-                {matchingSetup.length +
-                  matchingMonthly.length +
-                  matchingHowTo.length +
-                  matchingLabels.length +
-                  matchingShortcuts.length +
-                  matchingPrivacy.length}{" "}
-                matches
+                {plural(
+                  matchingSetup.length +
+                    matchingMonthly.length +
+                    matchingHowTo.length +
+                    matchingLabels.length +
+                    matchingShortcuts.length +
+                    matchingPrivacy.length,
+                  "match",
+                  "matches",
+                )}
               </span>
             </div>
             {[
