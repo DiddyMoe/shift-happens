@@ -610,27 +610,6 @@ export function ScheduleBoard({
     return () => window.removeEventListener("keydown", onKey);
   }, [view]);
 
-  // Escape ends a selection first. Listening on the document
-  // puts this ahead of the workspace's "close inspector" on the window.
-  const selecting = !readOnly && multiSelectedIds.size > 0;
-  const picking = newLook && view === "employees" && pickedId !== null;
-  useEffect(() => {
-    if (!selecting && !picking) return;
-    function escape(event: KeyboardEvent) {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        document.querySelector("dialog[open], :popover-open")
-      )
-        return;
-      event.preventDefault();
-      if (selecting) setMultiSelectedIds(new Set());
-      else setPickedId(null);
-    }
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [selecting, picking]);
-
   const weekSpan = Math.max(1, Math.round(days.length / 7));
   const otThresholdMinutes = policy.weeklyOvertimeThresholdMinutes * weekSpan;
 
@@ -815,6 +794,30 @@ export function ScheduleBoard({
       (pickedId && known(new Set([pickedId]))) || known(focus?.litEmployees)
     );
   }, [newLook, view, rows, pickedId, focus]);
+
+  // Escape ends a selection first. Listening on the document
+  // puts this ahead of the workspace's "close inspector" on the window.
+  // Each counts only while it shows. Handoff and Fairness have no bar for a
+  // selection, and a filter or another week can hide the picked person.
+  const selecting = gridView && effectiveMultiSelected.length > 0;
+  const picking =
+    newLook && view === "employees" && rows.some((row) => row.key === pickedId);
+  useEffect(() => {
+    if (!selecting && !picking) return;
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        document.querySelector("dialog[open], :popover-open")
+      )
+        return;
+      event.preventDefault();
+      if (selecting) setMultiSelectedIds(new Set());
+      else setPickedId(null);
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [selecting, picking]);
 
   // The classic board draws only the stamps. Other tools need the new one.
   const classicStamps =
