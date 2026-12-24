@@ -371,6 +371,8 @@ export function CauseActions({
   isAccepted,
   isSaving,
   canAccept,
+  note,
+  onNote,
   label = "Accept",
   onAccept,
   onUndo,
@@ -380,12 +382,14 @@ export function CauseActions({
   isSaving: boolean;
   /** False for problems, and on a schedule that can no longer change. */
   canAccept: boolean;
+  /** Null while its field is closed. */
+  note: string | null;
+  onNote: (note: string) => void;
   label?: string;
   onAccept: (note: string) => void;
   onUndo: () => void;
   children?: ReactNode;
 }) {
-  const [note, setNote] = useState<string | null>(null);
   const noteId = useId();
   const input = useRef<HTMLInputElement>(null);
   const focusAfterRender = useFocusAfterRender();
@@ -423,7 +427,7 @@ export function CauseActions({
             type="text"
             value={note}
             maxLength={ACCEPT_NOTE_LIMIT}
-            onChange={(e) => setNote(e.target.value)}
+            onChange={(e) => onNote(e.target.value)}
           />
         </p>
       )}
@@ -442,7 +446,7 @@ export function CauseActions({
             type="button"
             className="btn btn-quiet"
             onClick={() => {
-              setNote("");
+              onNote("");
               focusAfterRender(() => input.current);
             }}
           >

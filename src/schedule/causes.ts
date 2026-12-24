@@ -840,6 +840,42 @@ export const causeNotes = (cause: Cause, accepted: AcceptedFindings) => [
   ...new Set(cause.findings.flatMap(({ id }) => accepted.get(id)?.note ?? [])),
 ];
 
+/** "Short staffed" as "Short staffed.", so that more can follow. */
+export const asSentence = (note: string) =>
+  /[.!?]$/u.test(note) ? note : `${note}.`;
+
+/** What the note field holds once an accepted cause is opened again: every note
+ * kept with it, then what was typed for the part that was still open. Nothing
+ * else keeps these notes, so the limit for typing does not cut them. */
+export function reopenedNote(
+  cause: Cause,
+  accepted: AcceptedFindings,
+  typed = "",
+): string {
+  const notes = new Set([...causeNotes(cause, accepted), typed.trim()]);
+  notes.delete("");
+  return [...notes]
+    .map((note, index) => (index < notes.size - 1 ? asSentence(note) : note))
+    .join(" ");
+}
+
+/** Whether a typed note still has an open warning to be kept with. Until a check
+ * has finished, every note counts. */
+export function hasUsableNote(
+  notes: ReadonlyMap<string, string>,
+  result: ValidationResult | null,
+  accepted: AcceptedFindings,
+): boolean {
+  const typed = [...notes].filter(([, note]) => note.trim());
+  if (!typed.length || !result) return typed.length > 0;
+  const open = new Set(
+    groupCauses(result, accepted)
+      .filter(({ state }) => state === "open")
+      .map(({ id }) => causeKey(id)),
+  );
+  return typed.some(([key]) => open.has(key));
+}
+
 /** Where the facts behind a cause can be changed. */
 export function causeLink(
   cause: Cause,

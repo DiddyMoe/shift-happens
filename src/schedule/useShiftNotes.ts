@@ -9,15 +9,12 @@ import type { AssignmentIndex } from "../lib/board";
 import type { Assignment } from "../lib/schedules";
 import { notesError } from "../lib/text";
 
-export function useShiftNotes(pinSchedule: () => void) {
+export function useShiftNotes() {
   // This workspace is keyed by schedule. Stepping away from a shift keeps its
   // draft here until useNotesAutosave has saved it.
   const [noteDrafts, setNoteDrafts] = useState(() => new Map<string, string>());
   const hasDraftNotes = noteDrafts.size > 0;
   function updateDraft(id: string, text?: string) {
-    // The dashboard can refresh or change its default while a note is open.
-    // Keep this keyed workspace mounted even if that refresh fails.
-    if (text !== undefined && !hasDraftNotes) pinSchedule();
     setNoteDrafts((previous) => {
       const next = new Map(previous);
       // Keep the note typed last at the end, so it is also saved last.

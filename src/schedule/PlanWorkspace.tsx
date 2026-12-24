@@ -93,6 +93,7 @@ import type { BoardFocus } from "./boardFocus";
 import { useBoardFocus } from "./useBoardFocus";
 import { useBoardPreferences, type BoardView } from "./useBoardPreferences";
 import { usePlanShortcuts } from "./usePlanShortcuts";
+import { usePinForNotes } from "./usePinForNotes";
 import { useTitleFocus } from "./useTitleFocus";
 import { useCurrentSelection } from "./useCurrentSelection";
 import {
@@ -101,7 +102,12 @@ import {
   indexAssignmentIssues,
   settledFindings,
 } from "../lib/validation";
-import { causeNames, OPEN_SHIFTS_CAUSE, shiftProblems } from "./causes";
+import {
+  causeNames,
+  hasUsableNote,
+  OPEN_SHIFTS_CAUSE,
+  shiftProblems,
+} from "./causes";
 import { useAssignFocus } from "./useAssignFocus";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import { useIssues } from "./useIssues";
@@ -219,7 +225,7 @@ export function PlanWorkspace({
     updateDraft,
     reconcileNotes,
     discardNotes,
-  } = useShiftNotes(pinSchedule);
+  } = useShiftNotes();
   const { busy, run: runOperation } = useWorkspaceOperation(
     scheduleId,
     selectedId,
@@ -237,6 +243,11 @@ export function PlanWorkspace({
   );
   const [issueView, setIssueView] = useState(initialIssueView);
   const [issuesFocus, setIssuesFocus] = useState<string | null>(null);
+  /** Notes typed in the issues panel and not accepted yet, by `causeKey`. The
+   * panel closes and each check replaces its causes, so they live here. */
+  const [issueNotes, setIssueNotes] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
   /** The finding to go back to, or `REVIEW` for the review page. */
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const [isSwapping, setSwapping] = useState(false);
@@ -689,6 +700,16 @@ export function PlanWorkspace({
     !detail ||
     detail.schedule.status !== "draft" ||
     detail.schedule.archived_at !== null;
+  const hasIssueNotes = useMemo(
+    () => hasUsableNote(issueNotes, issues.result, issues.accepts.accepted),
+    [issueNotes, issues.result, issues.accepts.accepted],
+  );
+  useWindowDraft(
+    // Only a schedule that can no longer change has no field for the note.
+    hasIssueNotes && (!detail || !readOnly),
+    "warning notes for " + (detail?.schedule.name ?? "this schedule"),
+  );
+  usePinForNotes(hasIssueNotes || hasDraftNotes, pinSchedule);
   const { leaveNote, saveWaitingNote } = useNotesAutosave({
     noteDrafts,
     roster: detail?.roster,
@@ -1461,6 +1482,8 @@ export function PlanWorkspace({
       returnFocus={issuesFocus}
       view={issueView}
       onViewChange={changeIssueView}
+      typedNotes={issueNotes}
+      onTypedNotesChange={setIssueNotes}
       docked={isDocked}
       dialogRef={issuesDialog}
       canClose={isNewLayout}

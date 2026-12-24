@@ -5,8 +5,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
 } from "react";
 import { Link } from "react-router";
 import { useAnnouncement } from "../lib/announce";
@@ -35,9 +37,11 @@ import {
   findCause,
   firstCause,
   groupCauses,
+  reopenedNote,
   saysEverything,
   shiftChip,
   type Cause,
+  type CauseNames,
 } from "./causes";
 import { Shortfalls } from "./Shortfalls";
 import type { Issues } from "./useIssues";
@@ -48,6 +52,8 @@ const clock = (value: Date) =>
 /** Causes with more findings than this show the first few. */
 const LISTED = 6;
 const FIRST_FEW = 5;
+/** Open shifts shown as chips until all are asked for. */
+const FIRST_CHIPS = 24;
 const noNames: ReadonlyMap<string, string> = new Map();
 const noCauses: readonly Cause[] = [];
 
@@ -70,6 +76,8 @@ export function IssuesPanel({
   returnFocus,
   view,
   onViewChange,
+  typedNotes,
+  onTypedNotesChange,
   dialogRef,
   docked = false,
   canClose,
@@ -89,6 +97,9 @@ export function IssuesPanel({
   returnFocus: string | null;
   view: IssueView;
   onViewChange: (view: IssueView) => void;
+  /** Notes not accepted yet, by `causeKey`. A blank one has its field open. */
+  typedNotes: ReadonlyMap<string, string>;
+  onTypedNotesChange: Dispatch<SetStateAction<ReadonlyMap<string, string>>>;
   dialogRef?: RefObject<HTMLDialogElement | null> | undefined;
   docked?: boolean | undefined;
   /** False where the frame around a docked panel has its own close button. */
@@ -266,27 +277,13 @@ export function IssuesPanel({
           </p>
         ))}
         {kind === "open" && (
-          <p className="cause-chips">
-            {findings.map((f) => {
-              const row = names.shift(f.assignment_id);
-              return (
-                row && (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className="tod-chip is-open"
-                    data-finding-id={`chip:${f.id}`}
-                    aria-disabled={disabled || undefined}
-                    onClick={() => {
-                      if (!disabled) open(`chip:${f.id}`, row.id);
-                    }}
-                  >
-                    {shiftChip(row)}
-                  </button>
-                )
-              );
-            })}
-          </p>
+          <OpenShiftChips
+            cause={cause}
+            names={names}
+            returnFocus={returnFocus}
+            disabled={disabled}
+            onOpen={open}
+          />
         )}
         {kind === "hours" && <ShortHours cause={cause} names={names} />}
         {isGroup ? (
@@ -304,24 +301,25 @@ export function IssuesPanel({
             {isLong && toggleList}
           </>
         )}
-        {kind === "hours" && isEditable && !!roster?.openRows.length && (
-          <OpenShiftsThatFit
-            isInitiallyOpen={returnFocus?.startsWith("minimum:") ?? false}
-          >
-            <Shortfalls
-              shortfalls={findings}
-              schedule={schedule}
-              assignments={roster.openRows}
-              returnFocus={returnFocus}
-              result={result}
-              employeeNames={roster.employeeNames ?? noNames}
-              disabled={disabled}
-              onOpenAssignment={open}
-            />
-          </OpenShiftsThatFit>
-        )}
+        {(kind === "hours" || kind === "shift-count") &&
+          isEditable &&
+          !!roster?.openRows.length && (
+            <OpenShiftsThatFit
+              isInitiallyOpen={returnFocus?.startsWith("minimum:") ?? false}
+            >
+              <Shortfalls
+                shortfalls={findings}
+                schedule={schedule}
+                assignments={roster.openRows}
+                returnFocus={returnFocus}
+                result={result}
+                employeeNames={roster.employeeNames ?? noNames}
+                disabled={disabled}
+                onOpenAssignment={open}
+              />
+            </OpenShiftsThatFit>
+          )}
         <CauseActions
-          key={cause.state}
           isAccepted={cause.state === "accepted"}
           isSaving={accepts.isAccepting}
           canAccept={
@@ -329,6 +327,8 @@ export function IssuesPanel({
             cause.severity === "warning" &&
             cause.state !== "explained"
           }
+          note={typedNotes.get(causeKey(cause.id)) ?? null}
+          onNote={(note) => keepNote(cause, () => note)}
           label={kind === "hours" ? "Accept for this schedule" : "Accept"}
           onAccept={(note) => settle(cause, note)}
           onUndo={() => settle(cause, null)}
@@ -357,6 +357,21 @@ export function IssuesPanel({
     );
   }
 
+  /** Null closes the note's field. */
+  function keepNote(
+    cause: Cause,
+    next: (typed: string | undefined) => string | null,
+  ) {
+    const key = causeKey(cause.id);
+    onTypedNotesChange((typed) => {
+      const note = next(typed.get(key));
+      const notes = new Map(typed);
+      if (note === null) notes.delete(key);
+      else notes.set(key, note);
+      return notes;
+    });
+  }
+
   /** Accepts the cause, or with no note at all opens it again. */
   function settle(cause: Cause, note: string | null) {
     const saved =
@@ -366,7 +381,12 @@ export function IssuesPanel({
     // The cause moves between the groups with the button that was pressed.
     onViewChange({ ...view, cause: cause.id });
     void saved.then((isSaved) => {
-      if (isSaved) actionToFocus.current = true;
+      if (!isSaved) return;
+      actionToFocus.current = true;
+      // Opening it again deletes the notes kept with it, so its field gets them.
+      keepNote(cause, (typed) =>
+        note === null ? reopenedNote(cause, accepted, typed) || null : null,
+      );
     });
   }
   const actionToFocus = useRef(false);
@@ -580,6 +600,60 @@ function Figures({ text }: { text: string }) {
     .map((part, index) =>
       index === 1 || index === 3 ? <strong key={index}>{part}</strong> : part,
     );
+}
+
+/** Each open shift as a chip that opens it. */
+function OpenShiftChips({
+  cause: { findings },
+  names,
+  returnFocus,
+  disabled,
+  onOpen,
+}: {
+  cause: Cause;
+  names: CauseNames;
+  returnFocus: string | null;
+  disabled: boolean;
+  onOpen: OpenFinding;
+}) {
+  const chips = findings.flatMap((f) => {
+    const row = names.shift(f.assignment_id);
+    return row ? [{ id: `chip:${f.id}`, row }] : [];
+  });
+  // The chip that gets the focus back can be further down.
+  const [showsAll, setShowsAll] = useState(
+    () => chips.findIndex(({ id }) => id === returnFocus) >= FIRST_CHIPS,
+  );
+  return (
+    <>
+      <p className="cause-chips">
+        {(showsAll ? chips : chips.slice(0, FIRST_CHIPS)).map(({ id, row }) => (
+          <button
+            key={id}
+            type="button"
+            className="tod-chip is-open"
+            data-finding-id={id}
+            aria-disabled={disabled || undefined}
+            onClick={() => {
+              if (!disabled) onOpen(id, row.id);
+            }}
+          >
+            {shiftChip(row)}
+          </button>
+        ))}
+      </p>
+      {chips.length > FIRST_CHIPS && (
+        <button
+          type="button"
+          className="btn-link cause-more"
+          aria-expanded={showsAll}
+          onClick={() => setShowsAll(!showsAll)}
+        >
+          {showsAll ? "Show fewer" : `Show all ${chips.length} shifts`}
+        </button>
+      )}
+    </>
+  );
 }
 
 function OpenShiftsThatFit({
