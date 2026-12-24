@@ -1,6 +1,6 @@
 import { type RecordFilter, isActive, matchesFilter } from "../lib/records";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { textSearchKey } from "../lib/text";
 import {
   Confirmation,
@@ -11,6 +11,7 @@ import {
   RecordFilterSelect,
 } from "../RecordControls";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
+import { useLocalToday } from "../hooks/useLocalToday";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import {
   archiveHoliday,
@@ -30,7 +31,7 @@ import {
 } from "../lib/holidays";
 import { readCommandResult } from "../lib/ipc";
 import { shortMonths } from "../lib/calendar";
-import { displayLocalDate, localToday } from "../lib/localDate";
+import { displayLocalDate } from "../lib/localDate";
 import { CollisionList } from "./CollisionList";
 import { HolidayForm } from "./HolidayForm";
 import { HolidayList } from "./HolidayList";
@@ -71,6 +72,8 @@ export function Holidays() {
     CoverageBehavior | "all"
   >("all");
   const [search, setSearch] = useState("");
+  const searchField = useRef<HTMLInputElement>(null);
+  const today = useLocalToday();
   // Reads cover the whole year and reload only when the year changes or a
   // holiday is saved; the filters and search above apply on screen.
   // Typing a four-digit year shouldn't load three intermediate calendars.
@@ -158,6 +161,9 @@ export function Holidays() {
   }
 
   const { error: loadError, loading: refreshing } = yearInfo;
+  useAnnouncement(
+    validYear && !loadError && !current ? "Loading holidays…" : null,
+  );
   const term = textSearchKey(search.trim());
   const visible = useMemo(
     () =>
@@ -185,7 +191,6 @@ export function Holidays() {
     const customCoverage = dated.filter(
       (h) => h.coverage_behavior === "custom",
     ).length;
-    const today = localToday();
     // Past years, and the current year after its last holiday, have none left.
     const nextUpcoming =
       dated.find((h) => (h.resolved_date ?? "") >= today) ?? null;
@@ -197,7 +202,7 @@ export function Holidays() {
       customCoverage,
       nextUpcoming,
     };
-  }, [current]);
+  }, [current, today]);
   return (
     <section className="page" aria-labelledby="page-title">
       <DirtyPageGuard dirty={isDirty} subject="this holiday" />
@@ -287,6 +292,7 @@ export function Holidays() {
         <label className="toolbar-grow">
           Search
           <input
+            ref={searchField}
             type="search"
             placeholder="Search holidays…"
             value={search}
@@ -305,6 +311,8 @@ export function Holidays() {
               setSetChoice("all");
               setCoverageChoice("all");
               setSearch("");
+              // This button hides itself.
+              searchField.current?.focus();
             }}
           >
             Reset filters
@@ -324,9 +332,7 @@ export function Holidays() {
       ) : loadError ? (
         <LoadError message={loadError} onRetry={yearInfo.reload} />
       ) : !current ? (
-        <p className="status-line" role="status">
-          Loading holidays…
-        </p>
+        <p className="status-line">Loading holidays…</p>
       ) : (
         <div
           className={refreshing ? "is-refreshing" : undefined}
