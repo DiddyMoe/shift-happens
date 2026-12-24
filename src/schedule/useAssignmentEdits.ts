@@ -189,6 +189,22 @@ export function useAssignmentEdits({
   // The shift whose note is being saved now.
   const savingNote = useRef<string | null>(null);
   const [noteSaving, setNoteSaving] = useState(false);
+  // The text of each note that could not be saved, by shift. The message about
+  // it can be put away while the note is still not saved.
+  const [failedNotes, setFailedNotes] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  function markNote(command: EditCommand, isSaved: boolean) {
+    if (command.kind !== "edit") return;
+    const { assignment_id, action } = command.request;
+    if (action.kind !== "note") return;
+    setFailedNotes((previous) => {
+      const next = new Map(previous);
+      if (isSaved) next.delete(assignment_id);
+      else next.set(assignment_id, action.notes ?? "");
+      return next;
+    });
+  }
 
   function editError(error: AppError, command: EditCommand) {
     return error.code === "employee_ineligible" && plan
@@ -302,6 +318,10 @@ export function useAssignmentEdits({
           command.kind === "add"
             ? await send(command, ids)
             : await saveNow(command, ids);
+        markNote(
+          command,
+          result.status === "success" || result.status === "no_change",
+        );
         if (!isCurrent()) {
           if (result.status === "success") onOutdated();
           return;
@@ -309,6 +329,7 @@ export function useAssignmentEdits({
         outcome(result, command, ids, advance);
         if (result.status === "success" && advance) await onAdvance(isCurrent);
       } catch (e) {
+        markNote(command, false);
         if (isCurrent()) {
           cancelPending();
           setFeedback({
@@ -618,6 +639,7 @@ export function useAssignmentEdits({
     isSavingNote: (id: string) => savingNote.current === id,
     /** The write in progress is a note saving by itself. */
     noteSaving,
+    failedNotes,
     editFor,
     batchEdit,
     applyDominoChain,

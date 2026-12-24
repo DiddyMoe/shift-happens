@@ -314,6 +314,7 @@ export function PlanWorkspace({
     cancelPending,
     isSavingNote,
     noteSaving,
+    failedNotes,
     editFor,
     batchEdit,
     applyDominoChain,
@@ -1541,7 +1542,7 @@ export function PlanWorkspace({
       }
       onNotesBlur={(to) => leaveNote(row.id, to)}
       resultBar={barInSheet ? resultBar : null}
-      noteFailed={!!feedback?.failed && !!feedback.note}
+      noteFailed={failedNotes.get(row.id) === notes}
       onEdit={edit}
       onRemove={() => setRemovingId(row.id)}
       onReload={reload}
