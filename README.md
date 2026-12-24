@@ -1,8 +1,8 @@
 # Shift Happens
 
 Shift Happens is a local-first Windows desktop app for hospital department
-managers who build staff schedules. Track employees, availability and time off
-(PTO), shift templates, daily staffing coverage, and rotating holidays—then
+managers who build staff schedules. Track people, availability and time off,
+shifts, how many people each day needs, and rotating holidays—then
 generate a draft schedule you can refine on a visual board, check against your
 rules, finalize, print, or export to Excel and PDF.
 
@@ -22,98 +22,104 @@ or portable app (`ShiftHappens_<version>_x64-portable.exe`) from the
 [Releases page](https://github.com/DiddyMoe/shift-happens/releases).
 
 The first time you open Shift Happens, select **Start new** to set up your
-local storage with ready-to-use shift templates, positions, daily coverage
-defaults, and holidays. If you are moving from another computer, select
+local storage with ready-to-use shifts, positions, weekly needs and
+holidays. If you are moving from another computer, select
 **Restore backup** instead and choose your saved backup file. After
 **Start new**, an interactive **Welcome Guide** then opens
 automatically to help you pick a comfortable color theme, see how the workspace
 is organized, and complete your setup checklist. You can replay the Welcome
-Guide anytime from **Settings → Welcome & System** or the sidebar footer.
+Guide anytime from **Help**.
 
 If you close the window or press Alt+F4 with unsaved edits, choose **Keep editing**
-to return to your work or **Discard and close** to exit.
+to return to your work or **Discard and close** to exit. A shift note you were
+still typing saves by itself, and the window then closes without an answer.
 
 ## What's in the app
 
-- **Schedule (`/`):** Generate a draft for a calendar month or custom date
-  range, then refine shifts on the weekly board. Jump directly to any week or
-  **Today**, switch between staff, position, day handoff and fairness views,
-  filter staff or hide unscheduled rows, and click any shift magnet
-  to compare eligible staff with their weekly hours and warnings upfront. Open
-  **Review issues** for all findings across the schedule. **Flagged in view**
-  counts distinct shifts in the visible dates. One finding can involve two
-  shifts, and a shift can have several findings. **Next flagged shift** can
-  take you to a different week. Use **Finalize…** to check rules and
-  lock the schedule in one step. In Finalize, select adjacent final rosters
-  to review overlaps, rest and split workweeks. After reopening, use
-  **More schedule actions → Changes since last final** for a printable list.
-  **Changes since publication** compares the current staffing with the last
-  roster staff received, even across several unpublished revisions. Print
-  changes before recording a new publication on the final roster. Shift notes
-  and lock changes stay off the sheet. The daily coverage footer shows pending
-  checks, openings, blockers and warnings. Select a flagged day to review it.
-  Use **Cover a call-off** in the same menu to find replacements for one
-  person's affected shifts. Tab enters or leaves the board in one step.
-  Use the arrows to move between shifts, Page Up and Page Down to change
-  periods, or **Keys** to see all board shortcuts. In compact windows, look
-  under **View** for keyboard shortcuts and the staff availability overlay.
-  On narrow screens the schedule sidebar folds automatically. Use Ctrl+B
-  to expand it.
-- **Share / Print:** Preview the staff copy or manager detail before exporting
-  Excel or PDF. Staff files omit internal IDs and notes. Print a wall grid,
-  summary table or detailed shift log. For a wall grid, choose landscape
-  Letter or A4 and standard, larger or fit-to-week sizing. Check the page
-  estimate and wrapping warnings before printing at 100% scale.
-- **All schedules:** Filter schedules by status (**Active**, **Drafts**,
-  **Due soon**, **Awaiting publication**, **Final**, **Archived**, or **All**),
-  search by name, switch your current
-  schedule, or archive older records right from the list. Compare two drafts
-  for the same dates, copy a week into a new draft, or open **Fairness history**
-  to compare scheduled hours and shifts across final rosters over 4, 8 or 12
-  weeks or a custom range of up to a year.
-  Sort by night or weekend share and expand counts to see dates. Each
-  percentage uses that person’s scheduled shifts as the denominator.
-  **Coverage history** shows open and edited slots by position and weekday.
-  Expand a gap count to see the dates. In **Awaiting publication**, select
-  **Record publication…** to review changes and record when staff received
-  the final. Printing or exporting leaves the schedule in this list.
-  Reopening resets the date and retains
-  the last published assignments. Clearing a recorded publication manually
-  also clears the comparison.
-  To enable **Due soon**, set **Settings → Scheduling rules → Publication
-  reminders** to 0–365 days before the first day. The filter includes drafts
-  due through seven days from today and overdue drafts that have not ended.
-  Leave the setting blank to turn reminders off.
-- **People:** Manage **Employees** (organized into **Profile & hours**,
-  **Eligibility & rotation**, **Restrictions**, and **Schedule & time off**
-  tabs; **Schedule & time off** also holds each person's weekly or two-week
-  **Set schedule**, which generation offers them first) and **Availability &
-  PTO** (two- or four-week timeline, pending requests, and a searchable list).
-  **Import roster** accepts Excel, CSV, TSV or pasted spreadsheet cells.
-  If a name matches, choose **Add separately** to give the new employee a
-  distinct display name. The board uses full names to distinguish shared
-  display names. Staff copies use the saved display names with numbers for
-  duplicates. Check the **Staff copy** label in **By staff** before sharing.
-  Numbers are specific to that roster and can change as assignments change.
-  Select weekdays and skip exceptions when entering recurring availability.
-  Use Shift with Left or Right and press Enter to create a range on the
-  timeline. Choose **Review & approve** to see shifts affected by a request
-  and select **Cover…** on a shift to review replacements. Requested PTO in
-  the list can also be approved or denied in one click, with **Undo**.
-- **Setup:** Configure **Shift templates** (hours, paid time, night and recovery
-  flags, curated board magnet colors, and a 24-hour clock of active shifts),
-  **Positions & coverage** (separate tabs for **Daily coverage**, **Positions**,
-  and **Staff position restrictions**, with a weekly matrix for adjusting
-  counts), and **Holidays** (year stepper, yearly group rotation summary, a
-  12-month strip of the year's holidays, live date previews, and custom holiday
-  staffing).
-- **Settings & 19 Color Themes:** Pick from 19 themes across five categories
-  (**Adaptive**, **Classic**, **Calm Clinical & Light**, **Focused Dark**, and
-  **Accessibility**, including WCAG AAA high-contrast and Okabe-Ito
-  colorblind-safe palettes) with instant autosave. Configure workweek, pay
-  period, and rest rules, or reopen the **Welcome Guide**.
-- **Quick navigation:** Collapse or expand the sidebar (`Ctrl+B`), jump to any
-  screen, action, or theme with **Quick Jump** (`Ctrl+K`), or open searchable
+- **Inbox:** The app opens here. **Waiting for you** lists drafts that have
+  to reach staff, final schedules not yet marked as published, time off
+  requests and an overdue backup, with a button for each. Press Up or Down to
+  move between them and Enter to open one. Beside it, **Where you stopped**
+  shows the last shifts you changed on a small board, so you can pick up from
+  there.
+- **Schedule (`/`):** Build a draft for a calendar month or other dates, then
+  refine it on one board that shows 1, 2, 4 or 6 weeks. **Shifts filled** along
+  the bottom gives the filled and needed shifts of each day, such as 5/6.
+  - **Fill shifts:** Select an open shift, or an open day, to see on the board who
+    can take it, with weekly hours and any trade-off. Select the hours to assign
+    it. **Stamp** (`B`) picks up one open shift after another and lights up
+    only the people who could take it.
+  - **Lock and rebuild:** In the **⋯** menu, lock the shifts you want to keep and
+    plan the others again. It changes as little as it can, and one **Undo**
+    takes all of it back.
+  - **Check:** **N to check** opens all findings, grouped by cause. One finding
+    can involve two shifts, and a shift can have several findings.
+  - **Call-off:** Open it above the board, or right-click a shift, to see the
+    day without one person and who to call, in order.
+  - **Handoff and Fairness:** See who hands over to whom on one 0700 to 0700
+    clock, or compare everyone's hours, weekends, evenings and nights.
+  - **Review and finalize:** Decide what is left and lock the schedule. Select
+    adjacent final rosters there to review overlaps, rest and split workweeks.
+  - **Changes:** After reopening, **More schedule actions → Changes since last
+    final** gives a printable list. **Changes since publication** compares the
+    current staffing with the last roster staff received, even across several
+    unpublished revisions. Print changes before recording a new publication on
+    the final roster. Shift notes and lock changes stay off the sheet.
+  - **Keyboard:** Tab enters or leaves the board in one step. Use the arrows to
+    move between shifts and Page Up and Page Down to change periods. Press
+    **?** to see all shortcuts.
+- **Print:** Print one black-and-white page for the wall, for 1, 2, 4
+  or 6 weeks, or a calendar for each person. Both come in Letter or A4. Other
+  layouts has the weekly grid, a summary table and the detailed shift log. For
+  the weekly grid, choose standard, larger or fit-to-week sizing and check the
+  page estimate and wrapping warnings. Print at 100% scale. Preview the staff
+  copy or manager detail before exporting Excel or PDF. Staff files omit
+  internal IDs and notes.
+- **All schedules:** One row for each schedule on a line of months, with the
+  date it has to reach staff, how late it is, and the periods nobody has
+  started. Choose **Start** or **Plan** to build a draft for one. **Older
+  schedules** has filters and a search by name. Under **Tools** you can start a
+  schedule for other dates, import one from Excel, compare two drafts for the
+  same dates, copy a week into a new draft, and open **Fairness history** and
+  **Coverage history**. Fairness history compares scheduled hours and shifts
+  across final schedules over 4, 8 or 12 weeks or a custom range of up to a
+  year. Coverage history shows open and edited shifts by position and weekday.
+  Expand a count in either to see the dates.
+  A final schedule stays marked as not published until you record when staff
+  received it. Printing or exporting does not do that. Reopening clears the
+  date and keeps the last published assignments for comparison. Clearing a
+  recorded date by hand also clears the comparison.
+- **People:** A list with one sheet per person. Hours, weekends, holiday group,
+  **Never works** and the weekly or two-week **Set schedule** each have their
+  own **Change**. **Who can work what** shows everyone in one table. **Import
+  roster** accepts Excel, CSV, TSV or pasted spreadsheet cells. If a name
+  matches, choose **Add separately** to give the new person a distinct display
+  name. The board uses full names to tell shared display names apart. Staff
+  copies use the saved display names with numbers for duplicates, and those
+  numbers can change as assignments change.
+- **Time off:** One calendar for 1, 2, 4 or 6 weeks, with the requests that
+  wait for an answer beside it and a searchable list. Drag across days to add
+  time off or availability, or hold Shift, press Left or Right, then press
+  Enter. Approve or deny a request there or in the Inbox, with **Undo**. Choose
+  **Details** on a request to see the shifts it affects, and **Cover…** on a
+  shift to compare replacements. For the same weekday every week, select
+  weekdays and skip the exceptions.
+- **Setup:** **Shifts** (every shift drawn on one clock, with hours, paid time,
+  night and recovery flags and card colors, plus the hours nobody covers, the
+  hours that overlap at handoff and how many shifts are active), **Weekly
+  needs** (how many people each position needs on each day, compared with the
+  staff's weekly minimums, with single dates, positions, coverage plans and
+  position restrictions one click away), **Rules** (rest between shifts, days in
+  a row, publish dates, work week and pay periods, each showing what a change
+  does to the current schedule before you save it), **Holidays** (dates for each
+  year, the group that works each one, and holiday staffing) and **Backup**.
+- **Appearance:** Choose from 19 color themes, including WCAG AAA high-contrast
+  and Okabe-Ito colorblind-safe palettes, and between the new and the classic
+  layout. Classic brings back the wide sidebar and the older schedule board.
+- **Quick navigation:** Jump to any screen, action or theme with **Find**
+  (`Ctrl+K`). On an open schedule in the new layout, **Find** also takes a typed
+  change, such as a name, a day and a shift, and shows it on the board before
+  you save. Switch to the Inbox and back (`Ctrl+I`), or open searchable
   **Help** (`F1`) with a one-page printable quick reference.
 - **Backup:** Save a single verified backup file anywhere you choose, or restore
   from one with an automatic safety copy made first.
