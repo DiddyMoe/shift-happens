@@ -219,6 +219,14 @@ export function ShiftTemplates() {
     })).filter((group) => group.rows.length > 0);
   }, [rows, found, openRow?.id]);
   const oldRows = withArchived ? (archived.data ?? []) : [];
+  const foundOld = useNamedRecords(
+    withArchived ? archived.data : null,
+    "all",
+    search,
+  );
+  const shownOld = oldRows
+    .filter((row) => foundOld?.includes(row) || row.id === openRow?.id)
+    .sort(byClock);
   const showingArchived = withArchived && archived.data !== null;
   // The whole day at a glance, whatever is searched for.
   const day = useMemo(() => {
@@ -400,7 +408,7 @@ export function ShiftTemplates() {
             <LoadError message={list.error} onRetry={list.reload} />
           )}
           {loading && <p className="status-line">Loading shifts…</p>}
-          {found?.length === 0 && search.trim() !== "" && (
+          {found?.length === 0 && !foundOld?.length && search.trim() !== "" && (
             <p className="status-line" role="status">
               No shift has that name.
             </p>
@@ -417,11 +425,11 @@ export function ShiftTemplates() {
               onRetry={usage.reload}
             />
           )}
-          {showingArchived && (
+          {showingArchived && (shownOld.length > 0 || !oldRows.length) && (
             <section aria-labelledby="shifts-archived">
               <h2 id="shifts-archived">Archived</h2>
-              {oldRows.length > 0 ? (
-                <ul>{[...oldRows].sort(byClock).map(lane)}</ul>
+              {shownOld.length > 0 ? (
+                <ul>{shownOld.map(lane)}</ul>
               ) : (
                 <p className="status-line">No archived shifts.</p>
               )}
