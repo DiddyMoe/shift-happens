@@ -1,227 +1,392 @@
+/* The Shifts page: every shift on one clock, and what a person can't work. */
 @layer components {
-  /* ---------- Template list (split-list column) ---------- */
-  /* Loading, empty and error states sit inside the list column. */
-  .tpl-list-state {
-    padding: 12px 14px;
+  .shift-page {
+    --shift-name: 230px;
+    --shift-hours: 62px;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 28px 0;
   }
-  .tpl-list-state > * {
-    margin: 0;
-  }
-
-  /* A template's color shown as a small tinted-rail chip matching the board. */
-  .tpl-chip {
-    position: relative;
-    display: inline-block;
-    width: 20px;
-    height: 13px;
-    flex: 0 0 auto;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 3px;
-    background: color-mix(
-      in oklab,
-      var(--magnet-accent-dark, var(--magnet, var(--board-2))) 18%,
-      var(--board)
-    );
-    overflow: hidden;
-  }
-  :root[data-color-scheme="light"] .tpl-chip {
-    background: color-mix(
-      in oklab,
-      var(--magnet-accent-light, var(--magnet, var(--board-2))) 14%,
-      var(--board)
-    );
-  }
-  .tpl-chip-rail {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 4px;
-    background: var(--magnet-accent-dark, var(--rule-strong));
-  }
-  :root[data-color-scheme="light"] .tpl-chip-rail {
-    background: var(--magnet-accent-light, var(--rule-strong));
+  .shift-page .view-head {
+    margin-bottom: 8px;
   }
 
-  .tpl-item-name {
-    min-width: 0;
+  /* ---------- Clock ---------- */
+  .shift-axis {
+    display: flex;
+    align-items: center;
+    min-height: 34px;
   }
-  /* Hang the lines under the name so they align past the color chip
-     (chip 20px + record-title gap 8px). */
-  .tpl-list .record-item > :not(.record-title) {
-    padding-left: 28px;
-  }
-  .tpl-item-meta .display {
-    color: var(--ink);
-  }
-  .tpl-item-flags {
-    gap: 4px;
-    margin-top: 3px;
-  }
-  .tpl-item-flags .tag {
-    font-size: 11.5px;
-    line-height: 17px;
-  }
-
-  /* ---------- Template form ---------- */
-  /* Times on the left, the live paid-time calculation beside them. */
-  .tpl-times {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-    gap: 16px 28px;
-    align-items: start;
-  }
-  .tpl-preview {
-    display: grid;
-    gap: 14px;
-  }
-  .tpl-preview > * {
-    margin: 0;
-  }
-  .tpl-calc {
-    display: grid;
-    gap: 4px;
-  }
-  .tpl-calc-paid {
-    font-size: 18px;
-    font-weight: 600;
-  }
-  .tpl-calc-detail {
-    color: var(--ink-2);
+  .shift-axis input {
+    flex: none;
+    width: calc(var(--shift-name) - 34px);
+    min-height: 28px;
+    margin-right: 34px;
+    padding: 3px 10px;
     font-size: 13px;
   }
-
-  .tpl-rules-card {
-    display: grid;
-    gap: 12px;
-    padding: 14px 16px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 10px;
-    background: var(--board-2);
-  }
-  .tpl-rules-card strong {
-    display: block;
-    font-size: 13.5px;
-    font-weight: 600;
-  }
-  .tpl-mini-clock {
-    display: grid;
-    gap: 4px;
-    margin-top: 8px;
-  }
-  .tpl-clock-axis {
-    display: flex;
-    justify-content: space-between;
-    font-family: var(--font-display);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    color: var(--ink-3);
-  }
-  .tpl-clock-track {
+  .shift-axis > div {
     position: relative;
-    display: block;
-    height: 16px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 5px;
-    background: var(--well);
-    overflow: hidden;
+    flex: 1;
+    height: 20px;
+    margin-right: var(--shift-hours);
+    color: var(--ink-3);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
   }
-  .tpl-clock-seg {
+  .shift-axis span {
     position: absolute;
-    top: 2px;
-    bottom: 2px;
-    border-radius: 3px;
-    border-left: 3px solid var(--magnet-accent-dark, var(--accent));
-    background: color-mix(
-      in oklab,
-      var(--magnet-accent-dark, var(--accent)) 22%,
-      var(--board-2)
-    );
+    transform: translateX(-50%);
   }
-  :root[data-color-scheme="light"] .tpl-clock-seg {
-    border-left-color: var(--magnet-accent-light, var(--accent));
-    background: color-mix(
-      in oklab,
-      var(--magnet-accent-light, var(--accent)) 18%,
-      var(--board)
-    );
+  .shift-clock section {
+    border-top: 1px solid var(--rule-strong);
   }
-  .tpl-clock-seg.is-wrap {
-    opacity: 0.85;
-  }
-  .tpl-dept-clock {
-    display: grid;
-    gap: 14px;
-    align-content: start;
-  }
-  .tpl-dept-clock-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 10px;
-  }
-  .tpl-dept-clock-head h2 {
-    margin: 0 0 2px;
-  }
-  .tpl-dept-clock-head .field-help {
+  .shift-clock h2 {
     margin: 0;
+    padding: 6px 0 3px;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.4;
   }
-  .tpl-dept-clock-card {
-    display: grid;
-    gap: 10px;
-    padding: 14px 16px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 10px;
-    background: var(--board-2);
+  .shift-clock ul {
+    position: relative;
+    isolation: isolate;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
-  .tpl-dept-axis {
-    display: grid;
-    grid-template-columns: minmax(140px, 180px) minmax(0, 1fr);
-    gap: 12px;
-    align-items: center;
+  /* A line every four hours, from 0700. */
+  .shift-clock ul::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0 var(--shift-hours) 0 var(--shift-name);
+    background: repeating-linear-gradient(
+      90deg,
+      var(--rule) var(--first-line),
+      var(--rule) calc(var(--first-line) + 1px),
+      transparent calc(var(--first-line) + 1px),
+      transparent var(--next-line)
+    );
+    pointer-events: none;
   }
-  .tpl-dept-rows {
-    display: grid;
-    gap: 6px;
+  .shift-lane {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    min-height: clamp(42px, 4.9vh, 58px);
+    border-top: 1px solid var(--rule);
+    /* Room for the bar at the bottom when focus scrolls a lane into view. */
+    scroll-margin: 40px 0 120px;
   }
-  .tpl-dept-row {
+  .shift-lane.is-selected {
+    margin-inline: -10px;
+    padding-inline: 10px;
+    background: var(--highlight-soft);
+  }
+  .shift-lane-name {
     display: grid;
-    grid-template-columns: minmax(140px, 180px) minmax(0, 1fr);
-    gap: 12px;
-    align-items: center;
-    padding: 6px 8px;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    background: transparent;
+    align-content: center;
+    flex: none;
+    width: var(--shift-name);
+    padding: 2px 10px 2px 0;
+    border: 0;
+    background: none;
     color: var(--ink);
     text-align: left;
+    line-height: 1.25;
     cursor: pointer;
-    transition:
-      background-color 110ms ease,
-      border-color 110ms ease;
+    scroll-margin: 40px 0 120px;
   }
-  .tpl-dept-row:hover {
-    background: var(--board);
-    border-color: var(--rule-alpha);
+  /* The whole lane is the button. */
+  .shift-lane-name::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    inset: 0;
   }
-  .tpl-dept-label {
-    display: grid;
-    gap: 1px;
-    min-width: 0;
+  .shift-lane-name:focus-visible {
+    outline: none;
   }
-  .tpl-dept-label strong {
-    font-size: 13px;
+  .shift-lane-name:focus-visible::after {
+    border-radius: 4px;
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .shift-lane:not(.is-selected):hover {
+    background: var(--board-2);
+  }
+  .shift-lane-name strong,
+  .shift-lane-name span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .tpl-dept-label span {
-    font-size: 11.5px;
-    color: var(--ink-3);
+  .shift-lane-name strong {
+    font-size: 14.5px;
+    font-weight: 700;
   }
-  .tpl-dept-track {
-    height: 22px;
+  .shift-lane-name span {
+    min-height: 1.25em;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .shift-lane-name span b {
+    color: var(--warn);
+    font-weight: 600;
+  }
+  .shift-lane-hours {
+    display: grid;
+    align-content: center;
+    flex: none;
+    width: var(--shift-hours);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+    text-align: right;
+  }
+  .shift-lane-hours small {
+    color: var(--ink-2);
+    font-size: 12px;
+  }
+
+  .shift-track {
+    --below: 0px;
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+  .shift-track.has-steps-below {
+    --below: 34px;
+    min-height: 78px;
+  }
+  .shift-bar,
+  .shift-bar-was {
+    position: absolute;
+    top: 6px;
+    bottom: calc(6px + var(--below));
+    border-radius: 6px;
+  }
+  .shift-bar {
+    display: flex;
+    align-items: center;
+    container-type: inline-size;
+    background: var(--tod);
+    color: var(--tod-ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    box-shadow: inset 0 0 0 1px var(--shift-edge, transparent);
+  }
+  /* Night is as dark as a dark page, so there it needs an edge to be seen. */
+  :root:not([data-color-scheme="light"]) .shift-bar.tod-night {
+    --shift-edge: var(--tod-line);
+  }
+  .shift-bar > span {
+    padding: 0 11px;
+  }
+  /* A bar too short for its times has them beside it. */
+  @container (max-width: 90px) {
+    .shift-bar > span {
+      position: absolute;
+      left: 100%;
+      padding: 0 7px;
+      color: var(--ink);
+    }
+    .shift-bar.is-late > span {
+      right: 100%;
+      left: auto;
+    }
+  }
+  /* The place the shift has until the change is saved. */
+  .shift-bar-was {
+    border: 1.5px dashed var(--rule-strong);
+  }
+  .shift-lane.is-unused .shift-bar {
+    --shift-edge: var(--tod-line);
+    background: repeating-linear-gradient(
+      135deg,
+      var(--board) 0 5px,
+      color-mix(in oklab, var(--tod-line) 30%, var(--board)) 5px 8px
+    );
+    color: var(--ink);
+  }
+  .shift-lane.is-selected .shift-bar {
+    box-shadow:
+      0 0 0 2.5px var(--highlight),
+      0 0 0 3.5px color-mix(in oklab, var(--highlight) 50%, #000);
+  }
+
+  .shift-clock {
+    padding-bottom: 8px;
+  }
+
+  /* ---------- Minus and plus ---------- */
+  .shift-steps {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    gap: 14px;
+    padding: 3px 6px;
+    background: var(--highlight-soft);
+    font-size: 13.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .shift-steps.is-after,
+  .shift-steps.is-before {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .shift-steps.is-after {
+    left: calc(var(--at) + 10px);
+  }
+  .shift-steps.is-before {
+    right: calc(100% - var(--at) + 10px);
+  }
+  .shift-steps.is-below {
+    bottom: 3px;
+    left: clamp(0px, calc(var(--at) - 226px), calc(100% - 226px));
+    padding-inline: 0;
+  }
+  .shift-steps > span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .shift-steps button {
+    width: 30px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--rule-strong);
+    border-radius: 6px;
+    background: var(--well);
+    color: var(--ink);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .shift-steps button:hover:not([aria-disabled="true"]) {
+    border-color: var(--ink);
+  }
+  .shift-steps button[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  /* ---------- What the selected shift is used for, and its times ---------- */
+  .shift-editor {
+    position: sticky;
+    z-index: 3;
+    bottom: 0;
+    margin: auto -28px 0;
+    padding: 8px 28px 10px;
+    border-top: 1px solid var(--rule);
+    background: var(--board);
+  }
+  /* With More open the times stay in reach above the fields. */
+  .shift-editor.is-open {
+    position: static;
+    padding-top: 0;
+  }
+  .shift-editor.is-open .shift-dock {
+    position: sticky;
+    z-index: 3;
+    top: 0;
+    margin-inline: -28px;
+    padding: 10px 28px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--board);
+  }
+  .shift-dock {
+    display: grid;
+    gap: 8px;
+  }
+  .shift-dock-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    min-height: 34px;
+  }
+  .shift-totals {
+    display: inline-flex;
+    gap: 8px;
+  }
+  .shift-says {
+    flex: 1 1 320px;
+    margin: 0;
+    font-size: 15px;
+  }
+  .shift-says p {
+    margin: 0;
+  }
+  .shift-says small {
+    color: var(--ink-2);
+    font-size: 13px;
+  }
+  .shift-says .shift-warn {
+    color: var(--warn);
+  }
+  .shift-times {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .shift-times label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .shift-times input {
+    width: 76px;
+    min-height: 32px;
+  }
+  .shift-paid {
+    flex: 1;
+    min-width: 0;
+    color: var(--ink-2);
+    font-size: 13.5px;
+  }
+  .shift-more {
+    display: grid;
+    gap: 22px;
+    max-width: 760px;
+    padding: 16px 0 26px;
+    scroll-margin-top: 120px;
+  }
+  .shift-more[hidden] {
+    display: none;
+  }
+  .shift-more :is(input, textarea, button) {
+    scroll-margin: 130px 0 20px;
+  }
+  .shift-more .fluent-row {
+    padding-block: 10px;
+  }
+  .shift-more .fluent-row > div:first-child {
+    flex: 1 1 300px;
+  }
+  .shift-more .fluent-row .field-help {
+    display: block;
+  }
+  .shift-more > .fine-print {
+    margin: 0;
+  }
+  .shift-more legend + .field-help {
+    margin: 0 0 12px;
+  }
+  .shift-more > .btn-danger {
+    justify-self: start;
+  }
+  .shift-add {
+    display: grid;
+    gap: 16px;
+  }
+  .shift-add .segmented {
+    justify-self: start;
   }
 
   /* Color field with a magnet preview beside it; wraps when narrow. */
@@ -312,6 +477,9 @@
   /* ---------- Employee restrictions ----------
      The panel (components/RestrictionsPanel) is shared with Positions and
      coverage; its styles live here with the first screen that used it. */
+  #template-restrictions {
+    margin-top: 20px;
+  }
   .restrictions {
     margin-top: 20px;
   }
@@ -478,17 +646,49 @@
     border-color: var(--rule-strong);
     color: var(--ink);
   }
-  .rm-toggle.is-blocked {
-    border-color: color-mix(in oklab, var(--danger) 55%, transparent);
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
-  .restriction-name {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
   .restriction-form {
     margin-top: 16px;
+  }
+}
+
+@media (max-width: 1240px) {
+  .shift-page {
+    --shift-name: 170px;
+    --shift-hours: 58px;
+  }
+}
+@media (max-width: 960px) {
+  .shift-page {
+    --shift-name: 128px;
+    --shift-hours: 52px;
+  }
+  /* As strong as the shell's own page padding at this size. */
+  .page.shift-page {
+    padding: 16px 18px 0;
+  }
+  .shift-lane,
+  .shift-lane-name {
+    scroll-margin-bottom: 150px;
+  }
+  .shift-axis span:nth-child(even) {
+    display: none;
+  }
+  .shift-axis input {
+    width: calc(var(--shift-name) - 22px);
+    margin-right: 22px;
+  }
+  .shift-editor,
+  .shift-editor.is-open .shift-dock {
+    margin-inline: -18px;
+    padding-inline: 18px;
+  }
+}
+@media (forced-colors: active) {
+  .shift-bar {
+    border: 1px solid CanvasText;
+  }
+  .shift-lane.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

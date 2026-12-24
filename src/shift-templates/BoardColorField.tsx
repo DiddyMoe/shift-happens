@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import {
   CURATED_SHIFT_COLORS,
   defaultMagnetColor,
@@ -6,7 +6,7 @@ import {
   magnetStyle,
 } from "../lib/magnetColor";
 
-/** The template's board color: curated presets, custom picker/hex, reset, and live magnet preview. */
+/** The shift's card color in the classic layout: ready-made colors, any other color, or none, with a card to show it. */
 export function BoardColorField({
   color,
   title,
@@ -14,32 +14,37 @@ export function BoardColorField({
   onChange,
 }: {
   color: string | null;
-  /** The magnet's title and time, as the board shows them. */
+  /** The card's title and time, as the classic layout shows them. */
   title: string;
   time: string;
   onChange: (color: string | null) => void;
 }) {
   const helpId = useId();
+  const hexInput = useRef<HTMLInputElement>(null);
   const invalidHex = Boolean(color && !isShiftColor(color));
   return (
     <div className="tpl-color">
       <div className="tpl-color-field">
         <div className="tpl-palette-head">
-          <span className="tpl-palette-label">Preset board colors</span>
+          <span className="tpl-palette-label">Ready-made colors</span>
           {color && (
             <button
               type="button"
               className="btn-link"
-              onClick={() => onChange(null)}
+              onClick={() => {
+                onChange(null);
+                // This button goes away with the color.
+                hexInput.current?.focus();
+              }}
             >
-              Reset to neutral
+              Use no color
             </button>
           )}
         </div>
         <div
           className="tpl-swatches"
           role="group"
-          aria-label="Preset shift colors"
+          aria-label="Ready-made card colors"
         >
           {CURATED_SHIFT_COLORS.map((preset) => {
             const active =
@@ -70,6 +75,7 @@ export function BoardColorField({
               aria-describedby={helpId}
               aria-invalid={invalidHex || undefined}
               ref={(input) => {
+                hexInput.current = input;
                 input?.setCustomValidity(
                   invalidHex ? "Enter a 6-digit hex color like #DBEAFE." : "",
                 );
@@ -79,7 +85,7 @@ export function BoardColorField({
             />
             <input
               type="color"
-              aria-label="Pick a custom board color"
+              aria-label="Pick any color"
               value={
                 isShiftColor(color) ? color.toLowerCase() : defaultMagnetColor()
               }
@@ -89,12 +95,12 @@ export function BoardColorField({
         </label>
         <p className="field-help" id={helpId}>
           {invalidHex
-            ? "Enter a 6-digit hex color like #DBEAFE, or choose a preset above."
-            : "Pick a preset, use the color picker, or leave blank for a neutral magnet."}
+            ? "Enter a 6-digit hex color like #DBEAFE, or choose one above."
+            : "Choose one above, pick any color, or leave it blank for a plain card."}
         </p>
       </div>
       <div className="tpl-color-preview" aria-hidden="true">
-        <span className="fine-print">Preview on the board</span>
+        <span className="fine-print">How the card looks</span>
         <div className="magnet" style={magnetStyle(color)}>
           <span className="magnet-tab" aria-hidden="true" />
           <span className="magnet-title">

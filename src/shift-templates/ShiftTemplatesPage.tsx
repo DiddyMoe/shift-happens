@@ -1,33 +1,36 @@
-import { type RecordFilter, isActive } from "../lib/records";
-import { useRecordSwitch } from "../hooks/useRecordSwitch";
-import { templateRestrictions } from "../components/restrictionTargets";
-import { useDraftSwitch } from "../hooks/useDraftSwitch";
-import { Activity, useId, useMemo, useState } from "react";
-import { localTimeMinutes, parseLocalTime } from "../lib/localTime";
-import { useNamedRecords } from "../hooks/useNamedRecords";
-import { useSearchParams } from "react-router";
-import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
 import {
-  RecordStatusConfirmation,
-  DirtySwitchDialog,
+  Activity,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { useSearchParams } from "react-router";
+import {
   DirtyPageGuard,
+  DirtySwitchDialog,
   LoadError,
   RecordFeedback,
-  RecordFilterSelect,
+  RecordStatusConfirmation,
+  SaveStatusPill,
 } from "../RecordControls";
-import {
-  RecordStatusTag,
-  UnsavedIndicator,
-} from "../components/RecordStatusTag";
 import { RestrictionsPanel } from "../components/RestrictionsPanel";
-import { useCommandQuery } from "../hooks/useCommandQuery";
+import { templateRestrictions } from "../components/restrictionTargets";
+import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
+import { useDraftSwitch } from "../hooks/useDraftSwitch";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
+import { useNamedRecords } from "../hooks/useNamedRecords";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import type { MutationOptions } from "../hooks/useRecordMutation";
+import { useRecordSwitch } from "../hooks/useRecordSwitch";
+import { announce, useAnnouncement } from "../lib/announce";
 import { formatHours } from "../lib/duration";
-import { magnetStyle } from "../lib/magnetColor";
+import { minutesClock } from "../lib/localTime";
+import { isActive } from "../lib/records";
 import {
   archiveShiftTemplate,
-  createShiftTemplate,
   getShiftTemplate,
   listShiftTemplates,
   templateData,
@@ -35,89 +38,83 @@ import {
   type ShiftTemplate,
   type ShiftTemplateData,
 } from "../lib/shiftTemplates";
-import { ClockSegments } from "./ClockSegments";
-import { ShiftTemplateForm } from "./ShiftTemplateForm";
+import { TIMES_OF_DAY, timeOfDayTitle } from "../lib/timeOfDay";
+import { AddShift } from "./AddShift";
+import { ShiftEditor } from "./ShiftEditor";
+import { ShiftLane } from "./ShiftLane";
+import {
+  axisFor,
+  axisPercent,
+  overlapMinutes,
+  renameForTimes,
+  shiftGroup,
+  shiftSpan,
+  shiftTitle,
+  stepTimes,
+  timesText,
+  uncoveredHours,
+  type ShiftTimes,
+} from "./shiftDraft";
+import { loadWeeklyUsage } from "./shiftUsage";
+import { usePaidTime } from "./usePaidTime";
 
-const newTemplate: ShiftTemplateData = {
-  name: "",
-  display_label: null,
-  start_time: "0900",
-  end_time: "1700",
-  time_of_day: "day",
-  requires_recovery_after_shift: false,
-  is_night_shift: false,
-  color_hex: null,
-  active_status: "active",
-  notes: null,
-};
+interface OpenShift {
+  readonly row: ShiftTemplate;
+  readonly data: ShiftTemplateData;
+  /** The last times that could be used. The bar and the name follow these, so
+   * neither jumps while a time is being typed. */
+  readonly drawn: ShiftTimes;
+}
+const timesOf = ({ start_time, end_time }: ShiftTimes): ShiftTimes => ({
+  start_time,
+  end_time,
+});
+const openShift = (row: ShiftTemplate): OpenShift => ({
+  row,
+  data: templateData(row),
+  drawn: timesOf(row),
+});
+function withTimes(open: OpenShift, times: Partial<ShiftTimes>): OpenShift {
+  const data = { ...open.data, ...times };
+  if (!shiftSpan(data)) return { ...open, data };
+  const drawn = timesOf(data);
+  return {
+    ...open,
+    data: { ...data, name: renameForTimes(data.name, open.drawn, drawn) },
+    drawn,
+  };
+}
+
+const noTimes: ShiftTimes = { start_time: "", end_time: "" };
+/** Marks every two hours from 0700 to 0700. */
+const hours = Array.from({ length: 13 }, (_, index) => (7 + index * 2) * 60);
+
+function byClock(a: ShiftTemplate, b: ShiftTemplate) {
+  const [one, two] = [shiftSpan(a), shiftSpan(b)];
+  return (
+    (one?.start ?? 0) - (two?.start ?? 0) ||
+    (one?.end ?? 0) - (two?.end ?? 0) ||
+    a.name.localeCompare(b.name)
+  );
+}
 
 export function ShiftTemplates() {
   const [params] = useSearchParams();
   const employeeParam = params.get("employee");
-  const [activeTab, setActiveTab] = useState<"templates" | "restrictions">(
-    () => (employeeParam ? "restrictions" : "templates"),
+  const [view, setView] = useState<"shifts" | "restrictions">(() =>
+    employeeParam ? "restrictions" : "shifts",
   );
   const [seenEmployee, setSeenEmployee] = useState(employeeParam);
   if (employeeParam !== seenEmployee) {
     setSeenEmployee(employeeParam);
-    if (employeeParam) setActiveTab("restrictions");
+    if (employeeParam) setView("restrictions");
   }
   const restrictions = useDraftSwitch();
-  function switchTab(tab: typeof activeTab) {
-    if (tab !== activeTab) restrictions.change(() => setActiveTab(tab));
-  }
-  const onTabKeyDown = useTablistKeys(
-    ["templates", "restrictions"] as const,
-    activeTab,
-    switchTab,
-  );
-  const tabsId = useId();
-  const [filter, setFilter] = useState<RecordFilter>("current");
   const [search, setSearch] = useState("");
-  // Bumped after each change here, so the list and restrictions reload.
-  const [version, setVersion] = useState(0);
-  useOtherScreenChanges(() => setVersion((v) => v + 1));
-  const totalCurrent = useCommandQuery(`total:${version}`, () =>
-    listShiftTemplates("current", ""),
-  );
-  // The tab count already loads every unarchived template. Only filters
-  // involving archived records need another read, independent of search.
-  const needsArchive = filter === "all" || filter === "archived";
-  const withArchive = useCommandQuery(
-    needsArchive ? JSON.stringify([filter, version]) : null,
-    () => listShiftTemplates(filter),
-  );
-  const list = needsArchive ? withArchive : totalCurrent;
-  const templates = needsArchive && list.stale ? null : list.data;
-  const rows = useNamedRecords(templates, filter, search);
-  const coverageMetrics = useMemo(() => {
-    // Active templates running in each minute of the day. Whole minutes keep
-    // a short gap, such as 1500–1515, from reading as full coverage.
-    const covered = new Uint16Array(1440);
-    for (const row of (totalCurrent.data ?? []).filter(isActive)) {
-      const s = parseLocalTime(row.start_time);
-      const e = parseLocalTime(row.end_time);
-      if (!s.ok || !e.ok) continue;
-      const end = localTimeMinutes(e.value);
-      // Overnight shifts wrap past midnight.
-      for (let m = localTimeMinutes(s.value); m !== end; m = (m + 1) % 1440)
-        covered[m] = (covered[m] ?? 0) + 1;
-    }
-    let gapMinutes = 0;
-    let overlapMinutes = 0;
-    for (const count of covered) {
-      if (count === 0) gapMinutes++;
-      else if (count > 1) overlapMinutes++;
-    }
-    return { gapMinutes, overlapMinutes };
-  }, [totalCurrent.data]);
-  const [selection, setSelection] = useState<{
-    row: ShiftTemplate | null;
-    data: ShiftTemplateData;
-  } | null>(null);
-  const [formDirty, setFormDirty] = useState(false);
-  // A fresh form for every opened or saved record.
-  const [editorEpoch, setEditorEpoch] = useState(0);
+  const [withArchived, setWithArchived] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [more, setMore] = useState(false);
+  const [open, setOpen] = useState<OpenShift | null>(null);
   const [confirmation, setConfirmation] = useState<
     | { kind: "archive"; row: ShiftTemplate }
     | {
@@ -128,56 +125,171 @@ export function ShiftTemplates() {
       }
     | null
   >(null);
+
+  // Bumped after each change here. The rows stay while they load again.
+  const [version, setVersion] = useState(0);
+  const list = useCommandQuery(`shifts:${version}`, () =>
+    listShiftTemplates("current"),
+  );
+  const archived = useCommandQuery(
+    withArchived ? `archived:${version}` : null,
+    () => listShiftTemplates("archived"),
+  );
+  const usage = useAsyncQuery(`usage:${version}`, loadWeeklyUsage);
+  function refresh() {
+    setVersion((v) => v + 1);
+  }
+  useOtherScreenChanges(refresh);
+  const usedBy = usage.error ? null : usage.data;
+  const neededBy = (row: ShiftTemplate) =>
+    usedBy ? (usedBy.shifts.get(row.id) ?? null) : undefined;
+  const loading = view === "shifts" && !list.data && !list.error;
+  useAnnouncement(loading ? "Loading shifts…" : null);
+
+  const dirty =
+    open !== null &&
+    open.row.archived_at === null &&
+    JSON.stringify(open.data) !== JSON.stringify(templateData(open.row));
+  const paid = usePaidTime(open?.data ?? noTimes);
+  const lanes = useRef<HTMLDivElement>(null);
+  const focusAfterRender = useFocusAfterRender();
+  const focusLane = (id: string, onlyIfLost: boolean) =>
+    focusAfterRender(
+      () => lanes.current?.querySelector<HTMLElement>(`[data-shift="${id}"]`),
+      onlyIfLost,
+    );
   const {
     busy,
     feedback,
     run,
     listHeading,
-    detailHeading,
     formRef,
     switchDialog,
     requestSwitch,
     saveOptions,
     archiveOptions,
   } = useRecordSwitch<ShiftTemplate>({
-    current: selection?.row,
-    dirty: formDirty,
+    current: open?.row,
+    dirty,
     open: (row) => {
-      setSelection({ row, data: row ? templateData(row) : newTemplate });
-      setFormDirty(false);
-      setEditorEpoch((v) => v + 1);
+      if (!row) return;
+      if (row.id !== open?.row.id) setMore(false);
+      setOpen(openShift(row));
+      // Save and Put back go away with the changes.
+      focusLane(row.id, true);
     },
-    close: () => {
-      setSelection(null);
-      setFormDirty(false);
-    },
-    refresh: () => setVersion((v) => v + 1),
+    close: () => setOpen(null),
+    refresh,
+  });
+  // The options of a save, with focus back on Save when it fails.
+  const saving = (message: string): MutationOptions<ShiftTemplate> => ({
+    ...saveOptions(message),
+    onFailure: () =>
+      focusAfterRender(
+        () => formRef.current?.querySelector<HTMLElement>("[type=submit]"),
+        true,
+      ),
   });
 
-  function save(data: ShiftTemplateData) {
-    const row = selection?.row ?? null;
-    if (row?.active_status === "active" && data.active_status === "inactive") {
+  // The open shift may be newer than the list that is still loading, or older
+  // than one that just arrived.
+  const inList = open && list.data?.find((row) => row.id === open.row.id);
+  if (open && inList && inList.revision > open.row.revision && !dirty && !busy)
+    setOpen(openShift(inList));
+  const openRow = open?.row;
+  const rows = useMemo(() => {
+    if (!list.data || !openRow || openRow.archived_at !== null)
+      return list.data;
+    const others = list.data.filter((row) => row.id !== openRow.id);
+    const listed = list.data.find((row) => row.id === openRow.id);
+    return [
+      ...others,
+      listed && listed.revision > openRow.revision ? listed : openRow,
+    ];
+  }, [list.data, openRow]);
+  const found = useNamedRecords(rows, "all", search);
+  const groups = useMemo(() => {
+    const names = new Set(found?.map((row) => row.id));
+    const shown = (rows ?? [])
+      .filter((row) => names.has(row.id) || row.id === openRow?.id)
+      .sort(byClock);
+    return TIMES_OF_DAY.map((time) => ({
+      time,
+      rows: shown.filter((row) => shiftGroup(row) === time),
+    })).filter((group) => group.rows.length > 0);
+  }, [rows, found, openRow?.id]);
+  const oldRows = withArchived ? (archived.data ?? []) : [];
+  const showingArchived = withArchived && archived.data !== null;
+  // The whole day at a glance, whatever is searched for.
+  const day = useMemo(() => {
+    if (!rows) return null;
+    const active = rows.filter(isActive);
+    return {
+      total: rows.length,
+      active: active.length,
+      gaps: uncoveredHours(active),
+      overlap: overlapMinutes(active),
+    };
+  }, [rows]);
+  const drawn = open?.drawn;
+  const wanted = axisFor(
+    [...(rows ?? []), ...oldRows, ...(drawn ? [drawn] : [])].map(shiftSpan),
+  );
+  const axis = useMemo(
+    () => ({ start: wanted.start, end: wanted.end }),
+    [wanted.start, wanted.end],
+  );
+  const lines = {
+    "--first-line": `${axisPercent(7 * 60, axis)}%`,
+    "--next-line": `${axisPercent(11 * 60, axis)}%`,
+  } as CSSProperties;
+
+  function step(end: keyof ShiftTimes, direction: 1 | -1) {
+    if (busy) return;
+    setOpen((now) => {
+      if (!now) return now;
+      const times = stepTimes(now.drawn, end, direction);
+      return times === now.drawn ? now : withTimes(now, times);
+    });
+  }
+  function select(row: ShiftTemplate) {
+    if (!busy) requestSwitch({ kind: "row", row });
+  }
+  // Stable handlers let memo(ShiftLane) skip the lanes that didn't change.
+  const latest = useRef({ step, select });
+  useEffect(() => {
+    latest.current = { step, select };
+  });
+  const onSelect = useCallback(
+    (row: ShiftTemplate) => latest.current.select(row),
+    [],
+  );
+  const onStep = useCallback(
+    (end: keyof ShiftTimes, direction: 1 | -1) =>
+      latest.current.step(end, direction),
+    [],
+  );
+
+  function save() {
+    if (!open) return;
+    const { row, data } = open;
+    if (row.active_status === "active" && data.active_status === "inactive")
       setConfirmation({
         kind: "inactive",
         row,
         data,
-        options: saveOptions("Template made inactive."),
+        options: saving("Shift made inactive"),
       });
-      return;
-    }
-    void run(
-      () => (row ? updateShiftTemplate(row, data) : createShiftTemplate(data)),
-      saveOptions("Template saved."),
-    );
+    else void run(() => updateShiftTemplate(row, data), saving("Shift saved"));
   }
   async function confirm() {
     if (!confirmation) return;
     const { row } = confirmation;
     if (confirmation.kind === "archive")
-      await run(
-        () => archiveShiftTemplate(row),
-        archiveOptions("Template archived."),
-      );
+      await run(() => archiveShiftTemplate(row), {
+        ...archiveOptions(`${shiftTitle(row)} archived`),
+        onFailure: () => focusLane(row.id, true),
+      });
     else
       await run(
         () => updateShiftTemplate(row, confirmation.data),
@@ -186,25 +298,46 @@ export function ShiftTemplates() {
     setConfirmation(null);
   }
   function reloadSelected() {
-    const row = selection?.row;
-    if (row)
+    if (open)
       void run(
-        () => getShiftTemplate(row.id),
-        saveOptions("Loaded the latest saved version."),
+        () => getShiftTemplate(open.row.id),
+        saving("Loaded the latest saved version"),
       );
   }
 
+  function lane(row: ShiftTemplate) {
+    const selected = open?.row.id === row.id;
+    const moved = selected && timesText(open.drawn) !== timesText(row);
+    return (
+      <ShiftLane
+        key={row.id}
+        row={row}
+        use={neededBy(row)}
+        axis={axis}
+        selected={selected}
+        draft={selected ? { ...open.data, ...open.drawn } : undefined}
+        paidMinutes={moved ? (paid?.paid_minutes ?? null) : row.paid_minutes}
+        onSelect={onSelect}
+        onStep={onStep}
+      />
+    );
+  }
+
+  const restricting = view === "restrictions";
   return (
-    <section className="page" aria-labelledby="page-title">
+    <section
+      className={`page${restricting ? "" : " shift-page"}`}
+      aria-labelledby="page-title"
+    >
       <DirtyPageGuard
-        dirty={formDirty || restrictions.dirty}
+        dirty={dirty || restrictions.dirty}
         guardSearch={restrictions.dirty}
         subject={
           restrictions.dirty
-            ? formDirty
-              ? "this shift template and restriction"
+            ? dirty
+              ? "this shift and restriction"
               : "this restriction"
-            : "this shift template"
+            : "this shift"
         }
       />
       {restrictions.pending && (
@@ -214,237 +347,201 @@ export function ShiftTemplates() {
           onDiscard={restrictions.discard}
         />
       )}
-      <header className="page-header">
-        <div className="page-heading">
-          <h1 id="page-title">Shift templates</h1>
-          <p className="page-lede">
-            Shift times, paid hours, and the color each shift has on the board.
-          </p>
-        </div>
-        <div className="page-actions">
-          {activeTab === "templates" && (
-            <button
-              className="btn btn-primary"
-              type="button"
-              disabled={busy}
-              onClick={() => requestSwitch({ kind: "new" })}
-            >
-              Add template
-            </button>
+      <header className="view-head">
+        <h1 id="page-title">Shifts</h1>
+        {!restricting && (
+          <p>Every shift on one day. Click one to change its times.</p>
+        )}
+        <button
+          type="button"
+          className="btn push"
+          onClick={() =>
+            restrictions.change(() =>
+              setView(restricting ? "shifts" : "restrictions"),
+            )
+          }
+        >
+          {restricting ? "Back to all shifts" : "Who can’t work a shift"}
+        </button>
+        {!restricting && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!list.data}
+            onClick={() => setAdding(true)}
+          >
+            Add a shift
+          </button>
+        )}
+      </header>
+      <Activity mode={restricting ? "hidden" : "visible"}>
+        <div className="shift-clock" style={lines} ref={lanes}>
+          <div className="shift-axis">
+            <input
+              type="search"
+              aria-label="Find a shift"
+              placeholder="Find a shift"
+              maxLength={240}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            <div aria-hidden="true">
+              {hours.map((minute) => (
+                <span
+                  key={minute}
+                  style={{ left: `${axisPercent(minute, axis)}%` }}
+                >
+                  {minutesClock(minute).replace(":", "")}
+                </span>
+              ))}
+            </div>
+          </div>
+          {list.error && (
+            <LoadError message={list.error} onRetry={list.reload} />
+          )}
+          {loading && <p className="status-line">Loading shifts…</p>}
+          {found?.length === 0 && search.trim() !== "" && (
+            <p className="status-line" role="status">
+              No shift has that name.
+            </p>
+          )}
+          {groups.map(({ time, rows: shifts }) => (
+            <section key={time} aria-labelledby={`shifts-${time}`}>
+              <h2 id={`shifts-${time}`}>{timeOfDayTitle[time]}</h2>
+              <ul>{shifts.map(lane)}</ul>
+            </section>
+          ))}
+          {usage.error && (
+            <LoadError
+              message={`Couldn’t read which shifts the weekly needs use. ${usage.error}`}
+              onRetry={usage.reload}
+            />
+          )}
+          {showingArchived && (
+            <section aria-labelledby="shifts-archived">
+              <h2 id="shifts-archived">Archived</h2>
+              {oldRows.length > 0 ? (
+                <ul>{[...oldRows].sort(byClock).map(lane)}</ul>
+              ) : (
+                <p className="status-line">No archived shifts.</p>
+              )}
+            </section>
+          )}
+          {withArchived && archived.error && (
+            <LoadError message={archived.error} onRetry={archived.reload} />
           )}
         </div>
-      </header>
-      <div
-        className="tabs"
-        role="tablist"
-        aria-label="Shift template sections"
-        onKeyDown={onTabKeyDown}
-      >
-        <button
-          type="button"
-          className="tab"
-          {...tabProps(activeTab === "templates", `${tabsId}-templates`)}
-          onClick={() => switchTab("templates")}
-        >
-          Shift templates
-          {totalCurrent.data ? ` (${totalCurrent.data.length})` : ""}
-        </button>
-        <button
-          type="button"
-          className="tab"
-          {...tabProps(activeTab === "restrictions", `${tabsId}-restrictions`)}
-          onClick={() => switchTab("restrictions")}
-        >
-          Staff template restrictions
-        </button>
-      </div>
-      <div className="tab-panel" {...panelProps(`${tabsId}-${activeTab}`)}>
-        <Activity mode={activeTab === "templates" ? "visible" : "hidden"}>
-          <div className="toolbar">
-            <label className="toolbar-grow">
-              Search name or label
-              <input
-                type="search"
-                maxLength={240}
-                disabled={busy}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            <RecordFilterSelect
-              label="Status"
-              value={filter}
-              disabled={busy}
-              onChange={setFilter}
-            />
-            {(filter !== "current" || search.trim() !== "") && (
-              <button
-                type="button"
-                className="btn btn-sm btn-quiet"
-                onClick={() => {
-                  setFilter("current");
-                  setSearch("");
-                }}
-              >
-                Reset filters
-              </button>
-            )}
-          </div>
-          <div className="split">
-            <div className="split-list">
-              {list.error ? (
-                <div className="tpl-list-state">
-                  <LoadError message={list.error} onRetry={list.reload} />
-                </div>
-              ) : rows === null ? (
-                <div className="tpl-list-state">
-                  <p className="status-line" role="status">
-                    Loading templates…
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <p
-                    ref={listHeading}
-                    tabIndex={-1}
-                    className="split-list-header"
-                  >
-                    <span>
-                      {rows.length === 0
-                        ? "No templates match these filters"
-                        : rows.length === 1
-                          ? "1 template"
-                          : `${rows.length} templates`}
-                    </span>
-                  </p>
-                  {rows.length > 0 && (
-                    <ul
-                      className={`record-list tpl-list${list.loading ? " is-refreshing" : ""}`}
-                      inert={list.loading}
-                      aria-label="Shift templates"
-                      aria-busy={list.loading}
-                    >
-                      {rows.map((row) => {
-                        const selected = selection?.row?.id === row.id;
-                        const overnight = row.end_time < row.start_time;
-                        return (
-                          <li key={row.id}>
-                            <button
-                              className={`record-item${selected ? " is-selected" : ""}`}
-                              type="button"
-                              disabled={busy}
-                              aria-current={selected ? "true" : undefined}
-                              onClick={() =>
-                                requestSwitch({ kind: "row", row })
-                              }
-                            >
-                              <span className="record-title">
-                                <span
-                                  className="tpl-chip"
-                                  style={magnetStyle(row.color_hex)}
-                                  aria-hidden="true"
-                                >
-                                  <span className="tpl-chip-rail" />
-                                </span>
-                                <span className="tpl-item-name">
-                                  {row.display_label ?? row.name}
-                                </span>
-                                {selected && formDirty && <UnsavedIndicator />}
-                                <RecordStatusTag record={row} />
-                              </span>
-                              {row.display_label && (
-                                <span className="record-meta">{row.name}</span>
-                              )}
-                              <span className="record-meta tpl-item-meta">
-                                <span className="display">
-                                  {row.start_time}–{row.end_time}
-                                </span>
-                                , {row.time_of_day},{" "}
-                                <span className="display">
-                                  {formatHours(row.paid_minutes)}
-                                </span>{" "}
-                                paid
-                              </span>
-                              {(overnight ||
-                                row.requires_recovery_after_shift ||
-                                row.is_night_shift) && (
-                                <span className="cluster tpl-item-flags">
-                                  {overnight && (
-                                    <span className="tag">Overnight</span>
-                                  )}
-                                  {row.is_night_shift && (
-                                    <span className="tag">Night</span>
-                                  )}
-                                  {row.requires_recovery_after_shift && (
-                                    <span className="tag">Recovery after</span>
-                                  )}
-                                </span>
-                              )}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </>
-              )}
-            </div>
-            <div className="split-detail">
-              <RecordFeedback
-                feedback={feedback}
-                busy={busy}
-                errorsOnly={selection !== null}
-                onReload={reloadSelected}
-              />
-              {selection ? (
-                <ShiftTemplateForm
-                  key={editorEpoch}
-                  headingRef={detailHeading}
-                  initial={selection.data}
-                  row={selection.row}
-                  busy={busy}
-                  feedback={feedback}
-                  onDirtyChange={setFormDirty}
-                  formRef={formRef}
-                  onSave={save}
-                  onClose={() => requestSwitch({ kind: "close" })}
-                  onArchive={() => {
-                    if (selection.row)
-                      setConfirmation({ kind: "archive", row: selection.row });
-                  }}
-                />
-              ) : (
-                <DepartmentShiftClock
-                  templates={rows ?? []}
-                  gapMinutes={coverageMetrics.gapMinutes}
-                  overlapMinutes={coverageMetrics.overlapMinutes}
-                  busy={busy}
-                  onSelect={(row) => requestSwitch({ kind: "row", row })}
-                />
-              )}
-            </div>
-          </div>
-        </Activity>
-        {activeTab === "restrictions" && (
-          <RestrictionsPanel
-            edits={restrictions}
-            target={templateRestrictions}
-            sourceRefresh={version}
+        {open ? (
+          <ShiftEditor
+            key={open.row.id}
+            row={open.row}
+            data={open.data}
+            drawn={open.drawn}
+            dirty={dirty}
+            use={neededBy(open.row)}
+            paid={paid}
+            busy={busy}
+            feedback={feedback}
+            formRef={formRef}
+            more={more}
+            onMore={setMore}
+            onTimes={(times) => setOpen(withTimes(open, times))}
+            onChange={(patch) =>
+              setOpen({ ...open, data: { ...open.data, ...patch } })
+            }
+            onPutBack={() => {
+              setOpen(openShift(open.row));
+              focusLane(open.row.id, true);
+            }}
+            onSave={save}
+            onArchive={() =>
+              setConfirmation({ kind: "archive", row: open.row })
+            }
+            onReload={reloadSelected}
+            onClose={() => requestSwitch({ kind: "close" })}
           />
+        ) : (
+          <div className="shift-editor">
+            <RecordFeedback
+              feedback={feedback}
+              busy={busy}
+              errorsOnly
+              onReload={reloadSelected}
+            />
+            <div className="shift-dock-line">
+              <p ref={listHeading} tabIndex={-1} className="shift-says">
+                {day &&
+                  (day.total === 0
+                    ? "Add your first shift to get started."
+                    : day.gaps.length === 0
+                      ? "Every hour of the day has a shift."
+                      : `No shift covers ${day.gaps.join(", ")}.`)}
+              </p>
+              {day && day.total > 0 && (
+                <span className="shift-totals">
+                  {day.overlap > 0 && (
+                    <span
+                      className="tag"
+                      title="The part of each day when more than one active shift runs"
+                    >
+                      {formatHours(day.overlap)} handoff overlap
+                    </span>
+                  )}
+                  <span className="tag">
+                    {day.active}/{day.total} shifts active
+                  </span>
+                </span>
+              )}
+              <SaveStatusPill dirty={false} feedback={feedback} />
+              {list.data && (
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  aria-expanded={withArchived}
+                  onClick={() => setWithArchived(!withArchived)}
+                >
+                  {withArchived
+                    ? "Hide archived shifts"
+                    : "Show archived shifts"}
+                </button>
+              )}
+            </div>
+          </div>
         )}
-      </div>
+      </Activity>
+      {restricting && (
+        <RestrictionsPanel
+          edits={restrictions}
+          target={templateRestrictions}
+          sourceRefresh={version}
+        />
+      )}
+      {adding && (
+        <AddShift
+          onClose={() => setAdding(false)}
+          onAdded={(row) => {
+            setAdding(false);
+            refresh();
+            announce("Shift added.");
+            requestSwitch({ kind: "row", row });
+            focusLane(row.id, false);
+          }}
+        />
+      )}
       {confirmation && (
         <RecordStatusConfirmation
           kind={confirmation.kind}
-          subject="template"
-          dirty={formDirty}
+          subject="shift"
+          dirty={dirty}
           busy={busy}
           onConfirm={() => void confirm()}
           onCancel={() => setConfirmation(null)}
         >
           <p>
-            {confirmation.row.name} won&rsquo;t be offered for new coverage or
-            restrictions. Move or archive its active coverage items first.
+            {shiftTitle(confirmation.row)} won&rsquo;t be offered for new
+            schedules or restrictions.
+            {neededBy(confirmation.row) &&
+              " Weekly needs still use it, so take it out there first."}
           </p>
           <p>
             {confirmation.kind === "archive"
@@ -455,107 +552,11 @@ export function ShiftTemplates() {
       )}
       {switchDialog && (
         <DirtySwitchDialog
-          subject={selection?.row?.name ?? "this new shift template"}
+          subject={open ? shiftTitle(open.row) : "this shift"}
           busy={busy}
           {...switchDialog}
         />
       )}
     </section>
-  );
-}
-
-function DepartmentShiftClock({
-  templates,
-  gapMinutes,
-  overlapMinutes,
-  busy,
-  onSelect,
-}: {
-  templates: readonly ShiftTemplate[];
-  gapMinutes: number;
-  overlapMinutes: number;
-  busy: boolean;
-  onSelect: (row: ShiftTemplate) => void;
-}) {
-  const active = templates.filter(isActive);
-  if (active.length === 0) {
-    return (
-      <div className="split-empty">
-        <h2>Select a shift template</h2>
-        <p>Choose a template from the list to edit, or add a new one.</p>
-      </div>
-    );
-  }
-  return (
-    <div className="tpl-dept-clock">
-      <div className="tpl-dept-clock-head">
-        <div>
-          <h2>24-hour shift clock</h2>
-          <p className="field-help">
-            See how active shift templates cover the day, overlap at handoff,
-            and wrap past midnight. Click any bar to edit.
-          </p>
-        </div>
-        <div className="cluster" style={{ gap: 6 }}>
-          {gapMinutes === 0 ? (
-            <span className="tag tag-ok">✓ Full 24h coverage</span>
-          ) : (
-            <span className="tag tag-warn">
-              {formatHours(gapMinutes)} uncovered gap
-            </span>
-          )}
-          {overlapMinutes > 0 && (
-            <span className="tag tag-muted">
-              {formatHours(overlapMinutes)} handoff overlap
-            </span>
-          )}
-          <span className="tag display">{active.length} active</span>
-        </div>
-      </div>
-      <div className="tpl-dept-clock-card">
-        <div className="tpl-dept-axis">
-          <span className="tpl-dept-axis-spacer" />
-          <div className="tpl-clock-axis">
-            <span>00:00</span>
-            <span>04:00</span>
-            <span>08:00</span>
-            <span>12:00</span>
-            <span>16:00</span>
-            <span>20:00</span>
-            <span>24:00</span>
-          </div>
-        </div>
-        <div className="tpl-dept-rows">
-          {active.map((row) => {
-            // Saved times are HHMM, so text order is clock order.
-            const wraps = row.end_time <= row.start_time;
-            return (
-              <button
-                key={row.id}
-                type="button"
-                className="tpl-dept-row"
-                disabled={busy}
-                onClick={() => onSelect(row)}
-              >
-                <span className="tpl-dept-label">
-                  <strong>{row.display_label ?? row.name}</strong>
-                  <span className="display">
-                    {row.start_time}–{row.end_time}
-                    {wraps ? " +1d" : ""} · {formatHours(row.paid_minutes)}
-                  </span>
-                </span>
-                <span
-                  className="tpl-clock-track tpl-dept-track"
-                  style={magnetStyle(row.color_hex)}
-                  aria-hidden="true"
-                >
-                  <ClockSegments start={row.start_time} end={row.end_time} />
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
   );
 }
