@@ -62,7 +62,7 @@ const validationCodeLabels: Readonly<Record<ValidationCode, string>> = {
   availability_hard_conflict: "Unavailable / hard-block conflict",
   explicit_availability_missing: "Explicit availability required",
   employee_restriction_conflict: "Employee time or shift-type restriction",
-  shift_template_restriction_conflict: "Shift template restriction",
+  shift_template_restriction_conflict: "Shift restriction",
   position_restriction_conflict: "Position restriction",
   day_shift_ineligible: "Day shift ineligible",
   evening_shift_ineligible: "Evening shift ineligible",

@@ -108,7 +108,7 @@ async fn read(tx: &mut Transaction<'_, Sqlite>, date: &str) -> AppResult<Day> {
     .ok_or_else(|| {
         AppError::new(
             ErrorCode::CoverageMissing,
-            "Choose an active default for this day in Templates & holidays.",
+            "Choose an active default for this day in Weekly needs, under Coverage plans and holidays.",
         )
     })?;
     let template = coverage::read_coverage_template(tx, &template_id).await?;
@@ -211,7 +211,7 @@ pub async fn update(pool: &SqlitePool, request: Update) -> AppResult<()> {
     if !changes.is_empty() || (total == 0 && !overrides.is_empty()) {
         return Err(AppError::new(
             ErrorCode::InvalidCoverageItem,
-            "Use shifts from the selected template and keep at least one staffed shift.",
+            "Use shifts from the selected coverage plan and keep at least one staffed shift.",
         ));
     }
     sqlx::query("DELETE FROM date_coverage WHERE operational_date=?")

@@ -90,7 +90,7 @@ codes! {
     AvailabilityHardConflict => (RuleCode::AvailabilityHardConflict.as_str(),Error,"This shift overlaps time the employee is unavailable."),
     ExplicitAvailabilityMissing => (RuleCode::ExplicitAvailabilityMissing.as_str(),Error,"The employee's available time doesn't cover this whole shift."),
     EmployeeRestrictionConflict => ("employee_restriction_conflict",Error,"This shift breaks one of the employee's restrictions."),
-    ShiftTemplateRestrictionConflict => ("shift_template_restriction_conflict",Error,"The employee can't work this shift template."),
+    ShiftTemplateRestrictionConflict => ("shift_template_restriction_conflict",Error,"The employee can't work this shift."),
     PositionRestrictionConflict => ("position_restriction_conflict",Error,"The employee can't work this position."),
     DayShiftIneligible => ("day_shift_ineligible",Error,"This employee isn't set to be scheduled for day shifts."),
     EveningShiftIneligible => ("evening_shift_ineligible",Error,"This employee isn't set to be scheduled for evening shifts."),

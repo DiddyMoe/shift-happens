@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { CollisionPreview } from "../lib/holidays";
-import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { displayFriendlyDate } from "../lib/localDate";
 import { useAnnouncement } from "../lib/announce";
 
 /** Dates in the year that more than one active holiday falls on. */
@@ -37,7 +37,7 @@ export function CollisionList({
             {collisions.collisions.map((c) => (
               <li key={c.date}>
                 <strong className="display">
-                  {displayLocalDateWithWeekday(c.date)}
+                  {displayFriendlyDate(c.date)}
                 </strong>
                 :{" "}
                 {c.holidays.map((h, i) => (

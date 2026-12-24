@@ -3,12 +3,17 @@ import { Link } from "react-router";
 import { DirtyBar } from "../components/DirtyBar";
 import { Confirmation, LoadError, RecordFeedback } from "../RecordControls";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useLocalToday } from "../hooks/useLocalToday";
 import { useRecordMutation } from "../hooks/useRecordMutation";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { desktopInvoke } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
-import { displayLocalDate, moveDate, parseLocalDate } from "../lib/localDate";
+import {
+  displayFriendlyDate,
+  moveDate,
+  parseLocalDate,
+} from "../lib/localDate";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useAnnouncement } from "../lib/announce";
 
@@ -52,7 +57,8 @@ export function DateCoverage({
     desktopInvoke<Day>("get_date_coverage", { date }),
   );
   const mutation = useRecordMutation(onSavingChange);
-  // A save remounts the editor, so focus its heading once the reload ends.
+  // A save or a reload after a refused save remounts the editor, so focus its
+  // heading once the read ends.
   const heading = useRef<HTMLHeadingElement>(null);
   const refocus = useRef(false);
   useEffect(() => {
@@ -60,10 +66,14 @@ export function DateCoverage({
     refocus.current = false;
     heading.current?.focus();
   }, [query.loading]);
+  const focusAfterRender = useFocusAfterRender();
   useOtherScreenChanges(() => {
     if (!edits.dirty) query.reload();
   });
   const day = parsed.ok && !query.stale && !query.error ? query.data : null;
+  useAnnouncement(
+    parsed.ok && !day && query.loading ? "Reading that day…" : null,
+  );
   function choose(next: string) {
     if (next === date) return;
     edits.change(() => {
@@ -82,12 +92,14 @@ export function DateCoverage({
         }),
       {
         success: Object.keys(changes).length
-          ? "Coverage saved for " + displayLocalDate(date) + "."
-          : "Default restored for " + displayLocalDate(date) + ".",
+          ? "Coverage saved for " + displayFriendlyDate(date) + "."
+          : "Default restored for " + displayFriendlyDate(date) + ".",
         onSuccess: () => {
           refocus.current = true;
           query.reload();
         },
+        // The pressed Save button was disabled while the save ran.
+        onFailure: () => focusAfterRender(() => heading.current, true),
       },
     );
   }
@@ -95,7 +107,7 @@ export function DateCoverage({
     <div className="stack">
       <div className="toolbar">
         <label>
-          Operational date
+          Date
           <input
             type="date"
             min="0001-01-01"
@@ -119,7 +131,9 @@ export function DateCoverage({
           <button
             type="button"
             className="btn btn-sm"
-            disabled={date === today || mutation.busy}
+            disabled={mutation.busy}
+            // Stays focusable on today, so focus is not lost when pressed.
+            aria-disabled={date === today || mutation.busy}
             onClick={() => choose(today)}
           >
             Today
@@ -148,7 +162,7 @@ export function DateCoverage({
               </option>
               {query.data.saved_dates.map((value) => (
                 <option key={value} value={value}>
-                  {displayLocalDate(value)}
+                  {displayFriendlyDate(value)}
                 </option>
               ))}
             </select>
@@ -160,6 +174,7 @@ export function DateCoverage({
         busy={mutation.busy}
         onReload={() => {
           mutation.setFeedback(null);
+          refocus.current = true;
           query.reload();
         }}
       />
@@ -183,7 +198,7 @@ export function DateCoverage({
           clearFeedback={() => mutation.setFeedback(null)}
         />
       ) : (
-        query.loading && <p role="status">Resolving coverage…</p>
+        query.loading && <p>Reading that day…</p>
       )}
     </div>
   );
@@ -215,8 +230,9 @@ function DayEditor({
   const [values, setValues] = useGuardedDraft(initial, edits);
   const [confirm, setConfirm] = useState<"reset" | "outdated" | null>(null);
   const [changesOnly, setChangesOnly] = useState(false);
-  // A multi-digit edit can temporarily equal the default (e.g. 1 → 12).
-  const [editing, setEditing] = useState<number | null>(null);
+  // Under "Show only changes", an edited row stays listed when its count returns
+  // to the default. Removing it on blur would move the button being pressed.
+  const [edited, setEdited] = useState<ReadonlySet<number>>(new Set());
   const outdated = Object.keys(day.stale_changes).length;
   const stale = outdated > 0;
   const saved = Object.keys(day.changes).length + outdated;
@@ -241,6 +257,7 @@ function DayEditor({
   }
   function edit(index: number, value: string) {
     clearFeedback();
+    setEdited((old) => new Set(old).add(index));
     setValues((old) => old.map((v, i) => (i === index ? value : v)));
   }
   function adjustAll(delta: number) {
@@ -256,15 +273,22 @@ function DayEditor({
   }
   function resetAllToBase() {
     clearFeedback();
+    setEdited(new Set());
     setValues(day.lines.map((line) => String(line.base_count)));
   }
   function discard() {
+    setEdited(new Set());
     setValues(initial);
     clearFeedback();
+    // Both discard buttons go away with the edits.
+    headingRef.current?.focus({ preventScroll: true });
   }
   const count = Object.keys(changes).length;
+  const listed = changesOnly
+    ? items.filter(({ i, changed }) => changed || edited.has(i))
+    : items;
   const staleNotice = stale
-    ? `The shift, template or holiday changed. The table previews coverage after clearing ${outdated} outdated ${outdated === 1 ? "count" : "counts"}.${missing > 0 ? ` ${missing} ${missing === 1 ? "shift is" : "shifts are"} no longer on this template.` : ""} Review these changes before generating a draft.`
+    ? `The shift, plan or holiday changed. The table previews coverage after clearing ${outdated} outdated ${outdated === 1 ? "count" : "counts"}.${missing > 0 ? ` ${missing} ${missing === 1 ? "shift is" : "shifts are"} no longer on this plan.` : ""} Review these changes before generating a draft.`
     : "";
   const noShifts = valid && !total && day.lines.length > 0;
   useAnnouncement(staleNotice, "assertive");
@@ -280,7 +304,7 @@ function DayEditor({
         <DirtyBar
           dirty={edits.dirty}
           busy={busy}
-          saveLabel={`Save for ${displayLocalDate(day.date)}`}
+          saveLabel={`Save for ${displayFriendlyDate(day.date)}`}
           saveDisabled={!valid || !total}
           onSave={() => save(changes)}
           onDiscard={discard}
@@ -297,9 +321,9 @@ function DayEditor({
         {saved > 0 && <span className="tag tag-warn">Date exception</span>}
       </div>
       <p className="field-help">
-        Only new drafts and week copies use these counts. Existing rosters and
-        recurring templates stay unchanged. Enter 0 to omit a shift on this
-        date.
+        New schedules and copied weeks use these numbers. Schedules and
+        recurring templates you already made stay as they are. Enter 0 for a
+        shift nobody needs on this date.
       </p>
       {stale && <p className="notice notice-warn">{staleNotice}</p>}
       <div className="cluster" style={{ justifyContent: "space-between" }}>
@@ -314,7 +338,10 @@ function DayEditor({
               <input
                 type="checkbox"
                 checked={changesOnly}
-                onChange={(e) => setChangesOnly(e.target.checked)}
+                onChange={(e) => {
+                  setEdited(new Set());
+                  setChangesOnly(e.target.checked);
+                }}
               />
               Show only changes ({count})
             </label>
@@ -341,8 +368,12 @@ function DayEditor({
             <button
               type="button"
               className="btn btn-sm btn-quiet"
-              disabled={busy || count === 0}
-              onClick={resetAllToBase}
+              disabled={busy}
+              // Stays focusable once nothing is left to reset.
+              aria-disabled={busy || count === 0}
+              onClick={() => {
+                if (count > 0) resetAllToBase();
+              }}
             >
               Reset defaults
             </button>
@@ -350,7 +381,7 @@ function DayEditor({
         )}
       </div>
       {day.lines.length === 0 ? (
-        <p>Add shifts to this template before editing by date.</p>
+        <p>Add shifts to this plan before editing by date.</p>
       ) : (
         <div className="table-wrap">
           <table className="data-table">
@@ -359,122 +390,126 @@ function DayEditor({
                 <th scope="col">Position</th>
                 <th scope="col">Shift</th>
                 <th scope="col">Default</th>
-                <th scope="col">{displayLocalDate(day.date)}</th>
+                <th scope="col">{displayFriendlyDate(day.date)}</th>
                 <th scope="col">{stale ? "Previously saved" : "Change"}</th>
               </tr>
             </thead>
             <tbody>
-              {items.map(({ line, i, changed, invalid, parsed }) =>
-                changesOnly && !changed && editing !== i ? null : (
-                  <tr
-                    key={line.id}
-                    className={
-                      changed && !stale ? "date-row-changed" : undefined
-                    }
-                  >
-                    <th scope="row">{line.position}</th>
-                    <td>
-                      <div className="date-shift-cell">
-                        <strong>{line.shift}</strong>
-                        <div className="fine-print display">
-                          {line.start_time}–{line.end_time}
-                          {line.start_offset
-                            ? " · +1d start"
-                            : line.end_offset
-                              ? " · overnight"
-                              : ""}
-                        </div>
+              {listed.map(({ line, i, changed, invalid, parsed }) => (
+                <tr
+                  key={line.id}
+                  className={changed && !stale ? "date-row-changed" : undefined}
+                >
+                  <th scope="row">{line.position}</th>
+                  <td>
+                    <div className="date-shift-cell">
+                      <strong>{line.shift}</strong>
+                      <div className="fine-print display">
+                        {line.start_time}–{line.end_time}
+                        {line.start_offset
+                          ? " · +1d start"
+                          : line.end_offset
+                            ? " · overnight"
+                            : ""}
                       </div>
-                    </td>
-                    <td className="display">{line.base_count}</td>
-                    <td>
-                      <div className="date-stepper">
-                        <button
-                          type="button"
-                          className="cov-step-btn"
-                          disabled={
-                            busy || stale || (parsed !== null && parsed <= 0)
-                          }
-                          aria-label={`Decrease ${line.position} ${line.shift} count on ${displayLocalDate(day.date)}`}
-                          onClick={() =>
-                            edit(
-                              i,
-                              String(
-                                Math.max(0, (parsed ?? line.base_count) - 1),
-                              ),
-                            )
-                          }
-                        >
-                          −
-                        </button>
-                        <input
-                          className="date-headcount"
-                          aria-invalid={invalid}
-                          type="number"
-                          min={0}
-                          max={100}
-                          step={1}
-                          required
-                          aria-label={`${line.position} ${line.shift} required staff on ${displayLocalDate(day.date)}`}
-                          disabled={busy || stale}
-                          value={values[i]}
-                          onFocus={() => setEditing(i)}
-                          onBlur={() => setEditing(null)}
-                          onChange={(e) => edit(i, e.target.value)}
-                        />
-                        <button
-                          type="button"
-                          className="cov-step-btn"
-                          disabled={
-                            busy || stale || (parsed !== null && parsed >= 100)
-                          }
-                          aria-label={`Increase ${line.position} ${line.shift} count on ${displayLocalDate(day.date)}`}
-                          onClick={() =>
-                            edit(
-                              i,
-                              String(
-                                Math.min(100, (parsed ?? line.base_count) + 1),
-                              ),
-                            )
-                          }
-                        >
-                          +
-                        </button>
-                      </div>
-                    </td>
-                    <td>
-                      {stale ? (
-                        day.stale_changes[line.id] !== undefined ? (
-                          `${day.stale_changes[line.id]} (outdated)`
-                        ) : (
-                          (day.changes[line.id] ?? "—")
-                        )
-                      ) : changed ? (
-                        <div className="cluster">
-                          {parsed !== null && (
-                            <span className="tag tag-warn display">
-                              {line.base_count} → {parsed}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-quiet"
-                            disabled={busy}
-                            onClick={() => edit(i, String(line.base_count))}
-                          >
-                            Reset
-                          </button>
-                        </div>
+                    </div>
+                  </td>
+                  <td className="display">{line.base_count}</td>
+                  <td>
+                    <div className="date-stepper">
+                      <button
+                        type="button"
+                        className="cov-step-btn"
+                        disabled={busy || stale}
+                        // Stays focusable at the limit.
+                        aria-disabled={
+                          busy || stale || (parsed !== null && parsed <= 0)
+                        }
+                        aria-label={`Decrease ${line.position} ${line.shift} count on ${displayFriendlyDate(day.date)}`}
+                        onClick={() =>
+                          edit(
+                            i,
+                            String(
+                              Math.max(0, (parsed ?? line.base_count) - 1),
+                            ),
+                          )
+                        }
+                      >
+                        −
+                      </button>
+                      <input
+                        className="date-headcount"
+                        aria-invalid={invalid}
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={1}
+                        required
+                        aria-label={`${line.position} ${line.shift} required staff on ${displayFriendlyDate(day.date)}`}
+                        disabled={busy || stale}
+                        value={values[i]}
+                        onChange={(e) => edit(i, e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="cov-step-btn"
+                        disabled={busy || stale}
+                        aria-disabled={
+                          busy || stale || (parsed !== null && parsed >= 100)
+                        }
+                        aria-label={`Increase ${line.position} ${line.shift} count on ${displayFriendlyDate(day.date)}`}
+                        onClick={() =>
+                          edit(
+                            i,
+                            String(
+                              Math.min(100, (parsed ?? line.base_count) + 1),
+                            ),
+                          )
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                  </td>
+                  <td>
+                    {stale ? (
+                      day.stale_changes[line.id] !== undefined ? (
+                        `${day.stale_changes[line.id]} (outdated)`
                       ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                ),
-              )}
+                        (day.changes[line.id] ?? "—")
+                      )
+                    ) : changed ? (
+                      <div className="cluster">
+                        {parsed !== null && (
+                          <span className="tag tag-warn display">
+                            {line.base_count} → {parsed}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-quiet"
+                          disabled={busy}
+                          onClick={(e) => {
+                            // This button goes away with the change.
+                            e.currentTarget
+                              .closest("tr")
+                              ?.querySelector("input")
+                              ?.focus();
+                            edit(i, String(line.base_count));
+                          }}
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
-          {changesOnly && !count && editing === null && (
+          {listed.length === 0 && (
             <p className="summary-line date-empty-changes">
               No changes from the default.
             </p>
@@ -499,7 +534,7 @@ function DayEditor({
             disabled={busy || !edits.dirty || !valid || !total}
             onClick={() => save(changes)}
           >
-            Save for {displayLocalDate(day.date)}
+            Save for {displayFriendlyDate(day.date)}
           </button>
         )}
         {edits.dirty && (
@@ -536,7 +571,7 @@ function DayEditor({
         >
           {confirm === "outdated" ? (
             <p>
-              Use the preview for {displayLocalDate(day.date)}? This clears{" "}
+              Use the preview for {displayFriendlyDate(day.date)}? This clears{" "}
               {outdated} outdated
               {outdated === 1 ? " count" : " counts"} and keeps {count}{" "}
               unchanged
@@ -545,7 +580,7 @@ function DayEditor({
           ) : (
             <p>
               Clear all saved changes and pending edits for{" "}
-              {displayLocalDate(day.date)} and use {day.template} again?
+              {displayFriendlyDate(day.date)} and use {day.template} again?
             </p>
           )}
         </Confirmation>

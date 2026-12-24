@@ -162,10 +162,7 @@ pub async fn read_coverage_template(
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| {
-            AppError::new(
-                ErrorCode::NotFound,
-                "The coverage template could not be found.",
-            )
+            AppError::new(ErrorCode::NotFound, "The coverage plan could not be found.")
         })?;
     verify_template(&row)?;
     Ok(row)
@@ -235,7 +232,7 @@ async fn write_template(
     if result.rows_affected() != 1 {
         return Err(AppError::new(
             ErrorCode::StaleRevision,
-            "Reload the coverage template before saving.",
+            "Reload the coverage plan before saving.",
         ));
     }
     Ok(())
@@ -374,7 +371,7 @@ async fn change_default(
     {
         return Err(AppError::new(
             ErrorCode::InvalidCoverageDefault,
-            "Select an active, non-archived, populated template for the matching normal weekday.",
+            "Select an active, non-archived coverage plan with shifts for the matching weekday.",
         ));
     }
 
@@ -389,7 +386,7 @@ async fn change_default(
     if current.id != request.previous_default_id {
         let mut error = AppError::new(
             ErrorCode::StaleRevision,
-            "The selected default changed. Reload the templates before selecting again.",
+            "The selected default changed. Reload the coverage plans before selecting again.",
         );
         error.context.id = Some(current.id);
         error.context.current_revision = Some(current.revision);
@@ -405,7 +402,7 @@ async fn change_default(
     if items.is_empty() {
         return Err(AppError::new(
             ErrorCode::InvalidCoverageDefault,
-            "Add an active coverage item before selecting this template as the weekday default.",
+            "Add an active shift before selecting this coverage plan as the weekday default.",
         ));
     }
     let sources = ItemSources::load(&mut tx, &row.id).await?;
@@ -434,7 +431,7 @@ async fn change_default(
         if result.rows_affected() != 1 {
             return Err(AppError::new(
                 ErrorCode::StaleRevision,
-                "Reload the coverage templates before changing the default.",
+                "Reload the coverage plans before changing the default.",
             ));
         }
         template.is_default = selected;
@@ -683,8 +680,8 @@ async fn read_items(
     Ok(rows)
 }
 
-// Default selection and Monday copy hold a write transaction. Read only the
-// distinct sources for the active lines, once for the whole operation.
+// Default selection holds a write transaction. Read only the distinct sources
+// for the active lines, once for the whole operation.
 #[derive(Default)]
 struct ItemSources {
     positions: std::collections::HashMap<String, Position>,
@@ -799,15 +796,6 @@ async fn write_item(
     create: bool,
 ) -> AppResult<()> {
     validate_item_sources(tx, row).await?;
-    persist_item(tx, row, create).await
-}
-
-// Call only after verifying the row and its links in this transaction.
-async fn persist_item(
-    tx: &mut Transaction<'_, Sqlite>,
-    row: &CoverageItem,
-    create: bool,
-) -> AppResult<()> {
     let d = &row.data;
     if d.active_status == ActiveStatus::Active && row.archived_at.is_none() {
         let duplicate:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM coverage_template_items WHERE coverage_template_id=? AND shift_position_id=? AND shift_template_id=? AND actual_start_day_offset=? AND actual_end_day_offset=? AND id<>? AND active_status='active' AND archived_at IS NULL)")
@@ -872,109 +860,6 @@ async fn require_can_remove_holiday_item(
     }
     Ok(())
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExpectedCoverageDay {
-    template: RevisionRequest,
-    items: Vec<RevisionRequest>,
-}
-#[derive(Serialize, Default)]
-pub struct CopyCounts {
-    added: usize,
-    updated: usize,
-}
-
-/// Apply the reviewed Monday headcounts to the four other weekday defaults.
-/// Compare the complete active item lists so adding or retiring an item also
-/// invalidates a stale confirmation, even if the template revision is unchanged.
-pub async fn copy_monday(
-    pool: &SqlitePool,
-    clock: &dyn MetadataClock,
-    days: [ExpectedCoverageDay; 5],
-) -> CommandResult<CopyCounts> {
-    mutation_result(copy_weekdays(pool, clock, days).await)
-}
-
-async fn copy_weekdays(
-    pool: &SqlitePool,
-    clock: &dyn MetadataClock,
-    days: [ExpectedCoverageDay; 5],
-) -> AppResult<(CopyCounts, bool)> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    validate_weekday_defaults(&mut tx).await?;
-    let mut monday = Vec::<CoverageItem>::new();
-    let mut sources = ItemSources::default();
-    let mut counts = CopyCounts::default();
-    let stale = || {
-        AppError::new(
-            ErrorCode::StaleRevision,
-            "Daily coverage changed. Reload the matrix before copying.",
-        )
-    };
-    for (day, expected) in DayType::WEEKDAYS.into_iter().zip(days) {
-        let template = read_coverage_template(&mut tx, &expected.template.id).await?;
-        if !template.is_default || template.data.day_type != day {
-            return Err(stale());
-        }
-        check_revision(
-            &template.id,
-            template.revision,
-            expected.template.expected_revision,
-        )?;
-        let items = read_items(&mut tx, &template.id, RecordFilter::Active).await?;
-        if items.len() != expected.items.len() {
-            return Err(stale());
-        }
-        for (item, seen) in items.iter().zip(expected.items) {
-            if item.id != seen.id {
-                return Err(stale());
-            }
-            check_revision(&item.id, item.revision, seen.expected_revision)?;
-        }
-        if day == DayType::Monday {
-            sources = ItemSources::load(&mut tx, &template.id).await?;
-            monday = items;
-            continue;
-        }
-        fn key(item: &CoverageItem) -> (&str, &str, i64, i64) {
-            let d = &item.data;
-            (
-                &d.shift_position_id,
-                &d.shift_template_id,
-                d.actual_start_day_offset,
-                d.actual_end_day_offset,
-            )
-        }
-        let existing: std::collections::BTreeMap<_, _> =
-            items.iter().map(|item| (key(item), item)).collect();
-        for source in &monday {
-            let (row, create) = if let Some(&target) = existing.get(&key(source)) {
-                if target.data.required_count == source.data.required_count {
-                    continue;
-                }
-                let mut row = target.clone();
-                row.data.required_count = source.data.required_count;
-                advance_source_metadata(&mut row.revision, &mut row.updated_at, clock)?;
-                counts.updated += 1;
-                (row, false)
-            } else {
-                let mut data = source.data.clone();
-                data.coverage_template_id = template.id.clone();
-                counts.added += 1;
-                (new_item(clock, data)?, true)
-            };
-            // Matching includes both source IDs and offsets. Recheck the
-            // interval against the destination weekday before writing.
-            verify_item(&row)?;
-            sources.validate(&row, &template)?;
-            persist_item(&mut tx, &row, create).await?;
-        }
-    }
-    let changed = counts.added != 0 || counts.updated != 0;
-    tx.commit().await?;
-    Ok((counts, changed))
-}
-
 fn new_item(clock: &dyn MetadataClock, data: CoverageItemData) -> AppResult<CoverageItem> {
     let timestamp = clock_timestamp(clock)?;
     Ok(CoverageItem {

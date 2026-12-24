@@ -1,18 +1,47 @@
 import { positionRestrictions } from "./components/restrictionTargets";
-import { Activity, useId, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Activity, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { MenuChevron, Popover } from "./Popover";
 import { DirtyPageGuard, DirtySwitchDialog, LoadError } from "./RecordControls";
 import { RestrictionsPanel } from "./components/RestrictionsPanel";
 import { useDraftSwitch } from "./hooks/useDraftSwitch";
+import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
+import { useAnnouncement } from "./lib/announce";
+import { routeByKey } from "./lib/appManifest";
+import { useLayoutPreference } from "./lib/layout";
 import { CoverageTemplates } from "./coverage/CoverageTemplates";
+import { DateCoverage } from "./coverage/DateCoverage";
 import { PositionsSection } from "./coverage/PositionsSection";
+import { WeeklyNeeds } from "./coverage/WeeklyNeeds";
+import { useWeeklyNeeds } from "./coverage/useWeeklyNeeds";
 import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
-import { panelProps, tabProps, useTablistKeys } from "./hooks/useTablistKeys";
 import { listShiftTemplates } from "./lib/shiftTemplates";
 import { listCoverageTemplates, listPositions } from "./lib/positionsCoverage";
 
-type TabKey = "positions" | "coverage" | "restrictions";
+/** The week, and the rarer things reached from it. */
+type View = "week" | "date" | "plans" | "positions" | "restrictions";
+
+const titles: Record<Exclude<View, "week">, string> = {
+  date: "Change one date",
+  plans: "Coverage plans and holidays",
+  positions: "Positions",
+  restrictions: "Who can't work a position",
+};
+const intros: Record<Exclude<View, "week">, string> = {
+  date: "Ask for more or fewer people on a single date.",
+  plans: "Other plans for a weekday, and the ones holidays use.",
+  positions: "Names, codes and the order on the board.",
+  restrictions: "Keep someone off a position.",
+};
+/** What the open view's unsaved changes are to, for the question before leaving. */
+const subjects: Record<View, string> = {
+  week: "",
+  date: "the numbers for one date",
+  plans: "this coverage plan",
+  positions: "",
+  restrictions: "this restriction",
+};
 
 export function PositionsCoverage() {
   const edits = useDraftSwitch();
@@ -20,16 +49,19 @@ export function PositionsCoverage() {
   // A completed save can select its template and refresh the current day.
   // Keep that view in place until its write has settled.
   const [savingCoverage, setSavingCoverage] = useState(false);
-  const [params] = useSearchParams();
+  const classic = useLayoutPreference() === "classic";
+  const [params, setParams] = useSearchParams();
   const employeeParam = params.get("employee");
   const dateParam = params.get("date");
-  const target = employeeParam ? "restrictions" : "coverage";
-  const [activeTab, setActiveTab] = useState<TabKey>(target);
+  const [view, setView] = useState<View>(
+    employeeParam ? "restrictions" : dateParam ? "date" : "week",
+  );
   const [seen, setSeen] = useState({ employeeParam, dateParam });
   if (employeeParam !== seen.employeeParam || dateParam !== seen.dateParam) {
     setSeen({ employeeParam, dateParam });
-    // Clearing the employee picker leaves the restrictions tab open.
-    if (employeeParam || dateParam !== seen.dateParam) setActiveTab(target);
+    // Clearing the employee picker leaves the restrictions open.
+    if (employeeParam) setView("restrictions");
+    else if (dateParam !== seen.dateParam) setView(dateParam ? "date" : "week");
   }
   // Changes to linked records invalidate the coverage views together.
   const [version, setVersion] = useState(0);
@@ -40,133 +72,163 @@ export function PositionsCoverage() {
   const error = positions.error || templates.error || shifts.error;
   const refreshSources = () => setVersion((v) => v + 1);
   useOtherScreenChanges(refreshSources);
-  const editSubject =
-    activeTab === "restrictions" ? "this restriction" : "daily coverage";
-  const switchTab = (tab: TabKey) => {
-    if (tab !== activeTab) edits.change(() => setActiveTab(tab));
-  };
-  const onTabKeyDown = useTablistKeys(
-    ["coverage", "positions", "restrictions"] as const,
-    activeTab,
-    switchTab,
+  // Held here, so numbers changed in the week outlast a look at another view.
+  const needs = useWeeklyNeeds({ templates: templates.data, version });
+  const weekDirty = needs.changed.size > 0;
+  const loading =
+    !error &&
+    (view === "week"
+      ? !positions.data || !shifts.data || (!needs.week && !needs.error)
+      : view === "plans"
+        ? !positions.data || !shifts.data || !templates.data
+        : view === "positions" && !positions.data);
+  const loadingText =
+    view === "week" ? "Reading the week…" : `Reading ${view}…`;
+  useAnnouncement(loading ? loadingText : null);
+
+  const focusAfterRender = useFocusAfterRender();
+  function open(next: View) {
+    if (savingCoverage) return;
+    edits.change(() => {
+      setView(next);
+      // Leaves the date or person of a link behind, so the link works again.
+      if (next === "week" && params.size && !edits.dirty)
+        setParams({}, { replace: true });
+      focusAfterRender(() => document.getElementById("page-title"));
+    });
+  }
+  const unsaved = [
+    weekDirty && "the week's numbers",
+    positionDirty && "this position",
+    edits.dirty && subjects[view],
+  ].filter((subject) => !!subject);
+  const loadError = error && (
+    <LoadError message={error} onRetry={refreshSources} />
   );
-  const tabsId = useId();
-  const activePosCount =
-    positions.data?.filter((p) => p.archived_at === null).length ?? null;
 
   return (
-    <section className="page" aria-labelledby="page-title">
+    <section className="page wn-page" aria-labelledby="page-title">
       <DirtyPageGuard
-        dirty={positionDirty || edits.dirty}
-        guardSearch={activeTab === "coverage" || edits.dirty}
-        subject={
-          positionDirty && edits.dirty
-            ? `this position and ${editSubject}`
-            : edits.dirty
-              ? editSubject
-              : "this position"
-        }
+        dirty={unsaved.length > 0}
+        guardSearch={edits.dirty}
+        subject={unsaved.join(" and ")}
       />
       {edits.pending && (
         <DirtySwitchDialog
-          subject={editSubject}
+          subject={subjects[view]}
           onCancel={edits.cancel}
           onDiscard={edits.discard}
         />
       )}
-      <header className="page-header">
-        <div className="page-heading">
-          <h1 id="page-title">Positions &amp; coverage</h1>
-          <p className="page-lede">
-            Manage department roles, daily staffing targets, and staff position
-            restrictions.
-          </p>
-        </div>
-      </header>
-
-      <div
-        className="tabs"
-        role="tablist"
-        aria-label="Positions and coverage sections"
-        onKeyDown={onTabKeyDown}
-      >
-        <button
-          type="button"
-          className="tab"
-          {...tabProps(activeTab === "coverage", `${tabsId}-coverage`)}
-          onClick={() => switchTab("coverage")}
+      {view === "week" ? (
+        <WeeklyNeeds
+          needs={needs}
+          positions={positions.data}
+          shifts={shifts.data}
+          version={version}
+          refreshSources={refreshSources}
+          start={
+            !classic && (
+              <Link className="btn" to={routeByKey.shift_templates.path}>
+                <span aria-hidden="true">‹</span> Setup
+              </Link>
+            )
+          }
+          actions={
+            <>
+              <Popover
+                label={
+                  <>
+                    More <MenuChevron />
+                  </>
+                }
+                panelLabel="More about coverage"
+                panelClassName="menu"
+              >
+                {(["positions", "plans", "restrictions"] as const).map(
+                  (item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      className="menu-item"
+                      onClick={() => open(item)}
+                    >
+                      <span className="menu-item-label">{titles[item]}</span>
+                    </button>
+                  ),
+                )}
+              </Popover>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => open("date")}
+              >
+                {titles.date}
+              </button>
+            </>
+          }
         >
-          Daily coverage
-        </button>
-        <button
-          type="button"
-          className="tab"
-          {...tabProps(activeTab === "positions", `${tabsId}-positions`)}
-          disabled={savingCoverage}
-          onClick={() => switchTab("positions")}
-        >
-          Positions{activePosCount !== null ? ` (${activePosCount})` : ""}
-        </button>
-        <button
-          type="button"
-          className="tab"
-          {...tabProps(activeTab === "restrictions", `${tabsId}-restrictions`)}
-          disabled={savingCoverage}
-          onClick={() => switchTab("restrictions")}
-        >
-          Staff position restrictions
-        </button>
-      </div>
-
-      <div className="tab-panel" {...panelProps(`${tabsId}-${activeTab}`)}>
-        {error && <LoadError message={error} onRetry={refreshSources} />}
-
-        {positions.data && (
-          <Activity mode={activeTab === "positions" ? "visible" : "hidden"}>
-            <PositionsSection
-              formDirty={positionDirty}
-              setFormDirty={setPositionDirty}
-              positions={positions.data}
-              refreshSources={refreshSources}
-              positionsPending={positions.loading || !!positions.error}
-            />
-          </Activity>
-        )}
-        {activeTab === "restrictions" && (
-          <RestrictionsPanel
-            edits={edits}
-            target={positionRestrictions}
-            sourceRefresh={version}
+          {loadError}
+          {loading && <p className="status-line">{loadingText}</p>}
+        </WeeklyNeeds>
+      ) : (
+        <>
+          <header className="view-head wn-head">
+            <button
+              type="button"
+              className="btn"
+              aria-disabled={savingCoverage}
+              onClick={() => open("week")}
+            >
+              <span aria-hidden="true">‹</span> Weekly needs
+            </button>
+            <h1 id="page-title" tabIndex={-1}>
+              {titles[view]}
+            </h1>
+            <p>{intros[view]}</p>
+          </header>
+          {loadError}
+          {loading && <p className="status-line">{loadingText}</p>}
+        </>
+      )}
+      {positions.data && (
+        <Activity mode={view === "positions" ? "visible" : "hidden"}>
+          <PositionsSection
+            formDirty={positionDirty}
+            setFormDirty={setPositionDirty}
+            positions={positions.data}
+            refreshSources={refreshSources}
+            positionsPending={positions.loading || !!positions.error}
           />
-        )}
-        {!error &&
-          activeTab !== "restrictions" &&
-          (!positions.data ||
-            (activeTab === "coverage" &&
-              (!templates.data || !shifts.data))) && (
-            <p className="status-line" role="status">
-              Loading positions and coverage…
-            </p>
-          )}
-        {activeTab === "coverage" &&
-          positions.data &&
-          templates.data &&
-          shifts.data && (
-            <CoverageTemplates
-              key={dateParam}
-              edits={edits}
-              positions={positions.data}
-              saving={savingCoverage}
-              onSavingChange={setSavingCoverage}
-              templates={templates.data}
-              shifts={shifts.data}
-              reloadPositions={positions.reload}
-              positionsPending={positions.loading || !!positions.error}
-              sourceRefresh={version}
-              refreshSources={refreshSources}
-            />
-          )}
-      </div>
+        </Activity>
+      )}
+      {view === "restrictions" && (
+        <RestrictionsPanel
+          edits={edits}
+          target={positionRestrictions}
+          sourceRefresh={version}
+        />
+      )}
+      {view === "date" && (
+        <DateCoverage
+          key={dateParam}
+          initialDate={dateParam}
+          edits={edits}
+          onSavingChange={setSavingCoverage}
+        />
+      )}
+      {view === "plans" && positions.data && templates.data && shifts.data && (
+        <CoverageTemplates
+          edits={edits}
+          positions={positions.data}
+          saving={savingCoverage}
+          onSavingChange={setSavingCoverage}
+          templates={templates.data}
+          shifts={shifts.data}
+          sourceRefresh={version}
+          refreshSources={refreshSources}
+        />
+      )}
     </section>
   );
 }

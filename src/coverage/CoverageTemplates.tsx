@@ -1,7 +1,5 @@
 import { type RecordFilter, isActive, matchesFilter } from "../lib/records";
 import { useRef, useState } from "react";
-import { useSearchParams } from "react-router";
-import { DateCoverage } from "./DateCoverage";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import {
   Confirmation,
@@ -26,7 +24,6 @@ import {
   type DayType,
   type Position,
 } from "../lib/positionsCoverage";
-import { CoverageBlueprintMatrix } from "./CoverageBlueprintMatrix";
 import { CoverageItemsTable } from "./CoverageItemsTable";
 import { CoverageTemplateForm } from "./CoverageTemplateForm";
 
@@ -41,103 +38,53 @@ type Sources = {
   shifts: readonly ShiftTemplate[];
   sourceRefresh: number;
   refreshSources: () => void;
-  reloadPositions: () => void;
-  positionsPending: boolean;
 };
+/** Every plan of each weekday, and the plans holidays can use. */
 export function CoverageTemplates(props: Sources) {
-  const [params] = useSearchParams();
-  const date = params.get("date");
-  const [viewMode, setViewMode] = useState<"matrix" | "templates" | "date">(
-    date ? "date" : "matrix",
-  );
   const [day, setDay] = useState<DayType>("monday");
-  function chooseView(next: typeof viewMode) {
-    if (next !== viewMode) props.edits.change(() => setViewMode(next));
-  }
   return (
-    <section className="section" aria-label="Daily coverage">
-      <header className="section-header pc-view-header">
-        <div className="segmented" role="group" aria-label="Coverage view mode">
-          <button
-            type="button"
-            aria-pressed={viewMode === "matrix"}
-            disabled={props.saving}
-            onClick={() => chooseView("matrix")}
-          >
-            Weekly matrix
-          </button>
-          <button
-            type="button"
-            aria-pressed={viewMode === "date"}
-            disabled={props.saving}
-            onClick={() => chooseView("date")}
-          >
-            By date
-          </button>
-          <button
-            type="button"
-            aria-pressed={viewMode === "templates"}
-            disabled={props.saving}
-            onClick={() => chooseView("templates")}
-          >
-            Templates &amp; holidays
-          </button>
-        </div>
-        <HowItWorks label="How coverage works">
-          <p>
-            Each weekday uses its default template. Edit headcounts directly in
-            the weekly matrix, or switch to{" "}
-            <strong>Templates &amp; holidays</strong> to manage alternative day
-            templates and holiday custom templates. Use <strong>By date</strong>{" "}
-            to change headcounts for a single operational date.
-          </p>
-          <p>
-            An item&rsquo;s timing places its shift on the operational day or
-            the next, so a night shift can end the next morning.
-          </p>
-        </HowItWorks>
-      </header>
-      {viewMode === "matrix" ? (
-        <CoverageBlueprintMatrix {...props} />
-      ) : viewMode === "date" ? (
-        <DateCoverage
-          key={date}
-          initialDate={date}
-          edits={props.edits}
-          onSavingChange={props.onSavingChange}
-        />
-      ) : (
-        <>
-          <div className="pc-day-row">
-            <span className="pc-day-label" id="pc-day-choice-label">
-              Operational day
-            </span>
-            <div
-              className="segmented pc-days"
-              role="group"
-              aria-labelledby="pc-day-choice-label"
+    <section className="section" aria-label="Coverage plans">
+      <HowItWorks label="How coverage plans work">
+        <p>
+          Weekly needs shows the default plan of each weekday. A weekday can
+          have other plans too. Make one of them the default to use it in new
+          schedules.
+        </p>
+        <p>
+          A holiday uses its weekday&rsquo;s default plan, unless you pick one
+          of the holiday plans for it under Holidays.
+        </p>
+        <p>
+          A shift belongs to the day it is listed under, also when it starts or
+          ends after midnight.
+        </p>
+      </HowItWorks>
+      <div className="pc-day-row">
+        <span className="pc-day-label" id="pc-day-choice-label">
+          Day
+        </span>
+        <div
+          className="segmented pc-days"
+          role="group"
+          aria-labelledby="pc-day-choice-label"
+        >
+          {dayTypes.map((d) => (
+            <button
+              key={d}
+              type="button"
+              className={d === "holiday_custom" ? "pc-day-holiday" : undefined}
+              aria-pressed={d === day}
+              disabled={props.saving}
+              onClick={() => {
+                if (day !== d) props.edits.change(() => setDay(d));
+              }}
             >
-              {dayTypes.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  className={
-                    d === "holiday_custom" ? "pc-day-holiday" : undefined
-                  }
-                  aria-pressed={d === day}
-                  disabled={props.saving}
-                  onClick={() => {
-                    if (day !== d) props.edits.change(() => setDay(d));
-                  }}
-                >
-                  {dayLabels[d]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <DayCoverage day={day} setDay={setDay} {...props} />
-        </>
-      )}
+              {dayLabels[d]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <DayCoverage day={day} setDay={setDay} {...props} />
     </section>
   );
 }
@@ -234,6 +181,16 @@ function DayCoverage({
       setFeedback(null);
     });
   }
+  function closeDraft() {
+    edits.change(() => {
+      setDraft(null);
+      setFeedback(null);
+      // A save refused as out of date offers Reload inside the dialog. Closing
+      // the dialog instead must not leave the old rows on the page.
+      if (feedback?.stale) refreshSources();
+      focusHeading();
+    });
+  }
   function saved(row: CoverageTemplate) {
     setJustSaved(row);
     setSeenDay(row.day_type);
@@ -253,7 +210,7 @@ function DayCoverage({
     await run(
       () =>
         row ? updateCoverageTemplate(row, data) : createCoverageTemplate(data),
-      { success: "Template saved.", onSuccess: saved },
+      { success: "Plan saved.", onSuccess: saved },
     );
     focusHeading();
   }
@@ -272,14 +229,29 @@ function DayCoverage({
           action.kind === "default"
             ? "Default changed."
             : action.kind === "archive"
-              ? "Template archived."
-              : "Template made inactive.",
+              ? "Plan archived."
+              : "Plan made inactive.",
         onSuccess: saved,
       },
     );
     setConfirmation(null);
     focusHeading();
   }
+  // The edit dialog makes the page behind it inert, so while it is open the
+  // result of a save shows inside it.
+  const notice = (
+    <RecordFeedback
+      feedback={feedback}
+      busy={busy}
+      onReload={() => {
+        setDraft(null);
+        setFeedback(null);
+        setEpoch((v) => v + 1);
+        refreshSources();
+      }}
+      reloadLabel="Reload plans and discard edits"
+    />
+  );
   return (
     <div>
       <p
@@ -287,7 +259,7 @@ function DayCoverage({
         role="status"
       >
         {!weekday ? (
-          "Holidays with custom coverage use one of these templates."
+          "Holidays with custom coverage use one of these plans."
         ) : current ? (
           <>
             Default for {dayLabels[day]}: <strong>{current.name}</strong>
@@ -298,7 +270,7 @@ function DayCoverage({
       </p>
       <div className="toolbar pc-tpl-toolbar">
         <RecordFilterSelect
-          label="Template status"
+          label="Plan status"
           value={filter}
           disabled={busy}
           onChange={(v) =>
@@ -325,7 +297,7 @@ function DayCoverage({
               })
             }
           >
-            {weekday ? "+ Alternative template" : "+ Holiday template"}
+            {weekday ? "+ Alternative plan" : "+ Holiday plan"}
           </button>
         </div>
       </div>
@@ -333,7 +305,7 @@ function DayCoverage({
         <div
           className="pc-template-rail"
           role="group"
-          aria-label={`Templates for ${dayLabels[day]}`}
+          aria-label={`Plans for ${dayLabels[day]}`}
         >
           {visible.map((t) => {
             const isSelected = selected?.id === t.id;
@@ -364,17 +336,7 @@ function DayCoverage({
           })}
         </div>
       )}
-      <RecordFeedback
-        feedback={feedback}
-        busy={busy}
-        onReload={() => {
-          setDraft(null);
-          setFeedback(null);
-          setEpoch((v) => v + 1);
-          refreshSources();
-        }}
-        reloadLabel="Reload templates and discard edits"
-      />
+      {!draft && notice}
       <div className="rule-top">
         {selected ? (
           <div>
@@ -440,7 +402,7 @@ function DayCoverage({
                       setConfirmation({ kind: "archive", row: selected })
                     }
                   >
-                    Archive template
+                    Archive plan
                   </button>
                 </div>
               )}
@@ -453,8 +415,8 @@ function DayCoverage({
           <div className="empty">
             <p>
               {visible.length > 0
-                ? "Choose a template above to see its coverage."
-                : "No templates match this day and status. Add one or change the filter."}
+                ? "Choose a plan above to see its coverage."
+                : "No plans match this day and status. Add one or change the filter."}
             </p>
           </div>
         )}
@@ -475,33 +437,22 @@ function DayCoverage({
       {draft && (
         <ModalDialog
           className="dialog"
-          aria-label={
-            draft.row ? "Edit coverage template" : "New coverage template"
-          }
+          aria-label={draft.row ? "Edit coverage plan" : "New coverage plan"}
           busy={busy}
-          onClose={() =>
-            edits.change(() => {
-              setDraft(null);
-              focusHeading();
-            })
-          }
+          onClose={closeDraft}
         >
           <CoverageTemplateForm
             edits={edits}
             key={epoch}
             headingRef={formHeading}
+            notice={notice}
             row={draft.row}
             initial={draft.data}
             busy={busy}
             onSave={(data) => {
               void save(data);
             }}
-            onCancel={() =>
-              edits.change(() => {
-                setDraft(null);
-                focusHeading();
-              })
-            }
+            onCancel={closeDraft}
           />
         </ModalDialog>
       )}
@@ -511,14 +462,14 @@ function DayCoverage({
             confirmation.kind === "default"
               ? "Change the default?"
               : confirmation.kind === "archive"
-                ? "Archive coverage template?"
-                : "Make coverage template inactive?"
+                ? "Archive coverage plan?"
+                : "Make coverage plan inactive?"
           }
           confirmLabel={
             confirmation.kind === "default"
               ? "Set as default"
               : confirmation.kind === "archive"
-                ? "Archive template"
+                ? "Archive plan"
                 : "Make inactive"
           }
           busyLabel={confirmation.kind === "archive" ? "Archiving…" : "Saving…"}
@@ -536,7 +487,7 @@ function DayCoverage({
             </p>
           ) : (
             <p>
-              Archive or move its active items first. A default template needs a
+              Archive or move its active items first. A default plan needs a
               replacement first.{" "}
               {confirmation.kind === "archive"
                 ? "Archiving can’t be undone. Past schedules keep their copy."

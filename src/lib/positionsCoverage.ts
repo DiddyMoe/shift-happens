@@ -153,19 +153,6 @@ export const swapPositionOrder = (first: Position, second: Position) =>
     request: [revisionRequest(first), revisionRequest(second)],
   });
 
-export const copyMondayCoverage = (
-  days: readonly {
-    template: CoverageTemplate;
-    items: readonly CoverageItem[];
-  }[],
-) =>
-  desktopInvoke<{ added: number; updated: number }>("copy_monday_coverage", {
-    request: days.map(({ template, items }) => ({
-      template: revisionRequest(template),
-      items: items.map(revisionRequest),
-    })),
-  });
-
 export const createCoverageItem = (item: CoverageItemData) =>
   desktopInvoke<CoverageItem>("create_coverage_item", { request: { item } });
 export const updateCoverageItem = (row: CoverageItem, item: CoverageItemData) =>

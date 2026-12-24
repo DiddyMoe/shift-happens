@@ -67,6 +67,9 @@ export function CoverageItemForm({
   const timingValue = `${data.actual_start_day_offset},${data.actual_end_day_offset}`;
   const validTiming = (t: (typeof timings)[number]) =>
     !shift || isOvernightShift(shift) === (t.start !== t.end);
+  // A cleared field is not a number: + starts it at 1 and − waits.
+  const canDecrease = data.required_count > 1;
+  const canIncrease = !(data.required_count >= 100);
   const root = useRef<HTMLFormElement>(null);
   useRevealOnMount(root);
   return (
@@ -176,19 +179,17 @@ export function CoverageItemForm({
               <button
                 type="button"
                 className="btn btn-sm pc-step-btn"
-                disabled={
-                  busy ||
-                  archived ||
-                  !Number.isFinite(data.required_count) ||
-                  data.required_count <= 1
-                }
+                disabled={busy || archived}
+                // Stays focusable at the limit, so focus is not lost there.
+                aria-disabled={busy || archived || !canDecrease}
                 aria-label="Decrease required staff"
-                onClick={() =>
-                  setData((d) => ({
-                    ...d,
-                    required_count: Math.max(1, d.required_count - 1),
-                  }))
-                }
+                onClick={() => {
+                  if (canDecrease)
+                    setData((d) => ({
+                      ...d,
+                      required_count: Math.max(1, d.required_count - 1),
+                    }));
+                }}
               >
                 −
               </button>
@@ -214,24 +215,21 @@ export function CoverageItemForm({
               <button
                 type="button"
                 className="btn btn-sm pc-step-btn"
-                disabled={
-                  busy ||
-                  archived ||
-                  (Number.isFinite(data.required_count) &&
-                    data.required_count >= 100)
-                }
+                disabled={busy || archived}
+                aria-disabled={busy || archived || !canIncrease}
                 aria-label="Increase required staff"
-                onClick={() =>
-                  setData((d) => ({
-                    ...d,
-                    required_count: Math.min(
-                      100,
-                      (Number.isFinite(d.required_count)
-                        ? d.required_count
-                        : 0) + 1,
-                    ),
-                  }))
-                }
+                onClick={() => {
+                  if (canIncrease)
+                    setData((d) => ({
+                      ...d,
+                      required_count: Math.min(
+                        100,
+                        (Number.isFinite(d.required_count)
+                          ? d.required_count
+                          : 0) + 1,
+                      ),
+                    }));
+                }}
               >
                 +
               </button>
@@ -268,10 +266,10 @@ export function CoverageItemForm({
 
         {row && (
           <details className="pc-item-move">
-            <summary>Move to a different template</summary>
+            <summary>Move to a different plan</summary>
             <div className="pc-item-move-body">
               <label>
-                Template
+                Plan
                 <select
                   required
                   aria-describedby={templateHelp}

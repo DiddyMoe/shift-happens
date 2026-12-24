@@ -86,7 +86,7 @@ impl HolidayData {
             _ => {
                 return Err(AppError::new(
                     ErrorCode::InvalidHolidayCoverage,
-                    "Normal coverage has no custom reference. Custom coverage requires a retained coverage template.",
+                    "Normal coverage has no custom reference. Custom coverage needs a saved coverage plan.",
                 ));
             }
         }

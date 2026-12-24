@@ -11,7 +11,7 @@ import {
   type HolidayData,
   type RotationPreview,
 } from "../lib/holidays";
-import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { displayFriendlyDate } from "../lib/localDate";
 import { groupLabel } from "./labels";
 import { useAnnouncement } from "../lib/announce";
 
@@ -226,7 +226,7 @@ export function HolidayDateFields({
               <>
                 In {year}:{" "}
                 <strong className="display">
-                  {displayLocalDateWithWeekday(currentData.resolved_date)}
+                  {displayFriendlyDate(currentData.resolved_date)}
                 </strong>
                 {workingGroup && (
                   <>

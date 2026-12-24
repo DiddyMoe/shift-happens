@@ -176,7 +176,7 @@ export function HolidayForm({
           </div>
           {custom && (
             <label>
-              Custom coverage template
+              Custom coverage plan
               <select
                 required
                 value={data.custom_coverage_template_id ?? ""}
@@ -189,8 +189,8 @@ export function HolidayForm({
               >
                 <option value="">
                   {templates === null && !templatesError
-                    ? "Loading templates…"
-                    : "Choose a template"}
+                    ? "Loading plans…"
+                    : "Choose a plan"}
                 </option>
                 {previousTemplate && (
                   <option
@@ -215,12 +215,12 @@ export function HolidayForm({
         {custom && templates?.length === 0 && (
           <p className="field-help">
             No holiday custom templates with items yet. Add one in{" "}
-            <Link to="/positions-coverage">Positions and coverage</Link>.
+            <Link to="/positions-coverage">Weekly needs</Link>.
           </p>
         )}
         {custom && previousTemplate && (
           <p className="field-help">
-            Choose a current template before making this holiday active.
+            Choose a current plan before making this holiday active.
           </p>
         )}
       </fieldset>

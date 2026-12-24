@@ -70,12 +70,12 @@ export function IntervalPreview({
       ? ""
       : describe(preview.data);
   useAnnouncement(preview.error, "assertive");
-  useAnnouncement(summary);
+  useAnnouncement(preview.error ? "" : summary || "Calculating…");
   return (
     <div className="panel-quiet pc-preview">
       <div className="toolbar">
         <label>
-          Preview operational date
+          Preview date
           <input
             type="date"
             min="0001-01-01"
@@ -92,9 +92,7 @@ export function IntervalPreview({
           <p>{preview.error}</p>
         </div>
       ) : preview.loading || !preview.data ? (
-        <p className="muted" role="status">
-          Calculating…
-        </p>
+        <p className="muted">Calculating…</p>
       ) : (
         <div className="pc-interval-visual">
           <p>{summary}</p>

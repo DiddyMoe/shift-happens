@@ -628,16 +628,20 @@ and hour rules before generating.
 
 ## Positions and coverage
 
+The app calls a coverage template a **coverage plan** and a shift template a
+**shift**. The code, the database and this reference keep the original names.
+
 - **Built-in defaults:** Eleven department positions and seven default weekday
   coverage templates (47 items total across Monday through Sunday, including
   weekday, weekend, and overnight coverage). Buyer (0700–1530, 8 paid hours)
   is covered Monday through Friday. Project (0900–1730) is selectable but has
   no default coverage. Positions with longer names carry the department
-  schedule's codes as display labels: B (Buyer), M (Midnight / Night Shift),
+  schedule's codes as display labels: B (Buyer), M (Midnight),
   P (Project) and OR (ORTHO & OR). Migration 0018 adds them to existing
-  positions that still have the built-in name and no label. The board shows
-  the code for shifts saved before then, too, unless the position was renamed.
-  Exports keep the wording each shift was saved with. Overnight shifts
+  positions that still have the built-in name and no label. The board, the
+  exports, the changes report and the undo messages show the code for shifts
+  saved before then, too, unless the position was renamed. Exports otherwise keep the wording each shift was saved with.
+  Overnight shifts
   record explicit day offsets so shifts crossing midnight or starting just
   after midnight stay linked to their operational day.
 - **Day offsets:** Each coverage item stores explicit start/end day offsets
@@ -648,15 +652,17 @@ and hour rules before generating.
   exist for each of the 7 weekdays. Manager-created alternatives start as
   non-default; **Set as default** swaps defaults atomically. You cannot empty,
   deactivate, or archive a weekday's active default until another populated
-  template replaces it. In the weekly matrix, reducing a shift from one
-  person to zero asks for confirmation before permanently archiving that line.
+  template replaces it. In **Weekly needs**, saving a shift taken down to zero
+  asks for confirmation before permanently archiving that line.
 - **Holiday custom templates:** Used only when explicitly linked by a holiday;
   they never become normal weekday defaults.
-- **By date** shows the holiday and the template that applies to an operational
+- **Change one date** shows the holiday and the template that applies to an operational
   date. Set any existing line to 0–100 staff by typing or with its − and +
   buttons; changed lines are highlighted and tagged default → new. Zero omits
   that line, and the day must retain at least one required shift. **Show only
-  changes** filters the table and **Restore default** removes the exception.
+  changes** filters the table and **Restore default** removes the exception. A
+  line edited while the filter is on stays listed, even back at its default,
+  until the filter is turned off or the edits are reset or discarded.
   New drafts and week copies use the adjusted counts. Existing rosters retain
   their snapshots.
   If a changed line, its shift, the resolved template or the holiday identity

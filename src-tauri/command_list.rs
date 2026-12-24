@@ -215,8 +215,6 @@ desktop_commands! {
         => coverage::update_template [clock],
     archive_coverage_template(RevisionRequest) -> coverage::CoverageTemplate
         => coverage::archive_template [clock],
-    copy_monday_coverage([coverage::ExpectedCoverageDay; 5]) -> coverage::CopyCounts
-        => coverage::copy_monday [clock],
     get_date_coverage,
     get_set_schedule(crate::set_schedules::Get) -> crate::set_schedules::SetSchedule
         => crate::set_schedules::get,

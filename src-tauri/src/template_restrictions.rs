@@ -30,18 +30,19 @@ impl Target for TemplateRestrictionData {
     const INVALID: &str = "A stored template restriction is invalid.";
     const NONCANONICAL: &str =
         "A stored template restriction requires investigation; it has not been changed.";
-    const MISSING: &str = "The template restriction could not be found.";
-    const EXISTS: &str = "An active restriction already exists for this employee and template. Edit it or make it inactive first.";
-    const STALE: &str = "Reload the template restriction before saving.";
-    const MISSING_SOURCE: &str = "The shift template could not be found.";
-    const INACTIVE_EMPLOYEE: &str = "Choose an active, non-archived employee before adding or reactivating a template restriction.";
-    const INACTIVE_TARGET: &str = "Choose an active, non-archived template before adding or reactivating a template restriction.";
+    const MISSING: &str = "The shift restriction could not be found.";
+    const EXISTS: &str = "An active restriction already exists for this employee and shift. Edit it or make it inactive first.";
+    const STALE: &str = "Reload the shift restriction before saving.";
+    const MISSING_SOURCE: &str = "The shift could not be found.";
+    const INACTIVE_EMPLOYEE: &str = "Choose an active, non-archived employee before adding or reactivating a shift restriction.";
+    const INACTIVE_TARGET: &str =
+        "Choose an active, non-archived shift before adding or reactivating a shift restriction.";
     fn normalized(mut self) -> AppResult<Self> {
         // IDs identify a stored row; do not silently trim into a different reference.
         if normalize_required_text(&self.shift_template_id)? != self.shift_template_id {
             return Err(AppError::new(
                 ErrorCode::InvalidRestriction,
-                "Choose a saved shift template.",
+                "Choose a saved shift.",
             ));
         }
         self.notes = normalize_optional_notes(self.notes)?;

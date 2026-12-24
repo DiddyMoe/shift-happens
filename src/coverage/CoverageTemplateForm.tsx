@@ -1,7 +1,7 @@
 import { RecordNameField } from "../RecordControls";
 import { StatusAndNotesFields } from "../components/RecordFields";
 import { useGuardedDraft, type DraftSwitch } from "../hooks/useDraftSwitch";
-import { type RefObject } from "react";
+import { type ReactNode, type RefObject } from "react";
 import {
   dayLabels,
   dayTypes,
@@ -15,6 +15,7 @@ export function CoverageTemplateForm({
   initial,
   busy,
   headingRef,
+  notice,
   onSave,
   onCancel,
 }: {
@@ -24,6 +25,8 @@ export function CoverageTemplateForm({
   busy: boolean;
   /** The form's heading, which takes focus after a failed save. */
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** Why the last save failed. */
+  notice: ReactNode;
   onSave: (data: CoverageTemplateData) => void;
   onCancel: () => void;
 }) {
@@ -38,16 +41,17 @@ export function CoverageTemplateForm({
       <div className="detail-header">
         <div>
           <h3 ref={headingRef} tabIndex={-1} className="pc-title">
-            {row ? "Edit coverage template" : "New coverage template"}
+            {row ? "Edit coverage plan" : "New coverage plan"}
           </h3>
           {row?.is_default && (
             <p className="fine-print pc-form-note">
-              A default template keeps its day and stays active until another
-              template replaces it.
+              A default plan keeps its day and stays active until another plan
+              replaces it.
             </p>
           )}
         </div>
       </div>
+      {notice}
       <fieldset className="emp-plain-fieldset" disabled={busy}>
         <div className="fields">
           <RecordNameField
@@ -90,7 +94,7 @@ export function CoverageTemplateForm({
           Cancel
         </button>
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? "Saving…" : "Save template"}
+          {busy ? "Saving…" : "Save plan"}
         </button>
       </div>
     </form>

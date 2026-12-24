@@ -569,7 +569,7 @@ async fn select_coverage(
                 if !change.applies(id, holiday.map(|h| h.id.as_str())) {
                     return Err(fatal(
                         ErrorCode::CoverageSourceInvalid,
-                        "The template, shift or holiday for a date exception changed. Review that date and clear outdated counts before generating.",
+                        "The coverage plan, shift or holiday for a date exception changed. Review that date and clear outdated counts before generating.",
                         Some(date),
                         Some(id),
                     ));
@@ -584,7 +584,7 @@ async fn select_coverage(
                 if !overrides.is_empty() {
                     "This date's exception leaves no staffed shifts. Increase a count or restore the default coverage for this date."
                 } else {
-                    "Add active items to the selected coverage template before generation."
+                    "Add active shifts to the selected coverage plan before generation."
                 },
                 Some(date),
                 Some(id),

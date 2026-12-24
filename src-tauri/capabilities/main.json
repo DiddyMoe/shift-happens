@@ -94,7 +94,6 @@
     "allow-list-coverage-templates",
     "allow-update-coverage-template",
     "allow-archive-coverage-template",
-    "allow-copy-monday-coverage",
     "allow-get-date-coverage",
     "allow-update-date-coverage",
     "allow-get-set-schedule",

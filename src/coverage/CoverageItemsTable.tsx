@@ -11,6 +11,7 @@ import {
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useRecordMutation } from "../hooks/useRecordMutation";
+import { useAnnouncement } from "../lib/announce";
 import { colorStyle } from "../lib/magnetColor";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
 import {
@@ -53,11 +54,10 @@ export function CoverageItemsTable({
   reloadToken: number;
 }) {
   const [filter, setFilter] = useState<RecordFilter>("current");
-  const [version, setVersion] = useState(0);
   // While another template's rows load, the previous ones stay visible but
   // inert instead of blinking out.
   const items = useCommandQuery(
-    JSON.stringify([template.id, filter, version, sourceRefresh, reloadToken]),
+    JSON.stringify([template.id, filter, sourceRefresh, reloadToken]),
     () => listCoverageItems(template.id, filter),
   );
   const [draft, setDraft] = useState<{
@@ -103,7 +103,7 @@ export function CoverageItemsTable({
       setFilter("current");
     }
     setDraft(null);
-    setVersion((v) => v + 1);
+    items.reload();
   }
   function savedMessage(row: CoverageItem) {
     if (row.coverage_template_id !== template.id) {
@@ -179,6 +179,10 @@ export function CoverageItemsTable({
   );
   const rows = items.data;
   const refreshing = items.loading && rows !== null;
+  useAnnouncement(!items.error && !rows ? "Loading coverage items…" : null);
+  // After a change here the same rows reload. Their controls wait for it, but
+  // the table is not inert, which would drop focus from a stepper.
+  const waiting = busy || (items.loading && !items.stale);
   const activeHeadcount = useMemo(
     () =>
       (rows ?? []).reduce(
@@ -189,7 +193,7 @@ export function CoverageItemsTable({
   );
   async function stepRequired(row: CoverageItem, delta: -1 | 1) {
     const next = row.required_count + delta;
-    if (next < 1 || next > 100 || busy || edits.dirty) return;
+    if (next < 1 || next > 100 || waiting || edits.dirty) return;
     await run(
       () =>
         updateCoverageItem(row, {
@@ -233,9 +237,7 @@ export function CoverageItemsTable({
             className="btn btn-primary"
             disabled={busy || !canAdd}
             title={
-              !canAdd
-                ? "Needs an active template, position, and shift template"
-                : undefined
+              !canAdd ? "Needs an active plan, position, and shift" : undefined
             }
             onClick={add}
           >
@@ -249,7 +251,7 @@ export function CoverageItemsTable({
         onReload={() => {
           setDraft(null);
           setFeedback(null);
-          setVersion((v) => v + 1);
+          items.reload();
           refreshSources();
         }}
         reloadLabel="Reload and discard edits"
@@ -257,9 +259,7 @@ export function CoverageItemsTable({
       {items.error ? (
         <LoadError message={items.error} onRetry={items.reload} />
       ) : rows === null ? (
-        <p className="status-line" role="status">
-          Loading coverage items…
-        </p>
+        <p className="status-line">Loading coverage items…</p>
       ) : rows.length === 0 ? (
         <div
           className={`empty${refreshing ? " is-refreshing" : ""}`}
@@ -270,7 +270,7 @@ export function CoverageItemsTable({
       ) : (
         <div
           className={`table-wrap${refreshing ? " is-refreshing" : ""}`}
-          inert={refreshing}
+          inert={items.stale}
           aria-busy={refreshing}
           tabIndex={0}
           role="region"
@@ -335,8 +335,10 @@ export function CoverageItemsTable({
                           <button
                             type="button"
                             className="btn btn-sm pc-step-btn"
-                            disabled={
-                              busy || edits.dirty || row.required_count <= 1
+                            // Stays focusable while it waits and at the limit,
+                            // so focus is not lost between presses.
+                            aria-disabled={
+                              waiting || edits.dirty || row.required_count <= 1
                             }
                             aria-label={`Decrease required count for ${position?.name ?? "position"} · ${shift?.name ?? "shift"}`}
                             onClick={() => void stepRequired(row, -1)}
@@ -349,8 +351,10 @@ export function CoverageItemsTable({
                           <button
                             type="button"
                             className="btn btn-sm pc-step-btn"
-                            disabled={
-                              busy || edits.dirty || row.required_count >= 100
+                            aria-disabled={
+                              waiting ||
+                              edits.dirty ||
+                              row.required_count >= 100
                             }
                             aria-label={`Increase required count for ${position?.name ?? "position"} · ${shift?.name ?? "shift"}`}
                             onClick={() => void stepRequired(row, 1)}
@@ -383,7 +387,7 @@ export function CoverageItemsTable({
                       <button
                         type="button"
                         className="btn btn-sm"
-                        disabled={busy}
+                        disabled={waiting}
                         onClick={() => openDraft(row, coverageItemData(row))}
                       >
                         {row.archived_at ? "View" : "Edit"}
@@ -392,7 +396,7 @@ export function CoverageItemsTable({
                         <button
                           type="button"
                           className="btn btn-sm btn-quiet"
-                          disabled={busy || edits.dirty}
+                          disabled={waiting || edits.dirty}
                           onClick={() =>
                             setConfirmation({ kind: "archive", row })
                           }
@@ -439,8 +443,8 @@ export function CoverageItemsTable({
           onCancel={() => setConfirmation(null)}
         >
           <p>
-            It stops counting toward coverage, and a default template must keep
-            at least one active item.{" "}
+            It stops counting toward coverage, and a default plan must keep at
+            least one active item.{" "}
             {confirmation.kind === "archive"
               ? "Archiving can’t be undone. Past schedules keep their copy."
               : "You can make it active again later."}

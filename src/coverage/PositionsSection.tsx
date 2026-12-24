@@ -8,7 +8,7 @@ import {
   ActiveStatusField,
   DisplayLabelField,
 } from "../components/RecordFields";
-import { useEffect, useId, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import {
   RecordStatusConfirmation,
   DirtySwitchDialog,
@@ -60,6 +60,7 @@ export function PositionsSection({
 }) {
   const [filter, setFilter] = useState<RecordFilter>("current");
   const [search, setSearch] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<{
     row: Position | null;
     data: PositionData;
@@ -102,7 +103,7 @@ export function PositionsSection({
     },
     refresh: refreshSources,
   });
-  // The weekly matrix can move a position while this editor is hidden.
+  // Another window can move a position while this editor is hidden.
   // Only advance a dirty draft's revision if no other field changed.
   const current = draft?.row;
   const latest = current && positions.find((p) => p.id === current.id);
@@ -190,7 +191,7 @@ export function PositionsSection({
     <section className="section" aria-labelledby="positions-title">
       <header className="section-header">
         <div>
-          <h2 id="positions-title">Positions</h2>
+          <h2 id="positions-title">All positions</h2>
           <p className="section-lede">Listed in board order.</p>
         </div>
         <div className="cluster">
@@ -208,6 +209,7 @@ export function PositionsSection({
         <label>
           Search
           <input
+            ref={searchInput}
             type="search"
             placeholder="Filter positions…"
             value={search}
@@ -227,6 +229,8 @@ export function PositionsSection({
             onClick={() => {
               setFilter("current");
               setSearch("");
+              // This button goes away with the filters.
+              searchInput.current?.focus();
             }}
           >
             Reset filters
@@ -285,7 +289,11 @@ export function PositionsSection({
                         <button
                           type="button"
                           className="btn btn-sm btn-quiet pc-order-btn"
-                          disabled={busy || positionsPending || activeIdx === 0}
+                          // Stays focusable while it waits and at the top, so
+                          // focus is not lost between moves.
+                          aria-disabled={
+                            busy || positionsPending || activeIdx === 0
+                          }
                           aria-label={`Move ${row.name} up`}
                           title="Move up in board order"
                           onClick={() => void movePosition(row, -1)}
@@ -295,7 +303,7 @@ export function PositionsSection({
                         <button
                           type="button"
                           className="btn btn-sm btn-quiet pc-order-btn"
-                          disabled={
+                          aria-disabled={
                             busy ||
                             positionsPending ||
                             activeIdx === activeOrdered.length - 1
@@ -340,9 +348,9 @@ export function PositionsSection({
               </div>
               <div className="fluent-card-body">
                 <p className="field-help">
-                  Positions appear in this order on the schedule board and
-                  weekly coverage matrix. Choose a position on the left to edit
-                  details, or use the ▲ / ▼ arrows to reorder immediately.
+                  Positions appear in this order on the schedule board and in
+                  Weekly needs. Choose a position on the left to edit details,
+                  or use the ▲ / ▼ arrows to reorder immediately.
                 </p>
                 {activeOrdered.length > 0 && (
                   <ol className="pc-overview-list">
@@ -434,7 +442,7 @@ function PositionForm({
   }
   useAnnouncement(
     orderConflict
-      ? `The weekly matrix changed the saved order to ${initial.sort_order}. Saving will use the number you entered.`
+      ? `The saved order changed to ${initial.sort_order}. Saving will use the number you entered.`
       : "",
     "assertive",
   );
@@ -503,14 +511,19 @@ function PositionForm({
           />
           {orderConflict && (
             <p className="span-all notice notice-warn">
-              The weekly matrix changed the saved order to {initial.sort_order}.
-              Saving will use the number you entered.{" "}
+              The saved order changed to {initial.sort_order}. Saving will use
+              the number you entered.{" "}
               <button
                 type="button"
                 className="btn-link"
-                onClick={() => {
+                onClick={(e) => {
                   setData({ ...data, sort_order: initial.sort_order });
                   setOrderConflict(false);
+                  // This button goes away with the notice. The sort order is
+                  // the form's only number field.
+                  e.currentTarget.form
+                    ?.querySelector<HTMLInputElement>('input[type="number"]')
+                    ?.focus();
                 }}
               >
                 Use saved order
