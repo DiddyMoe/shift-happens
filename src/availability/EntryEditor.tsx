@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ModalDialog } from "../components/ModalDialog";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import type { Employee } from "../lib/employees";
@@ -30,7 +30,7 @@ export function EntryEditor(props: EditorProps) {
       )}
       {confirmation && (
         <Confirmation
-          title={`Archive ${"entry_type" in confirmation ? "availability" : "PTO"} entry?`}
+          title={`Archive ${"entry_type" in confirmation ? "availability" : "time off"} entry?`}
           confirmLabel="Archive"
           busyLabel="Archiving…"
           danger
@@ -71,8 +71,17 @@ function EntryDrawer({
 }: EditorProps & { onRequestArchive: (dirty: boolean) => void }) {
   const closeRequest = useRef<(() => void) | null>(null);
   const { draft, busy, feedback, reload, save, close } = editor;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    // Every control is disabled during a save or reload, which drops focus. The
+    // title takes it, because Save can stay disabled while the dates are checked.
+    if (wasBusy.current && !busy && document.activeElement === document.body)
+      heading.current?.focus();
+    wasBusy.current = busy;
+  }, [busy]);
   if (!draft) return null;
-  const noun = "entry_type" in draft.data ? "availability" : "PTO";
+  const noun = "entry_type" in draft.data ? "availability" : "time off";
   const title = `${draft.row ? "Edit" : "New"} ${noun} entry`;
   return (
     <ModalDialog
@@ -84,7 +93,9 @@ function EntryDrawer({
       <div className="sheet-header">
         <div className="entry-sheet-heading">
           <div className="cluster">
-            <h2>{title}</h2>
+            <h2 ref={heading} tabIndex={-1}>
+              {title}
+            </h2>
             {draft.row && <RecordStatusTag record={draft.row} />}
           </div>
         </div>

@@ -1,8 +1,16 @@
-import { memo, useEffect, useMemo, useId, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
+import { useLocation } from "react-router";
 import { RecordStatusTag } from "../components/RecordStatusTag";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { useRecordMutation } from "../hooks/useRecordMutation";
 import {
   availabilityLabels,
   entryData,
@@ -16,11 +24,9 @@ import {
   type PtoStatus,
 } from "../lib/availabilityPto";
 import type { Employee } from "../lib/employees";
-import {
-  displayLocalDate,
-  displayLocalDateWithWeekday,
-} from "../lib/localDate";
+import { displayFriendlyDate } from "../lib/localDate";
 import { isActive } from "../lib/records";
+import { rangeText } from "../inbox/words";
 import { useAnnouncement } from "../lib/announce";
 import { HowItWorks, LoadError, RecordFeedback } from "../RecordControls";
 import { EntryEditor } from "./EntryEditor";
@@ -64,8 +70,11 @@ export const EntryPanel = memo(function EntryPanel({
   const [type, setType] = useState<AvailabilityType | "">("");
   const [status, setStatus] = useState<PtoStatus | "">("");
   const filterKey = JSON.stringify({ kind, filters, type, status });
-  const [page, setPage] = useState({ filterKey, offset: 0 });
-  if (page.filterKey !== filterKey) setPage({ filterKey, offset: 0 });
+  // Previous and Next keep the range they leave, so the pager, and focus on it,
+  // stay in place while the next page loads.
+  const [page, setPage] = useState({ filterKey, offset: 0, leaving: "" });
+  if (page.filterKey !== filterKey)
+    setPage({ filterKey, offset: 0, leaving: "" });
   const { offset } = page;
   // One extra record tells us whether Next is available without a count query.
   const pageRequest = { offset, limit: pageSize + 1 };
@@ -78,22 +87,36 @@ export const EntryPanel = memo(function EntryPanel({
   );
   // Archiving or editing the last matching row can empty the current page.
   if (offset && entries.currentData?.length === 0)
-    setPage({ filterKey, offset: Math.max(0, offset - pageSize) });
+    setPage({
+      filterKey,
+      offset: Math.max(0, offset - pageSize),
+      leaving: page.leaving,
+    });
   useOtherScreenChanges(entries.reload);
   const editor = useEntryEditor(entries.reload);
-  const quickAction = useRecordMutation();
-  const decision = usePtoDecision(quickAction.run, entries.reload);
+  const { draft, busy, feedback, setFeedback, setConfirmation } = editor;
+  const decision = usePtoDecision(editor.run, entries.reload);
   const lastDecision = decision.last;
+  // A dialog opened over the editor, such as the Inbox, can link to this same
+  // page. As on the timeline, the editor was for the view before the link, so
+  // it closes, unless a save still has to show its result there.
+  const { search } = useLocation();
+  const [lastSearch, setLastSearch] = useState(search);
+  if (search !== lastSearch) {
+    setLastSearch(search);
+    if (!busy) {
+      if (draft) editor.close();
+      setConfirmation(null);
+    }
+  }
   // No success message: the Undo row says what was decided.
   useAnnouncement(
     lastDecision
-      ? `${lastDecision.action === "approved" ? "Approved" : "Denied"} PTO for ${lastDecision.employeeName}.`
+      ? `${lastDecision.action === "approved" ? "Approved" : "Denied"} time off for ${lastDecision.employeeName}.`
       : "",
     "polite",
     lastDecision,
   );
-  const { draft, feedback, setFeedback, setConfirmation } = editor;
-  const busy = editor.busy || quickAction.busy;
   const titleId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const dialogOpen = !!draft || !!editor.confirmation;
@@ -108,8 +131,49 @@ export const EntryPanel = memo(function EntryPanel({
       heading.current?.focus();
     wasOpen.current = dialogOpen;
   }, [dialogOpen]);
-  const title = kind === "availability" ? "Availability" : "Time off (PTO)";
-  const noun = kind === "availability" ? "availability" : "PTO";
+  const tableBody = useRef<HTMLTableSectionElement>(null);
+  const pressed = useRef<{
+    button: HTMLButtonElement;
+    entryId: string;
+    index: number;
+  } | null>(null);
+  // Approve, Deny, Undo and Dismiss disappear once used, which would drop
+  // keyboard focus. The Edit button of the same row keeps the user's place, or
+  // of the row now there if a filter hides the decided one. A second Enter on
+  // Edit can't decide another request or undo this one.
+  useEffect(() => {
+    const press = pressed.current;
+    if (!press || busy || entries.loading) return;
+    pressed.current = null;
+    if (document.activeElement !== document.body) return;
+    if (press.button.isConnected || feedback?.failed) {
+      // Don't scroll the error away. A failed Undo also removes its button.
+      const target = press.button.isConnected ? press.button : heading.current;
+      target?.focus({ preventScroll: true });
+      return;
+    }
+    const shown = tableBody.current?.rows;
+    const found =
+      entries.data?.findIndex((row) => row.id === press.entryId) ?? -1;
+    const index =
+      found < 0 ? Math.min(press.index, (shown?.length ?? 0) - 1) : found;
+    const edit =
+      shown?.[index]?.querySelector<HTMLElement>("[data-edit-entry]");
+    (edit ?? heading.current)?.focus();
+  }, [busy, entries.loading, entries.data, lastDecision, feedback]);
+  /** `index` is the row's position, or -1 from the Undo bar. */
+  function rememberPress(
+    e: MouseEvent<HTMLButtonElement>,
+    entryId: string,
+    index: number,
+  ) {
+    // Only a click made from the keyboard has a click count of 0. Mouse users
+    // keep their place.
+    pressed.current =
+      e.detail === 0 ? { button: e.currentTarget, entryId, index } : null;
+  }
+  const title = kind === "availability" ? "Availability" : "Time off";
+  const noun = kind === "availability" ? "availability" : "time off";
 
   const names = useMemo(
     () => new Map(employees.map((e) => [e.id, e.display_name])),
@@ -137,30 +201,39 @@ export const EntryPanel = memo(function EntryPanel({
   const showEmployee = filters.employee_id === null;
   const rows = entries.data?.slice(0, pageSize) ?? null;
   const hasNext = (entries.data?.length ?? 0) > pageSize;
-  const showPagination =
-    rows && !entries.stale && !entries.error && (offset > 0 || hasNext);
-  const pageRange = !showPagination
-    ? ""
-    : rows.length === 1
-      ? `Entry ${offset + 1}`
-      : `Entries ${offset + 1}–${offset + rows.length}`;
+  const pageRange =
+    !rows || entries.stale || entries.error || !(offset > 0 || hasNext)
+      ? ""
+      : rows.length === 1
+        ? `Entry ${offset + 1}`
+        : `Entries ${offset + 1}–${offset + rows.length}`;
   useAnnouncement(pageRange);
-  const paginationBar = showPagination ? (
+  const loadingText =
+    !dateRangeInvalid && !entries.error && (!rows || entries.stale)
+      ? `Loading ${noun} entries…`
+      : "";
+  useAnnouncement(loadingText);
+  const pagerText = pageRange || (loadingText && page.leaving);
+  const canPage = !busy && !entries.loading;
+  const turnPage = (by: number) =>
+    setPage({ filterKey, offset: offset + by, leaving: pageRange });
+  const paginationBar = pagerText ? (
     <div className="toolbar avail-pager">
       <button
         type="button"
         className="btn btn-sm"
-        disabled={busy || entries.loading || !offset}
-        onClick={() => setPage({ filterKey, offset: offset - pageSize })}
+        // Stays focusable while loading and at either end, so focus is kept.
+        aria-disabled={!canPage || !offset}
+        onClick={() => canPage && offset > 0 && turnPage(-pageSize)}
       >
         Previous
       </button>
-      <span className="display">{pageRange}</span>
+      <span className="display">{pagerText}</span>
       <button
         type="button"
         className="btn btn-sm"
-        disabled={busy || entries.loading || !hasNext}
-        onClick={() => setPage({ filterKey, offset: offset + pageSize })}
+        aria-disabled={!canPage || !hasNext}
+        onClick={() => canPage && hasNext && turnPage(pageSize)}
       >
         Next
       </button>
@@ -175,7 +248,7 @@ export const EntryPanel = memo(function EntryPanel({
         label={
           kind === "availability"
             ? "What each availability type means"
-            : "What each PTO status means"
+            : "What Requested, Approved, Denied and Canceled mean"
         }
       >
         {kind === "availability" ? (
@@ -189,7 +262,7 @@ export const EntryPanel = memo(function EntryPanel({
               whole shift.
             </p>
             <p>
-              Unavailable, hard blocks, and approved PTO always override
+              Unavailable, hard blocks, and approved time off always override
               available and preferred times.
             </p>
           </>
@@ -199,7 +272,7 @@ export const EntryPanel = memo(function EntryPanel({
             <strong>Approved</strong> blocks overlapping shifts.{" "}
             <strong>Denied</strong> and <strong>Canceled</strong> don&rsquo;t
             affect scheduling. Entry status (Active/Inactive) is separate from
-            PTO status.
+            approval.
           </p>
         )}
         <p>
@@ -230,7 +303,7 @@ export const EntryPanel = memo(function EntryPanel({
           <div
             className="segmented"
             role="group"
-            aria-label="Filter by PTO status"
+            aria-label="Filter by approval"
           >
             {ptoFilterItems.map((item) => (
               <button
@@ -254,30 +327,30 @@ export const EntryPanel = memo(function EntryPanel({
           >
             {kind === "availability"
               ? "Add availability entry"
-              : "Add PTO entry"}
+              : "Add time off"}
           </button>
         </div>
       </div>
       {!draft && (
         <RecordFeedback
-          feedback={quickAction.feedback ?? feedback}
+          feedback={feedback}
           busy={busy}
           onReload={() => {
             setFeedback(null);
-            quickAction.setFeedback(null);
             entries.reload();
           }}
           reloadLabel="Reload entries"
         />
       )}
       {lastDecision && (
-        <div className="timeline-undo-bar">
+        <div className="avail-undo-bar">
           <span>
-            {lastDecision.action === "approved" ? "Approved" : "Denied"} PTO for{" "}
-            <strong>{lastDecision.employeeName}</strong> (
-            {lastDecision.entry.start_date === lastDecision.entry.end_date
-              ? displayLocalDate(lastDecision.entry.start_date)
-              : `${displayLocalDate(lastDecision.entry.start_date)} – ${displayLocalDate(lastDecision.entry.end_date)}`}
+            {lastDecision.action === "approved" ? "Approved" : "Denied"} time
+            off for <strong>{lastDecision.employeeName}</strong> (
+            {rangeText(
+              lastDecision.entry.start_date,
+              lastDecision.entry.end_date,
+            )}
             ).
           </span>
           <div className="cluster" style={{ gap: 6 }}>
@@ -285,7 +358,10 @@ export const EntryPanel = memo(function EntryPanel({
               type="button"
               className="btn btn-sm"
               disabled={busy}
-              onClick={decision.undo}
+              onClick={(e) => {
+                rememberPress(e, lastDecision.entry.id, -1);
+                decision.undo();
+              }}
             >
               Undo
             </button>
@@ -293,7 +369,10 @@ export const EntryPanel = memo(function EntryPanel({
               type="button"
               className="btn btn-quiet btn-sm"
               disabled={busy}
-              onClick={decision.dismiss}
+              onClick={(e) => {
+                rememberPress(e, lastDecision.entry.id, -1);
+                decision.dismiss();
+              }}
             >
               Dismiss
             </button>
@@ -304,9 +383,7 @@ export const EntryPanel = memo(function EntryPanel({
       {dateRangeInvalid ? null : entries.error ? (
         <LoadError message={entries.error} onRetry={entries.reload} />
       ) : rows === null || entries.stale ? (
-        <p className="status-line" role="status">
-          Loading {noun} entries…
-        </p>
+        <p className="status-line">{loadingText}</p>
       ) : rows.length === 0 ? (
         <div
           className={`empty avail-empty${entries.loading ? " is-refreshing" : ""}`}
@@ -327,18 +404,17 @@ export const EntryPanel = memo(function EntryPanel({
               <tr>
                 {showEmployee && <th scope="col">Employee</th>}
                 <th scope="col">
-                  {kind === "availability" ? "Type" : "PTO status"}
+                  {kind === "availability" ? "Type" : "Approval"}
                 </th>
                 <th scope="col">Dates</th>
                 <th scope="col">Time</th>
-                <th scope="col">Notes</th>
                 <th scope="col" className="actions">
                   <span className="visually-hidden">Actions</span>
                 </th>
               </tr>
             </thead>
-            <tbody>
-              {rows.map((row) => {
+            <tbody ref={tableBody}>
+              {rows.map((row, index) => {
                 const selected = draft?.row?.id === row.id;
                 const name = employeeName(row.employee_id);
                 const label =
@@ -388,23 +464,23 @@ export const EntryPanel = memo(function EntryPanel({
                     <td>
                       {singleDay ? (
                         <span className="display">
-                          {displayLocalDateWithWeekday(row.start_date)}
+                          {displayFriendlyDate(row.start_date)}
                         </span>
                       ) : (
                         <>
                           <span className="display">
-                            {displayLocalDateWithWeekday(row.start_date)}
+                            {displayFriendlyDate(row.start_date)}
                           </span>{" "}
                           –{" "}
                           <span className="display">
-                            {displayLocalDateWithWeekday(row.end_date)}
+                            {displayFriendlyDate(row.end_date)}
                           </span>
                         </>
                       )}
                     </td>
                     <td>
                       {row.is_full_day ? (
-                        "All day"
+                        <span className="avail-all-day">All day</span>
                       ) : (
                         <span className="cluster avail-window">
                           <span className="display">
@@ -414,16 +490,6 @@ export const EntryPanel = memo(function EntryPanel({
                         </span>
                       )}
                     </td>
-                    <td
-                      className="avail-notes-cell"
-                      title={row.notes ?? undefined}
-                    >
-                      {row.notes ? (
-                        row.notes
-                      ) : (
-                        <span className="avail-notes-empty">—</span>
-                      )}
-                    </td>
                     <td className="actions">
                       {canQuickTriage && (
                         <>
@@ -431,28 +497,30 @@ export const EntryPanel = memo(function EntryPanel({
                             className="btn btn-sm btn-primary"
                             type="button"
                             disabled={busy}
-                            onClick={() =>
-                              decision.decide(row, "approved", name, null)
-                            }
+                            onClick={(e) => {
+                              rememberPress(e, row.id, index);
+                              decision.decide(row, "approved", name, null);
+                            }}
                           >
                             Approve
                             <span className="visually-hidden">
                               {" "}
-                              PTO for {name}
+                              time off for {name}
                             </span>
                           </button>
                           <button
                             className="btn btn-sm"
                             type="button"
                             disabled={busy}
-                            onClick={() =>
-                              decision.decide(row, "denied", name, null)
-                            }
+                            onClick={(e) => {
+                              rememberPress(e, row.id, index);
+                              decision.decide(row, "denied", name, null);
+                            }}
                           >
                             Deny
                             <span className="visually-hidden">
                               {" "}
-                              PTO for {name}
+                              time off for {name}
                             </span>
                           </button>
                         </>
@@ -460,6 +528,7 @@ export const EntryPanel = memo(function EntryPanel({
                       <button
                         className="btn btn-sm"
                         type="button"
+                        data-edit-entry
                         disabled={busy}
                         onClick={() => choose(row)}
                       >
@@ -467,9 +536,7 @@ export const EntryPanel = memo(function EntryPanel({
                         <span className="visually-hidden">
                           {" "}
                           {label} entry for {name},{" "}
-                          {singleDay
-                            ? row.start_date
-                            : `${row.start_date} through ${row.end_date}`}
+                          {rangeText(row.start_date, row.end_date)}
                         </span>
                       </button>
                       {!row.archived_at && (

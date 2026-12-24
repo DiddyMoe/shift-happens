@@ -9,7 +9,7 @@ import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useLocalToday } from "../hooks/useLocalToday";
 import { ImpactPreview, Recurrence } from "./EntryReview";
 import { useImpact, useRecurrence } from "./useEntryReview";
-import { useBlocker, useNavigate } from "react-router";
+import { useBlocker, useLocation, useNavigate } from "react-router";
 import { DirtySwitchDialog } from "../RecordControls";
 import {
   useCallback,
@@ -33,7 +33,7 @@ import {
 } from "../lib/availabilityPto";
 import { type Employee } from "../lib/employees";
 import { isActive } from "../lib/records";
-import { displayLocalDateWithWeekday } from "../lib/localDate";
+import { displayFriendlyDate } from "../lib/localDate";
 import { useRevealOnMount } from "../lib/reveal";
 import { intervalPreview } from "./intervalPreview";
 import { useAnnouncement } from "../lib/announce";
@@ -49,7 +49,7 @@ const availabilityChipTone: Record<AvailabilityType, string> = {
 
 const ptoChipTone: Record<PtoStatus, string> = {
   requested: "is-warn",
-  approved: "is-danger",
+  approved: "is-block",
   denied: "is-muted",
   canceled: "is-muted",
 };
@@ -85,8 +85,7 @@ export function EntryForm({
   const [source, setSource] = useState(initial);
   const [data, setData] = useState(initial);
   const [endEdited, setEndEdited] = useState(false);
-  // A saved or reloaded entry replaces the form's values in place. The form
-  // stays mounted, so the button that was pressed keeps focus.
+  // A saved or reloaded entry replaces the form's values in place.
   if (source !== initial) {
     setSource(initial);
     setFollowing(false);
@@ -131,6 +130,8 @@ export function EntryForm({
     () => previewSeries(recurring!),
   );
   const occurrences = review.currentData;
+  const checkingDates = review.loading ? "Checking dates…" : "";
+  useAnnouncement(checkingDates);
   useAnnouncement(recurring && following ? review.error : "", "assertive");
   useAnnouncement(recurring && following && !canExtend ? EARLIER_DATE : "");
   const employeeNotice =
@@ -141,6 +142,7 @@ export function EntryForm({
         : `${employee?.display_name} is inactive or archived. Set Entry status to Inactive or choose an active employee.`;
   useAnnouncement(employeeNotice, "assertive");
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [closing, setClosing] = useState(false);
   // Review & approve opens a requested entry with approval preselected.
   const dirty =
@@ -208,8 +210,10 @@ export function EntryForm({
             blocker.reset?.();
           }}
           onDiscard={() => {
-            // A change of employee in the URL can leave this page mounted.
-            onCancel();
+            // A link to this same page closes the editor when the address
+            // changes. Closing it first would return focus to a cell or row
+            // that the link then replaces.
+            if (blocker.location?.pathname !== pathname) onCancel();
             blocker.proceed?.();
           }}
         />
@@ -253,7 +257,7 @@ export function EntryForm({
                   Changes to hours, type, status and notes apply to the dates
                   below. Earlier dates and individual exceptions stay unchanged.
                 </p>
-                {review.loading && <p role="status">Checking dates…</p>}
+                {checkingDates && <p>{checkingDates}</p>}
                 {review.error && (
                   <p>
                     {review.error}{" "}
@@ -271,7 +275,7 @@ export function EntryForm({
                   <div className="recurrence-dates" aria-label="Affected dates">
                     {occurrences.map((o) => (
                       <span className="tag" key={o.id}>
-                        {displayLocalDateWithWeekday(o.start_date)}
+                        {displayFriendlyDate(o.start_date)}
                       </span>
                     ))}
                   </div>
@@ -340,11 +344,11 @@ export function EntryForm({
               </div>
             ) : (
               <div className="entry-choice-group">
-                <span className="entry-choice-label">PTO status</span>
+                <span className="entry-choice-label">Approval</span>
                 <div
                   className="entry-pill-strip"
                   role="group"
-                  aria-label="PTO status"
+                  aria-label="Approval"
                 >
                   {(Object.entries(ptoLabels) as [PtoStatus, string][]).map(
                     ([value, label]) => (
@@ -536,7 +540,7 @@ export function EntryForm({
             >
               {busy
                 ? "Saving…"
-                : impact.waiting
+                : impact.checking
                   ? "Checking impact…"
                   : following
                     ? `Save ${occurrences?.length ?? 0} ${occurrences?.length === 1 ? "date" : "dates"}`
@@ -545,7 +549,7 @@ export function EntryForm({
                       : "status" in data &&
                           data.status === "approved" &&
                           data.active_status === "active"
-                        ? "Save approved PTO"
+                        ? "Save approved time off"
                         : `Save ${noun} entry`}
             </button>
           )}

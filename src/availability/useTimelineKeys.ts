@@ -9,6 +9,15 @@ interface Cursor {
   anchor: string | null;
 }
 
+/** The entries that cover a day. A bar is a button in its first day's cell, so
+ * it can start in an earlier cell of the row. */
+function barsOn(row: HTMLTableRowElement, column: number) {
+  return [...row.querySelectorAll<HTMLElement>("button[data-from]")].filter(
+    ({ dataset }) =>
+      Number(dataset.from) <= column && column <= Number(dataset.to),
+  );
+}
+
 export function useTimelineKeys(
   staff: readonly Employee[],
   days: readonly { date: string }[],
@@ -57,13 +66,19 @@ export function useTimelineKeys(
     // Dates start at column 0; the staff name before them is column -1.
     const c = cell.cellIndex - 1;
     if (c >= 0 && e.target !== cell) {
+      // Back to the day the bar was reached from, which can be a later one.
+      const day =
+        active.employee === staff[r]?.id
+          ? days.findIndex((d) => d.date === active.date)
+          : -1;
+      const column = day < 0 ? c : day;
       if (e.key === "Escape" || e.key === "F2") {
         e.preventDefault();
-        cell.focus();
+        rowElement.cells[column + 1]?.focus();
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const buttons = Array.from(cell.querySelectorAll("button"));
-        const n = buttons.indexOf(e.target as HTMLButtonElement);
+        const buttons = barsOn(rowElement, column);
+        const n = buttons.indexOf(e.target as HTMLElement);
         buttons[
           (n + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) %
             buttons.length
@@ -105,7 +120,7 @@ export function useTimelineKeys(
       case "F2":
         if (date === null) return;
         e.preventDefault();
-        cell.querySelector("button")?.focus();
+        barsOn(rowElement, c)[0]?.focus();
         return;
       case "Enter":
         // On the staff name, Enter follows its link.

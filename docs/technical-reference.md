@@ -723,19 +723,18 @@ The app calls a coverage template a **coverage plan** and a shift template a
 
 ## Availability and PTO
 
-- The timeline and list share the choice between PTO and availability, as
-  well as the availability type for new entries. Switching views keeps the
-  timeline's date and two- or four-week window while the page is open.
-  Availability starts as **Available**. The selected type applies to the add
-  button, dragging and keyboard entry. **Hard block** remains a separate choice.
-  The list has no separate type select: **Add availability entry** uses the
-  type filter when one is set and makes it the shared type, otherwise the last
-  type chosen.
-- Requested, active PTO rows in the list offer **Approve** and **Deny**. Both
-  use `usePtoDecision`, as do the timeline's **Deny** and Morning Triage, and
-  keep the last decision for **Undo**, which restores the request.
-- On the timeline, arrows move between people and days. Shift with Left or Right
-  selects dates for one person. Enter opens the selected kind of entry. F2
+- The calendar shows 1, 2, 4 or 6 weeks for everyone, with time off and
+  availability on the same rows. The kind is chosen for each new entry, both
+  after dragging across days and in the list. **Hard block** remains a separate
+  choice for availability.
+  A link with `employee=<id>&start=<YYYY-MM-DD>` opens the calendar at that day
+  for that person, even if the page is already open; the page then removes
+  `start` from the address. The names in the Inbox's time off requests use it.
+- Requests beside the calendar, rows in the list and the Inbox all offer
+  **Approve** and **Deny**, and **Undo** restores the request. An answered
+  request keeps its **Undo** until you leave the page or switch to the list.
+- On the calendar, arrows move between people and days. Shift with Left or Right
+  selects dates for one person. Enter adds an entry for the selected days. F2
   focuses existing entries, Up and Down switch entries and Escape returns to
   the cell. Staff names share the grid's single tab stop: Left from the first
   date reaches the name, and Enter there opens the employee.
@@ -746,12 +745,17 @@ The app calls a coverage template a **coverage plan** and a shift template a
   `availability_pto/series.rs` handles creation, preview and edits to the
   remaining dates. Saving rechecks the preview's ordered IDs, dates and
   revisions under the write lock. A changed series splits at the edited date.
-- **Review & approve** opens the PTO form. Affected shifts are read from
+- **Details** opens the PTO form. Affected shifts are read from
   non-archived drafts and finals for the selected employee. The query includes
   prior-night starts and checks actual, half-open civil intervals. A shift
   ending when PTO starts does not conflict. Closing an edited form or opening
   an affected shift prompts before discarding changes. Approval leaves
-  assignments intact.
+  assignments intact. The Inbox names the affected shifts and their dates but
+  offers no replacements, so it calls `get_pto_impact` with `countOnly`, which skips the replacement
+  options.
+- **Approve the N with nothing to move** takes only requests with no shift to
+  move that overlap neither a coworker's approved time off nor each other. Each
+  card keeps its own **Undo**.
 - PTO review lists shifts with no eligible replacement first. Each roster is
   evaluated separately. The count includes candidates who may need manager
   confirmation and excludes employees already working an overlapping shift.

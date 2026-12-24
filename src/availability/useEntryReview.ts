@@ -17,6 +17,7 @@ import {
   parseLocalDate,
 } from "../lib/localDate";
 
+import { ownName, periodLabelWithYear, periodOf } from "../year/yearPlan";
 import { lastTouchedDate } from "./intervalPreview";
 
 interface Impact extends Pick<
@@ -92,9 +93,9 @@ export function useImpact(
       labels.set(
         plan.id,
         [
-          plan.name,
+          ownName(plan),
+          periodLabelWithYear(periodOf(plan)),
           plan.status === "draft" ? "Draft" : "Final",
-          plan.start_date + " – " + plan.end_date,
           details.get(plan.id),
         ]
           .filter(Boolean)
@@ -128,16 +129,21 @@ export function useImpact(
     query.reload();
     approved.reload();
   });
+  // An unfinished form has nothing to check. Its required fields hold the save.
+  const waiting =
+    request?.status === "approved" &&
+    (query.currentData === null ||
+      (coworkerCount === undefined && approved.currentData === null));
   return {
     query,
     labels,
     approved,
     coworkerCount,
     visible: !!request,
-    waiting:
-      pto?.status === "approved" &&
-      (query.currentData === null ||
-        (coworkerCount === undefined && approved.currentData === null)),
+    /** An approval can't be saved until its impact is known. */
+    waiting,
+    /** False once a check fails, while the save still waits for a retry. */
+    checking: waiting && (query.loading || approved.loading),
   };
 }
 

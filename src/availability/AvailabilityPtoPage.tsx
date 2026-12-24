@@ -1,28 +1,39 @@
-import { useId, useMemo, useState } from "react";
-import { staffLabels, staffSearchIndex } from "../lib/staffLabels";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { RecordStatusTag } from "../components/RecordStatusTag";
+import { PeopleTabs } from "../components/PeopleTabs";
 import { useCommandQuery } from "../hooks/useCommandQuery";
+import { useLocalToday } from "../hooks/useLocalToday";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { panelProps, tabProps, useTablistKeys } from "../hooks/useTablistKeys";
-import type { AvailabilityType, EntryFilters } from "../lib/availabilityPto";
-import { employmentLabels, listEmployees } from "../lib/employees";
-import {
-  calendarMonthRange,
-  currentLocalCalendarMonth,
-  localToday,
-  moveDate,
-} from "../lib/localDate";
-import { isActive } from "../lib/records";
-import { LoadError, RecordFilterSelect } from "../RecordControls";
-import {
-  AvailabilityTimeline,
-  type TimelineDays,
-} from "./AvailabilityTimeline";
-import { EntryPanel } from "./EntryPanel";
 import { useAnnouncement } from "../lib/announce";
+import { listEmployees, type Employee } from "../lib/employees";
+import { moveDate, parseLocalDate } from "../lib/localDate";
+import type { PeriodWeeks } from "../lib/periods";
+import { isActive } from "../lib/records";
+import { staffLabels, staffSearchIndex } from "../lib/staffLabels";
+import { Popover } from "../Popover";
+import { LoadError } from "../RecordControls";
+import { EntryList, type ListChoices } from "./EntryList";
+import type { CalendarTarget } from "./TimeOffCalendar";
+import { TimeOffView } from "./TimeOffView";
+import {
+  daysFrom,
+  introText,
+  scheduleByDate,
+  weekWindow,
+} from "./timeOffWeeks";
+import { useHome } from "./useTimeOffData";
 
-const RANGE_ERROR = "“From” date must be on or before “To” date.";
+type RowFilter = "all" | "night" | "weekend";
+const rowFilters: readonly (readonly [RowFilter, string])[] = [
+  ["all", "Everyone"],
+  ["night", "Can work nights"],
+  ["weekend", "Can work weekends"],
+];
+const passes = (employee: Employee, filter: RowFilter) =>
+  filter === "all" ||
+  (filter === "night"
+    ? employee.can_work_night_shift
+    : employee.can_work_weekends);
 
 export function AvailabilityPto() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -39,394 +50,337 @@ export function AvailabilityPto() {
   );
   // An employee saved elsewhere shows here with its current name and status.
   useOtherScreenChanges(employees.reload);
-  const [mode, setMode] = useState<"timeline" | "list">("timeline");
-  const [newType, setNewType] = useState<AvailabilityType>("available");
-  const [newKind, setNewKind] = useState<"pto" | "availability">("pto");
-  const [timelineStart, setTimelineStart] = useState<string | null>(null);
-  const [horizon, setHorizon] = useState<TimelineDays>(14);
-  const onTabKeyDown = useTablistKeys(
-    ["availability", "pto"] as const,
-    newKind,
-    setNewKind,
-  );
-  const tabsId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const today = useLocalToday();
+  const {
+    home,
+    schedules,
+    schedulesKnown,
+    error: homeError,
+    reload,
+  } = useHome(today);
+
+  const [mode, setMode] = useState<"calendar" | "list">("calendar");
+  // Null follows the schedule the manager is working on.
+  const [date, setDate] = useState<string | null>(null);
+  const [weeks, setWeeks] = useState<PeriodWeeks | null>(null);
+  const [link, setLink] = useState<CalendarTarget | null>(null);
   const [staffSearch, setStaffSearch] = useState("");
+  const [rowFilter, setRowFilter] = useState<RowFilter>("all");
   const [activeOnly, setActiveOnly] = useState(true);
-  const [criteria, setFilters] = useState<Omit<EntryFilters, "employee_id">>({
-    filter: "current",
-    start_date: null,
-    end_date: null,
+  const [choices, setChoices] = useState<ListChoices>({
+    criteria: { filter: "current", start_date: null, end_date: null },
+    kind: "pto",
+    type: "available",
   });
 
-  const filters = useMemo(
-    () => ({ ...criteria, employee_id: employeeId }),
-    [criteria, employeeId],
-  );
+  // The Inbox links to a request's first day. The page may already be open.
+  const linkedStart = searchParams.get("start");
+  const [followedStart, setFollowedStart] = useState<string | null>(null);
+  if (linkedStart !== followedStart) {
+    setFollowedStart(linkedStart);
+    if (linkedStart !== null && parseLocalDate(linkedStart).ok) {
+      setMode("calendar");
+      setDate(linkedStart);
+      setStaffSearch("");
+      setRowFilter("all");
+      setLink(employeeId ? { employeeId, date: linkedStart } : null);
+    }
+  }
+  // Removed once read, so the same link works again and the address doesn't
+  // bring back an old date.
+  useEffect(() => {
+    if (linkedStart === null) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("start");
+    setSearchParams(next, { replace: true });
+  }, [linkedStart, searchParams, setSearchParams]);
 
   const list = useMemo(
     () => (employees.data ? staffLabels(employees.data).employees() : null),
     [employees.data],
   );
+  const loadingText = employees.error
+    ? ""
+    : list === null
+      ? "Loading employees…"
+      : home === null
+        ? "Loading the schedule…"
+        : "";
+  useAnnouncement(loadingText);
   const chosen =
     employeeId === null ? null : list?.find((e) => e.id === employeeId);
-  // A list search narrows the picker, not the employee selected for review.
-  // On the timeline a new search replaces that single-person view.
-  const pinned = mode === "timeline" && filters.employee_id !== null;
-  const query = pinned ? "" : staffSearch;
   const findStaff = useMemo(() => staffSearchIndex(list ?? []), [list]);
-  const visibleStaff = useMemo(() => {
-    if (pinned) return chosen ? [chosen] : [];
-    const matches = findStaff(query);
-    return activeOnly
-      ? matches.filter((e) => e === chosen || isActive(e))
-      : matches;
-  }, [findStaff, query, activeOnly, pinned, chosen]);
+  const visibleStaff = useMemo(
+    () =>
+      // The chosen person stays, so neither a search nor a filter hides them.
+      findStaff(staffSearch).filter(
+        (e) =>
+          e === chosen ||
+          ((!activeOnly || isActive(e)) &&
+            (mode === "list" || passes(e, rowFilter))),
+      ),
+    [findStaff, staffSearch, activeOnly, rowFilter, mode, chosen],
+  );
+  const rows = useMemo(
+    () =>
+      chosen && !visibleStaff.includes(chosen)
+        ? [chosen, ...visibleStaff]
+        : visibleStaff,
+    [chosen, visibleStaff],
+  );
 
-  const dateRangeInvalid =
-    filters.start_date !== null &&
-    filters.end_date !== null &&
-    filters.start_date > filters.end_date;
-  useAnnouncement(dateRangeInvalid ? RANGE_ERROR : "");
+  const view = useMemo(
+    () => home && weekWindow(home, date ?? home.anchor, weeks ?? home.weeks),
+    [home, date, weeks],
+  );
+  const days = useMemo(
+    () => (view ? daysFrom(view.start, view.weeks * 7) : []),
+    [view],
+  );
+  const intro = useMemo(
+    () =>
+      home
+        ? introText(
+            home,
+            days,
+            schedulesKnown
+              ? scheduleByDate(
+                  days.map((day) => day.date),
+                  schedules,
+                  home.schedule,
+                )
+              : null,
+            today,
+          )
+        : "",
+    [home, days, schedules, schedulesKnown, today],
+  );
+  const first = days[0]?.date ?? "";
+  const last = days.at(-1)?.date ?? "";
+  const atHome =
+    !home ||
+    (home.schedule
+      ? first <= home.schedule.end_date && last >= home.schedule.start_date
+      : first <= today && last >= today);
 
-  const allSelected = filters.employee_id === null;
+  const resetRows = useCallback(() => {
+    setStaffSearch("");
+    setRowFilter("all");
+  }, []);
+  const filtered = rowFilter !== "all" || !activeOnly;
+  const nobody = list?.length === 0;
 
   return (
-    <section className="page" aria-labelledby="page-title">
-      <header className="page-header">
-        <div className="page-heading">
-          <h1 id="page-title">Availability &amp; PTO</h1>
-          <p className="page-lede">
-            Track when staff can work, spot PTO overlaps, and approve or deny
-            time off.
+    <section
+      className={`page time-off${mode === "calendar" ? " is-calendar" : ""}`}
+      aria-labelledby="page-title"
+    >
+      <PeopleTabs />
+      <header className="view-head">
+        <div>
+          <h1 id="page-title" ref={heading} tabIndex={-1}>
+            Time off
+          </h1>
+          <p>
+            {nobody
+              ? "Who is away, and who has asked to be."
+              : mode === "list"
+                ? "Every entry on record: time off, days people cannot work and extra days they can."
+                : intro || "\u00a0"}
+            {!nobody && mode === "calendar" && !atHome && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="off-back"
+                  onClick={() => {
+                    setDate(null);
+                    heading.current?.focus();
+                  }}
+                >
+                  {home?.schedule ? "Back to the schedule" : "Back to today"}
+                </button>
+              </>
+            )}
           </p>
         </div>
-        <div className="page-actions">
-          <div className="segmented" role="group" aria-label="View mode">
-            <button
-              type="button"
-              aria-pressed={mode === "timeline"}
-              onClick={() => setMode("timeline")}
-            >
-              Timeline
-            </button>
-            <button
-              type="button"
-              aria-pressed={mode === "list"}
-              onClick={() => setMode("list")}
-            >
-              List
-            </button>
-          </div>
-          <Link
-            className="btn"
-            to={
-              chosen
-                ? `/employees?employee=${encodeURIComponent(chosen.id)}${chosen.archived_at ? "&show=archived" : ""}`
-                : "/employees"
-            }
-          >
-            {chosen
-              ? `${chosen.archived_at ? "View" : "Edit"} ${chosen.display_name} →`
-              : "Manage employees"}
-          </Link>
+        <div className="push off-tools">
+          {mode === "calendar" && list && list.length > 0 && (
+            <>
+              {chosen && (
+                <button
+                  type="button"
+                  className="btn btn-quiet off-chosen"
+                  aria-label={`Stop highlighting ${chosen.display_name}`}
+                  title="Stop highlighting"
+                  onClick={() => {
+                    setLink(null);
+                    chooseEmployee(null);
+                    heading.current?.focus();
+                  }}
+                >
+                  {chosen.display_name} ✕
+                </button>
+              )}
+              <GoToDate onGo={setDate} />
+              <Popover
+                label={filtered ? "Filter, on" : "Filter"}
+                className={`btn${filtered ? " is-on" : ""}`}
+                panelLabel="Which people to show"
+                panelClassName="off-filter"
+              >
+                <fieldset>
+                  <legend>Show</legend>
+                  {rowFilters.map(([value, text]) => (
+                    <label key={value}>
+                      <input
+                        type="radio"
+                        name="off-rows"
+                        checked={rowFilter === value}
+                        onChange={() => setRowFilter(value)}
+                      />
+                      {text}
+                    </label>
+                  ))}
+                </fieldset>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!activeOnly}
+                    onChange={(event) => setActiveOnly(!event.target.checked)}
+                  />
+                  Also people who are not active
+                </label>
+              </Popover>
+            </>
+          )}
+          {!nobody && (
+            <div className="segmented" role="group" aria-label="View">
+              <button
+                type="button"
+                aria-pressed={mode === "calendar"}
+                onClick={() => setMode("calendar")}
+              >
+                Calendar
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === "list"}
+                onClick={() => {
+                  // The calendar does not go back to an old link afterwards.
+                  setLink(null);
+                  setMode("list");
+                }}
+              >
+                List
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
       {employees.error && (
-        <LoadError message={employees.error} onRetry={employees.reload} />
+        <LoadError
+          message={`The staff list couldn’t be loaded. ${employees.error}`}
+          onRetry={employees.reload}
+        />
       )}
-      {list === null ? (
-        !employees.error && (
-          <p className="status-line" role="status">
-            Loading employees…
-          </p>
-        )
-      ) : (
-        <>
-          {list.length === 0 && (
-            <div className="notice notice-warn">
-              <p>Add an employee before entering availability or PTO.</p>
-            </div>
-          )}
-          {mode === "timeline" ? (
-            <AvailabilityTimeline
-              start={timelineStart}
-              setStartDate={setTimelineStart}
-              horizon={horizon}
-              setHorizon={setHorizon}
-              newType={newType}
-              setNewType={setNewType}
-              setNewKind={setNewKind}
-              employees={visibleStaff}
-              allEmployees={list}
-              selectedEmployeeId={filters.employee_id}
-              selectedEmployeeName={chosen?.display_name ?? null}
-              staffSearch={query}
-              onStaffSearchChange={(value) => {
-                setStaffSearch(value);
-                if (pinned) chooseEmployee(null);
+      {homeError && mode === "calendar" && (
+        <LoadError
+          message={`The schedules couldn’t be loaded. ${homeError}`}
+          onRetry={reload}
+        />
+      )}
+      {loadingText && <p className="status-line">{loadingText}</p>}
+      {nobody && (
+        <div className="empty">
+          <h2>No staff yet</h2>
+          <p>Add your staff first. Then their time off goes here.</p>
+          <Link className="btn btn-primary" to="/employees">
+            Go to Staff
+          </Link>
+        </div>
+      )}
+      {list &&
+        !nobody &&
+        (mode === "list" ? (
+          <EntryList
+            employees={list}
+            chosen={chosen}
+            employeeId={employeeId}
+            chooseEmployee={chooseEmployee}
+            visibleStaff={rows}
+            staffSearch={staffSearch}
+            setStaffSearch={setStaffSearch}
+            activeOnly={activeOnly}
+            setActiveOnly={setActiveOnly}
+            choices={choices}
+            setChoices={setChoices}
+          />
+        ) : (
+          home &&
+          view && (
+            <TimeOffView
+              today={today}
+              home={home}
+              schedules={schedules}
+              schedulesKnown={schedulesKnown}
+              view={view}
+              staff={list}
+              visible={rows}
+              highlightedId={chosen?.id ?? null}
+              link={link}
+              search={staffSearch}
+              onSearch={setStaffSearch}
+              onWeeks={setWeeks}
+              onWeek={(start) => {
+                // A tile of a long view opens that one week.
+                if (view.weeks > 2) setWeeks(1);
+                setDate(start);
               }}
-              activeOnly={activeOnly}
-              onActiveOnlyChange={setActiveOnly}
-              onClearSelectedEmployee={() => {
-                setStaffSearch("");
-                chooseEmployee(null);
+              onPage={(direction) =>
+                setDate(
+                  moveDate(date ?? home.anchor, direction * view.step * 7) ||
+                    date,
+                )
+              }
+              onShow={(employee, start) => {
+                if (!rows.some((e) => e.id === employee)) resetRows();
+                if (start) setDate(start);
+              }}
+              onShowAll={() => {
+                resetRows();
+                if (!list.some(isActive)) setActiveOnly(false);
               }}
             />
-          ) : (
-            <>
-              <div
-                className="toolbar"
-                role="group"
-                aria-label="Date and status filters"
-              >
-                <label>
-                  From
-                  <input
-                    type="date"
-                    min="0001-01-01"
-                    max="9999-12-31"
-                    value={filters.start_date ?? ""}
-                    onChange={(e) => {
-                      const nextStart = e.target.value || null;
-                      setFilters((f) => ({
-                        ...f,
-                        start_date: nextStart,
-                        end_date:
-                          nextStart && f.end_date && f.end_date < nextStart
-                            ? nextStart
-                            : f.end_date,
-                      }));
-                    }}
-                  />
-                </label>
-                <label>
-                  To
-                  <input
-                    type="date"
-                    min={filters.start_date ?? "0001-01-01"}
-                    max="9999-12-31"
-                    value={filters.end_date ?? ""}
-                    onChange={(e) =>
-                      setFilters((f) => ({
-                        ...f,
-                        end_date: e.target.value || null,
-                      }))
-                    }
-                  />
-                </label>
-                <RecordFilterSelect
-                  label="Status"
-                  value={filters.filter}
-                  onChange={(filter) => setFilters((f) => ({ ...f, filter }))}
-                />
-                <div
-                  className="pill-row avail-date-presets"
-                  role="group"
-                  aria-label="Quick date filters"
-                >
-                  <button
-                    type="button"
-                    className="pill"
-                    aria-pressed={
-                      filters.start_date === localToday() &&
-                      filters.end_date === null
-                    }
-                    onClick={() =>
-                      setFilters((f) => ({
-                        ...f,
-                        start_date: localToday(),
-                        end_date: null,
-                      }))
-                    }
-                  >
-                    Upcoming
-                  </button>
-                  <button
-                    type="button"
-                    className="pill"
-                    onClick={() => {
-                      const range = calendarMonthRange(
-                        currentLocalCalendarMonth(),
-                      );
-                      if (range.ok) {
-                        setFilters((f) => ({
-                          ...f,
-                          start_date: range.value.start_date,
-                          end_date: range.value.end_date,
-                        }));
-                      }
-                    }}
-                  >
-                    This month
-                  </button>
-                  <button
-                    type="button"
-                    className="pill"
-                    onClick={() => {
-                      const today = localToday();
-                      setFilters((f) => ({
-                        ...f,
-                        start_date: today,
-                        end_date: moveDate(today, 30) || null,
-                      }));
-                    }}
-                  >
-                    Next 30 days
-                  </button>
-                  {(filters.start_date || filters.end_date) && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-quiet"
-                      onClick={() =>
-                        setFilters((f) => ({
-                          ...f,
-                          start_date: null,
-                          end_date: null,
-                        }))
-                      }
-                    >
-                      All dates
-                    </button>
-                  )}
-                </div>
-              </div>
-              {dateRangeInvalid && (
-                <p className="notice notice-warn">{RANGE_ERROR}</p>
-              )}
-
-              <div className="split">
-                <div className="split-list">
-                  <div className="avail-staff-filter">
-                    <input
-                      type="search"
-                      placeholder="Search staff…"
-                      aria-label="Search staff"
-                      value={staffSearch}
-                      onChange={(e) => setStaffSearch(e.target.value)}
-                    />
-                    <label className="avail-active-toggle">
-                      <input
-                        type="checkbox"
-                        checked={activeOnly}
-                        onChange={(e) => setActiveOnly(e.target.checked)}
-                      />
-                      <span>Active staff only</span>
-                    </label>
-                  </div>
-                  <p className="split-list-header">
-                    <span>
-                      <span className="display">{visibleStaff.length}</span>{" "}
-                      {visibleStaff.length === 1 ? "employee" : "employees"}
-                    </span>
-                  </p>
-                  <ul className="record-list" aria-label="Show entries for">
-                    <li>
-                      <button
-                        className={`record-item${allSelected ? " is-selected" : ""}`}
-                        type="button"
-                        aria-current={allSelected ? "true" : undefined}
-                        onClick={() => chooseEmployee(null)}
-                      >
-                        <span className="record-title">All staff</span>
-                        <span className="record-meta">
-                          Entries across all employees
-                        </span>
-                      </button>
-                    </li>
-                    {visibleStaff.map((e) => {
-                      const selected = filters.employee_id === e.id;
-                      return (
-                        <li key={e.id}>
-                          <button
-                            className={`record-item${selected ? " is-selected" : ""}`}
-                            type="button"
-                            aria-current={selected ? "true" : undefined}
-                            onClick={() => chooseEmployee(e.id)}
-                          >
-                            <span className="record-title">
-                              {e.display_name}
-                              <RecordStatusTag record={e} />
-                            </span>
-                            <span className="record-meta">
-                              {employmentLabels[e.employment_type]}
-                              {e.requires_explicit_availability
-                                ? " · needs availability"
-                                : !e.can_work_weekdays &&
-                                  " · needs weekday availability"}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-
-                <div className="split-detail">
-                  <div className="detail-header">
-                    <div>
-                      <h2>
-                        {chosen === null
-                          ? "All staff"
-                          : (chosen?.display_name ?? "Employee unavailable")}
-                      </h2>
-                    </div>
-                    {chosen && <RecordStatusTag record={chosen} />}
-                  </div>
-
-                  <div
-                    className="tabs"
-                    role="tablist"
-                    aria-label="Availability and PTO sections"
-                    onKeyDown={onTabKeyDown}
-                  >
-                    <button
-                      type="button"
-                      className="tab"
-                      {...tabProps(
-                        newKind === "availability",
-                        `${tabsId}-availability`,
-                      )}
-                      onClick={() => setNewKind("availability")}
-                    >
-                      Availability
-                    </button>
-                    <button
-                      type="button"
-                      className="tab"
-                      {...tabProps(newKind === "pto", `${tabsId}-pto`)}
-                      onClick={() => setNewKind("pto")}
-                    >
-                      Time off (PTO)
-                    </button>
-                  </div>
-
-                  <div
-                    className="tab-panel"
-                    {...panelProps(`${tabsId}-${newKind}`)}
-                  >
-                    <EntryPanel
-                      key={newKind}
-                      kind={newKind}
-                      newType={newType}
-                      setNewType={setNewType}
-                      employees={list}
-                      defaultEmployeeId={
-                        chosen?.id ??
-                        (allSelected && visibleStaff.length === 1
-                          ? (visibleStaff[0]?.id ?? "")
-                          : "")
-                      }
-                      filters={filters}
-                      dateRangeInvalid={dateRangeInvalid}
-                    />
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-        </>
-      )}
+          )
+        ))}
     </section>
+  );
+}
+
+/** Years outside this range are a year still being typed. */
+const EARLIEST = "2000-01-01";
+const LATEST = "2100-12-31";
+
+function GoToDate({ onGo }: { onGo: (date: string) => void }) {
+  const [typed, setTyped] = useState("");
+  return (
+    <label className="off-go">
+      Go to
+      <input
+        type="date"
+        min={EARLIEST}
+        max={LATEST}
+        value={typed}
+        onChange={(event) => {
+          const { value } = event.target;
+          setTyped(value);
+          if (value >= EARLIEST && value <= LATEST) onGo(value);
+        }}
+        onBlur={() => setTyped("")}
+      />
+    </label>
   );
 }

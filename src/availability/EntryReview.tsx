@@ -1,6 +1,6 @@
 import { displayShiftInterval } from "../lib/localDateTime";
 import {
-  displayLocalDateWithWeekday,
+  displayFriendlyDate,
   localWeekday,
   parseLocalDate,
 } from "../lib/localDate";
@@ -45,25 +45,31 @@ export function ImpactPreview({
       (windows && overlappingCoworkers(data, windows, editedId)))
     : null;
   useAnnouncement(shifts ? impactSummary(shifts, count, !!approved.error) : "");
+  const checking =
+    !impact.visible || query.error
+      ? ""
+      : !shifts
+        ? "Checking shifts and possible replacements…"
+        : count === null && !approved.error
+          ? "Checking approved time off…"
+          : "";
+  useAnnouncement(checking);
   if (!impact.visible) return null;
   if (query.error)
     return <LoadError message={query.error} onRetry={query.reload} />;
-  if (!query.currentData)
-    return <p role="status">Checking shifts and possible replacements…</p>;
+  if (!query.currentData) return <p>{checking}</p>;
   return (
     <section className="roster-review">
       <div className="impact-overlap-row">
         {approved.error ? (
           <LoadError message={approved.error} onRetry={approved.reload} />
         ) : count === null ? (
-          <span className="summary-line" role="status">
-            Checking approved PTO…
-          </span>
+          <span className="summary-line">{checking}</span>
         ) : (
           <span className={count > 0 ? "tag tag-warn" : "tag tag-ok"}>
             {count === 0
-              ? "No coworker PTO overlap"
-              : `${count} ${count === 1 ? "coworker" : "coworkers"} on overlapping approved PTO`}
+              ? "No coworker is off then"
+              : `${count} ${count === 1 ? "coworker" : "coworkers"} off at the same time`}
           </span>
         )}
       </div>
@@ -78,7 +84,7 @@ export function ImpactPreview({
   );
 }
 
-/** One spoken line for the review below; waits for the PTO overlap count. */
+/** One spoken line for the review below; waits for the count of coworkers off. */
 function impactSummary(
   shifts: NonNullable<ReturnType<typeof useImpact>["query"]["data"]>["shifts"],
   coworkers: number | null,
@@ -89,8 +95,8 @@ function impactSummary(
     coworkers === null
       ? ""
       : coworkers === 0
-        ? "No coworker PTO overlap. "
-        : `${coworkers} ${coworkers === 1 ? "coworker" : "coworkers"} on overlapping approved PTO. `;
+        ? "No coworker is off then. "
+        : `${coworkers} ${coworkers === 1 ? "coworker" : "coworkers"} off at the same time. `;
   const withoutCover = shifts.filter((a) => a.replacements?.count === 0).length;
   return `${overlap}${shifts.length} affected ${shifts.length === 1 ? "shift" : "shifts"}${withoutCover > 0 ? `, ${withoutCover} with no replacement` : ""}.`;
 }
@@ -367,7 +373,7 @@ const RecurrenceDates = memo(function RecurrenceDates({
               setSkip(next);
             }}
           />
-          {displayLocalDateWithWeekday(date)}
+          {displayFriendlyDate(date)}
         </label>
       ))}
     </div>

@@ -76,7 +76,7 @@ export function useEntryEditor(refresh: () => void) {
     following?: readonly Occurrence[],
   ) {
     const series = following ?? dates;
-    const label = "entry_type" in data ? "Availability" : "PTO";
+    const label = "entry_type" in data ? "Availability" : "Time off";
     void run(() => saveEntry(draft?.row ?? null, data, dates, following), {
       success: series
         ? `${following ? "Updated" : "Saved"} availability for ${series.length} ${series.length === 1 ? "date" : "dates"}.`
@@ -95,7 +95,7 @@ export function useEntryEditor(refresh: () => void) {
       success:
         "entry_type" in confirmation
           ? "Availability entry archived."
-          : "PTO entry archived.",
+          : "Time off entry archived.",
       onSuccess: () => {
         setConfirmation(null);
         close();
@@ -149,7 +149,7 @@ export function usePtoDecision(
     if (!last) return;
     const restored = { ...entryData(last.entry), status: "requested" as const };
     void run(() => updatePto(last.entry, restored), {
-      success: `Restored PTO request for ${last.employeeName}.`,
+      success: `Restored the time off request for ${last.employeeName}.`,
       onSuccess: () => {
         setLast(null);
         refresh();
