@@ -441,11 +441,6 @@
     z-index: 2;
     box-shadow: 0 3px 8px rgb(0 0 0 / 0.14);
   }
-  /* The details card opens inside its cell. Lift the cell so the card covers
-     the day header, at the level the card has in other rows. */
-  .board-table tr.is-open-row > td:has(.magnet-hover-card) {
-    z-index: 18;
-  }
   .board-table:is(.is-horizon-1w, .is-horizon-2w)
     tr.is-open-row:not(.is-open-collapsed)
     .board-cell {
@@ -519,13 +514,6 @@
     left: 0;
     z-index: 4;
     box-shadow: 0 3px 8px rgb(0 0 0 / 0.14);
-  }
-  /* Stay above a lifted cell, so a shift scrolled under the label stays
-     covered. Magnet.tsx closes the details of a covered shift. */
-  .board-table:is(.is-horizon-1w, .is-horizon-2w)
-    tr.is-open-row:has(.magnet-hover-card)
-    > th[scope="row"] {
-    z-index: 19;
   }
   .board-cell {
     display: grid;

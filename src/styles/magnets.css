@@ -215,7 +215,6 @@
     box-shadow: var(--overlay-shadow);
     font-size: 12px;
     font-weight: 400;
-    text-align: left;
     line-height: 1.45;
     overflow-wrap: anywhere;
     pointer-events: none;
@@ -229,8 +228,10 @@
       opacity: 1;
     }
   }
-  .board-table:has(.magnet.is-dragging) .magnet-hover-card {
-    display: none;
+  @media print {
+    .magnet-hover-card {
+      display: none;
+    }
   }
   .magnet-hover-date {
     color: var(--ink-2);

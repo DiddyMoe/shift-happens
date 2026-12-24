@@ -5,7 +5,9 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   initials,
   boardShiftClock,
@@ -62,20 +64,24 @@ export function NoteIcon() {
   );
 }
 
-// Mount only the active card's details. A full board can contain hundreds of shifts.
+// Mount only the active card's details. A full board can contain hundreds of
+// shifts. They sit outside the table, because anything added inside a cell
+// makes the browser lay out every row of it again.
 function ShiftDetails({
   id,
+  anchor,
   children,
   dismiss,
 }: {
   id: string;
+  anchor: RefObject<HTMLDivElement | null>;
   children: React.ReactNode;
   dismiss: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const card = ref.current;
-    const wrap = card?.parentElement;
+    const wrap = anchor.current;
     if (!card || !wrap) return;
     let frame = 0;
     function position() {
@@ -120,19 +126,22 @@ function ShiftDetails({
       }
     }
     window.addEventListener("keydown", escape, true);
+    window.addEventListener("dragstart", dismiss);
     window.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", reposition);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("dragstart", dismiss);
       window.removeEventListener("scroll", reposition, true);
       window.removeEventListener("resize", reposition);
     };
-  }, [dismiss]);
-  return (
+  }, [anchor, dismiss]);
+  return createPortal(
     <div ref={ref} id={id} role="tooltip" className="magnet-hover-card">
       {children}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -204,6 +213,7 @@ export const Magnet = memo(function Magnet({
 }) {
   const [showDetails, setShowDetails] = useState(false);
   const tooltipId = useId();
+  const wrap = useRef<HTMLDivElement>(null);
   const open = !isPreview && isOpen(assignment);
   const noteText = assignment.notes?.trim() ?? "";
   const hasNote = Boolean(noteText);
@@ -487,6 +497,7 @@ export const Magnet = memo(function Magnet({
 
   return (
     <div
+      ref={wrap}
       className={byTime ? "sb-card-wrap" : "magnet-wrap"}
       onMouseEnter={(event) => {
         if (!event.buttons && !(stamping && ring === "changed"))
@@ -496,7 +507,11 @@ export const Magnet = memo(function Magnet({
     >
       {buttonEl}
       {showDetails && !isDragging && (
-        <ShiftDetails id={tooltipId} dismiss={() => setShowDetails(false)}>
+        <ShiftDetails
+          id={tooltipId}
+          anchor={wrap}
+          dismiss={() => setShowDetails(false)}
+        >
           <div className="magnet-hover-head">
             <strong>
               {positionWithSlot(assignment)} · {open ? "Open shift" : staffName}
