@@ -71,10 +71,13 @@
     background: var(--open-fill);
   }
   .stamp[aria-pressed="true"] {
-    outline: 1px solid var(--on-highlight);
     border: 1.5px solid var(--on-highlight);
     background: var(--highlight);
     color: var(--on-highlight);
+  }
+  /* With focus on it, the usual ring shows instead. */
+  .stamp[aria-pressed="true"]:not(:focus-visible) {
+    outline: 1px solid var(--on-highlight);
   }
   .stamp.is-placed {
     border: 1.5px solid var(--rule);
