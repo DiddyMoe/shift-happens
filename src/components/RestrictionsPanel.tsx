@@ -14,6 +14,7 @@ import {
   useDeferredValue,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -116,10 +117,16 @@ export function RestrictionsPanel<
   // choice shows here first and goes into the URL after.
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [seenLinkedId, setSeenLinkedId] = useState(linkedId);
+  const mutation = useRecordMutation();
   if (linkedId !== seenLinkedId) {
     setSeenLinkedId(linkedId);
     setChosenId(null);
+    // The last message was about the person shown before.
+    mutation.setFeedback(null);
     if (linkedId) setMode("employee");
+    // Back leads from a person to the table. Choosing nobody in the picker
+    // sets chosenId to "" first, and stays on "One person".
+    else if (chosenId === null) setMode("matrix");
   }
   const employeeId = chosenId ?? linkedId;
   const linkTo = useEffectEvent((id: string) => {
@@ -140,7 +147,6 @@ export function RestrictionsPanel<
     targets.reload();
   }
   useOtherScreenChanges(reload);
-  const mutation = useRecordMutation();
   const error = employees.error || targets.error;
   const staff = useMemo(
     () => staffLabels(employees.data ?? []).employees(),
@@ -179,6 +185,16 @@ export function RestrictionsPanel<
     },
     [focusAfterRender],
   );
+  // Going Back to the matrix takes the picker away. The cleanup of a layout
+  // effect asks in time for the focus move of the same render.
+  const everyoneButton = useRef<HTMLButtonElement>(null);
+  const leaveEmployee = useCallback(
+    () => focusAfterRender(() => everyoneButton.current, true),
+    [focusAfterRender],
+  );
+  useLayoutEffect(() => {
+    if (mode === "employee") return leaveEmployee;
+  }, [mode, leaveEmployee]);
 
   function switchMode(next: "matrix" | "employee") {
     if (mode === next) return;
@@ -206,6 +222,7 @@ export function RestrictionsPanel<
         </div>
         <div className="segmented" role="group" aria-label="Who to show">
           <button
+            ref={everyoneButton}
             type="button"
             aria-pressed={mode === "matrix"}
             onClick={() => switchMode("matrix")}
