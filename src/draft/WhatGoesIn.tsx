@@ -125,7 +125,13 @@ function Shifts({ ready }: { ready: GenerationReadiness }) {
   );
 }
 
-function People({ ready }: { ready: GenerationReadiness }) {
+interface Named {
+  ready: GenerationReadiness;
+  /** What to call each active person in a list. */
+  names: ReadonlyMap<string, string>;
+}
+
+function People({ ready, names }: Named) {
   const staff = ready.active_employee_count;
   const nights = ready.night_employees;
   if (staff === 0)
@@ -153,13 +159,13 @@ function People({ ready }: { ready: GenerationReadiness }) {
           ? "No night shifts on these dates"
           : nights.length === staff
             ? "Everyone can work nights"
-            : `${nights.length} can work nights: ${peopleList(nights)}`}
+            : `${nights.length} can work nights: ${peopleList(nights, names)}`}
       </span>
     </Item>
   );
 }
 
-function TimeOff({ ready }: { ready: GenerationReadiness }) {
+function TimeOff({ ready, names }: Named) {
   const {
     approved_time_off: approved,
     requested_time_off: requested,
@@ -177,7 +183,7 @@ function TimeOff({ ready }: { ready: GenerationReadiness }) {
       >
         <span>
           {approved.entry_count > 0
-            ? `${peopleList(approved.employees)}. No shifts on those days`
+            ? `${peopleList(approved.employees, names)}. No shifts on those days`
             : requested.entry_count === 0
               ? (requestsElsewhere(elsewhere) ?? "No requests are waiting")
               : null}
@@ -193,8 +199,8 @@ function TimeOff({ ready }: { ready: GenerationReadiness }) {
           )}
         >
           <span>
-            {peopleList(requested.employees)}. Avoided where possible, but not
-            promised until you answer.{" "}
+            {peopleList(requested.employees, names)}. Avoided where possible,
+            but not promised until you answer.{" "}
             <Link to="/availability-pto">Open Time off</Link>
           </span>
         </Item>
@@ -260,6 +266,7 @@ function Before({ ready }: { ready: GenerationReadiness }) {
 
 export function WhatGoesIn({
   ready,
+  names,
   error,
   message,
   loading,
@@ -267,6 +274,7 @@ export function WhatGoesIn({
   onRetry,
 }: {
   ready: GenerationReadiness | null;
+  names: Named["names"];
   /** A setup problem the check itself found. */
   error: AppError | null;
   /** The check did not finish. */
@@ -291,8 +299,8 @@ export function WhatGoesIn({
           aria-busy={checking}
         >
           <Shifts ready={ready} />
-          <People ready={ready} />
-          <TimeOff ready={ready} />
+          <People ready={ready} names={names} />
+          <TimeOff ready={ready} names={names} />
           <Minimums ready={ready} />
           <StaysOpen ready={ready} />
           <Before ready={ready} />

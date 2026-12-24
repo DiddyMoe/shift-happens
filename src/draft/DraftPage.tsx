@@ -10,11 +10,13 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useWindowDraft } from "../hooks/useWindowDraft";
 import { announce, useAnnouncement } from "../lib/announce";
 import type { AssignmentIndex } from "../lib/board";
+import { listEmployees } from "../lib/employees";
 import {
   commandOutcome,
   generateSchedule,
   getGenerationReadiness,
   type GenerationResult,
+  type RebuildResult,
 } from "../lib/generation";
 import { getSettings, readCommandResult, type AppError } from "../lib/ipc";
 import { moveDate } from "../lib/localDate";
@@ -30,6 +32,8 @@ import {
   type Schedule,
 } from "../lib/schedules";
 import { policyFromSettings } from "../lib/schedulingPolicy";
+import { shortNames } from "../lib/shortNames";
+import { staffLabels } from "../lib/staffLabels";
 import { nameError, plural } from "../lib/text";
 import { Confirmation, LoadError, RecordNameField } from "../RecordControls";
 import {
@@ -86,6 +90,23 @@ function workIn(roster: AssignmentIndex | null): string | null {
 
 type Asking = { kind: "discard" } | { kind: "rebuild"; period: Period };
 
+/** State of one draft. The page stays open when another draft is shown, and
+ * that one starts with `none`. A new build sets it for the draft it opens.
+ * Another draft can show for a moment before that one, so this only drops what
+ * was set for the draft that was left. */
+function useStateOf<T>(shownId: string | null, none: T) {
+  const [kept, setKept] = useState({ id: shownId, value: none });
+  const [seen, setSeen] = useState(shownId);
+  if (seen !== shownId) {
+    setSeen(shownId);
+    if (kept.id === seen) setKept({ id: shownId, value: none });
+  }
+  return [
+    kept.id === shownId ? kept.value : none,
+    (value: T, id = shownId) => setKept({ id, value }),
+  ] as const;
+}
+
 /** A list opened at the lower edge of the panel would open out of sight. */
 function showOpenedLists(side: HTMLElement) {
   const show = ({ target }: Event) => {
@@ -110,6 +131,7 @@ export function DraftPage({
   error,
   onReload,
   onGenerated,
+  onRebuilt,
   go,
 }: {
   /** Null until they are read. */
@@ -118,6 +140,8 @@ export function DraftPage({
   error: string;
   onReload: () => void;
   onGenerated: (result: GenerationResult) => void;
+  /** Gets each rebuild, and null once the last one is undone. */
+  onRebuilt: (result: RebuildResult | null) => void;
   /** Leaves an address without asking about edits this page has handled. */
   go: (path: string, replace?: boolean) => Promise<void>;
 }) {
@@ -148,7 +172,7 @@ export function DraftPage({
       : waiting[0]
     )?.id ??
     null;
-  const plan = useDraftPlan(shownId);
+  const plan = useDraftPlan(shownId, onRebuilt);
   const [built, setBuilt] = useState<GenerationResult | null>(null);
   const shownBuilt = built?.schedule.id === shownId ? built : null;
   const shown =
@@ -196,19 +220,35 @@ export function DraftPage({
       commandOutcome(await getGenerationReadiness(period!.start, period!.end)),
     250,
   );
+  // Tells people apart whose names are alike. Without it the lists show the
+  // names that come with the check.
+  const staff = useCommandQuery(mode === "ordinary" ? null : "active", () =>
+    listEmployees("active", null, "", { omit_notes: true }),
+  );
+  const names = useMemo(
+    () => shortNames(staffLabels(staff.data ?? []).employees()),
+    [staff.data],
+  );
   useOtherScreenChanges(() => {
     check.reload();
+    staff.reload();
     settings.reload();
   });
   const ready = check.stale ? null : (check.data?.data ?? null);
 
   // ---------- Doing something ----------
   const [doing, setDoing] = useState<"build" | "keep" | "discard" | null>(null);
-  const [failure, setFailure] = useState<AppError | string | null>(null);
-  const [leftBehind, setLeftBehind] = useState("");
-  const [asking, setAsking] = useState<Asking | null>(null);
-  const [customName, setCustomName] = useState<string | null>(null);
-  const [makeCurrent, setMakeCurrent] = useState(true);
+  const [failure, setFailure] = useStateOf<AppError | string | null>(
+    shownId,
+    null,
+  );
+  const [leftBehind, setLeftBehind] = useStateOf(shownId, "");
+  const [asking, setAsking] = useStateOf<Asking | null>(shownId, null);
+  const [customName, setCustomName] = useStateOf<string | null>(shownId, null);
+  const [makeCurrent, setMakeCurrent] = useStateOf(shownId, true);
+  // Each save changes the draft's revision, so the draft can't be removed or
+  // replaced before the last one.
+  const held = doing !== null || plan.writing;
   // A saved draft that can't be read may hold anything.
   const lost =
     !plan.roster && shownId !== null && !shownBuilt
@@ -271,12 +311,17 @@ export function DraftPage({
             (cause: unknown) => {
               setLeftBehind(
                 `The earlier draft could not be removed. It is still in All schedules. ${errorText(cause)}`,
+                result.schedule.id,
               );
               return false;
             },
           ));
         onGenerated(result);
         setBuilt(result);
+        if (old !== null) {
+          setCustomName(customName, result.schedule.id);
+          setMakeCurrent(makeCurrent, result.schedule.id);
+        }
         const { assigned_count, assignment_count } = result;
         announce(
           `Draft built. ${assigned_count} of ${assignment_count} shifts filled.`,
@@ -290,7 +335,7 @@ export function DraftPage({
     });
   }
   function changeDates(dates: Period) {
-    if (working.current) return;
+    if (working.current || plan.writing) return;
     setFailure(null);
     if (mode === "setup") void go(startHref(dates), true);
     else if (lost) setAsking({ kind: "rebuild", period: dates });
@@ -487,7 +532,7 @@ export function DraftPage({
                 period={period}
                 suggested={suggested}
                 replaces={mode === "fresh"}
-                disabled={doing !== null}
+                disabled={held}
                 onPick={changeDates}
               />
             )}
@@ -495,6 +540,7 @@ export function DraftPage({
               <PeriodSwitch
                 label="Length of the schedule"
                 value={lengthOf(period)}
+                disabled={held}
                 onChange={(length) => {
                   const last = moveDate(period.start, length * 7 - 1);
                   if (last) changeDates({ start: period.start, end: last });
@@ -525,9 +571,9 @@ export function DraftPage({
               <button
                 type="button"
                 className="btn"
-                aria-disabled={doing !== null || !shown}
+                aria-disabled={held || !shown}
                 onClick={() => {
-                  if (doing !== null || !shown) return;
+                  if (held || !shown) return;
                   if (lost) setAsking({ kind: "discard" });
                   else discard();
                 }}
@@ -568,6 +614,7 @@ export function DraftPage({
           <button
             type="button"
             className="btn btn-sm"
+            aria-disabled={held}
             onClick={() => changeDates(period!)}
           >
             Build it again
@@ -596,6 +643,7 @@ export function DraftPage({
               ) : (
                 <WhatGoesIn
                   ready={ready}
+                  names={names}
                   error={check.stale ? null : (check.data?.error ?? null)}
                   message={check.error}
                   loading={!ready && check.loading}

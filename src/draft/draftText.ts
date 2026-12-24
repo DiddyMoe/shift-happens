@@ -9,7 +9,6 @@ import {
 } from "../lib/localDate";
 import { PERIOD_WEEKS, type PeriodWeeks } from "../lib/periods";
 import type { Schedule } from "../lib/schedules";
-import { shortNames } from "../lib/shortNames";
 import { plural } from "../lib/text";
 import {
   dayNumber,
@@ -96,12 +95,14 @@ export function startReason(
 
 const MOST_NAMES = 5;
 
-/** "Dev, Elena, Femi, Marcus" or "Dev, Elena, Femi, Marcus, Ana and 3 more". */
+/** "Dev, Elena, Femi, Marcus" or "Dev, Elena, Femi, Marcus, Ana and 3 more".
+ * The names are the short ones of the whole staff, because someone who is not
+ * in this list can share a first name too. */
 export function peopleList(
   people: readonly { readonly id: string; readonly display_name: string }[],
+  staffNames: ReadonlyMap<string, string>,
 ): string {
-  const short = shortNames(people);
-  const names = people.map((p) => short.get(p.id) ?? p.display_name);
+  const names = people.map((p) => staffNames.get(p.id) ?? p.display_name);
   return names.length <= MOST_NAMES + 1
     ? names.join(", ")
     : `${names.slice(0, MOST_NAMES).join(", ")} and ${names.length - MOST_NAMES} more`;

@@ -11,7 +11,7 @@ import { LoadingLine } from "../components/LoadingLine";
 import { UnkeptDrafts } from "../draft/UnkeptDrafts";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { pendingDrafts } from "../hooks/useWindowDraft";
-import type { GenerationResult } from "../lib/generation";
+import type { GenerationResult, RebuildResult } from "../lib/generation";
 import { readCommandResult } from "../lib/ipc";
 import { useAnnouncement } from "../lib/announce";
 import type { Feedback } from "../lib/recordFeedback";
@@ -63,8 +63,12 @@ export function ScheduleWorkspace() {
   const [generated, setGenerated] = useState<Schedule | null>(null);
   const [lastGenerationResult, setLastGenerationResult] =
     useState<GenerationResult | null>(null);
+  const [lastRebuild, setLastRebuild] = useState<RebuildResult | null>(null);
+  // A message from before the draft page would come back after it, even one
+  // that was dismissed.
+  if (drafting && notice) setNotice(null);
   // Where focus goes once the next plan (or the empty state) is on screen.
-  const pendingFocus = useRef<"switch" | "removed" | null>(null);
+  const pendingFocus = useRef<"switch" | "removed" | "lost" | null>(null);
   const live = useRef<HTMLParagraphElement>(null);
   // Plan edits and current-schedule changes don't affect setup readiness.
   useOtherScreenChanges(() => {
@@ -171,6 +175,15 @@ export function ScheduleWorkspace() {
     schedules.find((s) => s.id === resolvedId) ??
     shown?.schedule ??
     (generated?.id === resolvedId ? generated : null);
+  // The first one about a shift is shown. Those of the build count again for a
+  // shift that the rebuild filled, once that is undone.
+  const generationWarnings = useMemo(
+    () =>
+      [lastRebuild, lastGenerationResult].flatMap((run) =>
+        run?.schedule.id === resolvedId ? run.warnings : [],
+      ),
+    [lastRebuild, lastGenerationResult, resolvedId],
+  );
   const isCurrent =
     current?.kind === "current" && current.schedule.id === resolvedId;
   useAnnouncement(
@@ -195,6 +208,7 @@ export function ScheduleWorkspace() {
             error={error}
             onReload={reload}
             onGenerated={created}
+            onRebuilt={setLastRebuild}
             go={leaveAfterConfirmation}
           />
         </Suspense>
@@ -244,11 +258,7 @@ export function ScheduleWorkspace() {
           }
           current={current}
           schedules={schedules}
-          generationWarnings={
-            lastGenerationResult?.schedule.id === resolvedId
-              ? lastGenerationResult.warnings
-              : undefined
-          }
+          generationWarnings={generationWarnings}
           onEdited={({ id, revision }) =>
             setEditedRevisions((prior) => new Map(prior).set(id, revision))
           }

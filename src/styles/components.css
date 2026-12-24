@@ -419,9 +419,17 @@
       color 120ms ease,
       border-color 120ms ease;
   }
-  .segmented button:not([aria-pressed="true"]):hover:not(:disabled) {
+  .segmented
+    button:not([aria-pressed="true"]):hover:not(
+      :disabled,
+      [aria-disabled="true"]
+    ) {
     color: var(--ink);
     background: color-mix(in oklab, var(--rule) 45%, transparent);
+  }
+  .segmented button[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .segmented button[aria-pressed="true"] {
     border-color: var(--rule-strong);

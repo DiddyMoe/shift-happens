@@ -112,7 +112,7 @@ export function LockPanel({
   today: string;
   issuesHref: string;
 }) {
-  const { roster, rebuilt, undo, feedback } = plan;
+  const { roster, rebuilt, canUndo, feedback } = plan;
   const focusAfterRender = useFocusAfterRender();
   const [notesOpen, setNotesOpen] = useState(false);
   const counts = useMemo(() => {
@@ -147,7 +147,6 @@ export function LockPanel({
     feedback,
   );
   // The last step undone takes the button, and the focus on it, along.
-  const canUndo = undo !== null;
   const couldUndo = useRef(false);
   useEffect(() => {
     if (
@@ -255,7 +254,7 @@ export function LockPanel({
         </p>
       )}
       <div className="cluster">
-        {undo && (
+        {canUndo && (
           <button
             type="button"
             className="btn btn-sm"

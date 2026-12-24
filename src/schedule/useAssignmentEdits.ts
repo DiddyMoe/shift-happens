@@ -161,6 +161,7 @@ export function useAssignmentEdits({
   onSaved,
   onChanged,
   onApplied,
+  onChainSaved,
   onRemoved,
   onAdvance,
   onOutdated,
@@ -177,6 +178,9 @@ export function useAssignmentEdits({
    * row starts a new operation, which would abandon the rest of the chain.
    */
   onApplied: (command: RowEditCommand, data: EditorOutcome) => void;
+  /** Records the saves of a chain together, once it ends or stops. It is for
+   * a page that draws them before they are saved. */
+  onChainSaved?: (saved: readonly SavedEdit[]) => void;
   onRemoved: (data: RemovedShift) => void;
   onAdvance: (isCurrent: IsCurrent) => Promise<void>;
   onOutdated: () => void;
@@ -403,8 +407,11 @@ export function useAssignmentEdits({
           setFeedback({ message: errorText(e), stale: true, failed: true });
         }
       } finally {
-        if (saved.length > 0)
+        if (saved.length > 0) {
           onChanged(new Set(saved.flatMap((s) => [...changedIds(s.outcome)])));
+          // Also when it failed. The saves before that are on the server.
+          if (isCurrent()) onChainSaved?.(saved);
+        }
       }
     });
   }
