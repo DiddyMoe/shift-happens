@@ -1002,7 +1002,10 @@ export function PlanWorkspace({
       setStepContext("open");
   }
 
-  function jumpToIssue(kind: "error" | "warning" | "any" | "open") {
+  function jumpToIssue(
+    kind: "error" | "warning" | "any" | "open",
+    fromIssuesKey: string | null = null,
+  ) {
     if (!detail || busy) return;
     const matches = (item: Assignment) =>
       kind === "any"
@@ -1016,7 +1019,7 @@ export function PlanWorkspace({
     for (let i = 0; i < rows.length; i++) {
       const target = rows[(start + i) % rows.length];
       if (!target || !matches(target)) continue;
-      openShift(target);
+      openShift(target, fromIssuesKey);
       if (kind !== "any") setStepContext(kind === "open" ? "open" : "issue");
       return;
     }
@@ -1546,7 +1549,8 @@ export function PlanWorkspace({
       onNextOpen={
         detail.roster.openRows.length
           ? () => {
-              jumpToIssue("open");
+              // Keeps the way back to the review or the checks.
+              jumpToIssue("open", returnTo);
               focusAfterRender(sheetTitle, true);
             }
           : undefined
