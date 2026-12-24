@@ -1386,7 +1386,8 @@ $app = "$env:LOCALAPPDATA\Shift Happens\ShiftHappens.exe"
 # Manual consistent backup (prompts to type REPLACE if destination exists)
 & $app --backup-database 'C:\path\shift-happens.sqlite' 'C:\Backups\backup.sqlite' | Out-Host
 
-# Export schedule to xlsx or pdf (prompts to type REPLACE if destination exists)
+# Export schedule to xlsx, pdf (with assignment details) or pdf-summary (the
+# compact manager PDF). Prompts to type REPLACE if destination exists.
 & $app --export-schedule 'C:\path\shift-happens.sqlite' SCHEDULE_ID xlsx 'C:\Exports\schedule.xlsx' | Out-Host
 
 # Generation diagnostic (creates a draft in an existing dev DB and prints timing/counts)
