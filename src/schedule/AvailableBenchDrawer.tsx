@@ -265,11 +265,17 @@ export function AvailableBenchDrawer({
                       className="btn btn-sm btn-primary"
                       aria-disabled={disabled || undefined}
                       title="Look at the shift with this person picked"
-                      onClick={() => {
-                        if (!disabled) onInspectSlot(selectedSlot, emp.id);
+                      onClick={(event) => {
+                        // Review moves under the pointer when Assign hides.
+                        if (!disabled && event.detail <= 1)
+                          onInspectSlot(selectedSlot, emp.id);
                       }}
                     >
                       Review
+                      <span className="visually-hidden">
+                        {" "}
+                        {emp.display_name}
+                      </span>
                     </button>
                   ) : null}
                   {choice?.assignable && (
@@ -277,11 +283,18 @@ export function AvailableBenchDrawer({
                       type="button"
                       className="btn btn-sm btn-quiet"
                       aria-disabled={disabled || !data || undefined}
-                      onClick={() => {
-                        if (!disabled && data) onAssign(selectedSlot, emp.id);
+                      onClick={(event) => {
+                        // The second click of a double click would fill the
+                        // next open shift.
+                        if (!disabled && data && event.detail <= 1)
+                          onAssign(selectedSlot, emp.id);
                       }}
                     >
                       Assign
+                      <span className="visually-hidden">
+                        {" "}
+                        {emp.display_name}
+                      </span>
                     </button>
                   )}
                 </div>
