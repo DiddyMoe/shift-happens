@@ -184,9 +184,10 @@ export function fairnessTable(
       minutesOn.set(date, (minutesOn.get(date) ?? 0) + paid);
       shifts++;
       if (weekends.has(date)) weekendCount++;
-      const time = timeOfDayOf(a);
-      if (time === "night") nights++;
-      if (time === "evening") {
+      // Only the shift's night switch counts, as in Fairness history. A Night
+      // time of day alone sets just its group and color.
+      if (a.shift_night_snapshot) nights++;
+      if (timeOfDayOf(a) === "evening") {
         evenings++;
         eveningStarts.add(a.shift_start_snapshot);
       }

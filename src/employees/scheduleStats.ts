@@ -62,7 +62,7 @@ export function scheduleStats(shifts: readonly Assignment[]) {
     shifts: shifts.length,
     weekends: shifts.filter((s) => isWeekendOperationalDate(s.schedule_date))
       .length,
-    nights: shifts.filter((s) => timeOfDayOf(s) === "night").length,
+    nights: shifts.filter((s) => s.shift_night_snapshot).length,
     longestRun: longestRun(shifts),
   };
 }
