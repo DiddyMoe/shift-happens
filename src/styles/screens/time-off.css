@@ -175,17 +175,18 @@
   .off-table thead {
     position: sticky;
     top: 0;
-    z-index: 3;
+    z-index: 4;
   }
   .off-table tfoot {
     position: sticky;
     bottom: 0;
-    z-index: 3;
+    z-index: 4;
   }
+  /* Above a marked or focused bar. */
   .off-table tr > :first-child {
     position: sticky;
     left: 0;
-    z-index: 2;
+    z-index: 3;
   }
   .off-table .off-no-staff {
     position: static;
