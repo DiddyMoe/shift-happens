@@ -477,8 +477,23 @@
 .change-sheet th:first-child {
   width: 22%;
 }
+/* Removed and Added share the rest. On paper that includes the width of the
+   hidden Dispatch column. */
+.change-sheet th:nth-child(2),
+.change-sheet th:nth-child(3) {
+  width: auto;
+}
+.change-sheet th:nth-child(4) {
+  width: 20%;
+}
 .change-sheet td div + div {
   margin-top: 4px;
+}
+/* Paper leaves out the Notified box, which is what explains the fading. */
+@media screen {
+  .change-sheet tr.is-notified {
+    opacity: 0.72;
+  }
 }
 
 /* Match the printable content box on screen so measurements also work

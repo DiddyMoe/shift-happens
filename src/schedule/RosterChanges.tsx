@@ -476,7 +476,7 @@ export function RosterChanges({
                         return (
                           <tr
                             key={key}
-                            style={isNotified ? { opacity: 0.72 } : undefined}
+                            className={isNotified ? "is-notified" : undefined}
                           >
                             <th scope="row">
                               {g.previousLabel &&
