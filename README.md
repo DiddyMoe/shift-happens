@@ -36,12 +36,12 @@ still typing saves by itself, and the window then closes without an answer.
 
 ## What's in the app
 
-- **Inbox:** The app opens here. **Waiting for you** lists drafts that have
-  to reach staff, final schedules not yet marked as published, time off
-  requests and an overdue backup, with a button for each. Press Up or Down to
-  move between them and Enter to open one. Beside it, **Where you stopped**
-  shows the last shifts you changed on a small board, so you can pick up from
-  there.
+- **Inbox:** The app opens here, or on the schedule in the classic layout.
+  **Waiting for you** lists drafts that have to reach staff, final schedules
+  not yet marked as published, time off requests and an overdue backup, with a
+  button for each. Press Up or Down to move between them and Enter to open one.
+  Beside it, **Where you stopped** shows the last shifts you changed on a small
+  board, so you can pick up from there.
 - **Schedule (`/`):** Build a draft for a calendar month or other dates, then
   refine it on one board that shows 1, 2, 4 or 6 weeks. **Shifts filled** along
   the bottom gives the filled and needed shifts of each day, such as 5/6.
@@ -115,7 +115,8 @@ still typing saves by itself, and the window then closes without an answer.
   year, the group that works each one, and holiday staffing) and **Backup**.
 - **Appearance:** Choose from 19 color themes, including WCAG AAA high-contrast
   and Okabe-Ito colorblind-safe palettes, and between the new and the classic
-  layout. Classic brings back the wide sidebar and the older schedule board.
+  layout. Classic brings back the wide sidebar and the older schedule board, and
+  opens on the schedule instead of the Inbox.
 - **Quick navigation:** Jump to any screen, action or theme with **Find**
   (`Ctrl+K`). On an open schedule in the new layout, **Find** also takes a typed
   change, such as a name, a day and a shift, and shows it on the board before

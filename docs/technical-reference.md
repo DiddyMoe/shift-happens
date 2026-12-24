@@ -86,7 +86,8 @@ change.
   rail (Find, Inbox, Schedule, People, Setup, Theme and Help) and cards colored
   by time of day. Classic has the full sidebar, which folds with `Ctrl+B`, the
   earlier board toolbar and the card colors chosen for each shift. The choice
-  changes only the frame and the board. Every other screen is the same in both.
+  changes only the frame, the board and the screen the app opens on. Every other
+  screen is the same in both.
 - **Find (`Ctrl+K`):** With a schedule open in the new layout, opens a bar over
   the board. Type a change ("name, day, shift"), a person or a date; the change
   is drawn on the board and saves on Enter. It also finds screens, actions and

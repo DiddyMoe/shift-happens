@@ -19,8 +19,8 @@ import { LoadError } from "./RecordControls";
 
 const REQUEST_ROW = "request:";
 
-/** The page the app opens on: what waits for a decision, and the place in the
- * schedule where work stopped. */
+/** The page the new layout opens on: what waits for a decision, and the place
+ * in the schedule where work stopped. */
 export function InboxPage({
   summary,
   loading,

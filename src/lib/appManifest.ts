@@ -141,7 +141,7 @@ export const welcomeTourAreas: readonly {
     title: "Inbox",
     routeKeys: ["inbox"],
     summary:
-      "The app opens here. Late schedules, open shifts and time-off requests wait in one list, most urgent first, and you can answer a request without leaving it.",
+      "The app opens here, or on the schedule in the classic layout. Late schedules, open shifts and time-off requests wait in one list, most urgent first, and you can answer a request without leaving it.",
   },
   {
     id: "schedule",
@@ -267,7 +267,7 @@ export const scheduleLabels = [
   },
   {
     term: "Current",
-    meaning: "The schedule that opens automatically when you start the app.",
+    meaning: "The schedule that opens when you choose Schedule.",
   },
   {
     term: "Most recent",
@@ -396,7 +396,7 @@ export const howTo = [
     title: "Change the look, the layout or the welcome guide",
     text: [
       `Shift Happens includes ${THEMES.length} color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from the theme button at the bottom of the menu on the left, or in Appearance.`,
-      "Appearance also has the layout choice. Classic brings back the wide sidebar and the older schedule board. The other pages, the rules and your data stay the same in both.",
+      "Appearance also has the layout choice. Classic brings back the wide sidebar and the older schedule board, and opens on the schedule instead of the Inbox. The other pages, the rules and your data stay the same in both.",
       "To see the first-time walkthrough or your setup progress again, open Help and choose Welcome guide.",
     ],
   },
