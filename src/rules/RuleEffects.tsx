@@ -333,7 +333,11 @@ export function HoursEffect({
   return (
     <EffectPanel when={when} title={headline(found)} notes={notes}>
       {changed && saved && (
-        <p>{`Your rule today is ${savedRule}. ${headline(counted(saved))} with it.`}</p>
+        <p>
+          {!week && saved.startMissing
+            ? "No date is set today, so two-week hours are not checked."
+            : `Your rule today is ${savedRule}. ${headline(counted(saved))} with it.`}
+        </p>
       )}
       {found.length > 0 && (
         <EffectList
