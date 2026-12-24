@@ -95,6 +95,7 @@ export function useBoardRows({
   hideEmpty,
   keepOrder,
   keepOpenRow,
+  keepRows,
 }: {
   view: BoardView;
   positionRank: (id: string) => number;
@@ -113,6 +114,8 @@ export function useBoardRows({
   keepOrder: boolean;
   /** Show the open row even when this schedule has no open shift. */
   keepOpenRow: boolean;
+  /** Keys of rows that no filter hides, or takes a shift out of. */
+  keepRows?: ReadonlySet<string> | null | undefined;
 }) {
   // An invalidated check has no findings to filter yet. Keep the board
   // usable even when a large schedule requires a manual recheck.
@@ -172,7 +175,7 @@ export function useBoardRows({
     if (showDropTargets || quickFilter === "all") return windowRows;
     const include = (a: Assignment) => a.id === selectedId || matchesQuick(a);
     return windowRows.map((row) => {
-      if (row.weekItems.every(include)) return row;
+      if (keepRows?.has(row.key) || row.weekItems.every(include)) return row;
       const byDate = new Map<string, Assignment[]>();
       const weekItems: Assignment[] = [];
       for (const [date, group] of row.byDate) {
@@ -184,7 +187,14 @@ export function useBoardRows({
       }
       return { ...row, weekItems, byDate };
     });
-  }, [windowRows, showDropTargets, selectedId, quickFilter, issueDetails]);
+  }, [
+    windowRows,
+    showDropTargets,
+    selectedId,
+    quickFilter,
+    issueDetails,
+    keepRows,
+  ]);
 
   const matchingStaff = useMemo(
     () =>
@@ -199,6 +209,7 @@ export function useBoardRows({
       // A full schedule still needs a target for reopening its first shift.
       if (row.open && !row.items.length)
         return keepOpenRow || (showDropTargets && canOpen);
+      if (keepRows?.has(row.key)) return true;
       if (selectedId && row.weekItems.some((a) => a.id === selectedId))
         return true;
       if (
@@ -228,6 +239,7 @@ export function useBoardRows({
     selectedId,
     quickFilter,
     keepOpenRow,
+    keepRows,
   ]);
 
   // Candidate hover changes only the two pinned rows. Show their complete
@@ -257,6 +269,8 @@ export function useBoardRows({
     rows,
     matchingStaff,
     filterText,
+    /** Set while the filter is one person, not a text. */
+    exactStaffId,
     setFilter,
   };
 }

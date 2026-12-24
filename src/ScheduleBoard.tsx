@@ -740,6 +740,28 @@ export function ScheduleBoard({
   const listsEveryone = asksWho || focus?.source === "stamps";
   const shownFilter = listsEveryone ? "all" : quickFilter;
   const hidesEmpty = hideEmpty && !listsEveryone;
+  // A typed change is drawn before it is saved, so no filter may hide its rows.
+  const typedRows = useMemo(() => {
+    if (!newLook || view !== "employees" || focus?.source !== "type-it")
+      return null;
+    const keys = new Set(focus.litEmployees);
+    for (const { employeeId } of focus.timeOff ?? []) keys.add(employeeId);
+    for (const { assignment, to } of moves) {
+      keys.add(to);
+      keys.add(
+        (!isOpen(assignment) && assignment.assigned_employee_id) || "open",
+      );
+    }
+    // The marks say who can take an open shift.
+    if (focus.marks) keys.add("open");
+    return keys;
+  }, [newLook, view, focus, moves]);
+  /** Whoever was found by name. The row stays once the typed text is gone. */
+  const [foundId, setFoundId] = useState<string | null>(null);
+  const keepRows = useMemo(
+    () => (foundId ? new Set([foundId, ...(typedRows ?? [])]) : typedRows),
+    [foundId, typedRows],
+  );
   const boardRows = useBoardRows({
     view,
     positionRank,
@@ -756,9 +778,16 @@ export function ScheduleBoard({
     hideEmpty: hidesEmpty,
     keepOrder: newLook,
     keepOpenRow: moves.some((move) => move.to === "open"),
+    keepRows,
   });
 
-  const { matchingStaff, filterText, setFilter } = boardRows;
+  const { matchingStaff, filterText, exactStaffId, setFilter } = boardRows;
+  const filters = `${view}|${shownFilter}|${hidesEmpty}|${filterText}`;
+  const [foundWith, setFoundWith] = useState(filters);
+  if (filters !== foundWith) {
+    setFoundWith(filters);
+    setFoundId(null);
+  }
   const [listedEveryone, setListedEveryone] = useState(listsEveryone);
   if (listsEveryone !== listedEveryone) {
     setListedEveryone(listsEveryone);
@@ -774,6 +803,7 @@ export function ScheduleBoard({
     days[0]?.date,
     days.at(-1)?.date,
     filterText.trim() !== "" || shownFilter !== "all" || hidesEmpty,
+    shownFilter === "all" && !hidesEmpty ? exactStaffId : null,
   );
   const projected = useMemo(() => {
     if (!moves.length) return null;
@@ -968,6 +998,12 @@ export function ScheduleBoard({
     cancelSwap();
     onSelect?.(shift);
   }
+  function holdFoundRow(e: React.FocusEvent<HTMLElement>) {
+    // The focus goes to whoever was found just before the typed text is gone.
+    const key = e.target.dataset.boardKey;
+    const id = key?.startsWith("name-") ? key.slice("name-".length) : null;
+    if (id && typedRows?.has(id)) setFoundId(id);
+  }
   function blockCardDrag(e: React.DragEvent<HTMLElement>) {
     if (!disabledRef.current) return;
     e.preventDefault();
@@ -1151,6 +1187,7 @@ export function ScheduleBoard({
     <div
       ref={boardRef}
       className={`board${newLook ? " is-week-board" : ""}${gridView && !showPatternOverview ? " has-grid" : ""}${density === "compact" ? " is-compact-rows" : ""}${compactTools ? " compact-tools" : ""}`}
+      onFocus={holdFoundRow}
     >
       {strip && (
         <WeekStrip

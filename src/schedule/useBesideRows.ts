@@ -12,6 +12,7 @@ const noShifts: readonly Assignment[] = [];
 /**
  * Puts the neighboring schedules' shifts beside the board's rows. Someone who
  * only works there gets a row of their own at the end, unless a filter is on.
+ * A filter for exactly one person still adds theirs.
  */
 export function useBesideRows(
   rows: readonly BoardRow[],
@@ -21,6 +22,8 @@ export function useBesideRows(
   first: string | undefined,
   last: string | undefined,
   filtered: boolean,
+  /** The one row that a filter still lets in. */
+  onlyKey: string | null = null,
 ) {
   const beside = useMemo(() => {
     const map = new Map<string, Map<string, Assignment[]>>();
@@ -43,12 +46,12 @@ export function useBesideRows(
     return map;
   }, [assignments, view, first, last]);
   const shown = useMemo(() => {
-    if (filtered || !beside.size) return rows;
+    if ((filtered && !onlyKey) || !beside.size) return rows;
     const known = new Set(rows.map((row) => row.key));
     const extra: BoardRow[] = [];
     for (const [key, byDate] of beside) {
       const shift = byDate.values().next().value?.[0];
-      if (known.has(key) || !shift) continue;
+      if (known.has(key) || !shift || (filtered && key !== onlyKey)) continue;
       const row: BoardRow = {
         key,
         label:
@@ -70,6 +73,6 @@ export function useBesideRows(
     return extra[0]!.open
       ? [extra[0]!, ...rows, ...extra.slice(1)]
       : [...rows, ...extra];
-  }, [rows, beside, view, filtered]);
+  }, [rows, beside, view, filtered, onlyKey]);
   return { rows: shown, beside };
 }
