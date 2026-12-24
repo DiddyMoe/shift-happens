@@ -54,7 +54,7 @@ export const MONTH_WORDS: ReadonlyMap<string, number> = new Map(
 );
 
 /** "jan21" and "21jan" are two words that lost their space. */
-function monthAndDay(key: string): readonly [string, string] | null {
+export function monthAndDay(key: string): readonly [string, string] | null {
   const parts =
     /^([a-z]+)(\d{1,2}(?:st|nd|rd|th)?)$/.exec(key) ??
     /^(\d{1,2})([a-z]+)$/.exec(key);
