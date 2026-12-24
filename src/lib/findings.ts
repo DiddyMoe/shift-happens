@@ -79,6 +79,13 @@ const isLocalDateTime = (value: unknown): value is string =>
 /** Objects whose own entries read better beside the finding's other facts. */
 const UNWRAPPED = new Set(["coverage", "intervals"]);
 
+/** Rules name a missing fact by a code. A manager can set these. */
+const PAY_PERIOD_START = "the two-week pay period start in Rules";
+const MISSING_FACTS = new Map([
+  ["two_week_anchor", PAY_PERIOD_START],
+  ["two_week_maximum_anchor", PAY_PERIOD_START],
+]);
+
 /** How many entries a rule left out of a long list. */
 const isOmittedCount = (key: string) =>
   key.startsWith("omitted_") && key.endsWith("_count");
@@ -87,6 +94,8 @@ const isHidden = (key: string, value: unknown) =>
   key.endsWith("_ids") ||
   key === "policy_revisions" ||
   key === "omitted_source_id_count" ||
+  // Always true, beside the fact that is missing.
+  key === "hard_safety_unevaluable" ||
   // The amounts say hours themselves, and a whole period is the usual case.
   (key === "metric" && value === "paid_minutes") ||
   ((key === "complete" || key === "complete_period") && value === true) ||
@@ -100,6 +109,7 @@ function factLabel(key: string): string {
   if (key === "omitted_coverage_interval_count") return "More available times";
   if (isOmittedCount(key)) return "More not listed";
   if (key === "period_end_exclusive") return "Period end";
+  if (key === "missing_fact") return "Missing";
   if (key === "complete" || key === "complete_period") return "Whole period";
   const words = key.replace(/_minutes$/, "").replaceAll("_", " ");
   return capitalize(words);
@@ -124,6 +134,11 @@ function factValue(
       return displayLocalDate(inclusiveEnd(value) ?? value);
     if (ISO_DATE_RE.test(value)) return displayLocalDate(value);
     if (ISO_DATETIME_RE.test(value)) return displayLocalDateTime(value);
+    if (key.startsWith("missing_"))
+      return MISSING_FACTS.get(value) ?? value.replaceAll("_", " ");
+    // "Holiday set: A", as the Holidays page writes it.
+    if (/^(holiday_set|(required|employee)_group)$/.test(key))
+      return capitalize(value);
     return value;
   }
   if (Array.isArray(value))
