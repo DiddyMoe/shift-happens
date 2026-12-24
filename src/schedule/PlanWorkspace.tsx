@@ -291,6 +291,7 @@ export function PlanWorkspace({
       setReturnTo(null);
       setIssuesFocus(null);
       setIssueView(initialIssueView);
+      setCallOff(null);
       setInspectorMode("issues");
     } else if (openParam === "calloff") {
       setInspectorMode(null);
@@ -541,6 +542,7 @@ export function PlanWorkspace({
       clearCandidate();
       setReturnTo(reviewOpen ? REVIEW : null);
       setReviewOpen(false);
+      setCallOff(null);
       linked.current = data.assignment.id;
       focusLinked.current = true;
       setSheetFor(data.assignment.id);
