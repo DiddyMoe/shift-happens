@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useAnnouncement } from "../lib/announce";
 import { formatHours } from "../lib/duration";
-import { formatLocalDate } from "../lib/localDate";
+import { displayLocalDate, formatLocalDate } from "../lib/localDate";
 import { parseLocalDateTime } from "../lib/localDateTime";
 import { formatLocalTime, localTimeMinutes } from "../lib/localTime";
 import {
@@ -13,12 +13,12 @@ import {
   type DayType,
 } from "../lib/positionsCoverage";
 
-/** "Monday 2026-10-05" and "0700" for a wire-format local datetime. */
+/** "Monday, Oct 5, 2026" and "0700" for a wire-format local datetime. */
 function dateAndTime(value: string, weekday: string) {
   const parsed = parseLocalDateTime(value);
   return parsed.ok
     ? {
-        date: `${weekday} ${formatLocalDate(parsed.value.date)}`,
+        date: `${weekday}, ${displayLocalDate(formatLocalDate(parsed.value.date))}`,
         time: formatLocalTime(parsed.value.time),
       }
     : { date: weekday, time: value };
@@ -36,7 +36,7 @@ function describe(preview: CoverageIntervalPreview) {
   const span =
     start.date === end.date
       ? `${start.date}, ${start.time}–${end.time}`
-      : `${start.date} ${start.time} → ${end.date} ${end.time}`;
+      : `${start.date}, ${start.time} → ${end.date}, ${end.time}`;
   return `Works ${span} · ${formatHours(preview.elapsed_minutes)}`;
 }
 
@@ -126,8 +126,8 @@ function IntervalBar({ preview }: { preview: CoverageIntervalPreview }) {
   const sameDay = startDate === endDate;
   // An end at midnight closes the first day, so it draws no second day.
   const oneDay = sameDay || eMin === 0;
-  const startLabel = `${dayLabels[preview.actual_start_weekday].slice(0, 3)} ${startDate}`;
-  const endLabel = `${dayLabels[preview.actual_end_weekday].slice(0, 3)} ${endDate}`;
+  const startLabel = `${dayLabels[preview.actual_start_weekday].slice(0, 3)}, ${displayLocalDate(startDate)}`;
+  const endLabel = `${dayLabels[preview.actual_end_weekday].slice(0, 3)}, ${displayLocalDate(endDate)}`;
   return (
     <div
       className={`pc-interval-days${oneDay ? " is-single" : ""}`}
