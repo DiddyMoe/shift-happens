@@ -35,7 +35,7 @@ export function InboxPage({
   const title = useRef<HTMLHeadingElement>(null);
   const focusAfter = useFocusAfterRender();
   const decisions = useRequestDecisions(summary.pendingPto);
-  const { checkFor, recheck } = useRequestChecks(summary);
+  const { checkFor, recheck } = useRequestChecks(summary, decisions.rows);
 
   useEffect(() => onRefresh(), [onRefresh]);
 

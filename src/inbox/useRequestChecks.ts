@@ -1,12 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { lastTouchedDate } from "../availability/intervalPreview";
 import { onAppEvent } from "../lib/appEvents";
 import type { AttentionSummary } from "../lib/attentionSignals";
 import { listPto, type PtoData, type PtoEntry } from "../lib/availabilityPto";
 import { desktopInvoke, readCommandResult } from "../lib/ipc";
 import type { AffectedShift } from "./requestText";
+import type { RequestRow } from "./useRequestDecisions";
 
-/** Each request needs its own check, so only the first ones get one. */
+/** Each waiting request needs its own check, so only the first ones get one. */
 const CHECK_LIMIT = 12;
 
 /** The same for every revision that asks for the same time. */
@@ -47,9 +54,12 @@ export interface RequestCheck {
   readonly approved: readonly PtoEntry[] | null;
 }
 
-/** For each waiting request, the shifts it falls on and the time off already
- * approved around it. */
-export function useRequestChecks(summary: AttentionSummary) {
+/** For each request in `rows` that waits or was approved here, the shifts it
+ * falls on and the time off already approved around it. */
+export function useRequestChecks(
+  summary: AttentionSummary,
+  rows: readonly RequestRow[],
+) {
   const [checks, setChecks] = useState<ReadonlyMap<string, RequestCheck>>(
     new Map(),
   );
@@ -72,10 +82,22 @@ export function useRequestChecks(summary: AttentionSummary) {
     [],
   );
 
+  /** Approved past the limit, or before the check was done. They have left the
+   * summary, but their shifts still have to be moved. */
+  const approvedUnchecked = useEffectEvent(() =>
+    rows.flatMap(({ entry, status }) =>
+      status === "approved" && !checks.get(requestKey(entry))?.shifts
+        ? [entry]
+        : [],
+    ),
+  );
+
   // Depend on the whole summary: after a failed read it can hold the same
   // requests as before, and they still need checking again.
   useEffect(() => {
-    const entries = summary.pendingPto.map(({ entry }) => entry);
+    const waiting = summary.pendingPto.map(({ entry }) => entry);
+    const approvedHere = approvedUnchecked();
+    const entries = [...waiting, ...approvedHere];
     if (!entries.length) return;
     let canceled = false;
 
@@ -95,7 +117,7 @@ export function useRequestChecks(summary: AttentionSummary) {
 
     async function load() {
       const last = entries.map(lastTouchedDate);
-      const checked = entries.slice(0, CHECK_LIMIT);
+      const checked = [...waiting.slice(0, CHECK_LIMIT), ...approvedHere];
       const [approved, shifts] = await Promise.all([
         listPto(
           {

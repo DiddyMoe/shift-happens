@@ -157,7 +157,7 @@ export function TimeOffView({
   );
   const decisions = useRequestDecisions(pending);
   const { rows, busy } = decisions;
-  const { checkFor } = useRequestChecks(summary);
+  const { checkFor } = useRequestChecks(summary, rows);
   const answers = useMemo(() => rows.map((row) => row.entry), [rows]);
 
   // The tiles always include the days below them.

@@ -58,15 +58,17 @@ export function RequestCard({
           const check = checkFor(row.entry);
           const { entry, status } = row;
           if (status === "denied") return [entry.id, "Denied."];
-          if (check === "skipped")
-            return [entry.id, "Not checked. Look at the calendar first."];
           if (status === "approved")
             return [
               entry.id,
-              check?.shifts?.length
-                ? `Approved. ${shiftsSentence(entry, check.shifts, true)}`
-                : "Approved.",
+              !check || check === "skipped"
+                ? "Approved. Checking the schedule…"
+                : check.shifts?.length === 0
+                  ? "Approved."
+                  : `Approved. ${shiftsSentence(entry, check.shifts, true)}`,
             ];
+          if (check === "skipped")
+            return [entry.id, "Not checked. Look at the calendar first."];
           return [
             entry.id,
             check
