@@ -95,7 +95,7 @@ function timeOffOutcome(
         text: `${label} already has part of that off. Add the rest?`,
         choices: left.map((run) => ({
           label: rangeText(run.first, run.last),
-          text: `${typed} off ${typedDays(run)}`,
+          text: `${typed} off ${typedDays(run, book)}`,
         })),
       };
     return {
@@ -103,7 +103,7 @@ function timeOffOutcome(
       text: `${label} already has ${days} off.`,
       choices: opens.map((row) => ({
         label: `Open ${shiftPlace(row)}`,
-        text: `${typed} open ${codeAndClock(row).toLowerCase().replace("–", "-")} ${typedDays({ first: row.schedule_date, last: row.schedule_date })}`,
+        text: `${typed} open ${codeAndClock(row).toLowerCase().replace("–", "-")} ${typedDays({ first: row.schedule_date, last: row.schedule_date }, book)}`,
       })),
     };
   }
@@ -138,7 +138,7 @@ function timeOffOutcome(
     ),
     choices: others.map(({ start_date, end_date }) => ({
       label: `Approve ${rangeText(start_date, end_date)}`,
-      text: `${typed} off ${typedDays({ first: start_date, last: end_date })}`,
+      text: `${typed} off ${typedDays({ first: start_date, last: end_date }, book)}`,
     })),
     button: request ? "Approve time off" : "Add time off",
     isReady: true,

@@ -109,7 +109,7 @@ export function resolve(
   const verbs = [...new Set(meaning.verbs.map(({ verb }) => verb))];
   const [verb] = verbs;
   const hasShift = calls.length > 0 || clock !== null;
-  const when = days ? typedDays(days) : "";
+  const when = days ? typedDays(days, book) : "";
   const isOneDay = days !== null && days.first === days.last;
   const typed = (id: string) => book.person(id).typed;
   const label = (id: string) => book.person(id).label;
@@ -172,10 +172,16 @@ export function resolve(
     rows.filter((r) => first <= r.schedule_date && r.schedule_date <= last);
   const holds = (id: string) => (row: Assignment) =>
     !isOpen(row) && row.assigned_employee_id === id;
-  const start = book.today > book.first ? book.today : book.first;
+  /** Today, or the day of this schedule that is closest to it. */
+  const nearest =
+    book.today < book.first
+      ? book.first
+      : book.today > book.last
+        ? book.last
+        : book.today;
   /** Shifts to offer when the day is missing: the coming ones, if any. */
   function coming(all: readonly Assignment[]) {
-    const next = all.filter((row) => row.schedule_date >= start);
+    const next = all.filter((row) => row.schedule_date >= book.today);
     return next.length > 0 ? next : all;
   }
   /** Words that find this shift again, with its time when the code is shared. */
@@ -192,8 +198,8 @@ export function resolve(
       : code;
   }
   const dayOf = (row: Assignment) =>
-    typedDays({ first: row.schedule_date, last: row.schedule_date });
-  const exampleDay = typedDays({ first: start, last: start });
+    typedDays({ first: row.schedule_date, last: row.schedule_date }, book);
+  const exampleDay = typedDays({ first: nearest, last: nearest }, book);
 
   function outside(): Reading | null {
     if (!days || (days.last >= book.first && days.first <= book.last))
@@ -308,17 +314,17 @@ export function resolve(
             people: [only.assigned_employee_id!],
           },
         );
-      const day = days ?? { first: start, last: start };
+      const day = days ?? { first: nearest, last: nearest };
+      const there = holders(during(day).filter(fitsShift));
       return ask(
-        "Who called off?",
-        whoChoices(
-          holders(days ? found : during(day)),
-          say("sick", hasShift ? rewriteShift() : "", typedDays(day)),
-        ),
+        hasShift && there.length === 0
+          ? `Nobody works ${shiftText} on ${rangeText(day.first, day.last)}.`
+          : "Who called off?",
+        whoChoices(there, say("sick", rewriteShift(), typedDays(day, book))),
       );
     }
     const choose = (shifts: readonly Assignment[]) =>
-      shifts.map((row) => ({
+      shown(shifts).map((row) => ({
         label: `${positionLabel(row)} on ${dayText(row.schedule_date)}`,
         text: say(typed(id), "sick", shiftWords(row), dayOf(row)),
       }));
@@ -746,7 +752,7 @@ export function resolve(
         dates.question,
         dates.choices.map((choice) => ({
           label: rangeText(choice.first, choice.last),
-          text: rewrite(tokens, dates.at, typedDays(choice)),
+          text: rewrite(tokens, dates.at, typedDays(choice, book)),
         })),
       );
     if (readOnly && isChange && !(verb === "sick" && readOnly.callOff))

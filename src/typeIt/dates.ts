@@ -81,6 +81,8 @@ export const DATE_WORDS: readonly string[] = [
 
 /** The longest stretch a typed end day may run on into the next month. */
 const LONGEST_CARRY = 21;
+/** The same for "dec 14 to jan 10". "feb 5 to jan 8" is more likely a slip. */
+const LONGEST_CARRY_WITH_MONTH = 183;
 
 function dayNumber(key: string | null) {
   const day = Number(/^(\d{1,2})(?:st|nd|rd|th)?$/.exec(key ?? "")?.[1] ?? 0);
@@ -126,6 +128,14 @@ export function readDateItems(
     readonly ref: DayRef;
     readonly end: number;
   }
+  /** The same day with its year, when it has a month and the year is next. */
+  function withYear(ref: DayRef, end: number): TypedDay {
+    const year =
+      ref.month === undefined || ref.year !== undefined ? null : yearAt(end);
+    return year === null
+      ? { ref, end }
+      : { ref: { ...ref, year }, end: end + 1 };
+  }
   /** A day without a weekday. */
   function plainDayAt(i: number): TypedDay | null {
     const key = keyAt(i);
@@ -138,25 +148,19 @@ export function readDateItems(
     const slash = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(key);
     if (slash) {
       const [, month, day, year] = slash;
-      return {
-        ref: {
+      return withYear(
+        {
           month: Number(month),
           day: Number(day),
           ...(year ? { year: Number(year.padStart(4, "20")) } : {}),
         },
-        end: i + 1,
-      };
+        i + 1,
+      );
     }
-    const withYear = (month: number, day: number, end: number) => {
-      const year = yearAt(end);
-      return year === null
-        ? { ref: { month, day }, end }
-        : { ref: { month, day, year }, end: end + 1 };
-    };
     const month = monthAt(i);
     if (month !== null) {
       const day = dayNumber(keyAt(i + 1));
-      return day === null ? null : withYear(month, day, i + 2);
+      return day === null ? null : withYear({ month, day }, i + 2);
     }
     const day = dayNumber(key);
     if (day === null) return null;
@@ -164,7 +168,7 @@ export function readDateItems(
     // In "5 jan 9" the month belongs to the 9.
     return after !== null &&
       (dayNumber(keyAt(i + 2)) === null || monthAt(i + 3) !== null)
-      ? withYear(after, day, i + 2)
+      ? withYear({ month: after, day }, i + 2)
       : { ref: { day }, end: i + 1 };
   }
   function dayAt(i: number): TypedDay | null {
@@ -180,7 +184,7 @@ export function readDateItems(
         (ref.month === undefined && isShift(key)) ||
         plainDayAt(end + 1)?.ref.day !== undefined
         ? plain
-        : { ref: { ...ref, weekday }, end: end + 1 };
+        : withYear({ ...ref, weekday }, end + 1);
     }
     const isNext = key === "next";
     const at = isNext || key === "this" ? i + 1 : i;
@@ -191,6 +195,20 @@ export function readDateItems(
     return rest?.ref.day !== undefined
       ? { ref: { ...rest.ref, weekday }, end: rest.end }
       : { ref: { weekday }, end: at + 1 };
+  }
+  /** "jan 5-8, 2027" and "dec 30 to jan 2, 2027" say one year for both days. */
+  function rangeWithYear(start: DayRef, last: TypedDay) {
+    const { month, day = 0 } = start;
+    const end = last.ref;
+    if (month === undefined || start.year !== undefined || !end.day)
+      return { start, stop: last.end };
+    const year = end.month === undefined ? yearAt(last.end) : end.year;
+    if (year === null || year === undefined) return { start, stop: last.end };
+    const endMonth = end.month ?? (end.day < day ? (month % 12) + 1 : month);
+    return {
+      start: { ...start, year: endMonth < month ? year - 1 : year },
+      stop: end.month === undefined ? last.end + 1 : last.end,
+    };
   }
   const items: DateItem[] = [];
   for (let i = 0; i < length;) {
@@ -204,9 +222,11 @@ export function readDateItems(
       between !== null && RANGE_WORDS.has(between)
         ? dayAt(start.end + 1)
         : null;
-    const stop = end?.end ?? start.end;
+    const { start: first, stop } = end
+      ? rangeWithYear(start.ref, end)
+      : { start: start.ref, stop: start.end };
     items.push({
-      start: start.ref,
+      start: first,
       end: end?.ref ?? null,
       at: Array.from({ length: stop - i }, (_, n) => i + n),
     });
@@ -229,15 +249,6 @@ function datesIn({ first, last }: Days): readonly string[] {
 function dateOf(year: number, month: number, day: number) {
   const date = LocalDate.fromParts(year, month, day);
   return date.ok ? formatLocalDate(date.value) : null;
-}
-
-/** "jan 21", "jan 21-22", "jan 30 to feb 2": what a choice writes. */
-export function typedDays({ first, last }: Days) {
-  const start = monthDay(first).toLowerCase();
-  if (first === last) return start;
-  return first.slice(0, 7) === last.slice(0, 7)
-    ? `${start}-${Number(last.slice(8))}`
-    : `${start} to ${monthDay(last).toLowerCase()}`;
 }
 
 type Found =
@@ -353,14 +364,40 @@ function findEnd(ref: DayRef, first: string, span: Span): Found {
         month = 1;
       } else month++;
       date = dateOf(year, month, ref.day);
-      if (date === null || daysBetween(first, date) > LONGEST_CARRY)
-        return backwards;
+      const longest =
+        ref.month === undefined ? LONGEST_CARRY : LONGEST_CARRY_WITH_MONTH;
+      if (date === null || daysBetween(first, date) > longest) return backwards;
     }
   }
   if (date < first) return backwards;
   if (ref.weekday !== undefined && weekdayOf(date) !== ref.weekday)
     return { problem: wrongWeekday(date, ref.weekday) };
   return one(date);
+}
+
+/**
+ * "jan 21", "jan 21-22", "jan 30 to feb 2": what a choice writes. The years are
+ * added when the days would be read as others without them, as in a schedule
+ * that has two of the same date.
+ */
+export function typedDays({ first, last }: Days, span: Span) {
+  const refOf = (date: string): DayRef => ({
+    month: Number(date.slice(5, 7)),
+    day: Number(date.slice(8)),
+  });
+  const isOnly = (found: Found, date: string) =>
+    !("problem" in found) &&
+    found.dates.length === 1 &&
+    found.dates[0] === date;
+  const isClear =
+    isOnly(findDay(refOf(first), span), first) &&
+    (first === last || isOnly(findEnd(refOf(last), first, span), last));
+  const typed = (date: string) =>
+    monthDay(date).toLowerCase() + (isClear ? "" : ` ${date.slice(0, 4)}`);
+  if (first === last) return typed(first);
+  return isClear && first.slice(0, 7) === last.slice(0, 7)
+    ? `${typed(first)}-${Number(last.slice(8))}`
+    : `${typed(first)} to ${typed(last)}`;
 }
 
 /** The start of a range whose end says more, as in "21 to jan 23". */
@@ -409,10 +446,13 @@ function readItem({ start, end, at }: DateItem, span: Span): DateReading {
           at,
         };
   };
-  if (!end) return reading(findDay(start, span), one);
+  const from = findDay(start, span);
+  if (!end) return reading(from, one);
   const isFixed = (ref: DayRef) =>
     ref.month !== undefined || ref.date !== undefined;
-  if (!isFixed(start) && isFixed(end)) {
+  // "next mon" is that Monday, not the last one before the end.
+  const isNext = start.next && "dates" in from && from.dates.length === 1;
+  if (!isFixed(start) && !isNext && isFixed(end)) {
     const last = findDay(end, span);
     if ("problem" in last) return { kind: "problem", message: last.problem };
     if (last.dates.length === 1) {
@@ -422,7 +462,7 @@ function readItem({ start, end, at }: DateItem, span: Span): DateReading {
         : { kind: "days", first, last: last.dates[0]! };
     }
   }
-  return reading(findDay(start, span), (first) => findEnd(end, first, span));
+  return reading(from, (first) => findEnd(end, first, span));
 }
 
 /** What all typed dates mean together. */

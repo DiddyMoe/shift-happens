@@ -5,8 +5,6 @@ import { typedDays } from "./dates";
 import { parse, type Book } from "./parse";
 import { resolve, type Action } from "./resolve";
 
-const dayOf = (date: string) => typedDays({ first: date, last: date });
-
 /**
  * A few lines that would work right now, made of this schedule's own people,
  * shifts and days. Each one is read the way the field reads it, so an example
@@ -14,6 +12,7 @@ const dayOf = (date: string) => typedDays({ first: date, last: date });
  */
 export function examplesFor(book: Book, canChange: boolean): readonly string[] {
   const { roster, people } = book;
+  const dayOf = (date: string) => typedDays({ first: date, last: date }, book);
   const start = book.today > book.first ? book.today : book.first;
   const coming = roster.rows.filter((row) => row.schedule_date >= start);
   const rows = coming.length > 0 ? coming : roster.rows;
