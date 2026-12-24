@@ -16,7 +16,8 @@ if (!root) {
   throw new Error("The application root is missing.");
 }
 
-applyTheme(rememberedTheme());
+// Before a database has supplied a theme, the startup screens follow Windows.
+applyTheme(rememberedTheme("system"));
 applyShiftCardStyle(rememberedShiftCardStyle());
 // WebView2 handles HTML drag-and-drop for shift cards. Refuse files and links
 // dragged in from outside: unless dragover is canceled the drop event never

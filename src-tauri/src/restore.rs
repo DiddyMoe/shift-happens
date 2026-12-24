@@ -909,15 +909,16 @@ fn finish(
         Err(_) => return Err(startup_blocked()),
     }
     cleanup_staging(paths);
+    // A restore on first launch had no files to move aside. Removal fails for a
+    // folder that holds any, so only an empty one goes unreported.
+    let replaced_dir = marker.replaced_dir.as_deref().map(Path::new);
+    let kept = replaced_dir.filter(|directory| fs::remove_dir(directory).is_err());
     Ok((
         Some(RestoreReport {
             status: "applied",
             source_name: Some(marker.source_name.clone()),
             safety_backup: marker.safety_backup.clone(),
-            replaced_dir: marker
-                .replaced_dir
-                .as_deref()
-                .map(|directory| display_path(Path::new(directory))),
+            replaced_dir: kept.map(display_path),
             migrated: false,
             completed_at: clock_timestamp(clock).ok(),
         }),

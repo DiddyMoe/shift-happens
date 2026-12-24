@@ -16,9 +16,12 @@ const DOCK_WIDTH_KEY = "shifthappens.inspectorWidth";
 export type ShiftCardStyle = "tinted" | "solid";
 export type MultiWeekLayout = "grid" | "overview" | "focus";
 
-export function rememberedTheme(): ThemePreference {
+/** `fallback` applies until a database has supplied the saved theme. */
+export function rememberedTheme(
+  fallback: ThemePreference = "dark",
+): ThemePreference {
   const value = readPreference(KEY);
-  return isThemePreference(value) ? value : "dark";
+  return isThemePreference(value) ? value : fallback;
 }
 
 export function rememberTheme(theme: ThemePreference) {

@@ -3,97 +3,13 @@ import { useEffect, useState } from "react";
 import { App } from "./App";
 import { Backup, RestoreSection } from "./Backup";
 import { CopyButton } from "./components/CopyPath";
-import { readCommandResult } from "./lib/ipc";
-import { errorText } from "./lib/recordFeedback";
+import { FirstLaunch } from "./FirstLaunch";
 import { useAnnouncement } from "./lib/announce";
 import {
   classificationLabels,
-  createDatabase,
   getStartupStatus,
   type StartupReport,
 } from "./lib/startup";
-
-/** First launch: nothing is saved until the manager creates their local workspace. */
-function CreateDatabase({
-  report,
-  onCreated,
-}: {
-  report: StartupReport;
-  onCreated: (report: StartupReport) => void;
-}) {
-  const [creating, setCreating] = useState(false);
-  const [error, setError] = useState("");
-  useAnnouncement(error, "assertive");
-  async function create() {
-    setCreating(true);
-    setError("");
-    try {
-      onCreated(readCommandResult(await createDatabase()));
-    } catch (error) {
-      setError(errorText(error));
-      setCreating(false);
-    }
-  }
-  return (
-    <main className="startup-screen" tabIndex={-1}>
-      <section
-        className="startup-card startup-first-launch"
-        aria-labelledby="startup-title"
-      >
-        <div className="startup-brand-row">
-          <div className="brand">
-            <img src="./icon.svg" alt="" width="34" height="34" />
-            <div>
-              <p className="brand-name">Shift Happens</p>
-              <p className="startup-tagline">
-                Private, local-first hospital staff scheduling
-              </p>
-            </div>
-          </div>
-          <span className="tag tag-ok">Offline only</span>
-        </div>
-
-        <h1 id="startup-title">Set up your scheduling workspace</h1>
-        <p className="startup-copy">
-          Everything you enter stays safely on this computer—with no cloud
-          accounts, no internet connection, and no patient information. Creating
-          your workspace sets up local storage with ready-to-use shift
-          templates, positions, and holidays, then opens a quick welcome guide.
-        </p>
-
-        {error && <p className="notice notice-error">{error}</p>}
-
-        <div className="startup-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={creating}
-            onClick={() => void create()}
-          >
-            {creating ? "Creating your workspace…" : "Create workspace"}
-          </button>
-        </div>
-
-        <p className="fine-print rule-top">
-          <strong>Moving from another computer?</strong> Select{" "}
-          <strong>Create workspace</strong> first, then open{" "}
-          <strong>Backup</strong> in the sidebar to restore your saved backup
-          file.
-        </p>
-
-        {report.database_path && (
-          <details className="startup-path-details">
-            <summary>Storage location details</summary>
-            <p className="fine-print">
-              Local workspace file:{" "}
-              <span className="literal">{report.database_path}</span>
-            </p>
-          </details>
-        )}
-      </section>
-    </main>
-  );
-}
 
 export function StartupGate() {
   const [created, setCreated] = useState<StartupReport | null>(null);
@@ -140,7 +56,7 @@ export function StartupGate() {
 
   if (report?.ready) return <App startup={report} />;
   if (report?.needs_creation)
-    return <CreateDatabase report={report} onCreated={setCreated} />;
+    return <FirstLaunch report={report} onCreated={setCreated} />;
   if (!report && !error && !showLoading) return null;
 
   return (

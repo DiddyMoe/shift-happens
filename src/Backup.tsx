@@ -2,25 +2,22 @@ import { useFileSave } from "./hooks/useFileSave";
 import { CopyPath } from "./components/CopyPath";
 import { useAsyncQuery } from "./hooks/useCommandQuery";
 import { useModalDialog } from "./hooks/useModalDialog";
+import { useRestore } from "./hooks/useRestore";
 import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
 import { Confirmation, LoadError } from "./RecordControls";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
-  applyDatabaseRestore,
   BACKUP_STALE_DAYS,
   backupAgeDays,
   chooseBackupDestination,
-  chooseRestoreSource,
   createManualBackup,
   getBackupScreen,
-  stageDatabaseRestore,
   type BackupFile,
   type BackupRun,
   type RestorePreview,
 } from "./lib/backup";
-import { readCommandResult, unreachableResult, type AppError } from "./lib/ipc";
+import { readCommandResult, type AppError } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
-import { errorText } from "./lib/recordFeedback";
 import { useAnnouncement } from "./lib/announce";
 import {
   savePreservationBackup,
@@ -373,7 +370,7 @@ function RestoringDialog() {
   );
 }
 
-function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
+export function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
   const file = outcome.source_name ?? "a backup";
   const abandoned = outcome.status === "abandoned";
   const restored = `Restored from ${file}${
@@ -408,153 +405,58 @@ function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
   );
 }
 
-/** Replace all data with a backup file. The backend checks a copy first, saves
- * the current data on confirmation, and the next startup installs the copy. */
-export function RestoreSection({
-  blocked = false,
-  preservationFirst = false,
-  outcome,
+function RestoreConfirmation({
+  preview,
+  firstLaunch,
+  onConfirm,
+  onCancel,
 }: {
-  /** Startup is blocked: the current files are moved aside, not copied. */
-  blocked?: boolean;
-  /** Suggest saving a preservation backup before restoring. */
-  preservationFirst?: boolean;
-  /** On blocked startup the restore notice belongs beside the recovery actions. */
-  outcome?: RestoreOutcome | null;
+  preview: RestorePreview;
+  firstLaunch: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
-  const [phase, setPhase] = useState<
-    "idle" | "checking" | "confirm" | "restoring"
-  >("idle");
-  const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [restoreAck, setRestoreAck] = useState(false);
-  const [failure, setFailure] = useState<AppError | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const active = useRef(false);
-  useAnnouncement(failure?.message, "assertive", failure);
-  useAnnouncement(notice);
-  async function choose() {
-    if (active.current) return;
-    active.current = true;
-    setFailure(null);
-    setNotice(null);
-    try {
-      const path = await chooseRestoreSource();
-      if (!path) return;
-      setPhase("checking");
-      const result = await stageDatabaseRestore(path);
-      switch (result.status) {
-        case "requires_confirmation":
-          setPreview(result.data);
-          setRestoreAck(false);
-          setPhase("confirm");
-          return;
-        case "canceled":
-          break;
-        case "failure":
-        case "blocked":
-        case "validation_error":
-        case "stale_revision":
-          setFailure(result.error);
-          break;
-        case "success":
-        case "no_change":
-        case "requires_overwrite":
-          setNotice(
-            "Something unexpected happened while checking the backup. Nothing was changed.",
-          );
-          break;
-        default:
-          unreachableResult(result);
+  const summary = contents(preview);
+  return (
+    <Confirmation
+      title={
+        firstLaunch
+          ? "Restore this backup?"
+          : "Replace all current data with this backup?"
       }
-      setPhase("idle");
-    } catch (error) {
-      setNotice(errorText(error));
-      setPhase("idle");
-    } finally {
-      active.current = false;
-    }
-  }
-  async function confirm() {
-    if (!preview || active.current) return;
-    active.current = true;
-    setPhase("restoring");
-    try {
-      const result = await applyDatabaseRestore(preview.staged_id);
-      // Success keeps the restoring state; the backend restarts the app.
-      if (result.status === "success") return;
-      setPreview(null);
-      setPhase("idle");
-      if ("error" in result) setFailure(result.error);
-      else
-        setNotice(
-          "Something unexpected happened while restoring. Nothing was changed.",
-        );
-    } catch (error) {
-      setPreview(null);
-      setPhase("idle");
-      setNotice(errorText(error));
-    } finally {
-      active.current = false;
-    }
-  }
-  const summary = preview ? contents(preview) : "";
-  const body = (
-    <>
-      {outcome && <RestoreOutcomeNotice outcome={outcome} />}
-      <button
-        type="button"
-        className="btn"
-        disabled={phase !== "idle"}
-        onClick={() => void choose()}
-      >
-        {phase === "checking" ? "Checking the backup…" : "Restore from backup…"}
-      </button>
-      {failure && (
-        <div className="notice notice-error">
-          <p>{failure.message}</p>
-          {failure.context.recovery_path && (
-            <p className="literal">{failure.context.recovery_path}</p>
-          )}
-        </div>
-      )}
-      {notice && <p className="notice notice-info">{notice}</p>}
-      {phase === "confirm" && preview && (
-        <Confirmation
-          title="Replace all current data with this backup?"
-          confirmLabel="Restore and restart"
-          danger
-          busy={false}
-          confirmDisabled={!restoreAck}
-          onConfirm={() => void confirm()}
-          onCancel={() => {
-            setPreview(null);
-            setRestoreAck(false);
-            setPhase("idle");
-          }}
-        >
-          <dl className="facts bk-restore-facts">
-            <dt>File</dt>
-            <dd className="literal">{preview.file_name}</dd>
-            <dt>Size</dt>
-            <dd className="display">
-              {formatFileSize(preview.file_size_bytes)}
+      confirmLabel="Restore and restart"
+      danger={!firstLaunch}
+      busy={false}
+      confirmDisabled={!firstLaunch && !restoreAck}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    >
+      <dl className="facts bk-restore-facts">
+        <dt>File</dt>
+        <dd className="literal">{preview.file_name}</dd>
+        <dt>Size</dt>
+        <dd className="display">{formatFileSize(preview.file_size_bytes)}</dd>
+        {summary && (
+          <>
+            <dt>Contains</dt>
+            <dd>{summary}</dd>
+          </>
+        )}
+        {preview.will_migrate && (
+          <>
+            <dt>Version</dt>
+            <dd>
+              Made with an earlier version. It will be upgraded when Shift
+              Happens restarts.
             </dd>
-            {summary && (
-              <>
-                <dt>Contains</dt>
-                <dd>{summary}</dd>
-              </>
-            )}
-            {preview.will_migrate && (
-              <>
-                <dt>Version</dt>
-                <dd>
-                  Made with an earlier version. It will be upgraded when Shift
-                  Happens restarts.
-                </dd>
-              </>
-            )}
-          </dl>
+          </>
+        )}
+      </dl>
+      {firstLaunch ? (
+        <p>Shift Happens will restart and open with this data.</p>
+      ) : (
+        <>
           <p>
             {preview.safety_backup
               ? "Your current data will be saved to "
@@ -573,9 +475,76 @@ export function RestoreSection({
               <strong>{preview.file_name}</strong> and restart Shift Happens.
             </span>
           </label>
-        </Confirmation>
+        </>
+      )}
+    </Confirmation>
+  );
+}
+
+/** What a restore shows after its button: a problem, the confirmation, then
+ * the restart. */
+export function RestoreSteps({
+  restore,
+  firstLaunch = false,
+}: {
+  restore: ReturnType<typeof useRestore>;
+  /** No data exists yet, so nothing is replaced or saved first. */
+  firstLaunch?: boolean;
+}) {
+  const { phase, preview, failure, notice } = restore;
+  return (
+    <>
+      {failure && (
+        <div className="notice notice-error">
+          <p>{failure.message}</p>
+          {failure.context.recovery_path && (
+            <p className="literal">{failure.context.recovery_path}</p>
+          )}
+        </div>
+      )}
+      {notice && <p className="notice notice-info">{notice}</p>}
+      {phase === "confirm" && preview && (
+        <RestoreConfirmation
+          preview={preview}
+          firstLaunch={firstLaunch}
+          onConfirm={() => void restore.confirm()}
+          onCancel={restore.cancel}
+        />
       )}
       {phase === "restoring" && <RestoringDialog />}
+    </>
+  );
+}
+
+/** Replace all data with a backup file. The backend checks a copy first, saves
+ * the current data on confirmation, and the next startup installs the copy. */
+export function RestoreSection({
+  blocked = false,
+  preservationFirst = false,
+  outcome,
+}: {
+  /** Startup is blocked: the current files are moved aside, not copied. */
+  blocked?: boolean;
+  /** Suggest saving a preservation backup before restoring. */
+  preservationFirst?: boolean;
+  /** On blocked startup the restore notice belongs beside the recovery actions. */
+  outcome?: RestoreOutcome | null;
+}) {
+  const restore = useRestore();
+  const body = (
+    <>
+      {outcome && <RestoreOutcomeNotice outcome={outcome} />}
+      <button
+        type="button"
+        className="btn"
+        disabled={restore.phase !== "idle"}
+        onClick={() => void restore.choose()}
+      >
+        {restore.phase === "checking"
+          ? "Checking the backup…"
+          : "Restore from backup…"}
+      </button>
+      <RestoreSteps restore={restore} />
     </>
   );
   return blocked ? (

@@ -22,9 +22,11 @@ Download the latest Windows installer (`ShiftHappens_<version>_x64-setup.exe`)
 or portable app (`ShiftHappens_<version>_x64-portable.exe`) from the
 [Releases page](https://github.com/DiddyMoe/shift-happens/releases).
 
-The first time you open Shift Happens, select **Create workspace** to initialize
-your local storage with ready-to-use shift templates, positions, daily coverage
-defaults, and holidays. An interactive **Welcome Guide** then opens
+The first time you open Shift Happens, select **Start new** to set up your
+local storage with ready-to-use shift templates, positions, daily coverage
+defaults, and holidays. If you are moving from another computer, select
+**Restore backup** instead and choose your saved backup file. After
+**Start new**, an interactive **Welcome Guide** then opens
 automatically to help you pick a comfortable color theme, see how the workspace
 is organized, and complete your setup checklist. You can replay the Welcome
 Guide anytime from **Settings → Welcome & System** or the sidebar footer.
@@ -122,8 +124,8 @@ to return to your work or **Discard and close** to exit.
 - **Workspace file:**
   `%LOCALAPPDATA%\com.diddymoe.shifthappens\shift-happens.sqlite` (development
   builds use a separate `development` subfolder so they never touch installed
-  data). Nothing is written until you choose **Create workspace** on first
-  launch.
+  data). No database is created until you choose **Start new** or
+  **Restore backup** on first launch.
 - **Automatic safety copies:** Upgrades save a verified copy in
   `migration-backups/`, and restores preserve your replaced data in
   `restore-backups/`. Shift Happens never deletes its own backups, and
@@ -203,8 +205,8 @@ npm run rust:clippy    # Rust lint (Windows)
 - **Refresh license notices:** Run `npm run notices` after changing dependencies
   to update the list displayed in **About**.
 - **Reset development data:** Close the dev app, remove the `development`
-  `.sqlite` file and its `-wal`/`-shm` sidecars, relaunch, and choose **Create
-  workspace**. (Never delete an installed database—use **Backup** and
+  `.sqlite` file and its `-wal`/`-shm` sidecars, relaunch, and choose **Start
+  new**. (Never delete an installed database—use **Backup** and
   **Restore** instead.)
 
 ### Project layout

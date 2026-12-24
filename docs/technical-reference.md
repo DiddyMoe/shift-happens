@@ -78,7 +78,7 @@ change.
   (`Ctrl+K`) searches screens, quick actions, and all 19 color themes from the
   keyboard.
 - **Welcome Guide (`WelcomeModal`):** Automatically opens for first-time users
-  (`welcome_completed = false` or right after workspace creation) with a curated
+  (`welcome_completed = false`, as in a newly created database) with a curated
   starter theme picker, an auto-synced workspace tour, a live setup checklist,
   and keyboard shortcuts. Managers can reopen it anytime from **Settings →
   Welcome & System**, the sidebar footer, **Help**, or `Ctrl+K`.
@@ -432,10 +432,13 @@ and development launches:
      migration metadata.
    - Current databases run `PRAGMA quick_check`; pending upgrades run full
      `integrity_check` and `foreign_key_check`.
-5. **New database:** On first launch in the GUI, nothing is created until the
-   manager clicks **Create workspace** (`create_database`), which claims the
-   absent file set with OS create-new semantics. (CLI development initialization
-   creates it directly.)
+5. **New database:** On first launch in the GUI, no database is created until
+   the manager clicks **Start new** (`create_database`), which claims the absent
+   file set with OS create-new semantics. **Restore backup** on the same screen
+   installs a backup file instead (see
+   [Backup and restore](#backup-and-restore)). Until a database supplies the
+   saved theme, this screen follows Windows' light or dark mode. (CLI
+   development initialization creates the database directly.)
 6. **Pending upgrade:** Creates a verified pre-migration backup in
    `migration-backups/` (`pre_migration_strict`: full integrity, zero
    foreign-key violations, fsynced, read-back verified) before running embedded
@@ -1168,13 +1171,15 @@ never swapped in place:
 2. **Confirm (`apply_database_restore`):** Rechecks the staged file's size and
    SHA-256, closes the database pool, saves a safety copy of the live database
    to `restore-backups/shift-happens-before-restore-<time>.sqlite` (skipped on
-   blocked startup where there is no pool), writes `restore-pending.json`, and
-   restarts the app.
+   first launch and blocked startup, where there is no pool), writes
+   `restore-pending.json`, and restarts the app.
 3. **Apply (on startup):** Moves the live database and sidecars into
    `restore-backups/replaced-<time>/` (retrying ~10 s for Windows file locks),
    moves the staged file into place, verifies its SHA-256, and removes the
    marker. Normal startup classification then runs (upgrading older backups if
-   needed). Nothing in `restore-backups/` is ever deleted automatically. If
+   needed). On first launch there are no files to move, so the empty `replaced-`
+   folder is removed and no saved data is reported. No file in
+   `restore-backups/` is ever deleted automatically. If
    the marker cannot be read and no live database is present, startup stays
    blocked and names `restore-pending.json` as the file to remove once
    `restore-backups/` has been copied.
