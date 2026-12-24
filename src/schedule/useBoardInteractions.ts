@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -197,14 +198,38 @@ export function useBoardInteractions({
       onSwapShifts,
     ],
   );
-  const startCardDrag = useCallback((shift: Assignment) => {
-    setKeyboardSwapSource(null);
-    setDraggingShift(shift);
+  // Some rows show only during a drag: the open row, and staff a filter hides.
+  // Scroll by as much as they push, so the dragged row stays at the pointer.
+  const dragRow = useRef<HTMLElement | null>(null);
+  const dragRowTop = useRef<number | null>(null);
+  const holdDragRow = useCallback(() => {
+    dragRowTop.current = dragRow.current?.getBoundingClientRect().top ?? null;
   }, []);
+  useLayoutEffect(() => {
+    const row = dragRow.current;
+    const top = dragRowTop.current;
+    dragRowTop.current = null;
+    if (!row?.isConnected || top === null) return;
+    const moved = Math.round(row.getBoundingClientRect().top - top);
+    if (moved) row.closest(".board-wrap, .sb-wrap")?.scrollBy(0, moved);
+  }, [draggingShift]);
+  const startCardDrag = useCallback(
+    (shift: Assignment) => {
+      dragRow.current =
+        boardRef.current
+          ?.querySelector(`[data-assignment-id="${CSS.escape(shift.id)}"]`)
+          ?.closest("tr") ?? null;
+      holdDragRow();
+      setKeyboardSwapSource(null);
+      setDraggingShift(shift);
+    },
+    [boardRef, holdDragRow],
+  );
   const endCardDrag = useCallback(() => {
+    holdDragRow();
     setDraggingShift(null);
     highlightDropCell(null);
-  }, [highlightDropCell]);
+  }, [highlightDropCell, holdDragRow]);
   function dragOverTarget(event: DragEvent<HTMLElement>) {
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
