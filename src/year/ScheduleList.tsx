@@ -106,11 +106,15 @@ export function ScheduleList({
       case "archived":
         return "Nothing has been archived.";
       case "final":
-        return "No schedule has been made final yet.";
+        return schedules.some((s) => s.finalized_once)
+          ? "No active schedule is final."
+          : "No schedule has been made final yet.";
       case "draft":
         return "There are no drafts.";
-      case "all":
       case "non_archived":
+        if (schedules.length > 0) return "No schedule is active.";
+        return "There are no schedules yet.";
+      case "all":
         return "There are no schedules yet.";
     }
   }

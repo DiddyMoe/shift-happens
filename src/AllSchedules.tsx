@@ -362,7 +362,9 @@ function SchedulesPage() {
             {filter
               ? "Find any schedule by its name, dates or state."
               : loaded && active.length === 0
-                ? "There are no schedules yet. Start the first one below."
+                ? loaded.schedules.length === 0
+                  ? "There are no schedules yet. Start the first one below."
+                  : "No schedule is active. Start the next one below."
                 : "When each schedule has to reach staff, and which one to start next."}
           </p>
         </div>
