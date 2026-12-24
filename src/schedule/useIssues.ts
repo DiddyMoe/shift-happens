@@ -12,6 +12,7 @@ import { readCommandResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
 import { plural } from "../lib/text";
 import {
+  byFinding,
   countFindings,
   listAcceptedFindings,
   removeAcceptedFindings,
@@ -30,8 +31,6 @@ const AUTO_CHECK_LIMIT = 5000;
 export type IssuesStatus = "idle" | "checking" | "done" | "failed";
 
 const noneAccepted: AcceptedFindings = new Map();
-const byFinding = (rows: readonly AcceptedFinding[]): AcceptedFindings =>
-  new Map(rows.map((row) => [row.finding_id, row]));
 
 /** Accepting a schedule's warnings, the same from the panel and the review. */
 export interface AcceptWarnings {

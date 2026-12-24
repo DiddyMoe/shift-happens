@@ -189,6 +189,8 @@ export interface AcceptedFinding {
   readonly accepted_at: string;
 }
 export type AcceptedFindings = ReadonlyMap<string, AcceptedFinding>;
+export const byFinding = (rows: readonly AcceptedFinding[]): AcceptedFindings =>
+  new Map(rows.map((row) => [row.finding_id, row]));
 export const ACCEPT_NOTE_LIMIT = 300;
 
 export const listAcceptedFindings = (scheduleId: string) =>

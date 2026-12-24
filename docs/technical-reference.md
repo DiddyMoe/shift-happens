@@ -864,7 +864,8 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   It reads assignments and current validation for each, then checks revisions.
   Multi-slot shifts show their slot number. Differences in saved notes count
   as changes. The comparison links to the shift for the note text.
-  **Warnings** leaves out open shifts, which have their own count.
+  **To check** matches the Issues panel. It leaves out accepted warnings,
+  warnings that time off explains, and open shifts, which have their own count.
   Uncovered hours count missing people multiplied by the interval duration.
   An employee counts once per interval. Incomplete validation produces
   provisional totals. Shift links open a draft without setting it as current.

@@ -6,7 +6,7 @@ import { LoadError } from "../RecordControls";
 import { useAnnouncement } from "../lib/announce";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { getSettings } from "../lib/ipc";
+import { getSettings, readCommandResult } from "../lib/ipc";
 import { formatHours } from "../lib/duration";
 import { displayFriendlyDate } from "../lib/localDate";
 import { magnetStyle } from "../lib/magnetColor";
@@ -34,8 +34,13 @@ import {
 } from "../lib/schedules";
 import {
   blockingAssignments,
+  byFinding,
+  countFindings,
+  listAcceptedFindings,
   provisionalCoverage,
   loadReviewedAssignments,
+  settledFindings,
+  type AcceptedFindings,
   type ValidationResult,
 } from "../lib/validation";
 import { planLabel } from "../year/yearPlan";
@@ -46,7 +51,11 @@ function useDraft(plan: Schedule | undefined, policy: SchedulingPolicy | null) {
     plan ? plan.id + ":" + plan.revision : null,
     async () => {
       if (!plan) throw new Error("Choose a draft.");
-      return loadReviewedAssignments(plan);
+      const [reviewed, accepted] = await Promise.all([
+        loadReviewedAssignments(plan),
+        listAcceptedFindings(plan.id).then(readCommandResult),
+      ]);
+      return { ...reviewed, accepted: byFinding(accepted) };
     },
   );
   const data = query.currentData;
@@ -74,9 +83,11 @@ function summarize(
   {
     rows,
     validation,
+    accepted,
   }: {
     rows: readonly Assignment[];
     validation: ValidationResult;
+    accepted: AcceptedFindings;
   },
   policy: SchedulingPolicy,
 ): readonly DraftSummaryMetric[] {
@@ -89,10 +100,11 @@ function summarize(
     (sum, r) => sum + (isOpen(r) ? 0 : paid(r)),
     0,
   );
-  // Open shifts have their own figure, as in the Issues panel.
-  const warnings =
-    validation.warning_count -
-    validation.findings.filter((f) => f.code === "open_shift").length;
+  // The same number as in the Issues panel: open shifts have their own figure.
+  const { toCheck } = countFindings(
+    validation,
+    settledFindings(validation, accepted),
+  );
   return [
     {
       label: "Scheduled hours",
@@ -124,8 +136,8 @@ function summarize(
     },
     {
       label: "To check",
-      display: String(warnings) + (complete ? "" : " (partial)"),
-      value: complete ? warnings : null,
+      display: String(toCheck) + (complete ? "" : " (partial)"),
+      value: complete ? toCheck : null,
       formatDelta: signedCount,
     },
     {
