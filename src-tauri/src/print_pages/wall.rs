@@ -754,8 +754,18 @@ impl Wall<'_> {
         }
     }
     fn shift(&self, canvas: &mut Canvas, area: Area, shift: &Shift) {
-        let band = self.roster.codes[shift.code].band;
-        let ink = canvas.shift_box(area, band, shift.person.is_none());
+        let open = shift.person.is_none();
+        // An open shift is white. Where the key has its code for two parts of the
+        // day, only the shade can say which one it is.
+        let same = |code: &&String| **code == self.codes[shift.code];
+        let shaded =
+            !open || (self.look.times == Times::Key && self.codes.iter().filter(same).count() > 1);
+        let band = if shaded {
+            self.roster.codes[shift.code].band
+        } else {
+            Band::Day
+        };
+        let ink = canvas.shift_box(area, band, open);
         let inside = Area {
             x: area.x + 1.5,
             w: area.w - 3.,

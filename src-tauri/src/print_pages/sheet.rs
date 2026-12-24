@@ -170,22 +170,12 @@ impl<'a> Canvas<'a> {
     /// white copy still reads.
     pub fn shift_box(&mut self, area: Area, band: Band, open: bool) -> Ink {
         let r = (area.h / 5.).min(2.25);
+        let (gray, ink) = match band {
+            Band::Day => (1., Ink::Black),
+            Band::Evening => (0.81, Ink::Black),
+            Band::Night => (0.07, Ink::White),
+        };
         let line = if open { 1.2 } else { 0.75 };
-        if !open && band != Band::Day {
-            self.marks.push(Mark::Fill {
-                x: area.x,
-                y: area.y,
-                w: area.w,
-                h: area.h,
-                r,
-                gray: if band == Band::Night { 0.07 } else { 0.81 },
-            });
-            return if band == Band::Night {
-                Ink::White
-            } else {
-                Ink::Black
-            };
-        }
         let inside = Area {
             x: area.x + line / 2.,
             y: area.y + line / 2.,
@@ -193,25 +183,33 @@ impl<'a> Canvas<'a> {
             h: area.h - line,
         };
         // Weekends are shaded, so an outlined box needs its own white.
+        let filled = if band == Band::Day { inside } else { area };
         self.marks.push(Mark::Fill {
-            x: inside.x,
-            y: inside.y,
-            w: inside.w,
-            h: inside.h,
+            x: filled.x,
+            y: filled.y,
+            w: filled.w,
+            h: filled.h,
             r,
-            gray: 1.,
+            gray,
         });
-        self.marks.push(Mark::Outline {
-            x: inside.x,
-            y: inside.y,
-            w: inside.w,
-            h: inside.h,
-            r,
-            gray: if open { 0. } else { 0.45 },
-            line,
-            dash: if open { vec![3., 2.] } else { Vec::new() },
-        });
-        Ink::Black
+        if open || band == Band::Day {
+            self.marks.push(Mark::Outline {
+                x: inside.x,
+                y: inside.y,
+                w: inside.w,
+                h: inside.h,
+                r,
+                gray: match (open, ink) {
+                    (false, _) => 0.45,
+                    (true, Ink::Black) => 0.,
+                    // Black dashes would not show on a night.
+                    (true, Ink::White) => 1.,
+                },
+                line,
+                dash: if open { vec![3., 2.] } else { Vec::new() },
+            });
+        }
+        ink
     }
     /// Text from `x`, standing on `y`.
     pub fn text(&mut self, x: f32, y: f32, style: Type, text: &str) {
