@@ -39,6 +39,9 @@ interface Day {
   }[];
 }
 
+/** Typing the year 2027 passes through 0002, 0020 and 0202 on the way. */
+const isFinished = (date: string) => date >= "1000-01-01";
+
 export function DateCoverage({
   initialDate,
   edits,
@@ -52,6 +55,11 @@ export function DateCoverage({
   const [date, setDate] = useState(
     initialDate && parseLocalDate(initialDate).ok ? initialDate : today,
   );
+  // A typed date that hasn't been chosen yet. Every key makes a whole date, so
+  // an unfinished year waits here, and with unsaved counts every typed date
+  // does until it is entered. The question about the counts then comes once.
+  const [typed, setTyped] = useState<string | null>(null);
+  const typing = useRef(false);
   const parsed = parseLocalDate(date);
   const query = useCommandQuery(parsed.ok ? date : null, () =>
     desktopInvoke<Day>("get_date_coverage", { date }),
@@ -75,16 +83,23 @@ export function DateCoverage({
     parsed.ok && !day && query.loading ? "Reading that day…" : null,
   );
   function choose(next: string) {
+    setTyped(null);
     if (next === date) return;
     edits.change(() => {
       mutation.setFeedback(null);
       setDate(next);
     });
   }
+  function enterTyped() {
+    if (typed === null) return;
+    if (isFinished(typed)) choose(typed);
+    else setTyped(null);
+  }
   const previous = moveDate(date, -1),
     next = moveDate(date, 1);
   function save(changes: Record<string, number>) {
     if (!day) return;
+    setTyped(null);
     void mutation.run(
       () =>
         desktopInvoke<null>("update_date_coverage", {
@@ -112,9 +127,29 @@ export function DateCoverage({
             type="date"
             min="0001-01-01"
             max="9999-12-31"
-            value={date}
+            value={typed ?? date}
             disabled={mutation.busy}
-            onChange={(e) => choose(e.target.value)}
+            onChange={(e) => {
+              const { value } = e.target;
+              if (
+                (value && !isFinished(value)) ||
+                (edits.dirty && typing.current)
+              )
+                setTyped(value);
+              else choose(value);
+            }}
+            onKeyDown={(e) => {
+              // Only these keys change the text. Every other way to a new date
+              // is the calendar, where a press picks one.
+              typing.current =
+                !e.altKey &&
+                /^(\S|Backspace|Delete|ArrowUp|ArrowDown)$/.test(e.key);
+              if (e.key === "Enter") enterTyped();
+            }}
+            onClick={() => {
+              typing.current = false;
+            }}
+            onBlur={enterTyped}
           />
         </label>
         <div className="cluster" style={{ gap: 4 }}>
