@@ -26,11 +26,23 @@ fn sqlite_error() -> AppError {
         "SQLite could not complete the backup operation. No backup was published.",
     )
 }
-/// The same error, carrying SQLite's result code for the diagnostic log.
+/// The same error, carrying SQLite's result code for the diagnostic log. A full
+/// drive changes only the message: startup reports `DiskFull` as an unreadable
+/// database, and a failed pre-migration backup is not one.
 fn sqlite_failure(code: i32) -> AppError {
     let mut error = sqlite_error();
     error.context.sqlite_code = Some(code);
+    if disk_full(&error) {
+        error.message = "The drive for this backup is full, so no backup was saved. Free some space there, then try again.";
+    }
     error
+}
+/// Extended result codes keep their primary code in the low byte.
+pub fn disk_full(error: &AppError) -> bool {
+    error
+        .context
+        .sqlite_code
+        .is_some_and(|code| code & 0xff == ffi::SQLITE_FULL)
 }
 fn copy_limit_error() -> AppError {
     AppError::new(

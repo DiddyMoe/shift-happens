@@ -12,6 +12,7 @@
 //! While a marker exists, startup never falls through to creating a new database.
 use crate::{
     backup::{self, BackupFileResult, BackupRuntime, InFlight, ValidationPolicy, stamp},
+    backup_sqlite,
     database::{self, DatabasePaths, MIGRATOR},
     error::{AppError, AppResult, CommandResult, ErrorCode},
     metadata::{MetadataClock, clock_timestamp},
@@ -434,15 +435,23 @@ fn check_source(paths: &DatabasePaths, source: &Path) -> AppResult<u64> {
     Ok(metadata.len())
 }
 fn copy_error(error: AppError) -> AppError {
-    match error.code {
+    let mut shown = match error.code {
         ErrorCode::BackupSourceInvalid => not_shift_happens(),
         ErrorCode::BackupValidationFailed | ErrorCode::BackupForeignKeyViolation => {
             damaged_source()
         }
+        // Only the staged copy is written, so this says nothing about the file.
+        ErrorCode::BackupCopyFailed if backup_sqlite::disk_full(&error) => AppError::new(
+            ErrorCode::DiskFull,
+            "This computer's disk is full, so the backup could not be checked. The backup file was not changed. Free some space, then choose it again.",
+        ),
         ErrorCode::BackupCopyFailed => unreadable_source(),
         ErrorCode::BackupCopyLimitExceeded => too_slow(),
-        _ => error,
-    }
+        _ => return error,
+    };
+    // The diagnostic log keeps SQLite's own reason.
+    shown.context.sqlite_code = error.context.sqlite_code;
+    shown
 }
 async fn read_contents(
     staged: &DatabasePaths,
@@ -699,9 +708,11 @@ pub async fn apply(
             Ok(path) => safety_backup = Some(path),
             Err(cause) => {
                 remove_quietly(&staged.path);
-                let mut error = restarting(
-                    "Your current data could not be saved, so nothing was restored. Shift Happens will restart.",
-                );
+                let mut error = restarting(if backup_sqlite::disk_full(&cause) {
+                    "This computer's disk is full, so your current data could not be saved and nothing was restored. Shift Happens will restart. Free some space, then restore again."
+                } else {
+                    "Your current data could not be saved, so nothing was restored. Shift Happens will restart."
+                });
                 error.context.cause = Some(cause.code);
                 error.context.sqlite_code = cause.context.sqlite_code;
                 return ApplyOutcome {

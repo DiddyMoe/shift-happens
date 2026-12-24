@@ -1267,7 +1267,8 @@ Shared by manual backups, pre-migration backups, and XLSX/PDF exports:
 
 - Uses SQLite's online backup API (`sqlite3_backup_init/step/finish`) through
   the same bundled `libsqlite3-sys` linkage as SQLx, copying 128 pages per step
-  with a 5-second busy timeout and 60-second total budget.
+  with a 5-second busy timeout and 60-second total budget. A full drive has its
+  own message, here and wherever a restore or an upgrade makes a copy.
 - Reads committed WAL data without altering the source database.
 - `write_verified_copy` owns the SQLite handles. The outer backup operation
   handles cleanup, publication and the final receipt after those handles close.
