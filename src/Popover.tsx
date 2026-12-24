@@ -106,10 +106,13 @@ export function Popover({
       items[0]?.focus();
       return;
     }
-    if (isTextInput || idx < 0) return;
+    // Opening with the pointer leaves focus on the panel, before every item.
+    const onPanel = target === panel.current;
+    if (isTextInput || (idx < 0 && !onPanel)) return;
     event.preventDefault();
     if (event.key === "Home") items[0]?.focus();
-    else if (event.key === "End") items.at(-1)?.focus();
+    else if (event.key === "End" || (onPanel && event.key === "ArrowUp"))
+      items.at(-1)?.focus();
     else if (event.key === "ArrowDown")
       items[(idx + 1) % items.length]?.focus();
     else items[(idx - 1 + items.length) % items.length]?.focus();
@@ -166,8 +169,9 @@ export function Popover({
         aria-expanded={expanded}
         aria-controls={id}
         popoverTarget={id}
-        onPointerDown={() => {
-          openedByPointer.current = true;
+        onClick={(event) => {
+          // A click made with the keyboard has a count of 0.
+          openedByPointer.current = event.detail > 0;
         }}
       >
         {label}
@@ -201,9 +205,7 @@ export function Popover({
           setExpanded(open);
           if (open) {
             place();
-            const byPointer = openedByPointer.current;
-            openedByPointer.current = false;
-            if (byPointer) {
+            if (openedByPointer.current) {
               panel.current?.focus({ preventScroll: true });
             } else {
               panel.current
