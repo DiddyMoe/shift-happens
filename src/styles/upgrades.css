@@ -400,6 +400,21 @@
     background: var(--board-2);
     font-size: 12px;
   }
+  .ws-hours-card.is-selected {
+    border-color: var(--highlight);
+    background: var(--highlight-soft);
+  }
+  .ws-hours-pick {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
 
   /* ---------- Quiet Shift Note Indicator (Visible on 1W & 2W) ---------- */
   .magnet-note-icon {

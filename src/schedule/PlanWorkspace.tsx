@@ -1880,7 +1880,9 @@ export function PlanWorkspace({
               policy={detail.policy}
               scheduleStart={detail.schedule.start_date}
               scheduleEnd={detail.schedule.end_date}
-              onSelectShift={(shift) => openShift(shift)}
+              onSelectShift={(shift, employeeId) =>
+                openShift(shift, null, employeeId)
+              }
               onClose={() => setTool(null)}
             />
           )
