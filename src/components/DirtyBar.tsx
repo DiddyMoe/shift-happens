@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
+import { usePendingSaveAction } from "../hooks/useWindowDraft";
 import { announce, useAnnouncement } from "../lib/announce";
 import { focusNearestHeading } from "../lib/focusNearestHeading";
 
 /**
  * Floating zero-layout-shift unsaved-changes bar for master-detail forms.
- * Renders fixed at the bottom center of the viewport so fields never jump
- * downward on the first keystroke, and wires Ctrl+S / Cmd+S to save.
+ * Renders docked cleanly above the bottom status rail so fields never jump
+ * downward on the first keystroke, wires Ctrl+S / Cmd+S to save, and registers
+ * the save handler so WindowCloseGuard can offer "Save and close".
  */
 export function DirtyBar({
   dirty,
@@ -24,6 +26,11 @@ export function DirtyBar({
 }) {
   const saveRef = useRef<HTMLButtonElement>(null);
 
+  usePendingSaveAction(dirty && !saveDisabled, dirty && busy, () => {
+    const btn = saveRef.current;
+    if (btn && btn.checkVisibility()) btn.click();
+  });
+
   useEffect(() => {
     if (!dirty || busy || saveDisabled) return;
     function onKeyDown(event: KeyboardEvent) {
@@ -34,9 +41,6 @@ export function DirtyBar({
         event.key.toLowerCase() === "s"
       ) {
         if (document.querySelector("dialog[open]")) return;
-        // One press saves one form: skip a press another bar already took,
-        // a held key's repeats, and a bar inside a hidden tab panel (the
-        // Employees profile form stays mounted behind its other tabs).
         if (event.defaultPrevented) return;
         const save = saveRef.current;
         if (!save?.checkVisibility()) return;
@@ -51,7 +55,7 @@ export function DirtyBar({
 
   if (!dirty) return null;
   return (
-    <div className="dirty-bar">
+    <div className="dirty-bar" role="region" aria-label="Unsaved changes">
       <span className="dirty-bar-label">
         <span className="dirty-dot" aria-hidden="true" />
         Unsaved changes
@@ -62,7 +66,6 @@ export function DirtyBar({
           className="btn btn-sm btn-quiet"
           disabled={busy}
           onClick={(event) => {
-            // The bar goes away with the changes.
             focusNearestHeading(event);
             onDiscard();
             announce("Changes discarded.");
@@ -77,8 +80,6 @@ export function DirtyBar({
           disabled={saveDisabled}
           aria-disabled={busy || undefined}
           onClick={(event) => {
-            // A native disabled button would lose keyboard focus, which a
-            // failed save has to return to.
             if (busy) event.preventDefault();
             else onSave?.();
           }}

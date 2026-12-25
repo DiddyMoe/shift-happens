@@ -9,6 +9,7 @@ import {
 // A modal and the page behind it may both have edits. Read the list on
 // navigation or window close so typing never rerenders the application shell.
 const drafts = new Map<symbol, string>();
+const savers = new Map<symbol, (() => void) | null>();
 // Only an open prompt listens. See usePendingDrafts.
 const listeners = new Set<() => void>();
 
@@ -43,8 +44,54 @@ export function useWindowDraft(dirty: boolean, subject: string) {
   }, [dirty, subject]);
 }
 
+/** Registers a save trigger while a form has unsaved edits so WindowCloseGuard
+ * can offer "Save and close". */
+export function usePendingSaveAction(
+  active: boolean,
+  busy: boolean,
+  save: () => void,
+) {
+  const stableSave = useEffectEvent(save);
+  useLayoutEffect(() => {
+    if (!active && !busy) return;
+    const key = Symbol();
+    savers.set(key, busy ? null : () => stableSave());
+    notify();
+    return () => {
+      savers.delete(key);
+      notify();
+    };
+  }, [active, busy]);
+}
+
 export function pendingDrafts() {
   return [...new Set(drafts.values())].join(", ");
+}
+
+const saveStatus = () => {
+  for (const save of savers.values()) if (!save) return "saving";
+  return savers.size ? "ready" : "none";
+};
+
+/** The form owns validation and completion. A slow write can keep running
+ * until its dirty flag clears or the form becomes editable again. */
+export function useDraftSave() {
+  const status = useSyncExternalStore(subscribe, saveStatus);
+  const [attempted, setAttempted] = useState(false);
+  const saving = status === "saving";
+  function save() {
+    if (saveStatus() !== "ready") return;
+    setAttempted(true);
+    for (const run of [...savers.values()]) run?.();
+  }
+  return {
+    saving,
+    save: status === "none" ? undefined : save,
+    error:
+      attempted && !saving
+        ? "Some edits remain unsaved. Choose Keep editing to review them."
+        : "",
+  };
 }
 
 /**

@@ -1,5 +1,6 @@
 import { type RecordFilter } from "./lib/records";
 import {
+  useDraftSave,
   pendingDrafts,
   usePendingDrafts,
   useWindowDraft,
@@ -160,9 +161,13 @@ function LeavePrompt({
   onCancel: () => void;
 }) {
   const subject = usePendingDrafts(onLeave);
+  const { saving, save, error } = useDraftSave();
   return subject ? (
     <DirtySwitchDialog
       subject={subject}
+      busy={saving}
+      error={error}
+      onSaveAndContinue={save}
       onCancel={onCancel}
       onDiscard={onLeave}
     />
@@ -238,7 +243,11 @@ export function DirtySwitchDialog({
             disabled={busy}
             onClick={onSaveAndContinue}
           >
-            {busy ? "Saving…" : "Save & continue"}
+            {busy
+              ? "Saving…"
+              : closingWindow
+                ? "Save & close"
+                : "Save & continue"}
           </button>
         )}
       </div>

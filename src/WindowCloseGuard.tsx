@@ -2,7 +2,11 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { DirtySwitchDialog } from "./RecordControls";
-import { pendingDrafts, usePendingDrafts } from "./hooks/useWindowDraft";
+import {
+  useDraftSave,
+  pendingDrafts,
+  usePendingDrafts,
+} from "./hooks/useWindowDraft";
 import { useAnnouncement } from "./lib/announce";
 
 /** Mounted while the window waits for an answer. */
@@ -20,12 +24,14 @@ function ClosePrompt({
   onCancel: () => void;
 }) {
   const subject = usePendingDrafts(onSaved);
+  const draft = useDraftSave();
   return subject ? (
     <DirtySwitchDialog
       subject={subject}
-      busy={busy}
+      busy={busy || draft.saving}
       closingWindow
-      error={error}
+      error={error || draft.error}
+      onSaveAndContinue={draft.save}
       onDiscard={onDiscard}
       onCancel={onCancel}
     />
