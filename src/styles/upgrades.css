@@ -233,9 +233,11 @@
     max-height: 82dvh;
     padding: 18px 20px;
     gap: 12px;
+    overflow: hidden;
   }
   .shortcut-hud-dialog[open] {
     display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
   }
   .shortcut-hud-head {
     display: flex;
@@ -244,12 +246,59 @@
     gap: 12px;
   }
   .shortcut-hud-search input {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: 0;
+    padding: 0;
+  }
+  .shortcut-hud-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 11px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 8px;
+    background: var(--cell);
+    color: var(--ink-2);
+  }
+  .shortcut-hud-field:focus-within {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .cmdk-search-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--ink-3);
+    flex: none;
+  }
+  .cmdk-input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .cmdk-help-preview {
+    padding: 10px 16px;
+    border-top: 1px solid var(--rule-alpha);
+    background: var(--board-2);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .cmdk-help-preview strong {
+    display: block;
+    margin-bottom: 3px;
+    color: var(--ink);
+  }
+  .cmdk-help-preview p {
+    margin: 0;
+    color: var(--ink-2);
   }
   .shortcut-hud-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
     gap: 14px 20px;
+    min-height: 0;
     overflow-y: auto;
   }
   .shortcut-hud-group h3 {
