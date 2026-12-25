@@ -46,6 +46,8 @@ export interface FairnessPerson {
   readonly employmentType: EmploymentType | null;
   readonly byDate: ReadonlyMap<string, readonly Assignment[]>;
   readonly minutes: number;
+  /** True sum of weekly overtime across workweeks in this window (catches 48h/32h splits). */
+  readonly overtimeMinutes: number;
   readonly shifts: number;
   readonly minimum: PeriodMinimum | null;
   /** Null when the person cannot work these and has none. */
@@ -166,6 +168,7 @@ export function fairnessTable(
     const all = near ? [...own, ...near] : own;
     const byDate = new Map<string, Assignment[]>();
     const minutesOn = new Map<string, number>();
+    const minutesByWeek = new Map<string, number>();
     const paidOf = paidOnce(all);
     let minutes = 0;
     let shifts = 0;
@@ -182,6 +185,8 @@ export function fairnessTable(
       const paid = paidOf(a);
       minutes += paid;
       minutesOn.set(date, (minutesOn.get(date) ?? 0) + paid);
+      const wk = workweekRange(date, policy.workweekStart)?.start;
+      if (wk) minutesByWeek.set(wk, (minutesByWeek.get(wk) ?? 0) + paid);
       shifts++;
       if (weekends.has(date)) weekendCount++;
       // Only the shift's night switch counts, as in Fairness history. A Night
@@ -229,6 +234,12 @@ export function fairnessTable(
         short: periods.filter((group) => amount(group) < required).length,
       };
     }
+    let overtimeMinutes = 0;
+    for (const weekMins of minutesByWeek.values()) {
+      if (weekMins > policy.weeklyOvertimeThresholdMinutes) {
+        overtimeMinutes += weekMins - policy.weeklyOvertimeThresholdMinutes;
+      }
+    }
     const count = (n: number, can: boolean | undefined) =>
       n === 0 && can === false ? null : n;
     people.push({
@@ -237,6 +248,7 @@ export function fairnessTable(
       employmentType: employee?.employment_type ?? null,
       byDate,
       minutes,
+      overtimeMinutes,
       shifts,
       minimum,
       weekends: count(weekendCount, employee?.can_work_weekends),

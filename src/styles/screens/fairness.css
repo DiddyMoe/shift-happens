@@ -127,10 +127,10 @@
     height: var(--fair-row);
     border-top: 1px solid var(--cell-line);
   }
-  .fairness-table tbody tr:not(.is-empty) {
+  .fairness-table tbody tr:not(.is-empty, .fairness-detail-row) {
     cursor: pointer;
   }
-  .fairness-table tbody tr:not(.is-empty):hover {
+  .fairness-table tbody tr:not(.is-empty, .fairness-detail-row):hover {
     --board: var(--cell-hover);
     background: var(--cell-hover);
   }
@@ -252,10 +252,11 @@
     gap: 10px;
   }
   .fairness-track {
+    position: relative;
     flex: none;
     width: var(--fair-track);
     height: 10px;
-    overflow: hidden;
+    overflow: visible;
     border-radius: 3px;
     background: var(--fair-empty);
   }
@@ -476,39 +477,6 @@
   .fairness-table td:last-child .fairness-none {
     min-width: 0;
   }
-  /* One mark for each shift. */
-  .fairness-marks {
-    --mark: 5px;
-    display: inline-flex;
-    gap: 2px;
-  }
-  .fairness-marks > i {
-    width: var(--mark);
-    height: 14px;
-    border-radius: 1.5px;
-    background: var(--mark-ink);
-  }
-  .fairness-marks.is-weekend {
-    --mark: 8px;
-    --mark-ink: var(--fair-mark);
-  }
-  .fairness-marks.is-evening {
-    --mark-ink: var(--fair-evening);
-  }
-  /* The night edge color shows on dark boards, where the fill does not. */
-  .fairness-marks.is-night {
-    --mark-ink: var(--tod-nig-line);
-  }
-  .fairness-view:is([data-weeks="4"], [data-weeks="5"]) .fairness-marks {
-    --mark: 4px;
-  }
-  .fairness-view[data-weeks="6"] .fairness-marks {
-    --mark: 3px;
-  }
-  .fairness-view:is([data-weeks="4"], [data-weeks="5"], [data-weeks="6"])
-    .fairness-marks.is-weekend {
-    --mark: 5px;
-  }
 
   /* Six weeks still fit beside the counts at 1180 pixels. */
   @container fairness (width < 1200px) {
@@ -532,19 +500,11 @@
       --fair-cell: 6px;
       --fair-gap: 1px;
     }
-    .fairness-view:is([data-weeks="4"], [data-weeks="5"], [data-weeks="6"])
-      .fairness-marks {
-      --mark: 3px;
-      gap: 1px;
-    }
-    .fairness-view[data-weeks="6"] .fairness-marks:is(.is-evening, .is-night) {
-      --mark: 2px;
-    }
   }
 
   /* Windows contrast themes drop fills, which are all these marks have. */
   @media (forced-colors: active) {
-    :is(.fairness-strip, .fairness-strip-head, .fairness-marks) i,
+    :is(.fairness-strip, .fairness-strip-head) i,
     .fairness-track {
       forced-color-adjust: none;
     }
