@@ -36,31 +36,59 @@
   }
   .people-panes {
     display: grid;
-    grid-template-columns: minmax(380px, 560fr) minmax(0, 796fr);
+    grid-template-columns: minmax(400px, 470px) minmax(0, 1fr);
     height: 100%;
   }
   .people-pane {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
     min-height: 0;
-    padding: 14px 0 0;
+    padding: 12px 0 0;
     border-right: 1px solid var(--rule);
   }
   .people-pane > * {
-    margin-inline: 16px;
+    margin-inline: 14px;
   }
   .people-top,
-  .people-head {
+  .people-head,
+  .people-controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 6px 8px;
   }
   .people-top .btn {
     padding-inline: 8px;
+    font-size: 12.5px;
+  }
+  .people-controls .people-search {
+    flex: 1 1 130px;
+    max-width: none;
+  }
+  .people-controls .people-search input[type="search"] {
+    min-height: 32px;
     font-size: 13px;
+  }
+  .people-controls .btn {
+    min-height: 32px;
+  }
+  .people-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+  }
+  .people-group-pills .pill {
+    min-height: 24px;
+    padding: 1px 8px;
+    font-size: 11.5px;
+  }
+  .people-meta-row .people-count {
+    min-height: 0;
+    font-size: 12px;
   }
   .people-head h1 {
     margin: 0 6px 0 0;
@@ -103,6 +131,26 @@
     color: var(--ink-2);
     font-size: 13px;
   }
+  .people-quick-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+  }
+  .people-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .people-sort select {
+    min-height: 28px;
+    padding: 2px 8px;
+    font-size: 12.5px;
+  }
   .people-none {
     color: var(--ink-2);
     font-size: 15px;
@@ -137,10 +185,10 @@
   .people-columns,
   .people-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 124px 116px;
-    gap: 10px;
+    grid-template-columns: minmax(130px, 1fr) 104px 92px;
+    gap: 8px;
     align-items: center;
-    padding-inline: 16px;
+    padding-inline: 14px;
   }
   .people-columns {
     padding-bottom: 6px;
@@ -210,23 +258,23 @@
   }
   .people-can {
     display: flex;
-    gap: 4px;
+    gap: 3px;
   }
   .people-can i {
     display: inline-grid;
     place-items: center;
-    width: 25px;
-    height: 23px;
+    width: 21px;
+    height: 21px;
     border: 1px solid var(--tod-line, var(--cell-line));
     border-radius: 4px;
     background: var(--tod, var(--cell));
     color: var(--tod-ink, var(--ink-3));
-    font-size: 12.5px;
+    font-size: 11.5px;
     font-style: normal;
     font-weight: 700;
   }
   .people-can i.is-or {
-    width: 29px;
+    width: 25px;
     border: 1.5px solid var(--ink-2);
     background: transparent;
     color: var(--ink);

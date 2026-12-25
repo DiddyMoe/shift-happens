@@ -29,7 +29,8 @@ import {
   type EmployeeDeletion,
   type ResetPreview,
 } from "../lib/employees";
-import { readCommandResult } from "../lib/ipc";
+import { getSettings, readCommandResult } from "../lib/ipc";
+import { policyFromSettings } from "../lib/schedulingPolicy";
 import { listPositions } from "../lib/positionsCoverage";
 import { errorText, mutationFeedback } from "../lib/recordFeedback";
 import { isActive, type RecordFilter } from "../lib/records";
@@ -56,7 +57,7 @@ import {
   type PeopleFilters,
 } from "./peopleFilters";
 import { PeopleList } from "./PeopleList";
-import { deletionSummary } from "./personRules";
+import { deletionSummary, minimumForSchedule } from "./personRules";
 import { PersonSheet, type PersonSheetHandle } from "./PersonSheet";
 import { RoleMatrix } from "./RoleMatrix";
 import { RosterImport } from "./RosterImport";
@@ -107,14 +108,29 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
     listShiftTemplates("all"),
   );
   const positions = useCommandQuery("positions", () => listPositions("all"));
+  const settings = useCommandQuery("people-settings", () => getSettings());
+  const workweekStart = useMemo(
+    () =>
+      settings.data
+        ? policyFromSettings(settings.data).workweekStart
+        : "sunday",
+    [settings.data],
+  );
 
   const [view, setView] = useState<"people" | "matrix">("people");
   const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<PeopleFilters>(() => ({
-    ...everyone,
-    status:
-      searchParams.get("show") === "archived" ? "archived" : everyone.status,
-  }));
+  const [sortBy, setSortBy] = useState<"name" | "shortfall" | "type">("name");
+  const [filters, setFilters] = useState<PeopleFilters>(() => {
+    const g = searchParams.get("group");
+    const holidayGroup =
+      g === "a" || g === "b" || g === "none" ? g : everyone.holidayGroup;
+    return {
+      ...everyone,
+      holidayGroup,
+      status:
+        searchParams.get("show") === "archived" ? "archived" : everyone.status,
+    };
+  });
   // The role matrix shows active people only, so it never reads a list that
   // can hold none of them, and the status filter waits for the list.
   const inMatrix = view === "matrix";
@@ -131,14 +147,32 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
     () => staffSearchIndex(list.data ?? [], label),
     [list.data, label],
   );
-  const visible = useMemo(
-    () =>
-      find(search).filter(
-        (person) =>
-          (!inMatrix || isActive(person)) && matchesPeople(person, filters),
-      ),
-    [find, search, filters, inMatrix],
-  );
+  const visible = useMemo(() => {
+    const filtered = find(search).filter(
+      (person) =>
+        (!inMatrix || isActive(person)) && matchesPeople(person, filters),
+    );
+    if (sortBy === "name") return filtered;
+    const typeOrder = { full_time: 0, part_time: 1, prn: 2 };
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "type") {
+        return (
+          typeOrder[a.employment_type] - typeOrder[b.employment_type] ||
+          label(a.id, a.display_name).localeCompare(label(b.id, b.display_name))
+        );
+      }
+      const gap = (p: Employee) => {
+        if (!schedule || !minutes || !isActive(p)) return 0;
+        const min = minimumForSchedule(p, schedule);
+        if (!min || "shifts" in min) return 0;
+        return Math.max(0, min.minutes - (minutes[p.id] ?? 0));
+      };
+      return (
+        gap(b) - gap(a) ||
+        label(a.id, a.display_name).localeCompare(label(b.id, b.display_name))
+      );
+    });
+  }, [find, search, filters, inMatrix, sortBy, schedule, minutes, label]);
   const counts = useMemo(() => {
     if (!list.data || list.stale) return null;
     return countPeople(inMatrix ? list.data.filter(isActive) : list.data);
@@ -462,6 +496,7 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
       counts={counts}
       disabled={busy}
       activeOnly={inMatrix}
+      showHolidayGroup={inMatrix}
       onChange={(next) =>
         setFilters(inMatrix ? { ...next, status: filters.status } : next)
       }
@@ -549,11 +584,19 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
         >
           <div className="people-pane" ref={pane}>
             <div className="people-top">
+              <h1
+                id="page-title"
+                ref={pageHeading}
+                tabIndex={-1}
+                className="visually-hidden"
+              >
+                People
+              </h1>
               <PeopleTabs />
               <span className="push" />
               <button
                 type="button"
-                className="btn btn-quiet"
+                className="btn btn-sm btn-quiet"
                 disabled={busy}
                 onClick={openMatrix}
               >
@@ -561,7 +604,7 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
               </button>
               <button
                 type="button"
-                className="btn btn-quiet"
+                className="btn btn-sm btn-quiet"
                 disabled={busy}
                 onClick={() =>
                   leave(() => {
@@ -570,26 +613,69 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
                   })
                 }
               >
-                Import roster…
+                Import…
               </button>
-            </div>
-            <header className="people-head">
-              <h1 id="page-title" ref={pageHeading} tabIndex={-1}>
-                People
-              </h1>
-              {finder}
-              {filterMenu}
               <button
                 ref={addButton}
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-sm btn-primary"
                 disabled={busy}
                 onClick={() => leave(() => setAdding(true))}
               >
                 Add
               </button>
-            </header>
-            {status}
+            </div>
+            <div className="people-controls">
+              {finder}
+              {filterMenu}
+              <label className="people-sort">
+                <span className="visually-hidden">Sort people by</span>
+                <select
+                  aria-label="Sort people by"
+                  value={sortBy}
+                  disabled={busy}
+                  onChange={(e) =>
+                    setSortBy(e.target.value as "name" | "shortfall" | "type")
+                  }
+                >
+                  <option value="name">Sort: Name</option>
+                  <option value="shortfall">Sort: Hours short</option>
+                  <option value="type">Sort: Type</option>
+                </select>
+              </label>
+            </div>
+            <div className="people-meta-row">
+              {counts && counts.total > 0 && (
+                <div
+                  className="pill-row people-group-pills"
+                  role="group"
+                  aria-label="Filter by holiday group"
+                >
+                  {(
+                    [
+                      ["all", "All", counts.total],
+                      ["a", "Grp A", counts.groupA],
+                      ["b", "Grp B", counts.groupB],
+                      ["none", "None", counts.groupNone],
+                    ] as const
+                  ).map(([val, text, n]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className="pill"
+                      aria-pressed={filters.holidayGroup === val}
+                      disabled={busy}
+                      onClick={() =>
+                        setFilters((now) => ({ ...now, holidayGroup: val }))
+                      }
+                    >
+                      {text} ({n})
+                    </button>
+                  ))}
+                </div>
+              )}
+              {status}
+            </div>
             {importNotice}
             {!selection && notice}
             {listError}
@@ -636,6 +722,7 @@ function People({ searchParams }: { searchParams: URLSearchParams }) {
                 minutes={minutes ? (minutes[selection.employee.id] ?? 0) : null}
                 templates={templates}
                 positions={positions}
+                workweekStart={workweekStart}
                 opened={selection.opened}
                 showShifts={selection.showShifts}
                 edits={edits}

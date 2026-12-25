@@ -1,11 +1,12 @@
 /** Which people the list and the role matrix show. */
-import type { Employee, EmploymentType } from "../lib/employees";
+import type { Employee, EmploymentType, HolidayGroup } from "../lib/employees";
 import type { RecordFilter } from "../lib/records";
 import { plural } from "../lib/text";
 
 export interface PeopleFilters {
   readonly status: RecordFilter;
   readonly type: EmploymentType | "all";
+  readonly holidayGroup: HolidayGroup | "all";
   readonly nights: boolean;
   readonly weekends: boolean;
   /** Only people who are scheduled on days entered as available. */
@@ -15,6 +16,7 @@ export interface PeopleFilters {
 export const everyone: PeopleFilters = {
   status: "current",
   type: "all",
+  holidayGroup: "all",
   nights: false,
   weekends: false,
   entered: false,
@@ -23,6 +25,7 @@ export const everyone: PeopleFilters = {
 export const isFiltered = (filters: PeopleFilters) =>
   filters.status !== everyone.status ||
   filters.type !== "all" ||
+  filters.holidayGroup !== "all" ||
   filters.nights ||
   filters.weekends ||
   filters.entered;
@@ -55,6 +58,8 @@ export function countWords(
 /** The status filter is left out: the list is read with it. */
 export const matchesPeople = (person: Employee, filters: PeopleFilters) =>
   (filters.type === "all" || person.employment_type === filters.type) &&
+  (filters.holidayGroup === "all" ||
+    person.holiday_group === filters.holidayGroup) &&
   (!filters.nights || person.can_work_night_shift) &&
   (!filters.weekends || person.can_work_weekends) &&
   (!filters.entered || person.requires_explicit_availability);
@@ -68,12 +73,18 @@ export function countPeople(people: readonly Employee[]) {
     nights: 0,
     weekends: 0,
     entered: 0,
+    groupA: 0,
+    groupB: 0,
+    groupNone: 0,
   };
   for (const person of people) {
     counts[person.employment_type]++;
     if (person.can_work_night_shift) counts.nights++;
     if (person.can_work_weekends) counts.weekends++;
     if (person.requires_explicit_availability) counts.entered++;
+    if (person.holiday_group === "a") counts.groupA++;
+    else if (person.holiday_group === "b") counts.groupB++;
+    else counts.groupNone++;
   }
   return counts;
 }

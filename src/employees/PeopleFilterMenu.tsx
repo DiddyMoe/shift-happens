@@ -1,4 +1,4 @@
-import type { EmploymentType } from "../lib/employees";
+import type { EmploymentType, HolidayGroup } from "../lib/employees";
 import type { RecordFilter } from "../lib/records";
 import { Popover } from "../Popover";
 import {
@@ -21,6 +21,7 @@ export function PeopleFilterMenu({
   counts,
   disabled,
   activeOnly = false,
+  showHolidayGroup = true,
   onChange,
 }: {
   filters: PeopleFilters;
@@ -29,6 +30,8 @@ export function PeopleFilterMenu({
   disabled: boolean;
   /** The role matrix shows active people only. */
   activeOnly?: boolean;
+  /** Hide when the main toolbar already displays holiday group pills. */
+  showHolidayGroup?: boolean;
   onChange: (filters: PeopleFilters) => void;
 }) {
   const of = (count: number | undefined) =>
@@ -101,6 +104,25 @@ export function PeopleFilterMenu({
           ))}
         </select>
       </label>
+      {showHolidayGroup && (
+        <label className="field-group">
+          <span className="field-label">Holiday group</span>
+          <select
+            value={filters.holidayGroup}
+            onChange={(event) =>
+              onChange({
+                ...filters,
+                holidayGroup: event.target.value as HolidayGroup | "all",
+              })
+            }
+          >
+            <option value="all">All groups{of(counts?.total)}</option>
+            <option value="a">Group A{of(counts?.groupA)}</option>
+            <option value="b">Group B{of(counts?.groupB)}</option>
+            <option value="none">No group{of(counts?.groupNone)}</option>
+          </select>
+        </label>
+      )}
       <fieldset className="person-checks">
         <legend className="field-label">Only people who</legend>
         {check("nights", "Work nights", counts?.nights)}
