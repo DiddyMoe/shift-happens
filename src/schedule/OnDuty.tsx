@@ -13,10 +13,8 @@ import {
   positionWithSlot,
 } from "../lib/board";
 import { clockAt, dayTitle } from "../lib/handoffWeeks";
-import { useLayoutPreference } from "../lib/layout";
 import { minutesClock } from "../lib/localTime";
 import { moveDate } from "../lib/localDate";
-import { magnetStyle } from "../lib/magnetColor";
 import { staffLabels } from "../lib/staffLabels";
 import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
 import {
@@ -85,6 +83,8 @@ export function OnDuty({
   onSelect,
   selectedId,
   focusRequest,
+  sharedMinute,
+  onSharedMinute,
 }: {
   scheduleId: string;
   clockMode: boolean;
@@ -103,16 +103,26 @@ export function OnDuty({
   onSelect: ((assignment: Assignment) => void) | undefined;
   selectedId: string;
   focusRequest: number;
+  sharedMinute?: number | null | undefined;
+  onSharedMinute?: ((minute: number | null) => void) | undefined;
 }) {
-  const layout = useLayoutPreference();
   // The weeks beside this schedule come with only some of their shifts, so
   // nobody is counted from them.
   const assignments = useMemo(
     () => shown.filter((a) => a.schedule_id === scheduleId),
     [shown, scheduleId],
   );
-  const [chosenMinute, setMinute] = useState<number | null>(null);
-  const [choice, setChoice] = useState("");
+  const [localMinute, setLocalMinute] = useState<number | null>(null);
+  const chosenMinute =
+    sharedMinute !== undefined && sharedMinute !== null
+      ? ((sharedMinute % 1440) + 1440) % 1440
+      : localMinute;
+  function setMinute(next: number) {
+    const clamped = Math.max(0, Math.min(1439, next));
+    setLocalMinute(clamped);
+    onSharedMinute?.(clamped);
+  }
+  const [choice, setChoice] = useState<string | null>(null);
   const first = date === startDate;
   const carryOut = date > endDate;
   const outside = date < startDate || date > moveDate(endDate, 1);
@@ -129,11 +139,16 @@ export function OnDuty({
     [schedules, previousDay, startDate],
   );
   const details = useMemo(() => planChoiceDetails(options), [options]);
-  // Keep the selected final reviewed across day and mode switches. Only
-  // the first calendar day can include its shifts in coverage.
-  const prior = options.find((s) => s.id === choice);
+  // Auto-select the single obvious prior final schedule unless the manager
+  // explicitly clears it.
+  const effectiveChoice =
+    choice !== null ? choice : options.length === 1 ? options[0]!.id : "";
+  const prior = options.find((s) => s.id === effectiveChoice);
+  // Only fetch prior-schedule carry-in when On Duty mode is actually open on day 1.
   const adjacent = useAsyncQuery(
-    prior ? JSON.stringify([prior.id, prior.revision, startDate]) : null,
+    clockMode && first && prior
+      ? JSON.stringify([prior.id, prior.revision, startDate])
+      : null,
     () => loadPrevious(prior!, startDate),
   );
   useOtherScreenChanges(adjacent.reload);
@@ -178,16 +193,45 @@ export function OnDuty({
   // A day counts its own shifts, as in the other views, not every shift that
   // reaches into it.
   const totals = useMemo(() => {
-    const map = new Map<string, { filled: number; needed: number }>();
+    const map = new Map<
+      string,
+      { filled: number; needed: number; problems: number; error: boolean }
+    >();
     if (!clockMode) return map;
     for (const a of shown) {
-      const total = map.get(a.schedule_date) ?? { ...none };
+      const total = map.get(a.schedule_date) ?? {
+        ...none,
+        problems: 0,
+        error: false,
+      };
       total.needed++;
-      if (!isOpen(a)) total.filled++;
+      const open = isOpen(a);
+      const issue = issues?.get(a.id);
+      if (!open) total.filled++;
+      if (open || issue) total.problems++;
+      if (issue?.severity === "error") total.error = true;
       map.set(a.schedule_date, total);
     }
     return map;
-  }, [shown, clockMode]);
+  }, [shown, clockMode, issues]);
+  const shiftPresets = useMemo(() => {
+    if (!clockMode) return [] as number[];
+    const mins = new Set<number>();
+    for (const a of dayRows) {
+      const s = a.actual_start_datetime;
+      if (s.slice(0, 10) === date) {
+        mins.add(Number(s.slice(11, 13)) * 60 + Number(s.slice(14, 16)));
+      }
+      const e = a.actual_end_datetime;
+      if (e.slice(0, 10) === date) {
+        mins.add(Number(e.slice(11, 13)) * 60 + Number(e.slice(14, 16)));
+      }
+    }
+    const sorted = [...mins]
+      .filter((m) => m >= 0 && m <= 1439)
+      .sort((a, b) => a - b);
+    return sorted.length > 0 ? sorted.slice(0, 6) : [0, 420, 900, 1140, 1380];
+  }, [clockMode, dayRows, date]);
   const [followed, setFollowed] = useState("");
   if (!clockMode) {
     // The date can change back to the shift's start day on reopening.
@@ -196,7 +240,7 @@ export function OnDuty({
     return null;
   }
   const minute = chosenMinute ?? localClock();
-  if (chosenMinute === null) setMinute(minute);
+  if (localMinute === null && sharedMinute === null) setLocalMinute(minute);
   const time = minutesClock(minute);
   const at = date + "T" + time + ":00";
   const active = dayRows.filter(
@@ -231,7 +275,12 @@ export function OnDuty({
   const dayStrip = (
     <div className="handoff-day-strip" role="group" aria-label="Calendar day">
       {days.map((d) => {
-        const { filled, needed } = totals.get(d.date) ?? none;
+        const {
+          filled = 0,
+          needed = 0,
+          problems = 0,
+          error = false,
+        } = totals.get(d.date) ?? {};
         return (
           <button
             key={d.date}
@@ -245,8 +294,21 @@ export function OnDuty({
             <strong>
               {shortWeekdays[d.weekday]} {Number(d.date.slice(-2))}
             </strong>
-            <span className="handoff-day-meta display">
+            <span className="handoff-day-ratio">
               {filled}/{needed}
+              {problems > 0 && (
+                <b className={error ? "is-error" : "is-warn"}>
+                  <span aria-hidden="true">
+                    {" "}
+                    {error ? "!" : "▲"}
+                    {problems}
+                  </span>
+                  <span className="visually-hidden">
+                    , {plural(problems, "issue")}
+                    {error ? ", with errors" : ""}
+                  </span>
+                </b>
+              )}
             </span>
           </button>
         );
@@ -326,9 +388,10 @@ export function OnDuty({
             onChange={(e) => setMinute(e.target.valueAsNumber)}
           />
           <div className="duty-hours">
-            {[0, 360, 720, 1080, 1439].map((m) => (
+            {shiftPresets.map((m) => (
               <button
-                className="btn-link"
+                className={`btn btn-sm btn-quiet${minute === m ? " is-active" : ""}`}
+                aria-pressed={minute === m}
                 type="button"
                 key={m}
                 onClick={() => setMinute(m)}
@@ -345,10 +408,10 @@ export function OnDuty({
               <label>
                 Also count shifts from the schedule before
                 <select
-                  value={choice}
+                  value={effectiveChoice}
                   onChange={(e) => setChoice(e.target.value)}
                 >
-                  <option value="">Choose a schedule</option>
+                  <option value="">None (this schedule only)</option>
                   {options.map((s) => (
                     <option key={s.id} value={s.id}>
                       {planLabel(s)}
@@ -418,12 +481,7 @@ export function OnDuty({
                 key={a.id}
                 type="button"
                 data-shift={a.id}
-                className={`onduty-card${layout === "new" ? ` is-tod ${timeOfDayClass[timeOfDayOf(a)]}` : ""}${isOpen(a) ? " is-open" : ""}${a.id === selectedId ? " is-selected" : ""}`}
-                style={
-                  layout === "classic"
-                    ? magnetStyle(a.shift_color_snapshot)
-                    : undefined
-                }
+                className={`onduty-card is-tod ${timeOfDayClass[timeOfDayOf(a)]}${isOpen(a) ? " is-open" : ""}${a.id === selectedId ? " is-selected" : ""}`}
                 aria-pressed={a.id === selectedId}
                 disabled={external || !onSelect}
                 onClick={() => onSelect?.(a)}

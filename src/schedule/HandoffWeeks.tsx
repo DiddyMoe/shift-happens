@@ -66,6 +66,18 @@ export function HandoffWeeks({
     () => handoffTicks(model, weeks === 1 ? 120 : 240),
     [model, weeks],
   );
+  const peopleOptions = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const week of model.weeks)
+      for (const day of week.days)
+        for (const s of day.shifts)
+          if (!s.open && s.assignment.assigned_employee_id)
+            byId.set(
+              s.assignment.assigned_employee_id,
+              employeeLabel(s.assignment),
+            );
+    return [...byId.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [model]);
   const person = useMemo(() => {
     if (!personId) return null;
     const shifts = model.weeks.flatMap((week) =>
@@ -210,6 +222,43 @@ export function HandoffWeeks({
 
   return (
     <div className="handoff-weeks" data-weeks={weeks}>
+      {peopleOptions.length > 0 && (
+        <div className="hw-toolbar">
+          <label className="hw-person-filter">
+            <span>Highlight person</span>
+            <select
+              aria-label="Highlight one person's shifts"
+              value={shownPerson ?? ""}
+              onChange={(e) => setPersonId(e.target.value || null)}
+            >
+              <option value="">Everyone ({peopleOptions.length} staff)</option>
+              {peopleOptions.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {person && (
+            <span className="hw-person-pill">
+              <b>{person.name}</b> · {plural(person.shifts, "shift")}
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setPersonId(null);
+                  stop.current?.focus();
+                }}
+              >
+                Show everyone
+              </button>
+            </span>
+          )}
+          <span className="fine-print">
+            Click any date to inspect hour-by-hour handoffs.
+          </span>
+        </div>
+      )}
       <p id="handoff-weeks-keys" className="visually-hidden">
         Use the arrow keys to move between shifts. Right goes to the name, left
         to the day.
@@ -274,29 +323,11 @@ export function HandoffWeeks({
             </section>
           ))}
         </div>
-        {person && <div className="hw-only-room" />}
       </div>
       <p className="visually-hidden" role="status">
         {person &&
           `Only ${person.name}'s shifts stand out, ${plural(person.shifts, "shift")}.`}
       </p>
-      {person && (
-        <div className="hw-only">
-          <span>
-            <b>{person.name}</b> · {plural(person.shifts, "shift")}
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              setPersonId(null);
-              stop.current?.focus();
-            }}
-          >
-            Show everyone
-          </button>
-        </div>
-      )}
     </div>
   );
 }
