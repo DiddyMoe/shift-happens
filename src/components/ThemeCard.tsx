@@ -14,12 +14,28 @@ export function ThemeCard({
   const [wall, board, ink, highlight] = theme.swatches;
   const isDark = theme.colorScheme === "dark";
   const isHighContrast = theme.id.startsWith("high-contrast");
-  const magnetAccents =
-    theme.id === "colorblind-safe"
-      ? ["#005282", "#005438", "#e69f00"]
-      : isDark
-        ? ["#60a5fa", "#34d399", highlight]
-        : ["#1d4ed8", "#047857", highlight];
+  const isCvd = theme.id === "colorblind-safe";
+  const isSystem = theme.id === "system";
+
+  // Represent the unified time-of-day shift palette (Day / Evening / Night) inside each preview.
+  const cards = isCvd
+    ? [
+        { bg: "#d6eef8", edge: "#0072b2" },
+        { bg: "#fde6b8", edge: "#d55e00" },
+        { bg: "#0d2238", edge: "#0d2238" },
+      ]
+    : isDark
+      ? [
+          { bg: "#a9c6ee", edge: "#dbe8fb" },
+          { bg: "#5e4a9c", edge: "#b9a6ee" },
+          { bg: "#07101a", edge: "#7d97ad" },
+        ]
+      : [
+          { bg: "#d6e4f8", edge: "#2a5b9a" },
+          { bg: "#c9b9ec", edge: "#4b3587" },
+          { bg: "#22384b", edge: "#22384b" },
+        ];
+
   return (
     <button
       type="button"
@@ -29,7 +45,11 @@ export function ThemeCard({
     >
       <span
         className="theme-card-mini-ui"
-        style={{ background: wall }}
+        style={{
+          background: isSystem
+            ? "linear-gradient(135deg, #0f1820 50%, #e3e8eb 50%)"
+            : wall,
+        }}
         aria-hidden="true"
       >
         <span className="theme-mini-rail">
@@ -37,7 +57,14 @@ export function ThemeCard({
           <span className="theme-mini-bar is-dim" style={{ background: ink }} />
           <span className="theme-mini-bar is-dim" style={{ background: ink }} />
         </span>
-        <span className="theme-mini-board" style={{ background: board }}>
+        <span
+          className="theme-mini-board"
+          style={{
+            background: isSystem
+              ? "linear-gradient(135deg, #1b242c 50%, #f5f7f8 50%)"
+              : board,
+          }}
+        >
           <span className="theme-mini-head">
             <span className="theme-mini-title" style={{ background: ink }} />
             <span
@@ -46,14 +73,12 @@ export function ThemeCard({
             />
           </span>
           <span className="theme-mini-magnets">
-            {magnetAccents.map((accent, index) => (
+            {cards.map((card, index) => (
               <span
                 key={index}
                 style={{
-                  background: isHighContrast
-                    ? board
-                    : `color-mix(in oklab, ${accent} ${isDark ? "22%" : "18%"}, ${board})`,
-                  borderLeft: `3px solid ${accent}`,
+                  background: card.bg,
+                  borderLeft: `3px solid ${card.edge}`,
                   borderTop: isHighContrast ? `1px solid ${ink}` : undefined,
                   borderRight: isHighContrast ? `1px solid ${ink}` : undefined,
                   borderBottom: isHighContrast ? `1px solid ${ink}` : undefined,
