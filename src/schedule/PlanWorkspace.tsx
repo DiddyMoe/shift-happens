@@ -1907,11 +1907,16 @@ export function PlanWorkspace({
             openFromIssues(REVIEW, id, undefined, isSwap);
             focusAfterRender(() => sheetTitle() ?? title.current);
           }}
+          onQuickAssign={(assignmentId, employeeId) => {
+            const target = detail.roster.get(assignmentId);
+            if (target) quickAssign(target, employeeId);
+          }}
           onAddShift={() => {
             setFeedback(null);
             setAdding({});
           }}
           onOpenPrintPreview={printReview}
+          resultBar={isReviewing ? resultBar : null}
           onChanged={(schedule, historyUnavailable) => {
             setReviewOpen(false);
             cancelPending();

@@ -5,6 +5,7 @@ import {
   useEffectEvent,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -20,7 +21,7 @@ import type { Schedule } from "../lib/schedules";
 import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import { plural } from "../lib/text";
 import { ACCEPT_NOTE_LIMIT, type ValidationResult } from "../lib/validation";
-import { LoadError } from "../RecordControls";
+import { Confirmation, LoadError } from "../RecordControls";
 import { FindingList, ShortHours } from "./CauseParts";
 import {
   aboutHours,
@@ -43,6 +44,7 @@ import {
   type CauseNames,
 } from "./causes";
 import { OpenRows, PreferenceRows, type OpenShift } from "./ReviewRows";
+import { Shortfalls } from "./Shortfalls";
 import { useBoundary, type Boundary } from "./useBoundary";
 import type { Issues } from "./useIssues";
 
@@ -138,8 +140,10 @@ export function ReviewPage({
   onFinalize,
   onBack,
   onOpenAssignment,
+  onQuickAssign,
   onAddShift,
   onOpenPrintPreview,
+  resultBar,
 }: {
   schedule: Schedule;
   schedules: readonly Schedule[];
@@ -161,8 +165,11 @@ export function ReviewPage({
   onFinalize: () => void;
   onBack: () => void;
   onOpenAssignment: (id: string, isSwap?: boolean) => void;
+  onQuickAssign?:
+    ((assignmentId: string, employeeId: string) => void) | undefined;
   onAddShift: () => void;
   onOpenPrintPreview: () => void;
+  resultBar?: ReactNode;
 }) {
   const { result, accepts, status } = issues;
   const { accepted } = accepts;
@@ -310,8 +317,55 @@ export function ReviewPage({
     onOpenAssignment(id, isSwap);
   };
 
+  const [confirmAcceptAll, setConfirmAcceptAll] = useState(false);
+  const [acceptingAll, setAcceptingAll] = useState(false);
   const total = roster.rows.length;
   const firstUnsaved = unsavedNotes.keys().next().value;
+  const checkComplete = result !== null && result.complete && !result.truncated;
+  const openWarnings = left.filter((c) => c.severity === "warning");
+  const openCause = decisions.find((c) => c.kind === "open");
+  const settledCount = decisions.length - left.length;
+  const readinessPct = !checkComplete
+    ? 0
+    : decisions.length === 0
+      ? 100
+      : Math.round((settledCount / decisions.length) * 100);
+  const boundaryIssues =
+    boundary.alerts.length + boundary.longRuns + boundary.overtime;
+
+  async function acceptAllWarnings() {
+    if (
+      isLocked ||
+      accepts.isAccepting ||
+      acceptingAll ||
+      openWarnings.length === 0 ||
+      !result
+    )
+      return;
+    setAcceptingAll(true);
+    const clearedKeys: string[] = [];
+    try {
+      for (const cause of openWarnings) {
+        const note =
+          view.notes.get(causeKey(cause.id)) ?? suggestedNote(cause, result);
+        const ok = await accepts.accept(cause.findings, note);
+        if (!ok) break;
+        clearedKeys.push(causeKey(cause.id));
+      }
+      if (clearedKeys.length > 0) {
+        onViewChange((cur) => {
+          const nextNotes = new Map(cur.notes);
+          for (const key of clearedKeys) nextNotes.delete(key);
+          return { ...cur, notes: nextNotes };
+        });
+        focusAfterRender(() => finalizeButton.current ?? heading.current);
+      }
+    } finally {
+      setAcceptingAll(false);
+      setConfirmAcceptAll(false);
+    }
+  }
+
   return (
     <div
       className="review-page"
@@ -340,6 +394,134 @@ export function ReviewPage({
         </h1>
         <span className="tag tag-draft">Draft</span>
       </header>
+
+      {/* Surface 12 Bold: Interactive 4-Pillar Launch Readiness Cockpit */}
+      <div
+        className="review-cockpit"
+        role="region"
+        aria-label="Launch readiness pillars"
+      >
+        <div className="review-pillars">
+          <button
+            type="button"
+            className={`review-pillar${roster.openRows.length === 0 ? " is-ok" : " is-warn"}`}
+            disabled={!openCause}
+            onClick={() => {
+              if (openCause) select(openCause.id, true);
+            }}
+          >
+            <span>Coverage</span>
+            <strong>
+              {roster.openRows.length === 0
+                ? "All filled"
+                : `${roster.openRows.length} open`}
+            </strong>
+          </button>
+          <button
+            type="button"
+            className={`review-pillar${!checkComplete ? " is-warn" : problems.length === 0 ? " is-ok" : " is-error"}`}
+            disabled={!problems[0]}
+            onClick={() => {
+              if (problems[0]) select(problems[0].id, true);
+            }}
+          >
+            <span>Rules</span>
+            <strong>
+              {!checkComplete
+                ? status === "checking"
+                  ? "Checking…"
+                  : "Recheck needed"
+                : problems.length === 0
+                  ? "0 blockers"
+                  : `${problems.length} to fix`}
+            </strong>
+          </button>
+          <button
+            type="button"
+            className={`review-pillar${boundaryIssues === 0 ? " is-ok" : " is-warn"}`}
+            disabled={adjacent.length === 0}
+            onClick={() => {
+              if (adjacent.length > 0) select(ADJACENT, true);
+            }}
+          >
+            <span>Boundaries</span>
+            <strong>
+              {boundary.checking
+                ? "Checking…"
+                : !boundary.hasEdge
+                  ? "No neighbors"
+                  : boundaryIssues === 0
+                    ? "Clean"
+                    : `${boundaryIssues} alerts`}
+            </strong>
+          </button>
+          <button
+            type="button"
+            className={`review-pillar${!checkComplete ? " is-warn" : openWarnings.length === 0 ? " is-ok" : " is-warn"}`}
+            disabled={!openWarnings[0]}
+            onClick={() => {
+              if (openWarnings[0]) select(openWarnings[0].id, true);
+            }}
+          >
+            <span>Decisions</span>
+            <strong>
+              {!checkComplete
+                ? "Waiting…"
+                : decisions.length === 0
+                  ? "Ready"
+                  : `${settledCount}/${decisions.length} settled`}
+            </strong>
+          </button>
+        </div>
+        <div className="review-cockpit-right">
+          <div
+            className="review-progress"
+            aria-label={
+              checkComplete
+                ? `Launch readiness ${readinessPct}%`
+                : "Rule check incomplete"
+            }
+          >
+            <span style={{ width: `${readinessPct}%` }} />
+          </div>
+          {checkComplete &&
+            openWarnings.length > 1 &&
+            problems.length === 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-disabled={
+                  isLocked || accepts.isAccepting || acceptingAll || undefined
+                }
+                onClick={() => {
+                  if (!isLocked && !accepts.isAccepting && !acceptingAll)
+                    setConfirmAcceptAll(true);
+                }}
+              >
+                {acceptingAll
+                  ? "Accepting…"
+                  : `Accept all ${openWarnings.length} warnings…`}
+              </button>
+            )}
+        </div>
+      </div>
+      {resultBar && <div className="review-result-pin">{resultBar}</div>}
+      {confirmAcceptAll && (
+        <Confirmation
+          title={`Accept all ${openWarnings.length} warnings?`}
+          confirmLabel={`Accept all ${openWarnings.length}`}
+          busy={acceptingAll}
+          onCancel={() => setConfirmAcceptAll(false)}
+          onConfirm={() => void acceptAllWarnings()}
+        >
+          <p>
+            This records acceptance for all{" "}
+            <strong>{plural(openWarnings.length, "remaining warning")}</strong>{" "}
+            using each item&rsquo;s current or suggested note. You can still
+            undo any decision before finalizing.
+          </p>
+        </Confirmation>
+      )}
 
       <div className="review-body">
         <div className="review-side">
@@ -511,7 +693,11 @@ export function ReviewPage({
                     cause={current}
                     result={result}
                     names={names}
+                    roster={roster}
+                    schedule={schedule}
+                    opened={view.opened}
                     disabled={isLocked}
+                    onOpen={openShift}
                     onAddShift={onAddShift}
                   />
                 ) : current.kind === "open" ? (
@@ -524,6 +710,7 @@ export function ReviewPage({
                     opened={view.opened}
                     disabled={isLocked}
                     onOpen={openShift}
+                    onQuickAssign={onQuickAssign}
                   />
                 ) : current.kind === "preference" ? (
                   <PreferenceRows
@@ -667,17 +854,26 @@ function HoursBody({
   cause,
   result,
   names,
+  roster,
+  schedule,
+  opened,
   disabled,
+  onOpen,
   onAddShift,
 }: {
   cause: Cause;
   result: ValidationResult;
   names: CauseNames;
+  roster: AssignmentIndex;
+  schedule: Schedule;
+  opened: string | null;
   disabled: boolean;
+  onOpen: OpenShift;
   onAddShift: () => void;
 }) {
   const shortage = hoursShortage(result);
   const link = causeLink(cause);
+  const hasOpenings = roster.openRows.some((r) => !r.locked);
   return (
     <>
       {shortage && (
@@ -730,6 +926,20 @@ function HoursBody({
           </ul>
         </div>
       </div>
+      {hasOpenings && (
+        <div className="review-shortfalls">
+          <Shortfalls
+            shortfalls={cause.findings}
+            result={result}
+            employeeNames={roster.employeeNames}
+            assignments={roster.rows}
+            schedule={schedule}
+            disabled={disabled}
+            returnFocus={opened}
+            onOpenAssignment={(focus, id) => onOpen(focus, id)}
+          />
+        </div>
+      )}
     </>
   );
 }

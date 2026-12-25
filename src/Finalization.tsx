@@ -43,8 +43,10 @@ export function Finalization({
   onChanged,
   roster,
   onOpenAssignment,
+  onQuickAssign,
   onAddShift,
   onOpenPrintPreview,
+  resultBar,
   children,
 }: {
   schedule: Schedule;
@@ -61,8 +63,11 @@ export function Finalization({
   onChanged: (schedule: Schedule, historyUnavailable?: boolean) => void;
   roster: AssignmentIndex;
   onOpenAssignment: (id: string, isSwap?: boolean) => void;
+  onQuickAssign?:
+    ((assignmentId: string, employeeId: string) => void) | undefined;
   onAddShift: () => void;
   onOpenPrintPreview: () => void;
+  resultBar?: ReactNode;
   children: (finalizeButton: ReactNode) => ReactNode;
 }) {
   const [view, setView] = useState(freshView);
@@ -262,8 +267,10 @@ export function Finalization({
           onLeaveReview();
         }}
         onOpenAssignment={onOpenAssignment}
+        onQuickAssign={onQuickAssign}
         onAddShift={onAddShift}
         onOpenPrintPreview={onOpenPrintPreview}
+        resultBar={resultBar}
       />
     );
   return (

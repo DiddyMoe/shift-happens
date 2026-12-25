@@ -112,48 +112,65 @@ function ShiftRows({
   );
 }
 
-/** Loads who can work each open shift, one after the other, in list order. */
+/** Loads who can work each open shift in bounded parallel batches (up to 4 at once). */
 function useCandidates(rows: readonly Assignment[], schedule: Schedule) {
   const [found, setFound] = useState<
     ReadonlyMap<string, readonly Candidate[] | null>
   >(new Map());
   const keyOf = (row: Assignment) =>
     `${row.id}:${row.revision}:${schedule.revision}`;
-  const next = rows.find((row) => !row.locked && !found.has(keyOf(row)));
-  const nextId = next?.id;
-  const nextKey = next && keyOf(next);
+  const pending = rows
+    .filter((row) => !row.locked && !found.has(keyOf(row)))
+    .slice(0, 4);
+  const pendingKey = pending.map((r) => keyOf(r)).join("|");
   const scheduleId = schedule.id;
   useEffect(() => {
-    if (!nextId || !nextKey) return;
+    if (!pending.length) return;
     let isCurrent = true;
-    const store = (value: readonly Candidate[] | null) => {
-      if (isCurrent)
-        setFound((current) => new Map(current).set(nextKey, value));
-    };
-    getCandidates(scheduleId, nextId)
-      .then((result) => store(readCommandResult(result).candidates))
-      .catch(() => store(null));
+    const targets = pending.map((row) => ({ id: row.id, key: keyOf(row) }));
+    void Promise.all(
+      targets.map(async ({ id, key }) => {
+        try {
+          const result = await getCandidates(scheduleId, id);
+          return [key, readCommandResult(result).candidates] as const;
+        } catch {
+          return [key, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!isCurrent) return;
+      setFound((current) => {
+        const next = new Map(current);
+        for (const [key, value] of entries) next.set(key, value);
+        return next;
+      });
+    });
     return () => {
       isCurrent = false;
     };
-  }, [nextId, nextKey, scheduleId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingKey, scheduleId]);
   return (row: Assignment) => found.get(keyOf(row));
 }
 
-/** Who can work an open shift. The candidates are undefined while they load and
- * null when they could not be read. */
+/** Who can work an open shift, with 1-click inline Quick-Assign pills for ready candidates. */
 function WhoCanWork({
   row,
   candidates,
   names,
   roster,
   policy,
+  disabled,
+  onQuickAssign,
 }: {
   row: Assignment;
   candidates: readonly Candidate[] | null | undefined;
   names: CauseNames;
   roster: AssignmentIndex;
   policy: SchedulingPolicy;
+  disabled: boolean;
+  onQuickAssign?:
+    ((assignmentId: string, employeeId: string) => void) | undefined;
 }) {
   // Each answer that arrives draws the whole list again. Rank it only once.
   const ranked = useMemo(
@@ -165,11 +182,32 @@ function WhoCanWork({
   if (ranked === null) return "Open the shift to see who can work it.";
   const ready = ranked.filter((c) => c.tone === "ready");
   if (ready.length) {
+    const more = ready.length - NAMED;
+    if (onQuickAssign) {
+      return (
+        <span className="review-quick-assigns">
+          {ready.slice(0, NAMED).map((c) => (
+            <button
+              key={c.employeeId}
+              type="button"
+              className="pill"
+              aria-disabled={disabled || undefined}
+              title={`Assign ${names.full(c.employeeId)} to ${positionLabel(row)}`}
+              onClick={() => {
+                if (!disabled) onQuickAssign(row.id, c.employeeId);
+              }}
+            >
+              Assign {names.short(c.employeeId)}
+            </button>
+          ))}
+          {more > 0 && <span className="fine-print">+{more} more ready</span>}
+        </span>
+      );
+    }
     const first = ready
       .slice(0, NAMED)
       .map((c) => names.short(c.employeeId))
       .join(", ");
-    const more = ready.length - NAMED;
     return more > 0 ? `${first} and ${more} more ready` : `${first} ready`;
   }
   const closest = ranked.find((c) => c.tone === "caution");
@@ -188,6 +226,7 @@ export function OpenRows({
   opened,
   disabled,
   onOpen,
+  onQuickAssign,
 }: {
   cause: Cause;
   names: CauseNames;
@@ -197,6 +236,8 @@ export function OpenRows({
   opened: string | null;
   disabled: boolean;
   onOpen: OpenShift;
+  onQuickAssign?:
+    ((assignmentId: string, employeeId: string) => void) | undefined;
 }) {
   const list = useShortList(cause, opened);
   // Each answer checks everyone, so only the listed shifts are asked about.
@@ -219,6 +260,8 @@ export function OpenRows({
             names={names}
             roster={roster}
             policy={policy}
+            disabled={disabled}
+            onQuickAssign={onQuickAssign}
           />
         ),
       })}

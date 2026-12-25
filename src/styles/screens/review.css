@@ -151,6 +151,86 @@
     background: var(--ok-soft);
     color: var(--ok);
   }
+
+  /* 4-Pillar Launch Readiness Cockpit (Surface 12 Bold) */
+  .review-cockpit {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .review-pillars {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .review-pillar {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--rule-strong);
+    border-radius: 7px;
+    background: var(--board);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .review-pillar:disabled {
+    cursor: default;
+  }
+  .review-pillar:hover:not(:disabled) {
+    border-color: var(--rule-strong);
+    background: var(--raised);
+  }
+  .review-result-pin {
+    flex: none;
+    padding: 6px 18px 0;
+  }
+  .review-result-pin .ws-result-bar {
+    position: static;
+    margin: 0;
+    width: auto;
+    max-width: none;
+    box-shadow: none;
+  }
+  .review-pillar span {
+    color: var(--ink-3);
+    font-weight: 600;
+  }
+  .review-pillar.is-ok {
+    border-left-color: var(--ok);
+  }
+  .review-pillar.is-warn {
+    border-left-color: var(--warn);
+  }
+  .review-pillar.is-error {
+    border-left-color: var(--danger);
+  }
+  .review-cockpit-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .review-progress {
+    width: 110px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--rule);
+    overflow: hidden;
+  }
+  .review-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--ok);
+    transition: width 180ms ease;
+  }
   .cause-body {
     padding: 0 16px 15px;
     font-size: 14px;
@@ -655,6 +735,19 @@
     color: var(--ink-2);
     font-size: 14px;
   }
+  .review-quick-assigns {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 4px;
+  }
+  .review-shortfalls {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+    max-width: 820px;
+  }
   .review-scroll .cause-findings,
   .review-link {
     max-width: 820px;
@@ -726,12 +819,13 @@
     min-height: 40px;
   }
   .review-finalize.is-waiting {
-    border-color: var(--rule-strong);
-    background: var(--board-2);
-    color: var(--ink-2);
+    border-color: var(--warn);
+    background: var(--warn-soft);
+    color: var(--ink);
+    font-weight: 650;
   }
   .review-finalize[aria-disabled="true"] {
-    opacity: 1;
+    opacity: 0.65;
   }
 
   @container review (width < 1000px) {
