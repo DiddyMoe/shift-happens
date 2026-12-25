@@ -86,6 +86,7 @@ export function CopyWeek({
     : "New draft";
   const [busy, setBusy] = useState(false);
   const [startTouched, setStartTouched] = useState(false);
+  const [startEdited, setStartEdited] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [exceptions, setExceptions] = useState(true);
@@ -225,7 +226,7 @@ export function CopyWeek({
             weekday. Notes, locks and time-off records stay behind. The current
             schedule stays selected.
           </p>
-          <fieldset disabled={busy} className="review-fields" onChange={reset}>
+          <fieldset disabled={busy} className="review-fields">
             <label>
               Source schedule
               <select
@@ -236,6 +237,8 @@ export function CopyWeek({
                     setSourceId(next.id);
                     setFrom(next.start_date);
                     setStart(moveDate(next.start_date, 7));
+                    setStartEdited(false);
+                    reset();
                   }
                 }}
               >
@@ -251,7 +254,10 @@ export function CopyWeek({
               <input
                 value={name}
                 placeholder={defaultName}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  reset();
+                }}
               />
             </label>
             <label>
@@ -263,7 +269,8 @@ export function CopyWeek({
                 value={from}
                 onChange={(e) => {
                   setFrom(e.target.value);
-                  setStart(moveDate(e.target.value, 7));
+                  if (!startEdited) setStart(moveDate(e.target.value, 7));
+                  reset();
                 }}
               />
               <span className="field-help">
@@ -276,7 +283,11 @@ export function CopyWeek({
               <input
                 type="date"
                 value={start}
-                onChange={(e) => setStart(e.target.value)}
+                onChange={(e) => {
+                  setStart(e.target.value);
+                  setStartEdited(true);
+                  reset();
+                }}
                 onBlur={() => setStartTouched(true)}
               />
               <span className="field-help">
@@ -292,13 +303,34 @@ export function CopyWeek({
             and requested PTO leave slots open. Check neighboring schedules
             before finalizing.
           </p>
-          {weekdayMismatch && (
-            <p className="notice notice-warn">
-              The copied days start on a{" "}
-              <strong>{weekdayNames[fromWeekday]}</strong>. Start the new week
-              on a {weekdayNames[fromWeekday]} too.
-            </p>
-          )}
+          {weekdayMismatch &&
+            (() => {
+              const delta = (fromWeekday - startWeekday + 7) % 7;
+              const snapped = moveDate(start, delta);
+              return (
+                <div className="notice notice-warn cluster">
+                  <span>
+                    The copied days start on a{" "}
+                    <strong>{weekdayNames[fromWeekday]}</strong>. Start the new
+                    week on a {weekdayNames[fromWeekday]} too.
+                  </span>
+                  {snapped && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setStart(snapped);
+                        setStartEdited(true);
+                        reset();
+                      }}
+                    >
+                      Snap to {weekdayNames[fromWeekday]} (
+                      {displayLocalDate(snapped)})
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           {error && <p className="notice notice-error">{error}</p>}
           {preview && (
             <>
