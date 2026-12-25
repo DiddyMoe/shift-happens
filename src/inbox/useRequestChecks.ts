@@ -27,7 +27,7 @@ const requestKey = (entry: PtoEntry) =>
     entry.end_time,
   ].join("|");
 
-async function affectedShifts(entry: PtoEntry) {
+export async function affectedShifts(entry: PtoEntry) {
   const request: PtoData = {
     employee_id: entry.employee_id,
     start_date: entry.start_date,
@@ -165,7 +165,35 @@ export function useRequestChecks(
         : undefined),
     [checks, summary],
   );
+  /** Check a single request past CHECK_LIMIT on demand. */
+  const checkNow = useCallback((entry: PtoEntry) => {
+    const key = requestKey(entry);
+    const pending = affectedShifts(entry).catch(() => null);
+    shiftReads.current.set(key, pending);
+    void Promise.all([
+      pending,
+      listPto(
+        {
+          omit_notes: true,
+          employee_id: null,
+          filter: "active",
+          start_date: entry.start_date,
+          end_date: lastTouchedDate(entry),
+        },
+        "approved",
+      )
+        .then(readCommandResult)
+        .catch(() => null),
+    ]).then(([shifts, approved]) => {
+      setChecks((current) => {
+        const next = new Map(current);
+        next.set(key, { shifts, approved });
+        return next;
+      });
+    });
+  }, []);
+
   /** Reads the affected shifts again on the next refresh. */
   const recheck = useCallback(() => shiftReads.current.clear(), []);
-  return { checkFor, recheck };
+  return { checkFor, checkNow, recheck };
 }

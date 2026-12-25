@@ -1,6 +1,7 @@
+import { Link } from "react-router";
 import { isOpen, positionLabel, shiftClock } from "../lib/board";
 import { isWeekendOperationalDate } from "../lib/schedulingPolicy";
-import type { Assignment } from "../lib/schedules";
+import { scheduleHref, type Assignment } from "../lib/schedules";
 import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
 import { dayText } from "./words";
 
@@ -12,9 +13,11 @@ export interface MiniBoardPerson {
 const CARDS_PER_CELL = 2;
 
 function Cards({
+  scheduleId,
   shifts,
   marked,
 }: {
+  scheduleId: string;
   shifts: readonly Assignment[];
   marked: ReadonlySet<string>;
 }) {
@@ -29,17 +32,19 @@ function Cards({
         const open = isOpen(shift);
         const changed = marked.has(shift.id);
         const code = positionLabel(shift);
+        const href = `${scheduleHref(scheduleId)}&assignment=${encodeURIComponent(shift.id)}`;
         return (
-          <span
+          <Link
             key={shift.id}
-            className={`tod-card ${open ? "is-open" : timeOfDayClass[timeOfDayOf(shift)]}${changed ? " is-marked" : ""}`}
-            title={`${code}, ${shiftClock(shift)}`}
+            to={href}
+            className={`tod-card mini-card-link ${open ? "is-open" : timeOfDayClass[timeOfDayOf(shift)]}${changed ? " is-marked" : ""}`}
+            title={`Open ${code}, ${shiftClock(shift)} on the schedule`}
           >
             <b>{code}</b>
             {changed && (
               <span className="visually-hidden"> (the shift you changed)</span>
             )}
-          </span>
+          </Link>
         );
       })}
       {more > 0 && <small aria-label={`${more} more`}>+{more}</small>}
@@ -50,12 +55,14 @@ function Cards({
 /** One week of the schedule around a changed shift: its open shifts and a few
  * people. `gap` marks an empty place, where a shift was before it was removed. */
 export function MiniBoard({
+  scheduleId,
   days,
   shifts,
   people,
   marked,
   gap,
 }: {
+  scheduleId: string;
   days: readonly string[];
   /** The shifts of these days, in the schedule's own order. */
   shifts: readonly Assignment[];
@@ -76,7 +83,9 @@ export function MiniBoard({
     ];
     return (
       <td key={date} className={classes.filter(Boolean).join(" ") || undefined}>
-        {onDay.length > 0 && <Cards shifts={onDay} marked={marked} />}
+        {onDay.length > 0 && (
+          <Cards scheduleId={scheduleId} shifts={onDay} marked={marked} />
+        )}
         {emptied && <span className="visually-hidden">The shift was here</span>}
       </td>
     );

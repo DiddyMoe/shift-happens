@@ -18,6 +18,7 @@ export type AffectedShift = Pick<
   | "position_name_snapshot"
   | "position_display_snapshot"
   | "actual_start_datetime"
+  | "actual_end_datetime"
 >;
 
 /** What approving means for the schedule. `shifts` is null when the check

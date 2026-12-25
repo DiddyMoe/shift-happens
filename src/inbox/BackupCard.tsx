@@ -43,7 +43,13 @@ function reason({
 
 /** Stays mounted when nothing is due, so the result of a backup made here
  * is still shown after the summary loads again. */
-export function BackupCard({ summary }: { summary: AttentionSummary }) {
+export function BackupCard({
+  summary,
+  selectedKey,
+}: {
+  summary: AttentionSummary;
+  selectedKey?: string | null | undefined;
+}) {
   const save = useFileSave<BackupFile>("Backup");
   const { busy, file, notice, failure, confirmation, warnings } = save;
   const title = useRef<HTMLHeadingElement>(null);
@@ -72,19 +78,35 @@ export function BackupCard({ summary }: { summary: AttentionSummary }) {
     ? { title: "Backup saved", text: "Today" }
     : reason(summary);
   const broken = (file?.foreign_keys.violation_count ?? 0) > 0;
+  const tierClass = file
+    ? "is-tier-ok"
+    : summary.backupLastFailed || summary.backupNeverSaved
+      ? "is-tier-danger"
+      : "is-tier-warn";
   return (
-    <section className="inbox-card" aria-labelledby="inbox-backup">
+    <section
+      className={`inbox-card ${tierClass}`}
+      aria-labelledby="inbox-backup"
+    >
+      <h3 id="inbox-backup" ref={title} tabIndex={-1}>
+        Backup
+      </h3>
       <div
-        className={`inbox-row${file ? " is-decided" : ""}`}
+        className={`inbox-row${file ? " is-decided" : ""}${selectedKey === "backup" ? " is-selected" : ""}`}
         data-inbox-row="backup"
         role="group"
         aria-labelledby="inbox-backup"
         tabIndex={-1}
       >
         <div className="inbox-row-text">
-          <h3 id="inbox-backup" ref={title} tabIndex={-1}>
-            {heading}
-          </h3>
+          <div className="inbox-row-titleline">
+            <p>
+              <b>{heading}</b>
+            </p>
+            {!file && summary.backupLastFailed && (
+              <span className="tag tag-danger">Failed</span>
+            )}
+          </div>
           <small>
             {busy && !confirmation
               ? "Choose a place for the copy, then keep Shift Happens open until it is saved."
@@ -97,7 +119,7 @@ export function BackupCard({ summary }: { summary: AttentionSummary }) {
           ) : (
             <button
               type="button"
-              className="btn"
+              className={`btn${summary.backupLastFailed || summary.backupNeverSaved ? " btn-primary" : ""}`}
               // Stays focusable while it works, so focus is not lost.
               aria-disabled={busy || confirmation !== null}
               data-inbox-open

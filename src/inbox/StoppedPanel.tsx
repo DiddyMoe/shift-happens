@@ -250,6 +250,14 @@ function ChangePanel({
 
   return (
     <>
+      <div className="stopped-schedule-bar">
+        <span className="stopped-schedule-name">{schedule.name}</span>
+        <span
+          className={`tag ${schedule.status === "final" ? "tag-final" : "tag-draft"}`}
+        >
+          {schedule.status === "final" ? "Final" : "Draft"}
+        </span>
+      </div>
       <p className="stopped-text">
         <b id="stopped-text" tabIndex={-1}>
           {changeSentence(change, (id) =>
@@ -259,27 +267,39 @@ function ChangePanel({
         {hint}
       </p>
       <div className="mini-wrap" aria-busy={!ready}>
-        {ready && days.length > 0 && (
-          <MiniBoard
-            days={days}
-            shifts={week}
-            people={people}
-            marked={
-              new Set([shift.id, other?.id].filter((id) => id !== undefined))
-            }
-            gap={row ? null : { personId: shift.personId, date: shift.date }}
-          />
+        {!ready ? (
+          <div className="mini-loading">
+            <LoadingLine text="Checking who can cover this week…" />
+          </div>
+        ) : (
+          days.length > 0 && (
+            <MiniBoard
+              scheduleId={schedule.id}
+              days={days}
+              shifts={week}
+              people={people}
+              marked={
+                new Set([shift.id, other?.id].filter((id) => id !== undefined))
+              }
+              gap={row ? null : { personId: shift.personId, date: shift.date }}
+            />
+          )
         )}
       </div>
-      <Link
-        className="btn btn-primary"
-        to={
-          scheduleHref(schedule.id) +
-          (row ? `&assignment=${encodeURIComponent(row.id)}` : "")
-        }
-      >
-        {row && editable ? "Carry on from here" : "Open the schedule"}
-      </Link>
+      <div className="stopped-actions">
+        <Link
+          className="btn"
+          to={
+            scheduleHref(schedule.id) +
+            (row ? `&assignment=${encodeURIComponent(row.id)}` : "")
+          }
+        >
+          {row && editable ? "Carry on from here →" : "Open the schedule →"}
+        </Link>
+        <span className="fine-print">
+          Click any shift above to jump directly
+        </span>
+      </div>
     </>
   );
 }
@@ -321,9 +341,23 @@ export function StoppedPanel({ today }: { today: string }) {
     return (
       <section aria-labelledby="stopped-title">
         {heading}
-        <p className="inbox-line">
-          You have not changed a shift yet. Your last change will show here.
-        </p>
+        <div className="stopped-panel">
+          <p className="stopped-text">
+            <b>Department pulse</b>
+          </p>
+          <p className="inbox-line">
+            Your last shift edit will appear here as a clickable 7-day mini
+            board so you can pick up right where you left off.
+          </p>
+          <div className="stopped-actions">
+            <Link className="btn btn-primary" to="/?open=generate">
+              Build a draft schedule →
+            </Link>
+            <Link className="btn" to="/schedules">
+              All schedules
+            </Link>
+          </div>
+        </div>
       </section>
     );
 

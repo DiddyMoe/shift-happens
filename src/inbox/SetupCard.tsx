@@ -2,23 +2,30 @@ import { Link } from "react-router";
 import { nextSetupItem, type SetupItem } from "../lib/setup";
 
 /** While no schedule is planned, the way to the first one. */
-export function SetupCard({ items }: { items: readonly SetupItem[] | null }) {
+export function SetupCard({
+  items,
+  selectedKey,
+}: {
+  items: readonly SetupItem[] | null;
+  selectedKey?: string | null | undefined;
+}) {
   if (!items) return null;
   const next = nextSetupItem(items);
   const done = items.filter((item) => item.state === "ok").length;
   return (
-    <section className="inbox-card" aria-labelledby="inbox-setup">
+    <section className="inbox-card is-tier-warn" aria-labelledby="inbox-setup">
+      <h3 id="inbox-setup">Getting started</h3>
       <div
-        className="inbox-row"
+        className={`inbox-row${selectedKey === "setup" ? " is-selected" : ""}`}
         data-inbox-row="setup"
         role="group"
         aria-labelledby="inbox-setup"
         tabIndex={-1}
       >
         <div className="inbox-row-text">
-          <h3 id="inbox-setup">
-            {next ? "Finish setting up" : "No schedule is planned"}
-          </h3>
+          <p>
+            <b>{next ? "Finish setting up" : "No schedule is planned"}</b>
+          </p>
           <small>
             {next
               ? `${done} of ${items.length} steps done. ${next.detail}`

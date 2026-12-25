@@ -38,14 +38,18 @@ function approvedNow(
 export function RequestCard({
   decisions,
   checkFor,
+  onCheckNow,
   names,
+  selectedKey,
   onDecide,
   onUndo,
   onReload,
 }: {
   decisions: ReturnType<typeof useRequestDecisions>;
   checkFor: ReturnType<typeof useRequestChecks>["checkFor"];
+  onCheckNow: ReturnType<typeof useRequestChecks>["checkNow"];
   names: AttentionSummary["staff"];
+  selectedKey?: string | null | undefined;
   onDecide: (row: RequestRow, status: "approved" | "denied") => void;
   onUndo: (row: RequestRow) => void;
   onReload: () => void;
@@ -89,8 +93,15 @@ export function RequestCard({
   if (!rows.length && !feedback) return null;
   const waiting = rows.filter((row) => row.status === "requested");
   const people = new Set(waiting.map((row) => row.entry.employee_id)).size;
+  const hasConflicts = waiting.some((row) => {
+    const c = checkFor(row.entry);
+    return c && c !== "skipped" && (c.shifts?.length ?? 0) > 0;
+  });
   return (
-    <section className="inbox-card" aria-labelledby="inbox-requests">
+    <section
+      className={`inbox-card${hasConflicts ? " is-tier-warn" : ""}`}
+      aria-labelledby="inbox-requests"
+    >
       <h3 id="inbox-requests">
         {waiting.length === 0
           ? "Time off"
@@ -108,40 +119,64 @@ export function RequestCard({
         const { entry, employeeName, status } = row;
         const decided = status !== "requested";
         const dates = rangeText(entry.start_date, entry.end_date);
-        const check = status === "approved" ? checkFor(entry) : null;
+        const check = checkFor(entry);
+        const shiftCount =
+          check && check !== "skipped" ? (check.shifts?.length ?? null) : null;
         const toMove =
-          check && check !== "skipped"
+          status === "approved" && check && check !== "skipped"
             ? firstShiftHref(check.shifts ?? [])
             : null;
+        const noteText = entry.notes?.trim() ?? "";
         const about = `${employeeName}, ${dates}`;
         return (
           <div
             key={entry.id}
-            className={`inbox-row${decided ? " is-decided" : ""}`}
+            className={`inbox-row${decided ? " is-decided" : ""}${selectedKey === `request:${entry.id}` ? " is-selected" : ""}`}
             data-inbox-row={`request:${entry.id}`}
             role="group"
             aria-label={about}
             tabIndex={-1}
           >
             <div className="inbox-row-text">
-              <p>
-                <Link
-                  className="inbox-name"
-                  to={calendarHref(entry)}
-                  title="Show on the time off calendar"
-                  data-inbox-open
-                >
-                  {employeeName}
-                </Link>{" "}
-                <span>
-                  {dates}
-                  {entry.is_full_day ? "" : `, ${entryHours(entry)}`}
-                </span>
-              </p>
+              <div className="inbox-row-titleline">
+                <p>
+                  <Link
+                    className="inbox-name"
+                    to={calendarHref(entry)}
+                    title="Show on the time off calendar"
+                    data-inbox-open
+                  >
+                    {employeeName}
+                  </Link>{" "}
+                  <span>
+                    {dates}
+                    {entry.is_full_day ? "" : `, ${entryHours(entry)}`}
+                  </span>
+                </p>
+                {!decided && shiftCount !== null && (
+                  <span
+                    className={`tag ${shiftCount > 0 ? "tag-warn" : "tag-ok"}`}
+                  >
+                    {shiftCount > 0
+                      ? `${shiftCount} ${shiftCount === 1 ? "shift" : "shifts"} to move`
+                      : "Clean"}
+                  </span>
+                )}
+                {!decided && check === "skipped" && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-quiet"
+                    onClick={() => onCheckNow(entry)}
+                  >
+                    Check impact
+                  </button>
+                )}
+              </div>
               <small>
                 {effects.get(entry.id)}{" "}
                 {toMove && <Link to={toMove}>Open the schedule</Link>}
               </small>
+              {noteText && <p className="inbox-note">Note: {noteText}</p>}
             </div>
             <div className="inbox-row-actions">
               {decided ? (
