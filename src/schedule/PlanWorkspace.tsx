@@ -1871,6 +1871,10 @@ export function PlanWorkspace({
                 tool={tool}
                 openId={scheduleId}
                 onCreated={onPlansChanged}
+                onChanged={(id) => {
+                  if (id === scheduleId) reload();
+                  onPlansChanged();
+                }}
                 onClose={() => setTool(null)}
               />
             </Suspense>

@@ -862,6 +862,7 @@ totals. These checks leave generation, existing warnings and blockers unchanged.
   adjacent rosters during finalization.
 - **Compare drafts** accepts two active drafts with identical date ranges.
   It reads assignments and current validation for each, then checks revisions.
+  Applying a change refreshes the affected draft and the view behind the dialog.
   Multi-slot shifts show their slot number. Differences in saved notes count
   as changes. The comparison links to the shift for the note text.
   **To check** matches the Issues panel. It leaves out accepted warnings,

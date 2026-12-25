@@ -348,6 +348,95 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
+  .diff-kpi-card {
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+  }
+  .diff-kpi-card.is-static {
+    cursor: default;
+  }
+  .diff-kpi-card.is-active {
+    border-color: var(--highlight);
+    box-shadow: 0 0 0 1px var(--highlight);
+  }
+  .diff-cherry-btn {
+    margin-top: 6px;
+    align-self: flex-start;
+  }
+  .diff-cherry-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: none;
+  }
+  .diff-unified-link {
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .diff-unified-link:hover {
+    text-decoration: underline;
+  }
+  .diff-unified-grid {
+    display: grid;
+    gap: 14px;
+  }
+  .diff-unified-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 8px;
+  }
+  .diff-unified-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--rule);
+    border-left: 4px solid var(--accent);
+    border-radius: 8px;
+    background: var(--board);
+    font-size: 13px;
+  }
+  .diff-unified-card.is-added {
+    border-left-color: var(--ok);
+  }
+  .diff-unified-card.is-removed {
+    border-left-color: var(--danger);
+  }
+  .diff-unified-card.is-changed {
+    border-left-color: var(--warn);
+  }
+  .diff-unified-badge {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    flex: none;
+    border-radius: 6px;
+    background: var(--board-2);
+    font-weight: 800;
+  }
+  .diff-unified-body {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .diff-unified-move {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .diff-unified-move .is-from {
+    text-decoration: line-through;
+    opacity: 0.78;
+  }
+  .diff-unified-move .is-to {
+    color: var(--ink);
+    font-weight: 650;
+  }
 
   /* Visual Draft Diff KPI Strip & Mini-Magnet Cards */
   .diff-draft-links {
@@ -528,11 +617,28 @@
     gap: 10px;
     align-items: stretch;
   }
+  .diff-pair-side {
+    display: grid;
+    gap: 4px;
+  }
+  .diff-mobile-badge {
+    display: none;
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
   @media (max-width: 640px) {
     .diff-picker-row,
-    .diff-col-heads,
     .diff-pair-row {
       grid-template-columns: minmax(0, 1fr);
+    }
+    .diff-col-heads {
+      display: none;
+    }
+    .diff-mobile-badge {
+      display: block;
     }
   }
 }

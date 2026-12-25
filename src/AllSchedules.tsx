@@ -35,6 +35,7 @@ import {
   PlanLifecycleDialog,
   type Lifecycle,
 } from "./schedule/PlanLifecycleDialog";
+import { ReviewDialog } from "./schedule/ReviewDialog";
 import { useCurrentSelection } from "./schedule/useCurrentSelection";
 import { useWorkspaceOperation } from "./schedule/useWorkspaceOperation";
 import { ScheduleList } from "./year/ScheduleList";
@@ -95,9 +96,11 @@ export function AllSchedules() {
 
 function PlanPicker({
   tool,
+  onChanged,
   onClose,
 }: {
   tool: "copy" | "compare";
+  onChanged: () => void;
   onClose: () => void;
 }) {
   const plans = useCommandQuery(tool, () =>
@@ -111,21 +114,22 @@ function PlanPicker({
   );
   if (plans.error || !plans.data || plans.stale)
     return (
-      <div className="cluster">
+      <ReviewDialog
+        title={tool === "copy" ? "Copy a week" : "Compare drafts"}
+        busy={false}
+        onClose={onClose}
+      >
         {plans.error ? (
           <LoadError message={plans.error} onRetry={plans.reload} />
         ) : (
-          <p>Loading schedules…</p>
+          <LoadingLine text="Loading schedules…" />
         )}
-        <button className="btn btn-sm" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
+      </ReviewDialog>
     );
   return tool === "copy" ? (
     <CopyWeek plans={plans.data} onClose={onClose} />
   ) : (
-    <CompareDrafts plans={plans.data} onClose={onClose} />
+    <CompareDrafts onChanged={onChanged} plans={plans.data} onClose={onClose} />
   );
 }
 
@@ -611,6 +615,7 @@ function SchedulesPage() {
       {comparing && (
         <Suspense fallback={<LoadingLine text="Loading schedule tools…" />}>
           <CompareDrafts
+            onChanged={reload}
             plans={[comparing, ...sameDateDrafts(comparing, active)]}
             onClose={() => setComparing(null)}
           />
@@ -624,12 +629,15 @@ function SchedulesPage() {
             <FairnessHistory
               mode={tool}
               onClose={() => {
-                if (tool === "coverage") reload();
+                // Reload whenever closing History & analytics because publication
+                // dates can be edited after switching to the Coverage tab.
+                reload();
                 setTool(null);
               }}
             />
           ) : (
             <PlanPicker
+              onChanged={reload}
               key={tool}
               tool={tool}
               onClose={() => {

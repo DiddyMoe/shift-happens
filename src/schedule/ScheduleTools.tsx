@@ -23,11 +23,13 @@ export function ScheduleTools({
   tool,
   openId,
   onCreated,
+  onChanged,
   onClose,
 }: {
   tool: ScheduleTool;
   /** The schedule open behind the dialog. */
   openId?: string | undefined;
+  onChanged: (id: string) => void;
   /** A draft was added, and its page opens next. */
   onCreated?: (() => void) | undefined;
   onClose: () => void;
@@ -55,7 +57,12 @@ export function ScheduleTools({
       content = (
         <WithSchedules title="Compare drafts" filter="draft" onClose={onClose}>
           {(plans) => (
-            <CompareDrafts plans={plans} openId={openId} onClose={onClose} />
+            <CompareDrafts
+              onChanged={onChanged}
+              plans={plans}
+              openId={openId}
+              onClose={onClose}
+            />
           )}
         </WithSchedules>
       );
