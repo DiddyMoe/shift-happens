@@ -583,6 +583,7 @@ export function AssignmentSheet({
                   chain={chain}
                   isChosen={isChosen}
                   roster={roster}
+                  policy={policy}
                   waiting={waiting}
                   onReload={onReload}
                   onPick={onPick}

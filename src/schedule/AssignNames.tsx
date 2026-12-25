@@ -1,27 +1,26 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { DominoArcCanvas } from "../callOff/DominoArcCanvas";
 import { LoadError } from "../RecordControls";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useAnnouncement } from "../lib/announce";
-import { type AssignmentIndex, positionLabel } from "../lib/board";
+import { type AssignmentIndex } from "../lib/board";
 import {
-  type CandidateReason,
   hoursChange,
   type RankedCandidate,
-  WEEKEND_OFF,
   whyNot,
 } from "../lib/candidateRanking";
-import { hoursText } from "../lib/duration";
-import { dayTitle } from "../lib/handoffWeeks";
+import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import type { Assignment } from "../lib/schedules";
 import { shortNames } from "../lib/shortNames";
 import { plural } from "../lib/text";
+import { useLighterLoadIds } from "../lib/lighterLoad";
 import type { TwoPersonMove, TwoPersonMoves } from "./useTwoPersonMoves";
 
 /** Shown at once. The others wait under "4 more". */
 const FIRST_NAMES = 5;
 const PAGE_SIZE = 50;
 /** From here on, finding a name takes a search field. */
-const SEARCH_FROM = 21;
+const SEARCH_FROM = 8;
 /** A longer list of who cannot starts closed. */
 const NAMES_OFF = 12;
 
@@ -58,16 +57,6 @@ function moreText(people: readonly RankedCandidate[]) {
         ? last
         : `${kinds.slice(0, -1).join(", ")} or ${last}`
   }`;
-}
-
-/** "No overtime. Hana goes from 24 to 32 h and works a weekend off." */
-function coverText(name: string, cover: RankedCandidate) {
-  const isWeekend = (reason: CandidateReason) => reason.kind === WEEKEND_OFF;
-  const other = cover.reasons
-    .filter((reason) => !isWeekend(reason))
-    .map((reason) => reason.text)
-    .join(", ");
-  return `No overtime. ${name} goes from ${hoursText(cover.hoursBefore)} to ${hoursText(cover.hoursAfter)}\u00a0h${cover.reasons.some(isWeekend) ? " and works a weekend off" : ""}.${other && ` ${other.charAt(0).toUpperCase()}${other.slice(1)}.`}`;
 }
 
 function Row({
@@ -142,6 +131,7 @@ export function AssignNames({
   chain,
   isChosen,
   roster,
+  policy,
   waiting,
   onReload,
   onPick,
@@ -156,6 +146,7 @@ export function AssignNames({
   chain: TwoPersonMove | null;
   isChosen: boolean;
   roster: AssignmentIndex;
+  policy: SchedulingPolicy;
   waiting: boolean;
   onReload: () => void;
   onPick: (id: string) => void;
@@ -168,6 +159,7 @@ export function AssignNames({
   const list = useRef<HTMLDivElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const { employeesById, findStaffIds } = roster;
+  const lighterIds = useLighterLoadIds();
   const short = useMemo(
     () => shortNames([...employeesById.values()]),
     [employeesById],
@@ -232,7 +224,11 @@ export function AssignNames({
           action,
           label: `${action === "Assign" ? "Assign" : "Assign anyway:"} ${person.name}, ${hours}, ${person.summary}`,
         })}
-        reason={person.summary}
+        reason={
+          lighterIds.has(person.employeeId)
+            ? `${person.summary} · Noted for lighter load`
+            : person.summary
+        }
         isOn={isOn}
         waiting={waiting}
         // An open shift always has a choice ready, so a click never takes it.
@@ -271,32 +267,29 @@ export function AssignNames({
     );
   };
 
-  const sentence = (people: readonly RankedCandidate[]): ReactNode =>
-    people.map((person, i) => (
-      <span key={person.employeeId}>
-        <button
-          type="button"
-          className="as-name"
-          aria-pressed={person.employeeId === pickId}
-          onClick={() =>
-            onPick(person.employeeId === pickId ? "" : person.employeeId)
-          }
-        >
-          {nameOf(person.employeeId, person.name)}
-        </button>{" "}
-        {whyNot(person)}
-        {i < people.length - 1 ? ", " : ". "}
-      </span>
-    ));
   const working = off.filter((person) => person.clash);
   const blocked = off.filter((person) => !person.clash);
+  const offRows = [...working, ...blocked];
   const isLongOff = off.length > NAMES_OFF && !isSearching;
   const offPick = pick?.tone === "off" ? pick : null;
   const offText = (
-    <p className="as-no">
-      {sentence(working)}
-      {sentence(blocked)}
-    </p>
+    <ul className="as-off-grid" aria-label="Unavailable staff">
+      {offRows.map((person) => (
+        <li key={person.employeeId} className="as-off-item">
+          <button
+            type="button"
+            className="as-name"
+            aria-pressed={person.employeeId === pickId}
+            onClick={() =>
+              onPick(person.employeeId === pickId ? "" : person.employeeId)
+            }
+          >
+            {nameOf(person.employeeId, person.name)}
+          </button>
+          <span className="as-off-reason">{whyNot(person)}</span>
+        </li>
+      ))}
+    </ul>
   );
 
   return (
@@ -339,34 +332,25 @@ export function AssignNames({
       )}
 
       {moves.list.length > 0 && !isSearching && (
-        <>
+        <div
+          className="as-domino-wrap"
+          onMouseEnter={() => {
+            const first = moves.list[0];
+            if (first) onPreview(first.id);
+          }}
+          onMouseLeave={() => onPreview("")}
+        >
           <h3>Or move two people</h3>
-          <ol className="as-list">
-            {moves.list.map((c) => {
-              const a = nameOf(c.empAId, c.empAName);
-              const b = nameOf(c.empBId, c.empBName);
-              const day = c.shiftA.schedule_date;
-              const name = `${a} takes ${positionLabel(row)}, ${b} covers ${a}’s ${positionLabel(c.shiftA)}${
-                day === row.schedule_date ? "" : ` on ${dayTitle(day)}`
-              }`;
-              const isOn = c.id === chain?.id;
-              return (
-                <Row
-                  key={c.id}
-                  name={name}
-                  reason={coverText(b, c.cover)}
-                  isOn={isOn}
-                  action="Apply both"
-                  label={`Apply both: ${name}`}
-                  waiting={waiting || moves.isOld}
-                  onPick={() => onPick(isOn ? "" : c.id)}
-                  onPreview={(isShown) => onPreview(isShown ? c.id : "")}
-                  onAction={() => onApplyDomino(c)}
-                />
-              );
-            })}
-          </ol>
-        </>
+          <DominoArcCanvas
+            target={row}
+            roster={roster}
+            policy={policy}
+            moves={moves}
+            busy={waiting}
+            compact
+            onApplyDomino={onApplyDomino}
+          />
+        </div>
       )}
       {moves.hasFailed && !moves.isOld && (
         <LoadError
