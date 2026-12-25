@@ -94,6 +94,69 @@ export function HoursFields({ data, change, disabled }: FactEditorProps) {
     ["hours", "Paid hours"],
     ["assignments", "Number of shifts"],
   ];
+  const applyTypical = (preset: "ft40" | "ft36" | "pt24" | "prn") => {
+    if (preset === "ft40") {
+      change({
+        employment_type: "full_time",
+        minimum_period: "week",
+        minimum_paid_minutes: 2400,
+        minimum_assignment_count: null,
+        maximum_period: "none",
+        maximum_paid_minutes: null,
+      });
+    } else if (preset === "ft36") {
+      change({
+        employment_type: "full_time",
+        minimum_period: "week",
+        minimum_paid_minutes: 2160,
+        minimum_assignment_count: null,
+        maximum_period: "none",
+        maximum_paid_minutes: null,
+      });
+    } else if (preset === "pt24") {
+      change({
+        employment_type: "part_time",
+        minimum_period: "week",
+        minimum_paid_minutes: 1440,
+        minimum_assignment_count: null,
+        maximum_period: "week",
+        maximum_paid_minutes: 1920,
+      });
+    } else {
+      change({
+        employment_type: "prn",
+        minimum_period: "two_week",
+        minimum_paid_minutes: null,
+        minimum_assignment_count: 2,
+        maximum_period: "none",
+        maximum_paid_minutes: null,
+      });
+    }
+  };
+  const activePreset: "ft40" | "ft36" | "pt24" | "prn" | null =
+    data.employment_type === "full_time" &&
+    data.minimum_period === "week" &&
+    data.minimum_paid_minutes === 2400 &&
+    data.maximum_period === "none"
+      ? "ft40"
+      : data.employment_type === "full_time" &&
+          data.minimum_period === "week" &&
+          data.minimum_paid_minutes === 2160 &&
+          data.maximum_period === "none"
+        ? "ft36"
+        : data.employment_type === "part_time" &&
+            data.minimum_period === "week" &&
+            data.minimum_paid_minutes === 1440 &&
+            data.maximum_period === "week" &&
+            data.maximum_paid_minutes === 1920
+          ? "pt24"
+          : data.employment_type === "prn" &&
+              data.minimum_period === "two_week" &&
+              data.minimum_paid_minutes === null &&
+              data.minimum_assignment_count === 2 &&
+              data.maximum_period === "none"
+            ? "prn"
+            : null;
   return (
     <>
       <Choices
@@ -103,9 +166,50 @@ export function HoursFields({ data, change, disabled }: FactEditorProps) {
         disabled={disabled}
         onChoose={(employment_type) => change({ employment_type })}
       />
+      <div className="pill-row" role="group" aria-label="Apply typical hours">
+        <span className="fine-print" style={{ alignSelf: "center" }}>
+          Apply typical hours:
+        </span>
+        <button
+          type="button"
+          className="pill"
+          aria-pressed={activePreset === "ft40"}
+          disabled={disabled}
+          onClick={() => applyTypical("ft40")}
+        >
+          Full-time 40h/wk
+        </button>
+        <button
+          type="button"
+          className="pill"
+          aria-pressed={activePreset === "ft36"}
+          disabled={disabled}
+          onClick={() => applyTypical("ft36")}
+        >
+          3×12 (36h/wk)
+        </button>
+        <button
+          type="button"
+          className="pill"
+          aria-pressed={activePreset === "pt24"}
+          disabled={disabled}
+          onClick={() => applyTypical("pt24")}
+        >
+          Part-time 24h/wk
+        </button>
+        <button
+          type="button"
+          className="pill"
+          aria-pressed={activePreset === "prn"}
+          disabled={disabled}
+          onClick={() => applyTypical("prn")}
+        >
+          PRN (2 shifts/2wk)
+        </button>
+      </div>
       <p className="field-help">
-        Changing the type leaves the hours as they are. “Reset to defaults” in
-        the menu above sets the usual hours for the saved type.
+        Changing the type alone leaves hours as they are. Pick a preset above or
+        customize below.
       </p>
       <Choices
         label="At least"
