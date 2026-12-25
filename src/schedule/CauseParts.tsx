@@ -9,16 +9,11 @@ import {
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useAnnouncement } from "../lib/announce";
 import type { AssignmentIndex } from "../lib/board";
-import {
-  hoursChange,
-  rankCandidates,
-  type RankedCandidate,
-} from "../lib/candidateRanking";
+import { hoursChange, type RankedCandidate } from "../lib/candidateRanking";
 import { hoursText } from "../lib/duration";
 import { hasFacts } from "../lib/findings";
-import { readCommandResult } from "../lib/ipc";
 import { displayLocalDateTime } from "../lib/localDateTime";
-import { getCandidates } from "../lib/scheduleEditor";
+import { fetchReadyQuickCovers } from "./quickCovers";
 import type { Assignment, Schedule } from "../lib/schedules";
 import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import { plural } from "../lib/text";
@@ -151,29 +146,32 @@ function QuickFixOpenShift({
   );
   const [err, setErr] = useState("");
   const panel = useRef<HTMLDivElement>(null);
+  const requestRef = useRef(0);
   const focusAfterRender = useFocusAfterRender();
   useAnnouncement(err, "assertive");
 
   async function load() {
     setOpen(true);
     if (options !== null) return;
+    const req = ++requestRef.current;
     // The pressed button is replaced by the result.
     focusAfterRender(() => panel.current);
     setLoading(true);
     setErr("");
     try {
-      const data = readCommandResult(
-        await getCandidates(scheduleId, assignment.id),
+      const top3 = await fetchReadyQuickCovers(
+        scheduleId,
+        assignment,
+        roster,
+        policy,
       );
-      setOptions(
-        rankCandidates(data.candidates, assignment, roster, policy)
-          .filter((c) => c.tone === "ready")
-          .slice(0, 3),
-      );
+      if (req !== requestRef.current) return;
+      setOptions(top3);
     } catch {
-      setErr("Could not check who can take it.");
+      if (req === requestRef.current)
+        setErr("Could not check who can take it.");
     } finally {
-      setLoading(false);
+      if (req === requestRef.current) setLoading(false);
     }
   }
 
@@ -323,10 +321,9 @@ export function FindingList({
                 </div>
               )}
               {hasFacts(f.context) && (
-                <details className="cause-why">
-                  <summary>Why</summary>
+                <div className="cause-inline-facts">
                   <FindingDetails finding={f} />
-                </details>
+                </div>
               )}
             </li>
           );

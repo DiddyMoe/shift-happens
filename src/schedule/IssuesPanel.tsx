@@ -15,6 +15,7 @@ import { useAnnouncement } from "../lib/announce";
 import type { AssignmentIndex } from "../lib/board";
 import { trapDialogFocus } from "../lib/dialogFocus";
 import type { Feedback } from "../lib/recordFeedback";
+import { hoursChange, type RankedCandidate } from "../lib/candidateRanking";
 import type { Assignment, Schedule } from "../lib/schedules";
 import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import { plural } from "../lib/text";
@@ -27,6 +28,7 @@ import {
   ShortHours,
   type OpenFinding,
 } from "./CauseParts";
+import { fetchReadyQuickCovers } from "./quickCovers";
 import {
   causeFocus,
   causeKey,
@@ -176,9 +178,24 @@ export function IssuesPanel({
       : result.complete
         ? "Nothing to check"
         : "Not fully checked";
+  const [severityFilter, setSeverityFilter] = useState<
+    "all" | "error" | "warning" | "accepted"
+  >("all");
   const isChecking = status === "checking";
   const active = causes.filter((cause) => cause.state !== "accepted");
   const done = causes.filter((cause) => cause.state === "accepted");
+  const blockerCauses = active.filter((c) => c.severity === "error");
+  const warningCauses = active.filter((c) => c.severity !== "error");
+  const shownActive =
+    severityFilter === "accepted"
+      ? []
+      : severityFilter === "error"
+        ? blockerCauses
+        : severityFilter === "warning"
+          ? warningCauses
+          : active;
+  const shownDone =
+    severityFilter === "error" || severityFilter === "warning" ? [] : done;
 
   function section(cause: Cause) {
     if (!result) return null;
@@ -280,9 +297,13 @@ export function IssuesPanel({
           <OpenShiftChips
             cause={cause}
             names={names}
+            schedule={schedule}
+            roster={roster}
+            policy={policy}
             returnFocus={returnFocus}
             disabled={disabled}
             onOpen={open}
+            onQuickAssign={isEditable ? onQuickAssign : undefined}
           />
         )}
         {kind === "hours" && <ShortHours cause={cause} names={names} />}
@@ -506,13 +527,49 @@ export function IssuesPanel({
           )}
         </div>
 
-        {active.map(section)}
-        {done.length > 0 && (
+        {causes.length > 0 && (
+          <div
+            className="cause-filter-bar"
+            role="group"
+            aria-label="Filter schedule findings"
+          >
+            {(
+              [
+                ["all", `All (${causes.length})`],
+                ["error", `Blockers (${blockerCauses.length})`],
+                ["warning", `Warnings (${warningCauses.length})`],
+                ["accepted", `Accepted (${done.length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="cause-filter-pill"
+                aria-pressed={severityFilter === key}
+                onClick={() => setSeverityFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {shownActive.map(section)}
+        {shownDone.length > 0 && (
           <>
-            <h3 className="cause-group">Accepted</h3>
-            {done.map(section)}
+            {severityFilter !== "accepted" && (
+              <h3 className="cause-group">Accepted</h3>
+            )}
+            {shownDone.map(section)}
           </>
         )}
+        {causes.length > 0 &&
+          shownActive.length === 0 &&
+          shownDone.length === 0 && (
+            <p className="cause-filter-empty fine-print">
+              No findings match this filter.
+            </p>
+          )}
 
         <details className="cause-guide">
           <summary>Rule guide</summary>
@@ -602,45 +659,153 @@ function Figures({ text }: { text: string }) {
     );
 }
 
-/** Each open shift as a chip that opens it. */
+/** Each open shift as a chip with optional inline 1-click QuickAssign. */
 function OpenShiftChips({
   cause: { findings },
   names,
+  schedule,
+  roster,
+  policy,
   returnFocus,
   disabled,
   onOpen,
+  onQuickAssign,
 }: {
   cause: Cause;
   names: CauseNames;
+  schedule: Schedule | null;
+  roster: AssignmentIndex | undefined;
+  policy: SchedulingPolicy | undefined;
   returnFocus: string | null;
   disabled: boolean;
   onOpen: OpenFinding;
+  onQuickAssign?:
+    ((assignment: Assignment, employeeId: string) => void) | undefined;
 }) {
   const chips = findings.flatMap((f) => {
     const row = names.shift(f.assignment_id);
     return row ? [{ id: `chip:${f.id}`, row }] : [];
   });
-  // The chip that gets the focus back can be further down.
   const [showsAll, setShowsAll] = useState(
     () => chips.findIndex(({ id }) => id === returnFocus) >= FIRST_CHIPS,
   );
+  const [pickedChip, setPickedChip] = useState<{
+    id: string;
+    row: Assignment;
+  } | null>(null);
+  const [quickLoading, setQuickLoading] = useState(false);
+  const [quickCovers, setQuickCovers] = useState<
+    readonly RankedCandidate[] | null
+  >(null);
+  const requestRef = useRef(0);
+
+  async function inspectChip(chip: { id: string; row: Assignment }) {
+    if (!onQuickAssign || !schedule || !roster || !policy || chip.row.locked) {
+      onOpen(chip.id, chip.row.id);
+      return;
+    }
+    if (pickedChip?.row.id === chip.row.id) {
+      onOpen(chip.id, chip.row.id);
+      return;
+    }
+    const req = ++requestRef.current;
+    setPickedChip(chip);
+    setQuickLoading(true);
+    setQuickCovers(null);
+    try {
+      const top3 = await fetchReadyQuickCovers(
+        schedule.id,
+        chip.row,
+        roster,
+        policy,
+      );
+      if (req !== requestRef.current) return;
+      setQuickCovers(top3);
+    } catch {
+      if (req === requestRef.current) setQuickCovers([]);
+    } finally {
+      if (req === requestRef.current) setQuickLoading(false);
+    }
+  }
+
   return (
     <>
+      {pickedChip && onQuickAssign && (
+        <div
+          className="cause-quickfix is-anchored"
+          role="group"
+          aria-label={`Quick fill for ${shiftChip(pickedChip.row)}`}
+        >
+          <div className="cause-quickfix-head">
+            <strong>{shiftChip(pickedChip.row)}</strong>
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              aria-label="Dismiss quick fill"
+              onClick={() => {
+                requestRef.current += 1;
+                setPickedChip(null);
+              }}
+            >
+              ✕
+            </button>
+          </div>
+          <div className="cause-quickfix-actions">
+            {quickLoading && (
+              <span className="fine-print">Checking clean covers…</span>
+            )}
+            {!quickLoading && quickCovers && quickCovers.length > 0 && (
+              <>
+                {quickCovers.map((c) => (
+                  <button
+                    key={c.employeeId}
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    aria-disabled={disabled || undefined}
+                    onClick={() => {
+                      if (!disabled) {
+                        onQuickAssign(pickedChip.row, c.employeeId);
+                        setPickedChip(null);
+                      }
+                    }}
+                  >
+                    Assign {c.name} ({hoursChange(c)})
+                  </button>
+                ))}
+              </>
+            )}
+            {!quickLoading && quickCovers && quickCovers.length === 0 && (
+              <span className="fine-print">No clean cover found.</span>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              onClick={() => onOpen(pickedChip.id, pickedChip.row.id)}
+            >
+              All options →
+            </button>
+          </div>
+        </div>
+      )}
       <p className="cause-chips">
-        {(showsAll ? chips : chips.slice(0, FIRST_CHIPS)).map(({ id, row }) => (
-          <button
-            key={id}
-            type="button"
-            className="tod-chip is-open"
-            data-finding-id={id}
-            aria-disabled={disabled || undefined}
-            onClick={() => {
-              if (!disabled) onOpen(id, row.id);
-            }}
-          >
-            {shiftChip(row)}
-          </button>
-        ))}
+        {(showsAll ? chips : chips.slice(0, FIRST_CHIPS)).map((chip) => {
+          const isPicked = pickedChip?.row.id === chip.row.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              className={`tod-chip is-open${isPicked ? " is-picked" : ""}`}
+              data-finding-id={chip.id}
+              aria-pressed={onQuickAssign ? isPicked : undefined}
+              aria-disabled={disabled || undefined}
+              onClick={() => {
+                if (!disabled) void inspectChip(chip);
+              }}
+            >
+              {shiftChip(chip.row)}
+            </button>
+          );
+        })}
       </p>
       {chips.length > FIRST_CHIPS && (
         <button
