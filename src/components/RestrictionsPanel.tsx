@@ -18,6 +18,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type RefObject,
 } from "react";
 import { staffLabels } from "../lib/staffLabels";
@@ -334,10 +335,14 @@ function RestrictionsMatrix<
   onOpenEmployee: (employeeId: string) => void;
 }) {
   const [search, setSearch] = useState("");
-  const [pending, setPending] = useState<{
-    employeeId: string;
-    targetId: string;
-  } | null>(null);
+  const [targetSearch, setTargetSearch] = useState("");
+  const [hoverCol, setHoverCol] = useState<number | null>(null);
+  const [pendingCells, setPendingCells] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [pendingEmployees, setPendingEmployees] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [statusNote, setStatusNote] = useState("");
   // An object, so the same error after another failed click is read again.
   const [actionError, setActionError] = useState<{ message: string } | null>(
@@ -406,9 +411,67 @@ function RestrictionsMatrix<
     [employees, needle],
   );
 
+  const targetNeedle = textSearchKey(useDeferredValue(targetSearch));
+  const visibleTargets = useMemo(
+    () =>
+      targetNeedle
+        ? targets.filter((t) => textSearchKey(t.name).includes(targetNeedle))
+        : targets,
+    [targets, targetNeedle],
+  );
+
+  function onMatrixKeyDown(e: KeyboardEvent<HTMLTableElement>) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const cell =
+      e.target instanceof Element ? e.target.closest("td, th") : null;
+    const row = cell?.parentElement;
+    const body = e.currentTarget.tBodies[0];
+    if (
+      !(cell instanceof HTMLTableCellElement) ||
+      !(row instanceof HTMLTableRowElement) ||
+      !body ||
+      row.parentElement !== body
+    )
+      return;
+    let r = row.sectionRowIndex;
+    let c = cell.cellIndex;
+    const maxR = body.rows.length - 1;
+    const maxC = row.cells.length - 1;
+    switch (e.key) {
+      case "ArrowRight":
+        c = Math.min(c + 1, maxC);
+        break;
+      case "ArrowLeft":
+        c = Math.max(c - 1, 0);
+        break;
+      case "ArrowDown":
+        r = Math.min(r + 1, maxR);
+        break;
+      case "ArrowUp":
+        r = Math.max(r - 1, 0);
+        break;
+      case "Home":
+        c = 0;
+        break;
+      case "End":
+        c = maxC;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    const nextCell = body.rows[r]?.cells[c];
+    const focusable =
+      nextCell?.querySelector<HTMLElement>("button") ?? nextCell;
+    focusable?.focus();
+    focusable?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
   async function toggleCell(emp: Employee, t: T) {
-    if (pending) return;
-    setPending({ employeeId: emp.id, targetId: t.id });
+    if (pendingEmployees.has(emp.id)) return;
+    const cellKey = `${emp.id}|${t.id}`;
+    setPendingCells((prev) => new Set(prev).add(cellKey));
+    setPendingEmployees((prev) => new Set(prev).add(emp.id));
     setActionError(null);
     const current = rowsFor(emp.id);
     const activeRow = current.find(
@@ -469,7 +532,16 @@ function RestrictionsMatrix<
       setStatusNote("");
       matrixQuery.reload();
     } finally {
-      setPending(null);
+      setPendingCells((prev) => {
+        const next = new Set(prev);
+        next.delete(cellKey);
+        return next;
+      });
+      setPendingEmployees((prev) => {
+        const next = new Set(prev);
+        next.delete(emp.id);
+        return next;
+      });
     }
   }
   // A stable handler lets memo(MatrixRow) skip the rows a save doesn't change.
@@ -517,9 +589,22 @@ function RestrictionsMatrix<
             onChange={(e) => setSearch(e.target.value)}
           />
         </label>
+        {targets.length >= 6 && (
+          <label>
+            Filter {target.noun}s
+            <input
+              type="search"
+              placeholder={`${capitalize(target.noun)} name`}
+              value={targetSearch}
+              onChange={(e) => setTargetSearch(e.target.value)}
+            />
+          </label>
+        )}
         <div className="toolbar-end">
           <span className="fine-print" role="status" aria-live="polite">
-            {statusNote || "Each press saves right away."}
+            {pendingCells.size > 0
+              ? `Saving ${pendingCells.size}…`
+              : statusNote || "Each press saves right away."}
           </span>
         </div>
       </div>
@@ -533,22 +618,33 @@ function RestrictionsMatrix<
         tabIndex={0}
         role="region"
         aria-label={`Who can work each ${target.noun}`}
-        aria-busy={pending !== null}
+        onMouseLeave={() => setHoverCol(null)}
       >
-        <table className="data-table restriction-matrix">
+        <table
+          className="data-table restriction-matrix"
+          role="grid"
+          onKeyDown={onMatrixKeyDown}
+        >
           <thead>
             <tr>
               <th scope="col" className="rm-staff-col">
                 Person
               </th>
-              {targets.map((t) => {
-                const count = blockedByTarget.get(t.id) ?? 0;
+              {visibleTargets.map((t, idx) => {
+                const blocked = blockedByTarget.get(t.id) ?? 0;
+                const available = Math.max(0, employees.length - blocked);
                 return (
-                  <th key={t.id} scope="col" className="rm-target-col">
+                  <th
+                    key={t.id}
+                    scope="col"
+                    className={`rm-target-col${hoverCol === idx ? " is-col-hover" : ""}`}
+                  >
                     {t.name}
-                    {count > 0 && (
-                      <span className="rm-col-count">{count} blocked</span>
-                    )}
+                    <span
+                      className={`rm-col-count${blocked > 0 ? " is-blocked" : ""}`}
+                    >
+                      {available}/{employees.length} can work
+                    </span>
                   </th>
                 );
               })}
@@ -561,10 +657,11 @@ function RestrictionsMatrix<
                 target={target}
                 employee={emp}
                 rows={rowsFor(emp.id)}
-                targets={targets}
-                pendingId={
-                  pending?.employeeId === emp.id ? pending.targetId : null
-                }
+                targets={visibleTargets}
+                hoverCol={hoverCol}
+                rowBusy={pendingEmployees.has(emp.id)}
+                pendingCells={pendingCells}
+                onHoverCol={setHoverCol}
                 onToggle={onToggle}
                 onOpenEmployee={onOpenEmployee}
               />
@@ -584,7 +681,10 @@ function MatrixRowView<
   employee,
   rows,
   targets,
-  pendingId,
+  hoverCol,
+  rowBusy,
+  pendingCells,
+  onHoverCol,
   onToggle,
   onOpenEmployee,
 }: {
@@ -592,8 +692,10 @@ function MatrixRowView<
   employee: Employee;
   rows: readonly R[];
   targets: readonly T[];
-  /** The target being saved for this employee. */
-  pendingId: string | null;
+  hoverCol: number | null;
+  rowBusy: boolean;
+  pendingCells: ReadonlySet<string>;
+  onHoverCol: (col: number | null) => void;
   onToggle: (employee: Employee, target: T) => void;
   onOpenEmployee: (employeeId: string) => void;
 }) {
@@ -619,18 +721,23 @@ function MatrixRowView<
           )}
         </div>
       </th>
-      {targets.map((t) => {
+      {targets.map((t, idx) => {
         const activeRow = rows.find(
           (r) => target.targetOf(r) === t.id && isActive(r),
         );
         const isBlocked = Boolean(activeRow);
+        const cellBusy = pendingCells.has(`${employee.id}|${t.id}`);
         return (
-          <td key={t.id} className="rm-cell">
+          <td
+            key={t.id}
+            className={`rm-cell${hoverCol === idx ? " is-col-hover" : ""}`}
+            onMouseEnter={() => onHoverCol(idx)}
+          >
             {/* The text names the state, so no aria-pressed. */}
             <button
               type="button"
-              className={`rm-toggle${isBlocked ? " hatch-off" : ""}`}
-              aria-disabled={pendingId !== null}
+              className={`rm-toggle${isBlocked ? " is-blocked hatch-off" : " is-allowed"}`}
+              aria-disabled={rowBusy}
               title={
                 isBlocked
                   ? `${employee.display_name} never works ${t.name}.${activeRow?.notes ? ` Note: ${activeRow.notes}` : ""}`
@@ -638,13 +745,10 @@ function MatrixRowView<
               }
               onClick={() => onToggle(employee, t)}
             >
-              {pendingId === t.id
-                ? "Saving…"
-                : isBlocked
-                  ? "Blocked"
-                  : "Allowed"}
+              {cellBusy ? "…" : isBlocked ? "✕" : "✓"}
               <span className="visually-hidden">
-                : {employee.display_name} on {t.name}
+                {isBlocked ? "Blocked" : "Allowed"}: {employee.display_name} on{" "}
+                {t.name}
               </span>
             </button>
           </td>

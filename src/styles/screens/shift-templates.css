@@ -599,6 +599,10 @@
     margin-top: 2px;
     font-size: 11px;
     font-weight: 600;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .rm-col-count.is-blocked {
     color: var(--warn);
   }
   .restriction-matrix th.rm-staff-cell {
@@ -624,20 +628,29 @@
     padding: 5px 6px;
   }
   .rm-toggle {
-    min-width: 66px;
-    min-height: 26px;
+    min-width: 44px;
+    min-height: 28px;
     padding: 2px 8px;
     border: 1px solid var(--rule-alpha);
     border-radius: 6px;
     background: var(--board-2);
     color: var(--ink-3);
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 13px;
+    font-weight: 700;
     cursor: pointer;
     transition:
       border-color 110ms ease,
       background-color 110ms ease,
       color 110ms ease;
+  }
+  .rm-toggle.is-allowed {
+    color: var(--ok);
+    border-color: color-mix(in oklab, var(--ok) 35%, var(--rule-alpha));
+    background: color-mix(in oklab, var(--ok-soft) 55%, var(--board));
+  }
+  .rm-toggle.is-blocked {
+    color: var(--danger);
+    border-color: color-mix(in oklab, var(--danger) 42%, var(--rule-alpha));
   }
   .rm-toggle[aria-disabled="true"] {
     cursor: default;

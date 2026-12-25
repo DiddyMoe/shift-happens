@@ -455,6 +455,26 @@
     border-bottom: 1px solid var(--rule);
     text-align: center;
   }
+  .role-matrix-table tbody tr:hover td,
+  .role-matrix-table tbody tr:hover th.rm-staff-head {
+    background: color-mix(in oklab, var(--cell-hover) 72%, var(--board));
+  }
+  .role-matrix-table :is(th, td).is-col-hover {
+    background: color-mix(in oklab, var(--highlight-soft) 55%, var(--board));
+  }
+  .role-matrix-table thead th.is-col-hover,
+  .role-matrix-table tfoot td.is-col-hover {
+    background: color-mix(in oklab, var(--highlight-soft) 75%, var(--board-2));
+  }
+  .role-matrix-table thead th.is-spof-col {
+    background: color-mix(in oklab, var(--warn-soft) 55%, var(--board-2));
+  }
+  .rm-pos-search {
+    min-height: 28px;
+    width: 165px;
+    padding: 3px 8px;
+    font-size: 12.5px;
+  }
   .rm-cell-btn {
     display: block;
     width: 100%;
@@ -495,6 +515,12 @@
   }
   .restriction-matrix .rm-col-count {
     color: var(--ink-2);
+  }
+  .restriction-matrix :is(th, td).is-col-hover {
+    background: color-mix(in oklab, var(--highlight-soft) 55%, var(--board));
+  }
+  .restriction-matrix thead th.is-col-hover {
+    background: color-mix(in oklab, var(--highlight-soft) 75%, var(--board-2));
   }
   .role-matrix-table tfoot th,
   .role-matrix-table tfoot td {

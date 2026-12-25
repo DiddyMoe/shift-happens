@@ -11,7 +11,6 @@ import {
 import { positionRestrictions } from "../components/restrictionTargets";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
 import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
-import { useRecordMutation } from "../hooks/useRecordMutation";
 import {
   employeeData,
   updateEmployee,
@@ -19,6 +18,11 @@ import {
   type EmployeeData,
 } from "../lib/employees";
 import { readCommandResult } from "../lib/ipc";
+import {
+  errorText,
+  mutationFeedback,
+  type Feedback,
+} from "../lib/recordFeedback";
 import { isActive } from "../lib/records";
 import { plural } from "../lib/text";
 import {
@@ -60,8 +64,6 @@ const isRestricted = (rows: RestrictionRows, key: string) =>
 /** Rows that PageUp and PageDown move through. */
 const PAGE_ROWS = 10;
 
-/** A grid position: staff rows, then the totals row; the staff column, then
- * capabilities, then positions. Header rows are not part of the grid. */
 interface GridPosition {
   r: number;
   c: number;
@@ -74,7 +76,6 @@ function gridCell(table: HTMLTableElement, { r, c }: GridPosition) {
   return row?.cells[c] ?? null;
 }
 
-/** A cell's control takes focus; a cell without one takes focus itself. */
 function focusTarget(cell: HTMLTableCellElement): HTMLElement {
   return cell.querySelector("button") ?? cell;
 }
@@ -100,8 +101,6 @@ function gridPosition(
   return null;
 }
 
-/** Scrolls a cell clear of the pinned headers, staff names and totals, then
- * brings it into the window if the page itself needs to scroll. */
 function reveal(table: HTMLTableElement, cell: HTMLTableCellElement) {
   const wrap = table.parentElement;
   if (!wrap) return;
@@ -109,14 +108,12 @@ function reveal(table: HTMLTableElement, cell: HTMLTableCellElement) {
   const box = cell.getBoundingClientRect();
   const left = view.left + wrap.clientLeft;
   const top = view.top + wrap.clientTop;
-  // The totals row stays pinned to the bottom.
   if (cell.parentElement?.parentElement !== table.tFoot) {
     const from = top + (table.tHead?.offsetHeight ?? 0);
     const to = top + wrap.clientHeight - (table.tFoot?.offsetHeight ?? 0);
     if (box.top < from) wrap.scrollTop -= from - box.top;
     else if (box.bottom > to) wrap.scrollTop += box.bottom - to;
   }
-  // The staff column stays pinned to the left.
   if (cell.cellIndex > 0) {
     const from = left + (table.tHead?.rows[0]?.cells[0]?.offsetWidth ?? 0);
     const to = left + wrap.clientWidth;
@@ -134,38 +131,53 @@ export function RoleMatrix({
   onEmployeesChanged,
   reloading,
 }: {
-  /** The employees that match the page's search and filters. */
   employees: readonly Employee[];
-  /** Everyone, so a search or filter never changes the bench counts. */
   allEmployees: readonly Employee[];
   label: (id: string, fallback: string) => string;
   onSelectEmployee: (employee: Employee) => void;
   onEmployeesChanged: () => void;
-  /** True until `employees` holds the revisions the last save produced. */
   reloading: boolean;
 }) {
-  const [busyCell, setBusyCell] = useState<string | null>(null);
+  const [pendingCells, setPendingCells] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [pendingEmployees, setPendingEmployees] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [spofOnly, setSpofOnly] = useState(false);
+  const [thinFirst, setThinFirst] = useState(false);
+  const [posQuery, setPosQuery] = useState("");
+  const [hoverCol, setHoverCol] = useState<number | null>(null);
   const [localPatch, setLocalPatch] = useState<{
     base: RestrictionRows | null;
     entries: RestrictionRows;
   }>({ base: null, entries: new Map() });
-  const { busy, feedback, setFeedback, run } = useRecordMutation();
+  const [localEmployees, setLocalEmployees] = useState<{
+    base: readonly Employee[];
+    byId: ReadonlyMap<string, Employee>;
+  }>({ base: allEmployees, byId: new Map() });
+
+  const latestEmployee = useCallback(
+    (emp: Employee) =>
+      localEmployees.base === allEmployees
+        ? (localEmployees.byId.get(emp.id) ?? emp)
+        : emp,
+    [localEmployees, allEmployees],
+  );
 
   const editableEmployees = useMemo(
-    () => employees.filter(isActive),
-    [employees],
+    () => employees.filter(isActive).map(latestEmployee),
+    [employees, latestEmployee],
   );
   const activeStaff = useMemo(
-    () => allEmployees.filter(isActive),
-    [allEmployees],
+    () => allEmployees.filter(isActive).map(latestEmployee),
+    [allEmployees, latestEmployee],
   );
 
   const positions = useCommandQuery("active-positions", () =>
     listPositions("active"),
   );
-  // One read for every employee. Rows of employees not shown are ignored, so
-  // a search or filter needs no new read.
   const restrictions = useAsyncQuery(
     "role-matrix-restrictions",
     async (): Promise<RestrictionRows> => {
@@ -187,8 +199,6 @@ export function RoleMatrix({
     restrictions.reload();
   });
 
-  // Without both reads every position would look open to everyone, so the
-  // position columns wait for them. Capabilities come with the employee list.
   const ready = positions.data !== null && restrictions.data !== null;
   const activePositions = useMemo(
     () => (ready ? (positions.data ?? []) : []),
@@ -230,13 +240,37 @@ export function RoleMatrix({
       ),
     [activePositions, positionBenchCounts],
   );
-  const visiblePositions =
-    spofOnly && spofPositions.length > 0 ? spofPositions : activePositions;
+  const visiblePositions = useMemo(() => {
+    const needle = posQuery.trim().toLowerCase();
+    let list =
+      spofOnly && spofPositions.length > 0 ? spofPositions : activePositions;
+    if (needle) {
+      list = list.filter(
+        (pos) =>
+          pos.name.toLowerCase().includes(needle) ||
+          (pos.display_label?.toLowerCase().includes(needle) ?? false),
+      );
+    }
+    if (thinFirst) {
+      list = [...list].sort(
+        (a, b) =>
+          (positionBenchCounts.get(a.id) ?? 0) -
+            (positionBenchCounts.get(b.id) ?? 0) ||
+          a.name.localeCompare(b.name),
+      );
+    }
+    return list;
+  }, [
+    spofOnly,
+    spofPositions,
+    activePositions,
+    posQuery,
+    thinFirst,
+    positionBenchCounts,
+  ]);
   const error = positions.error || restrictions.error;
+  const anySaving = pendingCells.size > 0;
 
-  // The grid has one tab stop. It is kept by row and column key so it stays
-  // on the same staff member and column across reloads; when that row or
-  // column goes away, the last indices pick the cell that took its place.
   const rowKeys = [...editableEmployees.map((e) => `emp:${e.id}`), "totals"];
   const colKeys = [
     "staff",
@@ -258,8 +292,6 @@ export function RoleMatrix({
   const tableRef = useRef<HTMLTableElement>(null);
   const focused = useRef<HTMLElement | null>(null);
 
-  // A reload or filter can remove the focused cell. Focus the cell that took
-  // its place instead of leaving focus on the page.
   useLayoutEffect(() => {
     const lost = focused.current;
     if (!lost || lost.isConnected) return;
@@ -286,13 +318,10 @@ export function RoleMatrix({
   }
 
   function onGridBlur(e: FocusEvent<HTMLTableElement>) {
-    // Focus moved to another control on purpose; nothing to restore.
     if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
       focused.current = null;
   }
 
-  // Data grid keys from the WAI-ARIA Authoring Practices. Space and Enter
-  // reach the focused button, which toggles the cell or opens the profile.
   function onGridKeyDown(e: KeyboardEvent<HTMLTableElement>) {
     if (e.altKey || e.metaKey || e.shiftKey) return;
     const table = e.currentTarget;
@@ -342,36 +371,68 @@ export function RoleMatrix({
     reveal(table, cell);
   }
 
-  // Stable handlers let memo(MatrixRow) skip unchanged rows when the grid's
-  // tab stop moves.
+  // Non-blocking capability toggle: only serializes edits on the same employee
+  // row so rapid clicks across different rows never freeze the whole matrix.
   const toggleCapability = useCallback(
-    (emp: Employee, name: string, capKey: CapKey, capLabel: string) => {
-      if (busy || reloading) return;
+    async (emp: Employee, name: string, capKey: CapKey, capLabel: string) => {
+      if (pendingEmployees.has(emp.id) || reloading) return;
       const cellKey = `${emp.id}|cap|${capKey}`;
-      setBusyCell(cellKey);
       const nextVal = !emp[capKey];
       const data: EmployeeData = { ...employeeData(emp), [capKey]: nextVal };
-      void run(() => updateEmployee(emp, data), {
-        success: `${name} ${nextVal ? "can now work" : "no longer works"} ${inSentence(capLabel)}.`,
-        onSuccess: () => {
-          setBusyCell(null);
+      setPendingCells((prev) => new Set(prev).add(cellKey));
+      setPendingEmployees((prev) => new Set(prev).add(emp.id));
+      try {
+        const result = await updateEmployee(emp, data);
+        if (result.status === "success" || result.status === "no_change") {
+          const saved = result.data;
+          setLocalEmployees((prev) => ({
+            base: allEmployees,
+            byId: new Map([
+              ...(prev.base === allEmployees ? prev.byId : []),
+              [saved.id, saved],
+            ]),
+          }));
+          setFeedback({
+            message: `${name} ${nextVal ? "can now work" : "no longer works"} ${inSentence(capLabel)}.`,
+            stale: false,
+            failed: false,
+          });
           onEmployeesChanged();
-        },
-        onFailure: () => setBusyCell(null),
-      });
+        } else {
+          mutationFeedback(result, undefined, setFeedback, "");
+        }
+      } catch (err) {
+        setFeedback({ message: errorText(err), stale: false, failed: true });
+      } finally {
+        setPendingCells((prev) => {
+          const next = new Set(prev);
+          next.delete(cellKey);
+          return next;
+        });
+        setPendingEmployees((prev) => {
+          const next = new Set(prev);
+          next.delete(emp.id);
+          return next;
+        });
+      }
     },
-    [busy, reloading, run, onEmployeesChanged],
+    [pendingEmployees, reloading, allEmployees, onEmployeesChanged],
   );
 
+  // Non-blocking position toggle: each (employee, position) cell saves
+  // independently without freezing other cells.
   const togglePosition = useCallback(
-    (emp: Employee, name: string, positionId: string, positionName: string) => {
-      if (busy || restrictions.loading) return;
+    async (
+      emp: Employee,
+      name: string,
+      positionId: string,
+      positionName: string,
+    ) => {
       const key = `${emp.id}|${positionId}`;
+      if (pendingCells.has(key) || restrictions.loading) return;
       const rows = restrictionRows.get(key) ?? [];
       const active = rows.find(isActive);
       const paused = rows.find((r) => !isActive(r));
-      // Archiving can't be undone, so a restriction with notes is paused
-      // instead, and restricting the cell again brings it back.
       const save = () => {
         if (active)
           return active.notes
@@ -393,14 +454,11 @@ export function RoleMatrix({
               notes: null,
             });
       };
-      setBusyCell(key);
-      void run(save, {
-        success: active
-          ? `${name} can now work ${positionName}${active.notes ? ". The note is kept" : ""}.`
-          : `${name} no longer works ${positionName}.`,
-        // Show the saved toggle until the next full read.
-        onSuccess: (saved) => {
-          setBusyCell(null);
+      setPendingCells((prev) => new Set(prev).add(key));
+      try {
+        const result = await save();
+        if (result.status === "success" || result.status === "no_change") {
+          const saved = result.data;
           const others = rows.filter((r) => r.id !== saved.id);
           setLocalPatch((prev) => ({
             base: restrictions.data,
@@ -409,36 +467,70 @@ export function RoleMatrix({
               [key, saved.archived_at ? others : [saved, ...others]],
             ]),
           }));
-        },
-        onFailure: () => setBusyCell(null),
-      });
+          setFeedback({
+            message: active
+              ? `${name} can now work ${positionName}${active.notes ? ". The note is kept" : ""}.`
+              : `${name} no longer works ${positionName}.`,
+            stale: false,
+            failed: false,
+          });
+        } else {
+          mutationFeedback(result, undefined, setFeedback, "");
+        }
+      } catch (err) {
+        setFeedback({ message: errorText(err), stale: false, failed: true });
+      } finally {
+        setPendingCells((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }
     },
-    [busy, restrictions.loading, restrictions.data, restrictionRows, run],
+    [pendingCells, restrictions.loading, restrictions.data, restrictionRows],
   );
 
   return (
     <div className="role-matrix-section">
       <div className="role-matrix-bar">
-        <div className="cluster" style={{ gap: 10 }}>
-          <p className="field-help" style={{ margin: 0 }}>
-            Press a cell to change it. The totals always count everyone who is
-            active.
-          </p>
-          {spofPositions.length > 0 && (
+        <div className="cluster" style={{ gap: 8 }}>
+          {activePositions.length > 0 && (
+            <input
+              type="search"
+              className="rm-pos-search"
+              aria-label="Filter position columns"
+              placeholder="Filter positions…"
+              value={posQuery}
+              onChange={(e) => setPosQuery(e.target.value)}
+            />
+          )}
+          {activePositions.length > 1 && (
             <button
               type="button"
               className="pill"
+              aria-pressed={thinFirst}
+              onClick={() => setThinFirst((v) => !v)}
+            >
+              Thinnest bench first
+            </button>
+          )}
+          {spofPositions.length > 0 && (
+            <button
+              type="button"
+              className={`pill${spofOnly ? "" : " is-warn"}`}
               aria-pressed={spofOnly}
               onClick={() => setSpofOnly((v) => !v)}
             >
-              Only positions with one person or nobody ({spofPositions.length})
+              SPOF risk: {spofPositions.length}{" "}
+              {spofPositions.length === 1 ? "position" : "positions"} (≤1
+              trained)
             </button>
           )}
         </div>
         <div className="role-matrix-legend">
-          {busy ? (
+          {anySaving ? (
             <span className="tag tag-muted" role="status" aria-live="polite">
-              Saving…
+              Saving {pendingCells.size}…
             </span>
           ) : (
             <SaveStatusPill dirty={false} feedback={feedback} />
@@ -459,10 +551,11 @@ export function RoleMatrix({
       <RecordFeedback
         errorsOnly
         feedback={feedback}
-        busy={busy}
+        busy={anySaving}
         onReload={() => {
           setFeedback(null);
           setLocalPatch({ base: null, entries: new Map() });
+          setLocalEmployees({ base: allEmployees, byId: new Map() });
           positions.reload();
           restrictions.reload();
           onEmployeesChanged();
@@ -495,6 +588,7 @@ export function RoleMatrix({
           className="role-matrix-wrap"
           role="region"
           aria-label="Who can work what"
+          onMouseLeave={() => setHoverCol(null)}
         >
           <table
             ref={tableRef}
@@ -533,35 +627,46 @@ export function RoleMatrix({
                 </th>
                 {CAP_COLS.map((cap, idx) => {
                   const capCount = capabilityCounts.get(cap.key) ?? 0;
+                  const colIdx = 1 + idx;
                   return (
                     <th
                       key={cap.key}
                       scope="col"
                       title={`${cap.label}: ${plural(capCount, "person", "people")}`}
-                      className={
-                        idx === CAP_COLS.length - 1 ? "rm-group-end" : undefined
-                      }
+                      className={[
+                        idx === CAP_COLS.length - 1 ? "rm-group-end" : "",
+                        hoverCol === colIdx ? "is-col-hover" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     >
                       <div>{cap.short}</div>
                     </th>
                   );
                 })}
-                {visiblePositions.map((pos) => {
+                {visiblePositions.map((pos, idx) => {
                   const bench = positionBenchCounts.get(pos.id) ?? 0;
                   const thin = bench <= 1;
+                  const colIdx = 1 + CAP_COLS.length + idx;
                   return (
                     <th
                       key={pos.id}
                       scope="col"
                       title={`${pos.name}: ${plural(bench, "person", "people")}`}
-                      className="rm-pos-col"
+                      className={[
+                        "rm-pos-col",
+                        thin ? "is-spof-col" : "",
+                        hoverCol === colIdx ? "is-col-hover" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                     >
                       <div className="rm-pos-label">
                         {pos.display_label?.trim() || pos.name}
                       </div>
                       {thin && (
                         <small className="rm-thin">
-                          {bench === 0 ? "Nobody" : "One person"}
+                          {bench === 0 ? "Nobody" : "1 trained"}
                         </small>
                       )}
                     </th>
@@ -578,12 +683,18 @@ export function RoleMatrix({
                   positions={visiblePositions}
                   restrictions={restrictionRows}
                   stopCol={r === stop.r ? stop.c : -1}
-                  busyCell={busyCell}
-                  capabilitiesLocked={busy || reloading}
-                  positionsLocked={busy || restrictions.loading}
+                  hoverCol={hoverCol}
+                  pendingCells={pendingCells}
+                  capabilitiesLocked={pendingEmployees.has(emp.id) || reloading}
+                  positionsLocked={restrictions.loading}
+                  onHoverCol={setHoverCol}
                   onSelect={onSelectEmployee}
-                  onToggleCapability={toggleCapability}
-                  onTogglePosition={togglePosition}
+                  onToggleCapability={(e, n, k, l) =>
+                    void toggleCapability(e, n, k, l)
+                  }
+                  onTogglePosition={(e, n, pid, pn) =>
+                    void togglePosition(e, n, pid, pn)
+                  }
                 />
               ))}
             </tbody>
@@ -594,15 +705,23 @@ export function RoleMatrix({
                   className="rm-staff-head"
                   tabIndex={tabStop(totalsRow, 0)}
                 >
-                  How many can work it
+                  Bench count
                 </th>
                 {CAP_COLS.map((cap, idx) => {
                   const count = capabilityCounts.get(cap.key) ?? 0;
+                  const colIdx = 1 + idx;
                   return (
                     <td
                       key={cap.key}
-                      className={`rm-foot-count${idx === CAP_COLS.length - 1 ? " rm-group-end" : ""}${count <= 1 ? " is-low" : ""}`}
-                      tabIndex={tabStop(totalsRow, 1 + idx)}
+                      className={[
+                        "rm-foot-count",
+                        idx === CAP_COLS.length - 1 ? "rm-group-end" : "",
+                        count <= 1 ? "is-low" : "",
+                        hoverCol === colIdx ? "is-col-hover" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      tabIndex={tabStop(totalsRow, colIdx)}
                     >
                       {count <= 1 && <span aria-hidden="true">! </span>}
                       {count}
@@ -614,11 +733,18 @@ export function RoleMatrix({
                 })}
                 {visiblePositions.map((pos, idx) => {
                   const count = positionBenchCounts.get(pos.id) ?? 0;
+                  const colIdx = 1 + CAP_COLS.length + idx;
                   return (
                     <td
                       key={pos.id}
-                      className={`rm-foot-count${count <= 1 ? " is-low" : ""}`}
-                      tabIndex={tabStop(totalsRow, 1 + CAP_COLS.length + idx)}
+                      className={[
+                        "rm-foot-count",
+                        count <= 1 ? "is-low" : "",
+                        hoverCol === colIdx ? "is-col-hover" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      tabIndex={tabStop(totalsRow, colIdx)}
                     >
                       {count <= 1 && <span aria-hidden="true">! </span>}
                       {count}
@@ -637,17 +763,17 @@ export function RoleMatrix({
   );
 }
 
-/** One staff row. Moving the grid's tab stop renders only the row it leaves
- * and the row it enters. */
 const MatrixRow = memo(function MatrixRow({
   employee: emp,
   label,
   positions,
   restrictions,
   stopCol,
-  busyCell,
+  hoverCol,
+  pendingCells,
   capabilitiesLocked,
   positionsLocked,
+  onHoverCol,
   onSelect,
   onToggleCapability,
   onTogglePosition,
@@ -656,11 +782,12 @@ const MatrixRow = memo(function MatrixRow({
   label: string;
   positions: readonly Position[];
   restrictions: RestrictionRows;
-  /** The column of the grid's tab stop, or -1 when it is in another row. */
   stopCol: number;
-  busyCell: string | null;
+  hoverCol: number | null;
+  pendingCells: ReadonlySet<string>;
   capabilitiesLocked: boolean;
   positionsLocked: boolean;
+  onHoverCol: (col: number | null) => void;
   onSelect: (employee: Employee) => void;
   onToggleCapability: (
     employee: Employee,
@@ -678,7 +805,11 @@ const MatrixRow = memo(function MatrixRow({
   const tabStop = (c: number) => (c === stopCol ? 0 : -1);
   return (
     <tr>
-      <th scope="row" className="rm-staff-head">
+      <th
+        scope="row"
+        className="rm-staff-head"
+        onMouseEnter={() => onHoverCol(null)}
+      >
         <button
           type="button"
           className="rm-staff-link"
@@ -693,19 +824,27 @@ const MatrixRow = memo(function MatrixRow({
       </th>
       {CAP_COLS.map((cap, idx) => {
         const allowed = emp[cap.key];
-        const isBusy = busyCell === `${emp.id}|cap|${cap.key}`;
+        const cellKey = `${emp.id}|cap|${cap.key}`;
+        const isBusy = pendingCells.has(cellKey);
+        const colIdx = 1 + idx;
         return (
           <td
             key={cap.key}
-            className={idx === CAP_COLS.length - 1 ? "rm-group-end" : undefined}
+            className={[
+              idx === CAP_COLS.length - 1 ? "rm-group-end" : "",
+              hoverCol === colIdx ? "is-col-hover" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            onMouseEnter={() => onHoverCol(colIdx)}
           >
             <button
               type="button"
               className={`rm-cell-btn${allowed ? "" : " hatch-off"}`}
-              tabIndex={tabStop(1 + idx)}
+              tabIndex={tabStop(colIdx)}
               role="checkbox"
               aria-checked={allowed}
-              aria-disabled={capabilitiesLocked}
+              aria-disabled={capabilitiesLocked || isBusy}
               aria-label={`${label} · ${cap.label}`}
               title={`${label} ${allowed ? "works" : "does not work"} ${inSentence(cap.label)}`}
               onClick={() => onToggleCapability(emp, label, cap.key, cap.label)}
@@ -719,17 +858,22 @@ const MatrixRow = memo(function MatrixRow({
         const key = `${emp.id}|${pos.id}`;
         const restriction = restrictions.get(key)?.find(isActive);
         const restricted = restriction !== undefined;
-        const isBusy = busyCell === key;
+        const isBusy = pendingCells.has(key);
         const posName = pos.display_label?.trim() || pos.name;
+        const colIdx = 1 + CAP_COLS.length + idx;
         return (
-          <td key={pos.id}>
+          <td
+            key={pos.id}
+            className={hoverCol === colIdx ? "is-col-hover" : undefined}
+            onMouseEnter={() => onHoverCol(colIdx)}
+          >
             <button
               type="button"
               className={`rm-cell-btn${restricted ? " hatch-off" : ""}`}
-              tabIndex={tabStop(1 + CAP_COLS.length + idx)}
+              tabIndex={tabStop(colIdx)}
               role="checkbox"
               aria-checked={!restricted}
-              aria-disabled={positionsLocked}
+              aria-disabled={positionsLocked || isBusy}
               aria-label={`${label} · ${posName}`}
               title={
                 restricted

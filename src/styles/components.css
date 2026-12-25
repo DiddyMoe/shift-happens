@@ -1248,6 +1248,21 @@
     color: var(--ink);
     background: var(--board-2);
   }
+  .pill.is-warn {
+    border-color: color-mix(in oklab, var(--warn) 55%, var(--rule-strong));
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .pill.is-warn:hover {
+    border-color: var(--warn);
+    background: color-mix(in oklab, var(--warn-soft) 80%, var(--board));
+    color: var(--warn);
+  }
+  .pill.is-danger {
+    border-color: color-mix(in oklab, var(--danger) 55%, var(--rule-strong));
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
   .pill[aria-pressed="true"],
   .pill[aria-selected="true"],
   .pill.is-active {
