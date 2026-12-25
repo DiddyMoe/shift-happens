@@ -10,7 +10,14 @@ import {
 } from "../lib/localDate";
 
 import type { Schedule } from "../lib/schedules";
-import { HowItWorks, LoadError } from "../RecordControls";
+import {
+  buildSafeCsv,
+  chooseCsvDestination,
+  downloadTextFallback,
+  exportReportCsv,
+} from "../lib/calendarExport";
+import { Confirmation, HowItWorks, LoadError } from "../RecordControls";
+import { CopyPath } from "../components/CopyPath";
 import { useAnnouncement } from "../lib/announce";
 import { Publication } from "./Publication";
 
@@ -160,7 +167,22 @@ export function CoverageHistory({
     250,
   );
   const [gapsOnly, setGapsOnly] = useState(false);
-  const [selectedPosition, setSelectedPosition] = useState<string | null>(null);
+  const [showFullTable, setShowFullTable] = useState(false);
+  const [selectedCell, setSelectedCell] = useState<{
+    positionId: string;
+    weekday: number | null;
+  } | null>(null);
+  const [csvFeedback, setCsvFeedback] = useState<{
+    message: string;
+    path?: string | undefined;
+    failed: boolean;
+  } | null>(null);
+  const [overwritePending, setOverwritePending] = useState<{
+    path: string;
+    csv: string;
+    token: string;
+  } | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const selectedToggle = useRef<HTMLButtonElement>(null);
   const [subTab, setSubTab] = useState<"gaps" | "publications">("gaps");
   const summary = useMemo(
@@ -224,10 +246,83 @@ export function CoverageHistory({
       : 100;
   const baseRows = gapsOnly ? repeated : summary.rows;
   // Another window or set of rosters may not include the chosen position.
-  const selected = heatmap.find((p) => p.id === selectedPosition);
+  const selected = selectedCell
+    ? heatmap.find((p) => p.id === selectedCell.positionId)
+    : undefined;
   const rows = selected
-    ? baseRows.filter((r) => r.positionId === selected.id)
+    ? baseRows.filter(
+        (r) =>
+          r.positionId === selected.id &&
+          (selectedCell?.weekday === null ||
+            r.weekday === selectedCell?.weekday),
+      )
     : baseRows;
+
+  async function finishCsvExport(
+    path: string,
+    csv: string,
+    token: string | null,
+  ) {
+    setExportingCsv(true);
+    try {
+      const res = await exportReportCsv(path, csv, token);
+      if (res.status === "requires_overwrite") {
+        setOverwritePending({ path, csv, token: res.overwrite_token });
+        return;
+      }
+      setOverwritePending(null);
+      if (res.status === "success") {
+        setCsvFeedback({
+          message: "Saved coverage history CSV.",
+          path: res.data.destination_path,
+          failed: false,
+        });
+      } else {
+        setCsvFeedback({
+          message:
+            "error" in res ? res.error.message : "CSV export could not finish.",
+          failed: true,
+        });
+      }
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
+  async function handleExportCsv() {
+    if (!rows.length || exportingCsv) return;
+    setCsvFeedback(null);
+    const csv = buildSafeCsv(
+      [
+        "Position",
+        "Weekday",
+        "Gap Dates Count",
+        "Dates Checked",
+        "Open Shifts",
+        "Shifts Needed",
+        "Edited",
+        "Gap Dates",
+      ],
+      rows.map((r) => [
+        r.name,
+        weekdayNames[r.weekday],
+        r.gaps.length,
+        r.dates,
+        r.open,
+        r.slots,
+        r.edited,
+        [...r.gaps].sort().map(displayLocalDate).join("; "),
+      ]),
+    );
+    const filename = `Coverage history ${start} to ${end}.csv`;
+    if (downloadTextFallback(filename, csv, "text/csv;charset=utf-8")) {
+      setCsvFeedback({ message: `Downloaded ${filename}`, failed: false });
+      return;
+    }
+    const path = await chooseCsvDestination(filename);
+    if (!path) return;
+    await finishCsvExport(path, csv, null);
+  }
   return (
     <>
       <div className="kpi-strip">
@@ -277,16 +372,55 @@ export function CoverageHistory({
           </button>
         </div>
         {subTab === "gaps" && (
-          <label className="choice-line">
-            <input
-              type="checkbox"
-              checked={gapsOnly}
-              onChange={(e) => setGapsOnly(e.target.checked)}
-            />
-            Repeated gaps only ({repeated.length})
-          </label>
+          <div className="cluster" style={{ gap: 10 }}>
+            <label className="choice-line">
+              <input
+                type="checkbox"
+                checked={gapsOnly}
+                onChange={(e) => setGapsOnly(e.target.checked)}
+              />
+              Repeated gaps only ({repeated.length})
+            </label>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!rows.length}
+              onClick={() => void handleExportCsv()}
+            >
+              Export CSV
+            </button>
+          </div>
         )}
       </div>
+      {csvFeedback && (
+        <div
+          className={`notice ${csvFeedback.failed ? "notice-error" : "notice-success"}`}
+          role={csvFeedback.failed ? "alert" : "status"}
+        >
+          <p>{csvFeedback.message}</p>
+          {csvFeedback.path && <CopyPath path={csvFeedback.path} />}
+        </div>
+      )}
+      {overwritePending && (
+        <Confirmation
+          title="Replace existing CSV?"
+          confirmLabel="Replace file"
+          busy={exportingCsv}
+          onCancel={() => setOverwritePending(null)}
+          onConfirm={() =>
+            void finishCsvExport(
+              overwritePending.path,
+              overwritePending.csv,
+              overwritePending.token,
+            )
+          }
+        >
+          <p>
+            A file already exists at <code>{overwritePending.path}</code>.
+            Replace it with this coverage history export?
+          </p>
+        </Confirmation>
+      )}
 
       {/* Hidden, not unmounted, so open publication edits survive a tab switch. */}
       <Activity mode={subTab === "gaps" ? "visible" : "hidden"}>
@@ -304,15 +438,18 @@ export function CoverageHistory({
                   type="button"
                   className="btn btn-sm btn-quiet"
                   onClick={(event) => {
-                    // This button is about to go. A click made with the
-                    // keyboard has a count of 0; the mouse must not scroll.
                     selectedToggle.current?.focus({
                       preventScroll: event.detail > 0,
                     });
-                    setSelectedPosition(null);
+                    setSelectedCell(null);
                   }}
                 >
-                  Showing {selected.name} · Clear ×
+                  Showing {selected.name}
+                  {selectedCell?.weekday !== null &&
+                  selectedCell?.weekday !== undefined
+                    ? ` · ${weekdayNames[selectedCell.weekday]}`
+                    : ""}{" "}
+                  · Clear ×
                 </button>
               )}
             </div>
@@ -336,10 +473,15 @@ export function CoverageHistory({
                           ref={selected?.id === id ? selectedToggle : undefined}
                           type="button"
                           className="btn-link"
-                          aria-pressed={selectedPosition === id}
+                          aria-pressed={
+                            selectedCell?.positionId === id &&
+                            selectedCell.weekday === null
+                          }
                           onClick={() =>
-                            setSelectedPosition((cur) =>
-                              cur === id ? null : id,
+                            setSelectedCell((cur) =>
+                              cur?.positionId === id && cur.weekday === null
+                                ? null
+                                : { positionId: id, weekday: null },
                             )
                           }
                         >
@@ -348,6 +490,9 @@ export function CoverageHistory({
                       </td>
                       {shortWeekdays.map((_, wd) => {
                         const cell = wk.get(wd);
+                        const isCellSelected =
+                          selectedCell?.positionId === id &&
+                          selectedCell.weekday === wd;
                         const tone = !cell
                           ? ""
                           : cell.gapDays >= 2
@@ -358,12 +503,21 @@ export function CoverageHistory({
                         return (
                           <td key={wd} className="num">
                             {cell ? (
-                              <span
-                                className={`tag ${tone} display`}
-                                title={`${pos} on ${weekdayNames[wd]}: ${cell.open} of ${cell.slots} shifts open, on ${cell.gapDays} ${cell.gapDays === 1 ? "date" : "dates"}`}
+                              <button
+                                type="button"
+                                className={`tag ${tone} display hist-heat-btn${isCellSelected ? " is-selected" : ""}`}
+                                aria-pressed={isCellSelected}
+                                title={`${pos} on ${weekdayNames[wd]}: ${cell.open} of ${cell.slots} shifts open, on ${cell.gapDays} ${cell.gapDays === 1 ? "date" : "dates"}. Click to filter table.`}
+                                onClick={() =>
+                                  setSelectedCell((cur) =>
+                                    cur?.positionId === id && cur.weekday === wd
+                                      ? null
+                                      : { positionId: id, weekday: wd },
+                                  )
+                                }
                               >
                                 {cell.open > 0 ? `${cell.open} open` : "✓"}
-                              </span>
+                              </button>
                             ) : (
                               <span className="muted">—</span>
                             )}
@@ -377,7 +531,88 @@ export function CoverageHistory({
             </div>
           </div>
         )}
-        {rows.length ? (
+        {selected ? (
+          <div
+            className="panel-quiet hist-drilldown"
+            role="region"
+            aria-label="Selected gap breakdown"
+          >
+            <div
+              className="cluster"
+              style={{ justifyContent: "space-between", marginBottom: 8 }}
+            >
+              <strong>
+                {selected.name}
+                {selectedCell?.weekday !== null &&
+                selectedCell?.weekday !== undefined
+                  ? ` · ${weekdayNames[selectedCell.weekday]}`
+                  : " · All weekdays"}
+              </strong>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => {
+                  selectedToggle.current?.focus();
+                  setSelectedCell(null);
+                }}
+              >
+                Close breakdown
+              </button>
+            </div>
+            {rows.length > 0 ? (
+              <ul className="ruled-list">
+                {rows.map((r) => (
+                  <li key={`${r.weekday}:${r.positionId}`}>
+                    <div
+                      className="cluster"
+                      style={{ justifyContent: "space-between" }}
+                    >
+                      <span>
+                        <strong>{weekdayNames[r.weekday]}</strong> · {r.open}{" "}
+                        open of {r.slots} shifts ({r.edited} edited)
+                      </span>
+                      <span
+                        className={`tag ${r.gaps.length >= 2 ? "tag-danger" : r.gaps.length > 0 ? "tag-warn" : "tag-ok"} display`}
+                      >
+                        {r.gaps.length} of {r.dates} gap{" "}
+                        {r.gaps.length === 1 ? "date" : "dates"}
+                      </span>
+                    </div>
+                    {r.gaps.length > 0 && (
+                      <p className="fine-print" style={{ marginTop: 4 }}>
+                        Gap dates:{" "}
+                        {[...r.gaps]
+                          .sort()
+                          .map((d) => displayLocalDate(d))
+                          .join(", ")}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="fine-print">
+                No repeated gaps matched this selection.
+              </p>
+            )}
+          </div>
+        ) : (
+          rows.length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                aria-expanded={showFullTable}
+                onClick={() => setShowFullTable((v) => !v)}
+              >
+                {showFullTable
+                  ? "Hide full breakdown table"
+                  : `Show full breakdown table (${rows.length} rows)`}
+              </button>
+            </div>
+          )
+        )}
+        {!selected && showFullTable && rows.length > 0 && (
           <div className="review-results">
             <div className="table-wrap">
               <table className="data-table">
@@ -436,12 +671,11 @@ export function CoverageHistory({
               </table>
             </div>
           </div>
-        ) : (
+        )}
+        {!rows.length && !selected && (
           <p className="summary-line">
             {gapsOnly
-              ? selected
-                ? `${selected.name} had no open shifts on two or more occurrences of the same weekday.`
-                : "No position had open shifts on two or more occurrences of the same weekday."
+              ? "No position had open shifts on two or more occurrences of the same weekday."
               : "No shifts were needed in this window."}
           </p>
         )}

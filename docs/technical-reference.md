@@ -153,9 +153,9 @@ change.
     in the **⋯** menu opens the same page.
 - **All schedules (`/schedules`):** One row for each schedule on an axis of
   months, with the publish date, how late it is and the periods nobody has
-  started. **Older schedules** has status filters and a search by name or date.
+  started. **Table view** has status filters and a search by name or date.
   The chosen filter stays in the URL. **Tools** opens a new schedule for other
-  dates, import, comparison, week copy, fairness history and coverage history.
+  dates, import, comparison, week copy and **History & analytics**.
   Legacy routes (`/schedule-editor`, `/validation`, `/generate-schedule`)
   redirect into `/`.
 - **People:** **Staff** (`/employees`) is a list with one sheet per person,

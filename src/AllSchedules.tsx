@@ -388,8 +388,11 @@ function SchedulesPage() {
           </p>
         </div>
         <div className="cluster push">
+          <Link className="btn btn-primary" to="/?open=generate">
+            New schedule
+          </Link>
           <Link className="btn" to={viewHref(filter ? null : "all")}>
-            {filter ? "Year ahead" : "Older schedules"}
+            {filter ? "Year timeline" : "Table view"}
           </Link>
           <Popover
             label={
@@ -434,14 +437,7 @@ function SchedulesPage() {
               className="menu-item"
               onClick={() => setTool("history")}
             >
-              Fairness history…
-            </button>
-            <button
-              type="button"
-              className="menu-item"
-              onClick={() => setTool("coverage")}
-            >
-              Coverage history…
+              History &amp; analytics…
             </button>
           </Popover>
         </div>

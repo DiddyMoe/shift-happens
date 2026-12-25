@@ -265,20 +265,203 @@
   .fairness-track > s {
     display: block;
     height: 100%;
+    border-radius: 3px;
     background: var(--fair-mark);
+  }
+  .fairness-track > s.is-low {
+    background: var(--warn);
+  }
+  .fairness-track-ot {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 0 3px 3px 0;
+    background: var(--danger);
+    text-decoration: none;
+  }
+  .fairness-track-goal {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 2px;
+    background: var(--ink);
+    transform: translateX(-50%);
+  }
+  .fairness-goal-num {
+    color: var(--ink-3);
+    font-weight: 500;
+    font-size: 12.5px;
   }
   .fairness-table .is-low {
     color: var(--warn);
+  }
+  .fairness-table .is-ot {
+    color: var(--danger);
+  }
+
+  /* Interactive Team Equity Dot Plot strip */
+  .fairness-dot-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px 14px;
+    padding: 8px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .fairness-dot-lane {
+    display: grid;
+    grid-template-columns: 78px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+  }
+  .fairness-dot-label {
+    display: grid;
+    line-height: 1.2;
+    font-size: 12px;
+  }
+  .fairness-dot-label small {
+    color: var(--ink-3);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .fairness-dot-track {
+    position: relative;
+    height: 22px;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--rule) 45%, var(--board));
+  }
+  .fairness-dot-median {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    width: 2px;
+    background: var(--ink-2);
+    opacity: 0.65;
+    transform: translateX(-50%);
+  }
+  .fairness-dot {
+    position: absolute;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    padding: 0;
+    border: 1.5px solid var(--board);
+    border-radius: 50%;
+    background: var(--accent);
+    transform: translate(-50%, -50%);
+    cursor: pointer;
+    transition: transform 100ms ease;
+  }
+  .fairness-dot:hover,
+  .fairness-dot.is-selected {
+    z-index: 3;
+    transform: translate(-50%, -50%) scale(1.45);
+    border-color: var(--highlight);
+  }
+  .fairness-dot.is-warn {
+    background: var(--warn);
+  }
+  .fairness-dot.is-ot {
+    background: var(--danger);
+  }
+  .fairness-shift-btn {
+    cursor: pointer;
+    font: inherit;
+    font-size: 12.5px;
+  }
+  .fairness-shift-btn:hover {
+    outline: 1.5px solid var(--highlight);
   }
 
   .fairness-count {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
+    gap: 8px;
   }
   .fairness-count > b {
     min-width: 20px;
     text-align: right;
+  }
+  .fairness-prop-track {
+    position: relative;
+    display: inline-block;
+    width: 56px;
+    height: 8px;
+    border-radius: 3px;
+    background: var(--fair-empty);
+  }
+  .fairness-prop-fill {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--fair-mark);
+  }
+  .fairness-prop-track.is-evening .fairness-prop-fill {
+    background: var(--fair-evening);
+  }
+  .fairness-prop-track.is-night .fairness-prop-fill {
+    background: var(--tod-nig-line);
+  }
+  .fairness-prop-median {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 1.5px;
+    background: var(--ink-2);
+    opacity: 0.7;
+  }
+  .fairness-chevron {
+    display: inline-block;
+    width: 12px;
+    color: var(--ink-3);
+    font-size: 11px;
+  }
+  .fairness-table tbody tr.is-expanded > :is(th, td) {
+    background: var(--highlight-soft);
+  }
+  .fairness-detail-row {
+    cursor: default !important;
+  }
+  .fairness-detail-row td {
+    height: auto !important;
+    padding: 0 !important;
+    border-top: 0 !important;
+    white-space: normal !important;
+  }
+  .fairness-detail-box {
+    display: grid;
+    gap: 8px;
+    padding: 10px 14px 12px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--board-2);
+  }
+  .fairness-detail-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .fairness-detail-shifts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .hist-heat-btn {
+    cursor: pointer;
+    border: 1px solid transparent;
+    font: inherit;
+  }
+  .hist-heat-btn:hover {
+    border-color: var(--ink-2);
+  }
+  .hist-heat-btn.is-selected {
+    border-color: var(--highlight);
+    box-shadow: 0 0 0 1.5px var(--highlight);
   }
   .fairness-count > b.is-zero,
   .fairness-none {

@@ -70,21 +70,22 @@ still typing saves by itself, and the window then closes without an answer.
     **?** to see all shortcuts.
 - **Print:** Print one black-and-white page for the wall, for 1, 2, 4
   or 6 weeks, or a calendar for each person. Both come in Letter or A4. Other
-  layouts has the weekly grid, a summary table and the detailed shift log. For
+  layouts include the weekly grid, a summary table and the detailed shift log. For
   the weekly grid, choose standard, larger or fit-to-week sizing and check the
   page estimate and wrapping warnings. Print at 100% scale. Preview the staff
   copy or manager detail before exporting Excel or PDF. Staff files omit
-  internal IDs and notes.
+  internal IDs and notes. **Phone calendar** saves a calendar file for one
+  employee or the full roster. A QR code lets staff add a single shift.
 - **All schedules:** One row for each schedule on a line of months, with the
   date it has to reach staff, how late it is, and the periods nobody has
-  started. Choose **Start** or **Plan** to build a draft for one. **Older
-  schedules** has filters and a search by name or date. Under **Tools** you can
-  start a schedule for other dates, import one from Excel, compare two drafts
-  for the same dates, copy a week into a new draft, and open **Fairness
-  history** and **Coverage history**. Fairness history compares scheduled hours and shifts
-  across final schedules over 4, 8 or 12 weeks or a custom range of up to a
-  year. Coverage history shows open and edited shifts by position and weekday.
-  Expand a count in either to see the dates.
+  started. Choose **Start** or **Plan** to build a draft. **Table view** has
+  filters and a search by name or date. Under **Tools** you can start a
+  schedule for other dates, import one from Excel, compare drafts for the
+  same dates, or copy a week into a new draft. **History & analytics**
+  compares scheduled hours and shifts across final schedules over 4, 8 or
+  12 weeks or a custom range of up to a year. Coverage history shows open
+  and edited shifts by position and weekday. Expand a count to see the dates
+  or choose **Export CSV** to save a report.
   A final schedule stays marked as not published until you record when staff
   received it. Printing or exporting does not do that. Reopening clears the
   date and keeps the last published assignments for comparison. Clearing a

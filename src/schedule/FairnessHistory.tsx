@@ -4,7 +4,8 @@ import { useCommandQuery } from "../hooks/useCommandQuery";
 import { useAnnouncement } from "../lib/announce";
 import { useDraftSwitch, type DraftSwitch } from "../hooks/useDraftSwitch";
 import { useWindowDraft } from "../hooks/useWindowDraft";
-import { DirtySwitchDialog, HowItWorks } from "../RecordControls";
+import { Confirmation, DirtySwitchDialog, HowItWorks } from "../RecordControls";
+import { CopyPath } from "../components/CopyPath";
 import { desktopInvoke } from "../lib/ipc";
 import { listEmployees, employmentLabels } from "../lib/employees";
 import { formatHours } from "../lib/duration";
@@ -23,23 +24,14 @@ import {
 } from "../lib/localDate";
 import { CoverageHistory } from "./CoverageHistory";
 import { ReviewDialog } from "./ReviewDialog";
-import { readPreference, writePreference } from "../lib/preferences";
+import {
+  buildSafeCsv,
+  chooseCsvDestination,
+  downloadTextFallback,
+  exportReportCsv,
+} from "../lib/calendarExport";
+import { toggleLighterLoad, useLighterLoadIds } from "../lib/lighterLoad";
 import { planLabel } from "../year/yearPlan";
-
-const LIGHTER_LOAD_KEY = "shifthappens.lighterLoadIds";
-
-function readLighterLoadIds(): Set<string> {
-  try {
-    const raw = readPreference(LIGHTER_LOAD_KEY);
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? new Set(parsed.filter((x): x is string => typeof x === "string"))
-      : new Set();
-  } catch {
-    return new Set();
-  }
-}
 
 function hardShifts(row: {
   shifts: number;
@@ -163,14 +155,15 @@ export function FairnessHistory({
   // A date form unregisters its own edit while its history tab is hidden.
   useWindowDraft(dates.dirty, "publication dates");
   const [saving, setSaving] = useState(0);
-  const coverage = mode === "coverage";
+  const [activeTab, setActiveTab] = useState<"history" | "coverage">(mode);
+  const coverage = activeTab === "coverage";
   const finals = plans.data ?? [];
   const handleClose = () => dates.change(onClose);
   useAnnouncement(plans.loading ? "Finding final schedules…" : null);
   useAnnouncement(plans.loading ? null : plans.error, "assertive");
   return (
     <ReviewDialog
-      title={coverage ? "Coverage history" : "Fairness history"}
+      title="History & analytics"
       subtitle="Compare final schedules over 4, 8 or 12 weeks, or any dates you choose"
       busy={saving > 0}
       onClose={handleClose}
@@ -190,6 +183,29 @@ export function FairnessHistory({
         </>
       }
     >
+      <div
+        className="segmented"
+        role="group"
+        aria-label="Analytics report"
+        style={{ marginBottom: 12 }}
+      >
+        <button
+          type="button"
+          disabled={saving > 0}
+          aria-pressed={activeTab === "history"}
+          onClick={() => dates.change(() => setActiveTab("history"))}
+        >
+          Fairness history
+        </button>
+        <button
+          type="button"
+          disabled={saving > 0}
+          aria-pressed={activeTab === "coverage"}
+          onClick={() => dates.change(() => setActiveTab("coverage"))}
+        >
+          Coverage history
+        </button>
+      </div>
       {dates.pending && (
         <DirtySwitchDialog
           subject="publication dates"
@@ -264,21 +280,92 @@ function History({
     () => moveDate(initialEnd, DEFAULT_START_OFFSET) || initialEnd,
   );
   const [sort, setSort] = useState<Sort>("minutes");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [peer, setPeer] = useState("all");
   const [chosen, setChosen] = useState<Set<string> | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [datesTouched, setDatesTouched] = useState(false);
-  const [lighterIds, setLighterIds] = useState<Set<string>>(() =>
-    readLighterLoadIds(),
-  );
+  const [csvFeedback, setCsvFeedback] = useState<{
+    message: string;
+    path?: string | undefined;
+    failed: boolean;
+  } | null>(null);
+  const [overwritePending, setOverwritePending] = useState<{
+    path: string;
+    csv: string;
+    token: string;
+  } | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const lighterIds = useLighterLoadIds();
 
-  // Keep the preference write out of the state updater, which must stay pure.
-  function toggleLighterLoad(id: string) {
-    const next = new Set(lighterIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    writePreference(LIGHTER_LOAD_KEY, JSON.stringify([...next]));
-    setLighterIds(next);
+  async function finishCsvExport(
+    path: string,
+    csv: string,
+    token: string | null,
+  ) {
+    setExportingCsv(true);
+    try {
+      const res = await exportReportCsv(path, csv, token);
+      if (res.status === "requires_overwrite") {
+        setOverwritePending({ path, csv, token: res.overwrite_token });
+        return;
+      }
+      setOverwritePending(null);
+      if (res.status === "success") {
+        setCsvFeedback({
+          message: "Saved fairness history CSV.",
+          path: res.data.destination_path,
+          failed: false,
+        });
+      } else {
+        setCsvFeedback({
+          message:
+            "error" in res ? res.error.message : "CSV export could not finish.",
+          failed: true,
+        });
+      }
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
+  async function handleExportCsv() {
+    if (!rows.length || exportingCsv) return;
+    setCsvFeedback(null);
+    const csv = buildSafeCsv(
+      [
+        "Employee",
+        "Group",
+        "Paid Hours",
+        "Shifts",
+        "Nights",
+        "Night Share",
+        "Weekends",
+        "Weekend Share",
+        "Holidays",
+        "Fewer Next Time",
+      ],
+      rows.map((r) => [
+        r.name,
+        r.employee ? employmentLabels[r.employee.employment_type] : "Inactive",
+        formatHours(r.minutes),
+        r.shifts,
+        r.nights,
+        r.shifts ? shiftShare(r.nights, r.shifts) : "—",
+        r.weekends,
+        r.shifts ? shiftShare(r.weekends, r.shifts) : "—",
+        r.holidays,
+        lighterIds.has(r.id) ? "Yes" : "No",
+      ]),
+    );
+    const filename = `Fairness history ${start} to ${end}.csv`;
+    if (downloadTextFallback(filename, csv, "text/csv;charset=utf-8")) {
+      setCsvFeedback({ message: `Downloaded ${filename}`, failed: false });
+      return;
+    }
+    const path = await chooseCsvDestination(filename);
+    if (!path) return;
+    await finishCsvExport(path, csv, null);
   }
   const details = useMemo(() => planChoiceDetails(plans), [plans]);
 
@@ -436,12 +523,13 @@ function History({
                 ? employee?.can_work_weekends
                 : employee?.employment_type === peer),
         )
-        .sort(
-          (a, b) =>
-            (sort === "name" ? 0 : b[sort] - a[sort]) ||
-            a.name.localeCompare(b.name),
-        ),
-    [staffTotals, sort, peer],
+        .sort((a, b) => {
+          const dir = sortDir === "asc" ? 1 : -1;
+          if (sort === "name") return dir * a.name.localeCompare(b.name);
+          const diff = a[sort] - b[sort];
+          return diff !== 0 ? dir * diff : a.name.localeCompare(b.name);
+        }),
+    [staffTotals, sort, sortDir, peer],
   );
 
   const fairnessKpis = useMemo(() => {
@@ -520,8 +608,7 @@ function History({
 
   function sortHeader(col: Sort, label: string, numeric = false) {
     const active = sort === col;
-    // Names run A to Z; every other column runs high to low.
-    const ascending = col === "name";
+    const ascending = active ? sortDir === "asc" : col === "name";
     return (
       <th
         scope="col"
@@ -531,7 +618,13 @@ function History({
         <button
           type="button"
           className={`hist-sort-btn${active ? " is-active" : ""}`}
-          onClick={() => setSort(col)}
+          onClick={() => {
+            if (active) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+            else {
+              setSort(col);
+              setSortDir(col === "name" ? "asc" : "desc");
+            }
+          }}
         >
           {label}
           {active && <span aria-hidden="true"> {ascending ? "↑" : "↓"}</span>}
@@ -629,22 +722,61 @@ function History({
             )}
           </div>
           {!coverage && (
-            <label className="hist-inline-date">
-              <span>Compare staff</span>
-              <select value={peer} onChange={(e) => setPeer(e.target.value)}>
-                <option value="all">All staff</option>
-                <option value="night">Can work nights</option>
-                <option value="weekend">Can work weekends</option>
-                {Object.entries(employmentLabels).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="cluster" style={{ gap: 8 }}>
+              <label className="hist-inline-date">
+                <span>Compare staff</span>
+                <select value={peer} onChange={(e) => setPeer(e.target.value)}>
+                  <option value="all">All staff</option>
+                  <option value="night">Can work nights</option>
+                  <option value="weekend">Can work weekends</option>
+                  {Object.entries(employmentLabels).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!rows.length}
+                onClick={() => void handleExportCsv()}
+              >
+                Export CSV
+              </button>
+            </div>
           )}
         </div>
+        {csvFeedback && (
+          <div
+            className={`notice ${csvFeedback.failed ? "notice-error" : "notice-success"}`}
+            role={csvFeedback.failed ? "alert" : "status"}
+          >
+            <p>{csvFeedback.message}</p>
+            {csvFeedback.path && <CopyPath path={csvFeedback.path} />}
+          </div>
+        )}
       </div>
+      {overwritePending && (
+        <Confirmation
+          title="Replace existing CSV?"
+          confirmLabel="Replace file"
+          busy={exportingCsv}
+          onCancel={() => setOverwritePending(null)}
+          onConfirm={() =>
+            void finishCsvExport(
+              overwritePending.path,
+              overwritePending.csv,
+              overwritePending.token,
+            )
+          }
+        >
+          <p>
+            A file already exists at <code>{overwritePending.path}</code>.
+            Replace it with this fairness history export?
+          </p>
+        </Confirmation>
+      )}
 
       {rangeError && <p className="notice notice-error">{rangeError}</p>}
 
