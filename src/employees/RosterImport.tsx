@@ -152,7 +152,9 @@ const ImportRow = memo(function ImportRow({
   busy,
   decision,
   label,
+  editedCells,
   conflict,
+  onEditCell,
   onDecide,
   setLabels,
 }: {
@@ -160,40 +162,94 @@ const ImportRow = memo(function ImportRow({
   busy: boolean;
   decision: Decision;
   label: string | undefined;
+  editedCells: readonly string[] | undefined;
   conflict: string | undefined;
+  onEditCell: (row: number, col: number, value: string) => void;
   onDecide: (row: number, choice: Decision, pressed: HTMLButtonElement) => void;
   setLabels: Dispatch<SetStateAction<Record<number, string>>>;
 }) {
   useAnnouncement(conflict);
+  const cells = editedCells ?? r.cells;
   return (
-    <tr>
+    <tr className={r.error ? "is-roster-invalid" : undefined}>
       <th scope="row">{r.row}</th>
       <td>
-        {r.cells[0]} {r.cells[1]}
-        {r.duplicate && decision === "add" ? (
-          <label className="roster-inline-label">
-            Display name
+        {r.error ? (
+          <div className="roster-inline-fix-names">
             <input
-              aria-label={`Display name for row ${r.row}`}
+              aria-label={`First name for row ${r.row}`}
+              placeholder="First name"
               disabled={busy}
-              aria-invalid={!!conflict}
-              aria-describedby={conflict ? "name-conflict-" + r.row : undefined}
-              value={label ?? r.cells[2] ?? ""}
-              placeholder={r.cells[0] + " " + r.cells[1]}
-              onChange={(e) => {
-                const value = e.target.value;
-                setLabels((current) => ({ ...current, [r.row]: value }));
-              }}
+              value={cells[0] ?? ""}
+              onChange={(e) => onEditCell(r.row, 0, e.target.value)}
             />
-            {conflict && (
-              <small id={"name-conflict-" + r.row}>{conflict}</small>
-            )}
-          </label>
+            <input
+              aria-label={`Last name for row ${r.row}`}
+              placeholder="Last name"
+              disabled={busy}
+              value={cells[1] ?? ""}
+              onChange={(e) => onEditCell(r.row, 1, e.target.value)}
+            />
+          </div>
         ) : (
-          r.cells[2]?.trim() && <small>{r.cells[2]}</small>
+          <>
+            {cells[0]} {cells[1]}
+            {r.duplicate && decision === "add" ? (
+              <label className="roster-inline-label">
+                Display name
+                <input
+                  aria-label={`Display name for row ${r.row}`}
+                  disabled={busy}
+                  aria-invalid={!!conflict}
+                  aria-describedby={
+                    conflict ? "name-conflict-" + r.row : undefined
+                  }
+                  value={label ?? cells[2] ?? ""}
+                  placeholder={cells[0] + " " + cells[1]}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setLabels((current) => ({ ...current, [r.row]: value }));
+                  }}
+                />
+                {conflict && (
+                  <small id={"name-conflict-" + r.row}>{conflict}</small>
+                )}
+              </label>
+            ) : (
+              cells[2]?.trim() && <small>{cells[2]}</small>
+            )}
+          </>
         )}
       </td>
-      <td>{formatTypeAndGroup(r.cells)}</td>
+      <td>
+        {r.error ? (
+          <div className="roster-inline-fix-meta">
+            <select
+              aria-label={`Employment type for row ${r.row}`}
+              disabled={busy}
+              value={cells[3]?.trim() ?? ""}
+              onChange={(e) => onEditCell(r.row, 3, e.target.value)}
+            >
+              <option value="">Type…</option>
+              <option value="Full-time">Full-time</option>
+              <option value="Part-time">Part-time</option>
+              <option value="PRN">PRN</option>
+            </select>
+            <select
+              aria-label={`Holiday group for row ${r.row}`}
+              disabled={busy}
+              value={cells[4]?.trim() ?? ""}
+              onChange={(e) => onEditCell(r.row, 4, e.target.value)}
+            >
+              <option value="None">None</option>
+              <option value="A">A</option>
+              <option value="B">B</option>
+            </select>
+          </div>
+        ) : (
+          formatTypeAndGroup(cells)
+        )}
+      </td>
       <td>
         {r.error ? (
           <div className="roster-review-error">
@@ -201,14 +257,19 @@ const ImportRow = memo(function ImportRow({
             <span role="note">{r.error}</span>
           </div>
         ) : r.duplicate ? (
-          <span className="tag tag-warn">Name match</span>
+          <div className="roster-review-match">
+            <span className="tag tag-warn">Name match</span>
+            <small className="muted">Matches existing or earlier row</small>
+          </div>
         ) : (
           <span className="tag tag-ok">New</span>
         )}
       </td>
       <td>
         {r.error ? (
-          <span className="muted">Skipped</span>
+          <span className="muted">
+            {editedCells ? "Edited · Re-check" : "Fix left or skip"}
+          </span>
         ) : (
           <div
             className="segmented roster-row-seg"
@@ -266,6 +327,68 @@ export function RosterImport({
   );
   const [choices, setChoices] = useState<Record<number, Decision>>({});
   const [labels, setLabels] = useState<Record<number, string>>({});
+  const [rowEdits, setRowEdits] = useState<Record<number, string[]>>({});
+  const hasInlineFixes = Object.keys(rowEdits).length > 0;
+  const detectedColumns = useMemo(() => {
+    if (!text.trim()) return null;
+    try {
+      const parsed = parseSheet(text);
+      return parsed[0] ?? null;
+    } catch {
+      return null;
+    }
+  }, [text]);
+  const onEditCell = useCallback(
+    (rowNum: number, col: number, value: string) => {
+      setRowEdits((prev) => {
+        const base = prev[rowNum] ??
+          rows?.find((r) => r.row === rowNum)?.cells ?? ["", "", "", "", ""];
+        const next = [
+          base[0] ?? "",
+          base[1] ?? "",
+          base[2] ?? "",
+          base[3] ?? "",
+          base[4] ?? "",
+        ];
+        next[col] = value;
+        return { ...prev, [rowNum]: next };
+      });
+    },
+    [rows],
+  );
+  async function revalidateInlineEdits() {
+    if (!rows || !hasInlineFixes) return;
+    setBusy(true);
+    setError("");
+    try {
+      const rebuilt: string[][] = [
+        [...headers],
+        ...rows.map((r) => {
+          const edited = rowEdits[r.row] ?? r.cells;
+          return [
+            edited[0] ?? "",
+            edited[1] ?? "",
+            edited[2] ?? "",
+            edited[3] ?? "",
+            edited[4] ?? "",
+          ];
+        }),
+      ];
+      const data = readCommandResult(
+        await desktopInvoke<ImportPreview>("preview_employee_import", {
+          request: { rows: rebuilt },
+        }),
+      );
+      setRowEdits({});
+      setReview(data);
+      previousPreview.current = JSON.stringify(data.rows);
+      focusAfterRender(() => heading.current, true);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const previousPreview = useRef("");
   const heading = useRef<HTMLHeadingElement>(null);
   const filters = useRef<HTMLDivElement>(null);
@@ -441,6 +564,13 @@ export function RosterImport({
             Nobody already in the list is changed. A match is a person in the
             list or the archive, or an earlier row, with the same name.
           </p>
+          <div className="roster-col-map" aria-label="Column mapping">
+            {headers.map((h, i) => (
+              <span key={h} className="tag tag-ok">
+                Col {i + 1}: {h}
+              </span>
+            ))}
+          </div>
           <div className="roster-review-bar">
             <div
               ref={filters}
@@ -532,7 +662,9 @@ export function RosterImport({
                       busy={busy}
                       decision={decision(r)}
                       label={labels[r.row]}
+                      editedCells={rowEdits[r.row]}
                       conflict={conflicts.get(r.row)}
+                      onEditCell={onEditCell}
                       setLabels={setLabels}
                       onDecide={decide}
                     />
@@ -572,6 +704,29 @@ export function RosterImport({
               </span>
               <span className="tag tag-muted">Group: A / B / None</span>
             </div>
+          </div>
+          <div className="roster-col-map" aria-label="Expected columns">
+            {headers.map((h, idx) => {
+              const found = detectedColumns?.[idx]?.trim();
+              const matched = found && found.toLowerCase() === h.toLowerCase();
+              return (
+                <span
+                  key={h}
+                  className={`tag ${
+                    detectedColumns
+                      ? matched
+                        ? "tag-ok"
+                        : found
+                          ? "tag-warn"
+                          : "tag-danger"
+                      : "tag-muted"
+                  }`}
+                >
+                  {idx + 1}. {h}
+                  {detectedColumns && found && !matched ? ` (“${found}”)` : ""}
+                </span>
+              );
+            })}
           </div>
           {file ? (
             <div className="roster-file-card">
@@ -662,12 +817,23 @@ export function RosterImport({
               disabled={busy}
               onClick={() => {
                 setReview(null);
+                setRowEdits({});
                 setError("");
                 focusAfterRender(() => heading.current);
               }}
             >
               Back to source
             </button>
+            {hasInlineFixes && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void revalidateInlineEdits()}
+              >
+                {busy ? "Checking…" : "Re-validate edits"}
+              </button>
+            )}
             <button
               ref={importButton}
               type="button"
