@@ -47,6 +47,8 @@ export const ShiftLane = memo(function ShiftLane({
   paidMinutes,
   onSelect,
   onStep,
+  onDragTimes,
+  onDragActiveChange,
 }: {
   row: ShiftTemplate;
   /** Null when nothing asks for this shift, undefined while that is unknown. */
@@ -57,6 +59,8 @@ export const ShiftLane = memo(function ShiftLane({
   paidMinutes: number | null;
   onSelect: (row: ShiftTemplate) => void;
   onStep: StepShift;
+  onDragTimes?: ((times: Partial<ShiftTimes>) => void) | undefined;
+  onDragActiveChange?: ((active: boolean) => void) | undefined;
 }) {
   const lane = useRef<HTMLLIElement>(null);
   // Its buttons can make the lane taller, and the bar at the bottom of the
@@ -89,6 +93,16 @@ export const ShiftLane = memo(function ShiftLane({
         <span>{moved ? `Was ${timesText(row)}` : lineOf(row, use)}</span>
       </button>
       <LaneTrack
+        axis={axis}
+        span={span}
+        onDragTimes={
+          selected && row.archived_at === null && span ? onDragTimes : undefined
+        }
+        onDragActiveChange={
+          selected && row.archived_at === null && span
+            ? onDragActiveChange
+            : undefined
+        }
         steps={
           selected && row.archived_at === null && span
             ? {
@@ -125,9 +139,17 @@ export const ShiftLane = memo(function ShiftLane({
 });
 
 function LaneTrack({
+  axis,
+  span,
+  onDragTimes,
+  onDragActiveChange,
   steps,
   children,
 }: {
+  axis: Span;
+  span: Span | null;
+  onDragTimes?: ((times: Partial<ShiftTimes>) => void) | undefined;
+  onDragActiveChange?: ((active: boolean) => void) | undefined;
   /** The bar's two edges, in percent of the track. */
   steps: {
     start: number;
@@ -139,6 +161,9 @@ function LaneTrack({
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [dragging, setDragging] = useState<keyof ShiftTimes | "move" | null>(
+    null,
+  );
   const open = steps !== null;
   useLayoutEffect(() => {
     const element = track.current;
@@ -148,6 +173,65 @@ function LaneTrack({
     observer.observe(element);
     return () => observer.disconnect();
   }, [open]);
+
+  function startDrag(
+    mode: keyof ShiftTimes | "move",
+    startEvent: React.PointerEvent,
+  ) {
+    if (!onDragTimes || !span || !track.current) return;
+    startEvent.preventDefault();
+    startEvent.stopPropagation();
+    const rect = track.current.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    // Snapshot the axis & span at pointerdown so rescaling never jitters under cursor.
+    const lockedAxis = { start: axis.start, end: axis.end };
+    const startSpan = { start: span.start, end: span.end };
+    const startClientX = startEvent.clientX;
+    setDragging(mode);
+    onDragActiveChange?.(true);
+    const formatMin = (m: number) => {
+      const wrapped = ((m % 1440) + 1440) % 1440;
+      const hh = String(Math.floor(wrapped / 60)).padStart(2, "0");
+      const mm = String(wrapped % 60).padStart(2, "0");
+      return `${hh}${mm}`;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (mode === "move") {
+        const deltaPx = e.clientX - startClientX;
+        const deltaMin =
+          (deltaPx / rect.width) * (lockedAxis.end - lockedAxis.start);
+        const snappedDelta = Math.round(deltaMin / 15) * 15;
+        onDragTimes({
+          start_time: formatMin(startSpan.start + snappedDelta),
+          end_time: formatMin(startSpan.end + snappedDelta),
+        });
+        return;
+      }
+      const ratio = Math.max(
+        0,
+        Math.min(1, (e.clientX - rect.left) / rect.width),
+      );
+      const raw =
+        lockedAxis.start + ratio * (lockedAxis.end - lockedAxis.start);
+      const snapped = Math.round(raw / 15) * 15;
+      const nextStart = mode === "start_time" ? snapped : startSpan.start;
+      const nextEnd = mode === "end_time" ? snapped : startSpan.end;
+      const len = nextEnd - nextStart;
+      if (len >= 60 && len < 1440) {
+        onDragTimes({ [mode]: formatMin(snapped) });
+      }
+    };
+    const onUp = () => {
+      setDragging(null);
+      onDragActiveChange?.(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
   // Beside the bar when they fit there, otherwise on a line of their own.
   const place = !steps
     ? null
@@ -167,9 +251,37 @@ function LaneTrack({
   return (
     <div
       ref={track}
-      className={`shift-track${now && now.place === "below" ? " has-steps-below" : ""}`}
+      className={`shift-track${now && now.place === "below" ? " has-steps-below" : ""}${dragging ? (dragging === "move" ? " is-moving" : " is-dragging") : ""}`}
     >
       {children}
+      {steps && onDragTimes && (
+        <>
+          <span
+            role="presentation"
+            className={`shift-drag-body${dragging === "move" ? " is-active" : ""}`}
+            style={{
+              left: `${steps.start}%`,
+              width: `${Math.max(0, steps.end - steps.start)}%`,
+            }}
+            title="Drag bar to slide shift preserving duration (snaps to 15 min)"
+            onPointerDown={(e) => startDrag("move", e)}
+          />
+          <span
+            role="presentation"
+            className={`shift-drag-handle is-start${dragging === "start_time" ? " is-active" : ""}`}
+            style={{ left: `${steps.start}%` }}
+            title="Drag to adjust start time (snaps to 15 min)"
+            onPointerDown={(e) => startDrag("start_time", e)}
+          />
+          <span
+            role="presentation"
+            className={`shift-drag-handle is-end${dragging === "end_time" ? " is-active" : ""}`}
+            style={{ left: `${steps.end}%` }}
+            title="Drag to adjust end time (snaps to 15 min)"
+            onPointerDown={(e) => startDrag("end_time", e)}
+          />
+        </>
+      )}
       {steps && now && width > 0 && (
         <div
           className={`shift-steps is-${now.place}`}

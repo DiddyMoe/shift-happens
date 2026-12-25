@@ -10,6 +10,22 @@
   .shift-page .view-head {
     margin-bottom: 8px;
   }
+  .shift-summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 8px;
+    padding: 7px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 9px;
+    background: var(--board-2);
+    font-size: 13.5px;
+  }
+  .shift-summary-text {
+    flex: 1 1 240px;
+    font-weight: 500;
+  }
 
   /* ---------- Clock ---------- */
   .shift-axis {
@@ -161,6 +177,72 @@
     --below: 34px;
     min-height: 78px;
   }
+  .shift-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 18px;
+    align-items: start;
+    padding-bottom: 24px;
+  }
+  .shift-inspector {
+    position: sticky;
+    top: 12px;
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+  .shift-inspector-empty {
+    padding: 14px 16px;
+    border: 1px dashed var(--rule-strong);
+    border-radius: 10px;
+    background: var(--board-2);
+  }
+  .shift-track.is-moving {
+    cursor: grabbing;
+    user-select: none;
+  }
+  .shift-drag-body {
+    position: absolute;
+    z-index: 2;
+    top: 6px;
+    bottom: calc(6px + var(--below));
+    cursor: grab;
+  }
+  .shift-drag-body.is-active {
+    cursor: grabbing;
+  }
+  .shift-track.is-dragging {
+    cursor: ew-resize;
+    user-select: none;
+  }
+  .shift-drag-handle {
+    position: absolute;
+    z-index: 3;
+    top: 4px;
+    bottom: calc(4px + var(--below));
+    width: 12px;
+    margin-left: -6px;
+    border-radius: 4px;
+    cursor: ew-resize;
+    display: grid;
+    place-items: center;
+  }
+  .shift-drag-handle::after {
+    content: "";
+    width: 3px;
+    height: 55%;
+    border-radius: 999px;
+    background: var(--highlight);
+    opacity: 0.72;
+    transition:
+      opacity 100ms ease,
+      transform 100ms ease;
+  }
+  .shift-drag-handle:hover::after,
+  .shift-drag-handle.is-active::after {
+    opacity: 1;
+    transform: scaleX(1.5);
+  }
   .shift-bar,
   .shift-bar-was {
     position: absolute;
@@ -276,86 +358,74 @@
     cursor: default;
   }
 
-  /* ---------- What the selected shift is used for, and its times ---------- */
+  /* ---------- Right-hand shift inspector ---------- */
   .shift-editor {
-    position: sticky;
-    z-index: 3;
-    bottom: 0;
-    margin: auto -28px 0;
-    padding: 8px 28px 10px;
-    border-top: 1px solid var(--rule);
-    background: var(--board);
-  }
-  /* With More open the times stay in reach above the fields. */
-  .shift-editor.is-open {
-    position: static;
-    padding-top: 0;
-  }
-  .shift-editor.is-open .shift-dock {
-    position: sticky;
-    z-index: 3;
-    top: 0;
-    margin-inline: -28px;
-    padding: 10px 28px;
-    border-bottom: 1px solid var(--rule);
-    background: var(--board);
+    padding: 14px 16px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--board-2);
   }
   .shift-dock {
     display: grid;
-    gap: 8px;
+    gap: 10px;
   }
   .shift-dock-line {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px 10px;
-    min-height: 34px;
+    min-height: 30px;
   }
   .shift-totals {
     display: inline-flex;
     gap: 8px;
   }
   .shift-says {
-    flex: 1 1 320px;
+    flex: 1 1 220px;
     margin: 0;
-    font-size: 15px;
+    font-size: 14px;
   }
   .shift-says p {
     margin: 0;
   }
   .shift-says small {
     color: var(--ink-2);
-    font-size: 13px;
+    font-size: 12.5px;
   }
   .shift-says .shift-warn {
     color: var(--warn);
   }
   .shift-times {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
   .shift-times label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    display: grid;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 600;
   }
   .shift-times input {
-    width: 76px;
+    width: 100%;
     min-height: 32px;
   }
   .shift-paid {
     flex: 1;
     min-width: 0;
     color: var(--ink-2);
-    font-size: 13.5px;
+    font-size: 13px;
   }
   .shift-more {
     display: grid;
-    gap: 22px;
-    max-width: 760px;
-    padding: 16px 0 26px;
-    scroll-margin-top: 120px;
+    gap: 16px;
+    margin-top: 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--rule-alpha);
   }
   .shift-more[hidden] {
     display: none;
@@ -579,18 +649,28 @@
   }
 }
 
-@media (max-width: 1240px) {
+@container setup-pane (max-width: 1120px) {
+  .shift-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shift-inspector {
+    position: static;
+  }
+  .shift-times {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container setup-pane (max-width: 960px) {
   .shift-page {
     --shift-name: 170px;
     --shift-hours: 58px;
   }
 }
-@media (max-width: 960px) {
+@container setup-pane (max-width: 720px) {
   .shift-page {
     --shift-name: 128px;
     --shift-hours: 52px;
   }
-  /* As strong as the shell's own page padding at this size. */
   .page.shift-page {
     padding: 16px 18px 0;
   }
@@ -605,12 +685,8 @@
     width: calc(var(--shift-name) - 22px);
     margin-right: 22px;
   }
-  .shift-editor,
-  .shift-editor.is-open .shift-dock {
-    margin-inline: -18px;
-    padding-inline: 18px;
-  }
 }
+
 @media (forced-colors: active) {
   .shift-bar {
     border: 1px solid CanvasText;

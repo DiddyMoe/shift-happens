@@ -297,9 +297,11 @@ export function ShiftEditor({
               <button
                 type="submit"
                 className="btn btn-primary"
+                title="Save shift (Ctrl+S)"
                 aria-disabled={!canSave || undefined}
               >
                 {busy ? "Saving…" : "Save"}
+                {!busy && <kbd className="dirty-bar-kbd">Ctrl+S</kbd>}
               </button>
             </>
           ) : (
@@ -320,6 +322,7 @@ export function ShiftEditor({
               Start
               <TimeInput
                 value={data.start_time}
+                showPresets
                 onChange={(time, whole) =>
                   onTimes({ start_time: time ?? "" }, whole)
                 }
@@ -330,6 +333,7 @@ export function ShiftEditor({
               <TimeInput
                 value={data.end_time}
                 start={data.start_time}
+                showPresets
                 onChange={(time, whole) =>
                   onTimes({ end_time: time ?? "" }, whole)
                 }

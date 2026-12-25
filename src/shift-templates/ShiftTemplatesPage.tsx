@@ -16,6 +16,7 @@ import {
   RecordStatusConfirmation,
   SaveStatusPill,
 } from "../RecordControls";
+import { CircadianDial, type DialSlice } from "../components/CircadianDial";
 import { RestrictionsPanel } from "../components/RestrictionsPanel";
 import { templateRestrictions } from "../components/restrictionTargets";
 import { useAsyncQuery, useCommandQuery } from "../hooks/useCommandQuery";
@@ -26,9 +27,11 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import type { MutationOptions } from "../hooks/useRecordMutation";
 import { useRecordSwitch } from "../hooks/useRecordSwitch";
 import { announce, useAnnouncement } from "../lib/announce";
+import { emitAppEvent } from "../lib/appEvents";
 import { formatHours } from "../lib/duration";
 import { minutesClock } from "../lib/localTime";
 import { isActive } from "../lib/records";
+import { plural } from "../lib/text";
 import {
   archiveShiftTemplate,
   getShiftTemplate,
@@ -126,9 +129,14 @@ export function ShiftTemplates() {
   const restrictions = useDraftSwitch();
   const [search, setSearch] = useState("");
   const [withArchived, setWithArchived] = useState(false);
+  const [showDial, setShowDial] = useState(false);
   const [adding, setAdding] = useState(false);
   const [more, setMore] = useState(false);
   const [open, setOpen] = useState<OpenShift | null>(null);
+  const [frozenAxis, setFrozenAxis] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
   const [confirmation, setConfirmation] = useState<
     | { kind: "archive"; row: ShiftTemplate }
     | {
@@ -164,6 +172,11 @@ export function ShiftTemplates() {
     open !== null &&
     open.row.archived_at === null &&
     JSON.stringify(open.data) !== JSON.stringify(templateData(open.row));
+  const anyDirty = dirty || restrictions.dirty;
+  useEffect(() => {
+    emitAppEvent("setup-dirty", { key: "shifts", dirty: anyDirty });
+    return () => emitAppEvent("setup-dirty", { key: "shifts", dirty: false });
+  }, [anyDirty]);
   const paid = usePaidTime(
     open && (open.typing || shiftSpan(open.data)) ? open.drawn : noTimes,
   );
@@ -255,14 +268,43 @@ export function ShiftTemplates() {
       overlap: overlapMinutes(active),
     };
   }, [rows]);
+  const dialSlices = useMemo<readonly DialSlice[]>(() => {
+    if (!rows) return [];
+    return rows
+      .filter((r) => isActive(r) || r.id === open?.row.id)
+      .flatMap((row) => {
+        const isSelected = open?.row.id === row.id;
+        const times = isSelected ? open.drawn : row;
+        const span = shiftSpan(times);
+        if (!span) return [];
+        const category = shiftGroup(
+          isSelected ? { ...row, ...open.data } : row,
+        );
+        return [
+          {
+            id: row.id,
+            label: shiftTitle(row),
+            startMin: span.start,
+            endMin: span.end,
+            category,
+            paidMinutes:
+              isSelected && timesText(open.drawn) !== timesText(row)
+                ? (paid?.paid_minutes ?? row.paid_minutes)
+                : row.paid_minutes,
+            selected: isSelected,
+          },
+        ];
+      });
+  }, [rows, open, paid]);
   const drawn = open?.drawn;
   const wanted = axisFor(
     [...(rows ?? []), ...oldRows, ...(drawn ? [drawn] : [])].map(shiftSpan),
   );
-  const axis = useMemo(
+  const computedAxis = useMemo(
     () => ({ start: wanted.start, end: wanted.end }),
     [wanted.start, wanted.end],
   );
+  const axis = frozenAxis ?? computedAxis;
   const lines = {
     "--first-line": `${axisPercent(7 * 60, axis)}%`,
     "--next-line": `${axisPercent(11 * 60, axis)}%`,
@@ -293,6 +335,18 @@ export function ShiftTemplates() {
       latest.current.step(end, direction),
     [],
   );
+  const onDragTimes = useCallback((times: Partial<ShiftTimes>) => {
+    setOpen((now) =>
+      now && !now.row.archived_at ? withTimes(now, times) : now,
+    );
+  }, []);
+  const latestAxis = useRef(computedAxis);
+  useEffect(() => {
+    latestAxis.current = computedAxis;
+  });
+  const onDragActiveChange = useCallback((active: boolean) => {
+    setFrozenAxis(active ? latestAxis.current : null);
+  }, []);
 
   function save() {
     if (!open) return;
@@ -343,6 +397,8 @@ export function ShiftTemplates() {
         paidMinutes={moved ? (paid?.paid_minutes ?? null) : row.paid_minutes}
         onSelect={onSelect}
         onStep={onStep}
+        onDragTimes={onDragTimes}
+        onDragActiveChange={onDragActiveChange}
       />
     );
   }
@@ -399,142 +455,193 @@ export function ShiftTemplates() {
         )}
       </header>
       <Activity mode={restricting ? "hidden" : "visible"}>
-        <div className="shift-clock" style={lines} ref={lanes}>
-          <div className="shift-axis">
-            <input
-              type="search"
-              aria-label="Find a shift"
-              placeholder="Find a shift"
-              maxLength={240}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <div aria-hidden="true">
-              {hours.map((minute) => (
-                <span
-                  key={minute}
-                  style={{ left: `${axisPercent(minute, axis)}%` }}
-                >
-                  {minutesClock(minute).replace(":", "")}
-                </span>
-              ))}
-            </div>
-          </div>
-          {list.error && (
-            <LoadError message={list.error} onRetry={list.reload} />
-          )}
-          {loading && <p className="status-line">Loading shifts…</p>}
-          {found?.length === 0 && !foundOld?.length && search.trim() !== "" && (
-            <p className="status-line" role="status">
-              No shift has that name.
-            </p>
-          )}
-          {groups.map(({ time, rows: shifts }) => (
-            <section key={time} aria-labelledby={`shifts-${time}`}>
-              <h2 id={`shifts-${time}`}>{timeOfDayTitle[time]}</h2>
-              <ul>{shifts.map(lane)}</ul>
-            </section>
-          ))}
-          {usage.error && (
-            <LoadError
-              message={`Couldn’t read which shifts the weekly needs use. ${usage.error}`}
-              onRetry={usage.reload}
-            />
-          )}
-          {showingArchived && (shownOld.length > 0 || !oldRows.length) && (
-            <section aria-labelledby="shifts-archived">
-              <h2 id="shifts-archived">Archived</h2>
-              {shownOld.length > 0 ? (
-                <ul>{shownOld.map(lane)}</ul>
-              ) : (
-                <p className="status-line">No archived shifts.</p>
-              )}
-            </section>
-          )}
-          {withArchived && archived.error && (
-            <LoadError message={archived.error} onRetry={archived.reload} />
-          )}
-        </div>
-        {open ? (
-          <ShiftEditor
-            key={open.row.id}
-            row={open.row}
-            data={open.data}
-            drawn={open.drawn}
-            dirty={dirty}
-            use={neededBy(open.row)}
-            paid={paid}
-            busy={busy}
-            feedback={feedback}
-            formRef={formRef}
-            more={more}
-            onMore={setMore}
-            onTimes={(times, whole) => setOpen(withTimes(open, times, whole))}
-            onSettle={() => setOpen((now) => now && settled(now))}
-            onChange={(patch) =>
-              setOpen({ ...open, data: { ...open.data, ...patch } })
-            }
-            onPutBack={() => {
-              setOpen(openShift(open.row));
-              focusLane(open.row.id, true);
-            }}
-            onSave={save}
-            onArchive={() =>
-              setConfirmation({ kind: "archive", row: open.row })
-            }
-            onReload={reloadSelected}
-            onClose={() => requestSwitch({ kind: "close" })}
-          />
-        ) : (
-          <div className="shift-editor">
-            <RecordFeedback
-              feedback={feedback}
-              busy={busy}
-              errorsOnly
-              onReload={reloadSelected}
-            />
-            <div className="shift-dock-line">
-              <p ref={listHeading} tabIndex={-1} className="shift-says">
-                {day &&
-                  (day.total === 0
-                    ? "Add your first shift to get started."
-                    : day.active === 0
-                      ? "No shift is active, so no hour of the day is covered."
-                      : day.gaps.length === 0
-                        ? "Every hour of the day has a shift."
-                        : `No shift covers ${day.gaps.join(", ")}.`)}
-              </p>
-              {day && day.total > 0 && (
-                <span className="shift-totals">
-                  {day.overlap > 0 && (
-                    <span
-                      className="tag"
-                      title="The part of each day when more than one active shift runs"
-                    >
-                      {formatHours(day.overlap)} handoff overlap
-                    </span>
-                  )}
-                  <span className="tag">
-                    {day.active}/{day.total} shifts active
+        {day && (
+          <div className="shift-summary-bar" role="status">
+            <span className="shift-summary-text">
+              {day.total === 0
+                ? "Add your first shift to get started."
+                : day.active === 0
+                  ? "No shift is active, so no hour of the day is covered."
+                  : day.gaps.length === 0
+                    ? "Every hour of the day has a shift."
+                    : `Coverage gap: ${day.gaps.join(", ")}.`}
+            </span>
+            {day.total > 0 && (
+              <span className="shift-totals">
+                {day.gaps.length > 0 && (
+                  <span className="tag tag-warn">
+                    {plural(day.gaps.length, "gap")}
                   </span>
+                )}
+                {day.overlap > 0 && (
+                  <span
+                    className="tag"
+                    title="The part of each day when more than one active shift runs"
+                  >
+                    {formatHours(day.overlap)} handoff overlap
+                  </span>
+                )}
+                <span className="tag">
+                  {day.active}/{day.total} active
                 </span>
-              )}
-              <SaveStatusPill dirty={false} feedback={feedback} />
-              {list.data && (
+              </span>
+            )}
+            {list.data && (
+              <div className="cluster" style={{ gap: 6 }}>
                 <button
                   type="button"
-                  className="btn btn-quiet"
+                  className={`btn btn-sm${showDial ? " btn-primary" : " btn-quiet"}`}
+                  aria-pressed={showDial}
+                  onClick={() => setShowDial((v) => !v)}
+                >
+                  24h dial
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
                   aria-expanded={withArchived}
                   onClick={() => setWithArchived(!withArchived)}
                 >
-                  {withArchived
-                    ? "Hide archived shifts"
-                    : "Show archived shifts"}
+                  {withArchived ? "Hide archived" : "Show archived"}
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
+        <div className="shift-workspace">
+          <div className="shift-clock" style={lines} ref={lanes}>
+            <div className="shift-axis">
+              <input
+                type="search"
+                aria-label="Find a shift"
+                placeholder="Find a shift"
+                maxLength={240}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <div aria-hidden="true">
+                {hours.map((minute) => (
+                  <span
+                    key={minute}
+                    style={{ left: `${axisPercent(minute, axis)}%` }}
+                  >
+                    {minutesClock(minute).replace(":", "")}
+                  </span>
+                ))}
+              </div>
+            </div>
+            {list.error && (
+              <LoadError message={list.error} onRetry={list.reload} />
+            )}
+            {loading && <p className="status-line">Loading shifts…</p>}
+            {found?.length === 0 &&
+              !foundOld?.length &&
+              search.trim() !== "" && (
+                <p className="status-line" role="status">
+                  No shift has that name.
+                </p>
+              )}
+            {groups.map(({ time, rows: shifts }) => (
+              <section key={time} aria-labelledby={`shifts-${time}`}>
+                <h2 id={`shifts-${time}`}>{timeOfDayTitle[time]}</h2>
+                <ul>{shifts.map(lane)}</ul>
+              </section>
+            ))}
+            {usage.error && (
+              <LoadError
+                message={`Couldn’t read which shifts the weekly needs use. ${usage.error}`}
+                onRetry={usage.reload}
+              />
+            )}
+            {showingArchived && (shownOld.length > 0 || !oldRows.length) && (
+              <section aria-labelledby="shifts-archived">
+                <h2 id="shifts-archived">Archived</h2>
+                {shownOld.length > 0 ? (
+                  <ul>{shownOld.map(lane)}</ul>
+                ) : (
+                  <p className="status-line">No archived shifts.</p>
+                )}
+              </section>
+            )}
+            {withArchived && archived.error && (
+              <LoadError message={archived.error} onRetry={archived.reload} />
+            )}
+          </div>
+          <aside className="shift-inspector" aria-label="Shift inspector">
+            {showDial && day && dialSlices.length > 0 && (
+              <CircadianDial
+                slices={dialSlices}
+                title="24-hour shift dial"
+                coverageSummary={
+                  day.gaps.length === 0
+                    ? "Full 24-hour coverage. Click any arc to edit or nudge times."
+                    : `Coverage gap: ${day.gaps.join(", ")}. Click any arc to adjust.`
+                }
+                overlapMinutes={day.overlap}
+                onSelect={(id) => {
+                  const target = rows?.find((r) => r.id === id);
+                  if (target) onSelect(target);
+                }}
+                onStep={
+                  open && open.row.archived_at === null ? onStep : undefined
+                }
+              />
+            )}
+            {open ? (
+              <ShiftEditor
+                key={open.row.id}
+                row={open.row}
+                data={open.data}
+                drawn={open.drawn}
+                dirty={dirty}
+                use={neededBy(open.row)}
+                paid={paid}
+                busy={busy}
+                feedback={feedback}
+                formRef={formRef}
+                more={more}
+                onMore={setMore}
+                onTimes={(times, whole) =>
+                  setOpen(withTimes(open, times, whole))
+                }
+                onSettle={() => setOpen((now) => now && settled(now))}
+                onChange={(patch) =>
+                  setOpen({ ...open, data: { ...open.data, ...patch } })
+                }
+                onPutBack={() => {
+                  setOpen(openShift(open.row));
+                  focusLane(open.row.id, true);
+                }}
+                onSave={save}
+                onArchive={() =>
+                  setConfirmation({ kind: "archive", row: open.row })
+                }
+                onReload={reloadSelected}
+                onClose={() => requestSwitch({ kind: "close" })}
+              />
+            ) : (
+              <div className="shift-inspector-empty">
+                {feedback && (
+                  <RecordFeedback
+                    feedback={feedback}
+                    busy={busy}
+                    errorsOnly
+                    onReload={reloadSelected}
+                  />
+                )}
+                <div className="shift-dock-line">
+                  <p ref={listHeading} tabIndex={-1} className="shift-says">
+                    Select any shift on the timeline to adjust its hours, drag
+                    its bar or handles, or edit rules.
+                  </p>
+                  {feedback && (
+                    <SaveStatusPill dirty={false} feedback={feedback} />
+                  )}
+                </div>
+              </div>
+            )}
+          </aside>
+        </div>
       </Activity>
       {restricting && (
         <RestrictionsPanel
