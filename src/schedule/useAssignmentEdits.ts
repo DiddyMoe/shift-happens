@@ -492,6 +492,28 @@ export function useAssignmentEdits({
     );
   }
 
+  /** Reapplies undone edits one by one, oldest redo first. */
+  function redoSteps(steps: number) {
+    if (!plan || steps <= 0) return;
+    const { schedule, history } = plan;
+    if (steps === 1) {
+      replay(history.redo);
+      return;
+    }
+    submitAll(
+      steps,
+      (_, last) => {
+        const head = (last?.history ?? history).redo;
+        return head && { kind: "replay", request: replayOf(schedule.id, head) };
+      },
+      (redone) => ({
+        message: `${plural(redone.length, "change")} redone.`,
+        stale: false,
+        failed: false,
+      }),
+    );
+  }
+
   function addFor(request: Omit<AddShiftRequest, "acknowledged_warning_ids">) {
     void submit({ kind: "add", request });
   }
@@ -653,6 +675,7 @@ export function useAssignmentEdits({
     performSwap,
     replay,
     undoSteps,
+    redoSteps,
     addFor,
     remove,
     confirm,

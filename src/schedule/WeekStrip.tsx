@@ -96,13 +96,15 @@ export function WeekStrip({
   );
   return (
     <div className="week-bar sb-weeks">
-      <WeekTiles
-        tiles={tiles}
-        shown={(key) => shown.has(key)}
-        onSelect={onWeek}
-      />
+      <div className="sb-weeks-primary">
+        <WeekTiles
+          tiles={tiles}
+          shown={(key) => shown.has(key)}
+          onSelect={onWeek}
+        />
+        <PeriodSwitch value={length} onChange={onLength} />
+      </div>
       {children}
-      <PeriodSwitch value={length} onChange={onLength} />
     </div>
   );
 }

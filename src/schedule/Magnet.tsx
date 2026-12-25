@@ -161,12 +161,14 @@ export const Magnet = memo(function Magnet({
   issueLabel,
   issueMessages,
   fatigueHighlight,
+  circadianBridge,
   onSelect,
   onMultiToggle,
   onContextMenu,
   onDragStart,
   onDragEnd,
   onDropOnCard,
+  onDropBenchEmployee,
   onKeyDown,
   byTime = false,
   ring,
@@ -189,6 +191,13 @@ export const Magnet = memo(function Magnet({
   issueLabel?: string | undefined;
   issueMessages?: readonly string[] | undefined;
   fatigueHighlight?: FatigueHighlight | undefined;
+  /** B3: Inter-shift circadian bridge pill when Fatigue Lens is active. */
+  circadianBridge?:
+    | {
+        readonly label: string;
+        readonly severity: "safe" | "quick" | "whiplash";
+      }
+    | undefined;
   onSelect?: ((assignment: Assignment) => void) | undefined;
   onMultiToggle?: ((assignment: Assignment) => void) | undefined;
   onContextMenu?:
@@ -197,6 +206,8 @@ export const Magnet = memo(function Magnet({
   onDragStart?: ((assignment: Assignment) => void) | undefined;
   onDragEnd?: (() => void) | undefined;
   onDropOnCard?: ((target: Assignment) => void) | undefined;
+  onDropBenchEmployee?:
+    ((shift: Assignment, employeeId: string) => void) | undefined;
   onKeyDown?:
     | ((e: ReactKeyboardEvent<HTMLButtonElement>, a: Assignment) => void)
     | undefined;
@@ -280,6 +291,20 @@ export const Magnet = memo(function Magnet({
         : multiSelected
           ? "✓"
           : null;
+  const cardMarks =
+    byTime && (mark || hasNote || (locked && !clickLocks)) ? (
+      <span className="sb-card-marks" aria-hidden="true">
+        {mark && (
+          <span
+            className={`sb-card-mark${issueSeverity ? ` is-${issueSeverity}` : ""}`}
+          >
+            {mark}
+          </span>
+        )}
+        {hasNote && <NoteIcon />}
+        {locked && !clickLocks && <LockIcon />}
+      </span>
+    ) : null;
   const content = byTime ? (
     <>
       <b>
@@ -289,17 +314,12 @@ export const Magnet = memo(function Magnet({
         {label}
       </b>
       {(horizon === "1w" || horizon === "2w") && <small>{clock}</small>}
-      {(mark || hasNote || (locked && !clickLocks)) && (
-        <span className="sb-card-marks" aria-hidden="true">
-          {mark && (
-            <span
-              className={`sb-card-mark${issueSeverity ? ` is-${issueSeverity}` : ""}`}
-            >
-              {mark}
-            </span>
-          )}
-          {hasNote && <NoteIcon />}
-          {locked && !clickLocks && <LockIcon />}
+      {circadianBridge && (horizon === "1w" || horizon === "2w") && (
+        <span
+          className={`sb-bridge-pill is-${circadianBridge.severity}`}
+          title={`Circadian gap: ${circadianBridge.label}`}
+        >
+          {circadianBridge.label}
         </span>
       )}
     </>
@@ -409,19 +429,22 @@ export const Magnet = memo(function Magnet({
     open || byTime ? undefined : magnetStyle(assignment.shift_color_snapshot);
   if (!onSelect && !outside)
     return (
-      <span
-        className={className}
-        style={style}
-        title={
-          isPreview
-            ? byTime
-              ? `Proposed: ${description}`
-              : "Preview. Select Assign in the shift panel to save it."
-            : description
-        }
-      >
-        {content}
-      </span>
+      <div className={byTime ? "sb-card-wrap" : "magnet-wrap"}>
+        <span
+          className={className}
+          style={style}
+          title={
+            isPreview
+              ? byTime
+                ? `Proposed: ${description}`
+                : "Preview. Select Assign in the shift panel to save it."
+              : description
+          }
+        >
+          {content}
+        </span>
+        {cardMarks}
+      </div>
     );
   const buttonEl = (
     <button
@@ -459,6 +482,20 @@ export const Magnet = memo(function Magnet({
       }}
       onDragEnd={() => onDragEnd?.()}
       onDragOver={(e) => {
+        if (
+          open &&
+          !assignment.locked &&
+          onDropBenchEmployee &&
+          e.dataTransfer.types.includes(
+            "application/x-shifthappens-bench-employee",
+          )
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "copy";
+          e.currentTarget.setAttribute("data-bench-over", "true");
+          return;
+        }
         // A card is a swap target. Never fall through to the cell's
         // single-shift reassignment when a swap isn't possible.
         e.stopPropagation();
@@ -466,7 +503,22 @@ export const Magnet = memo(function Magnet({
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
       }}
+      onDragLeave={(e) => {
+        e.currentTarget.removeAttribute("data-bench-over");
+      }}
       onDrop={(e) => {
+        e.currentTarget.removeAttribute("data-bench-over");
+        if (open && !assignment.locked && onDropBenchEmployee) {
+          const empId = e.dataTransfer.getData(
+            "application/x-shifthappens-bench-employee",
+          );
+          if (empId) {
+            e.preventDefault();
+            e.stopPropagation();
+            onDropBenchEmployee(assignment, empId);
+            return;
+          }
+        }
         e.preventDefault();
         e.stopPropagation();
         if (!onDropOnCard || assignment.locked) return;
@@ -506,6 +558,7 @@ export const Magnet = memo(function Magnet({
       onMouseLeave={() => setShowDetails(false)}
     >
       {buttonEl}
+      {cardMarks}
       {showDetails && !isDragging && (
         <ShiftDetails
           id={tooltipId}

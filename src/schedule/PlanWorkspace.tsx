@@ -19,7 +19,8 @@ import {
 } from "react";
 import { useSearchParams } from "react-router";
 import { Finalization } from "../Finalization";
-import { useLayoutPreference } from "../lib/layout";
+import { displayLocalDate } from "../lib/localDate";
+import { setShellContext } from "../lib/shellStatus";
 import { rememberedInspectorWidth } from "../lib/theme";
 import { usePlanData } from "./usePlanData";
 import { useInspectorLayout } from "./useInspectorLayout";
@@ -76,15 +77,9 @@ import { IssuesPanel, type IssueView } from "./IssuesPanel";
 import { PlanLifecycleDialog, type Lifecycle } from "./PlanLifecycleDialog";
 import { useNotesAutosave, useShiftNotes } from "./useShiftNotes";
 import { PlanMenu, type PlanMenuExtras } from "./PlanMenu";
-import {
-  PlanTitle,
-  HistoryActions,
-  ReviewIssuesButton,
-  WorkspaceViewSwitcher,
-} from "./PlanHeader";
 import { BoardTopBar } from "./BoardTopBar";
 import { BoardViewMenu } from "./BoardViewMenu";
-import { HoursBalanceButton, HoursBalanceDialog } from "./HoursBalance";
+import { HoursBalanceDialog } from "./HoursBalance";
 import { ResultBar } from "./ResultBar";
 import type { ScheduleTool } from "./ScheduleTools";
 import { AvailableBenchDrawer } from "./AvailableBenchDrawer";
@@ -108,6 +103,11 @@ import {
   OPEN_SHIFTS_CAUSE,
   shiftProblems,
 } from "./causes";
+import {
+  TimeMachineScrubber,
+  type EditCheckpoint,
+} from "./TimeMachineScrubber";
+import { scheduleHours } from "../lib/schedulingPolicy";
 import { useAssignFocus } from "./useAssignFocus";
 import { useAssignmentCandidates } from "./useAssignmentCandidates";
 import { useIssues } from "./useIssues";
@@ -252,6 +252,11 @@ export function PlanWorkspace({
   /** The finding to go back to, or `REVIEW` for the review page. */
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const [isSwapping, setSwapping] = useState(false);
+  const [swapPreviewTarget, setSwapPreviewTarget] = useState<Assignment | null>(
+    null,
+  );
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [checkpoints, setCheckpoints] = useState<readonly EditCheckpoint[]>([]);
   const [reviewOpen, setReviewOpen] = useState(false);
   /** The print preview was opened from the review, so closing it returns there. */
   const [printsReview, setPrintsReview] = useState(false);
@@ -269,7 +274,6 @@ export function PlanWorkspace({
   );
   const [resizingDock, setResizingDock] = useState(false);
   const boardPrefs = useBoardPreferences(linkedAssignmentId !== null);
-  const isNewLayout = useLayoutPreference() === "new";
   /** The dialog opened from the top row, apart from the open schedule's own. */
   const [tool, setTool] = useState<ScheduleTool | "hours" | null>(null);
   // Tools set `boardFocus` through its `setBoardFocus`. The board draws `focus`.
@@ -288,6 +292,18 @@ export function PlanWorkspace({
     (next: BoardFocus | null) =>
       setBoardFocus(
         (shown) => next ?? (shown?.source === "causes" ? null : shown),
+      ),
+    [setBoardFocus],
+  );
+  // Highlight the day selected inside the Free staff bench drawer.
+  const lightBenchDate = useCallback(
+    (date: string | null) =>
+      setBoardFocus((shown) =>
+        date
+          ? { source: "bench", date }
+          : shown?.source === "bench"
+            ? null
+            : shown,
       ),
     [setBoardFocus],
   );
@@ -333,6 +349,7 @@ export function PlanWorkspace({
     performSwap,
     replay,
     undoSteps,
+    redoSteps,
     addFor,
     remove,
     confirm,
@@ -388,6 +405,37 @@ export function PlanWorkspace({
   const row = detail?.roster.rows[rowIndex];
   const removing = removingId ? detail?.roster.get(removingId) : undefined;
 
+  // Redo returns to the same ID. Branches and history eviction remove IDs.
+  const historyTotal =
+    (detail?.history.undo_count ?? 0) + (detail?.history.redo_count ?? 0);
+  if (detail && checkpoints.length) {
+    const retained = checkpoints.flatMap((cp) => {
+      const pos = detail.history.step_ids.indexOf(cp.id);
+      return pos < 0 ? [] : [pos === cp.pos ? cp : { ...cp, pos }];
+    });
+    if (
+      retained.length !== checkpoints.length ||
+      retained.some((cp, i) => cp !== checkpoints[i])
+    )
+      setCheckpoints(retained);
+  }
+  if (historyOpen && detail && historyTotal === 0) {
+    setHistoryOpen(false);
+  }
+  const historyOtMinutes = useMemo(() => {
+    if (!historyOpen || !detail) return 0;
+    let ot = 0;
+    for (const r of scheduleHours(
+      detail.roster,
+      detail.policy,
+      detail.schedule.start_date,
+      detail.schedule.end_date,
+    )) {
+      ot += r.overtimeMinutes;
+    }
+    return ot;
+  }, [historyOpen, detail]);
+
   useWindowDraft(
     hasDraftNotes,
     "shift notes for " + (detail?.schedule.name ?? "this schedule"),
@@ -403,7 +451,6 @@ export function PlanWorkspace({
     !asked.locked &&
     detail?.schedule.status === "draft" &&
     !detail.schedule.archived_at &&
-    isNewLayout &&
     boardPrefs.view === "employees" &&
     boardFocus === null &&
     inspectorMode === null &&
@@ -721,8 +768,8 @@ export function PlanWorkspace({
       policy: detail?.policy,
       chosenId,
       hoverId,
+      swapPreviewTarget,
       isSwapping,
-      isNewLayout,
       changed: focus?.changed,
     },
   );
@@ -743,12 +790,7 @@ export function PlanWorkspace({
   const hasGrid =
     detail !== null &&
     detail.roster.rows.length > 0 &&
-    (boardPrefs.view === "employees" || boardPrefs.view === "positions") &&
-    (isNewLayout ||
-      !(
-        (boardPrefs.horizon === "4w" || boardPrefs.horizon === "6w") &&
-        boardPrefs.multiWeekLayout === "overview"
-      ));
+    (boardPrefs.view === "employees" || boardPrefs.view === "positions");
 
   const {
     isDocked,
@@ -765,14 +807,6 @@ export function PlanWorkspace({
     issuesFocus,
     candidateId: isChosen && pick ? pick.employeeId : "",
     returnTo,
-    canDismiss: !busy && (!shiftOpen || notes === savedNotes),
-    onDismiss: () => {
-      // Dismiss the entire dock, even if the shift was opened from Issues.
-      clearCandidate();
-      setReturnTo(null);
-      setSheetFor(null);
-      setInspectorMode(null);
-    },
   });
 
   const plan = detail?.schedule ?? initial;
@@ -782,6 +816,36 @@ export function PlanWorkspace({
     plan !== null && plan.status === "final" && plan.archived_at === null;
   const isCurrent =
     current?.kind === "current" && current.schedule.id === scheduleId;
+
+  // Publish active schedule context to the bottom Workspace Status Rail.
+  useEffect(() => {
+    if (!plan) {
+      setShellContext(null);
+      return;
+    }
+    const dates = `${displayLocalDate(plan.start_date)} – ${displayLocalDate(plan.end_date)}`;
+    const badge =
+      openShifts === null
+        ? undefined
+        : openShifts > 0
+          ? `${openShifts} open`
+          : plan.status === "final"
+            ? "Final"
+            : "All filled";
+    const badgeTone =
+      openShifts !== null && openShifts > 0
+        ? "warn"
+        : plan.status === "final"
+          ? "ok"
+          : "neutral";
+    setShellContext({
+      label: plan.name,
+      detail: `${dates} · ${boardPrefs.horizon.toUpperCase()}`,
+      badge,
+      tone: badgeTone,
+    });
+    return () => setShellContext(null);
+  }, [plan, openShifts, boardPrefs.horizon]);
 
   // The shortcut or top row button to run once a note has saved.
   const afterNote = useRef<Direction | "print" | HTMLButtonElement | null>(
@@ -1087,6 +1151,22 @@ export function PlanWorkspace({
       );
   }
 
+  /** Unconditionally closes the docked right inspector (used by dock ✕ button). */
+  function dismissInspector() {
+    clearCandidate();
+    const hadFocus = inspector.current?.contains(document.activeElement);
+    setReturnTo(null);
+    setSheetFor(null);
+    setInspectorMode(null);
+    if (shiftOpen && selectedId)
+      focusAfterRender(() => firstCard([selectedId]) ?? title.current, true);
+    else if (hadFocus)
+      focusAfterRender(
+        () => (issuesOpen ? issuesButton.current : null) ?? title.current,
+        true,
+      );
+  }
+
   const stampsBoard =
     readOnly ||
     isReviewing ||
@@ -1094,9 +1174,7 @@ export function PlanWorkspace({
     boardPrefs.view !== "employees" ||
     (!hasGrid && detail.roster.rows.length > 0)
       ? null
-      : isNewLayout
-        ? "new"
-        : "classic";
+      : "new";
   const otherTool =
     inspectorMode !== null ||
     callOff !== null ||
@@ -1111,7 +1189,6 @@ export function PlanWorkspace({
     scheduleId,
     isLoaded: detail !== null,
     offered:
-      isNewLayout &&
       detail !== null &&
       detail.roster.rows.length > 0 &&
       !isReviewing &&
@@ -1146,12 +1223,15 @@ export function PlanWorkspace({
     canDismiss:
       typeIt.isOpen ||
       stamps.isOn ||
+      historyOpen ||
       ((callOffOpen || (isDocked && !!inspectorMode)) && !busy),
     closeInspector: typeIt.isOpen
       ? typeIt.leave
       : stamps.isOn
         ? stamps.finish
-        : closeInspector,
+        : historyOpen
+          ? () => setHistoryOpen(false)
+          : closeInspector,
     clearResult: gapRow
       ? stopAsking
       : !isReviewing && (hasChanged || feedback)
@@ -1285,9 +1365,6 @@ export function PlanWorkspace({
   const result = issues.result;
   const { toFix = 0, toCheck = 0, open: openLeft = 0 } = issues.counts ?? {};
   const issuesLeft = toFix + toCheck + openLeft;
-  // These have a heading and a close button of their own.
-  const panelAlone =
-    isNewLayout && (inspectorMode === "issues" || inspectorMode === "shift");
   function commandBar(finalizeButton: ReactNode) {
     if (!plan) return null;
     const menu = (extras?: PlanMenuExtras) => (
@@ -1339,155 +1416,95 @@ export function PlanWorkspace({
         open={output}
         onOpenChange={changeOutput}
         compact={!final}
-        dialogsOnly={isNewLayout}
+        dialogsOnly
         primary={final ? "print" : undefined}
       />
     );
-    if (isNewLayout)
-      return (
-        <BoardTopBar
-          ref={titleRef}
-          plan={plan}
-          schedules={schedules}
-          details={planDetails}
-          currentId={current?.kind === "current" ? current.schedule.id : null}
-          kind={kind}
-          onSwitch={onSwitch}
-          onGenerate={onGenerate}
-          onImport={() => setTool("import")}
-          view={
-            detail
-              ? { value: boardPrefs.view, onChange: changeView }
-              : undefined
-          }
-          history={
-            detail && !readOnly
-              ? {
-                  state: detail.history,
-                  recentLog,
-                  disabled: barDisabled,
-                  undo,
-                  redo,
-                }
-              : undefined
-          }
-          callOff={
-            detail && !detail.schedule.archived_at
-              ? {
-                  open: callOffOpen,
-                  onClick: toggleCallOffFromBoard,
-                }
-              : undefined
-          }
-          status={{
-            ref: issuesButton,
-            openCount: openShifts,
-            isEmpty: detail?.roster.rows.length === 0,
-            check: issues.status,
-            counts: issues.counts,
-            result,
-            disabled: !detail || loading,
-            isDocked,
-            issuesOpen,
-            onNextOpen: () => jumpToIssue("open"),
-            onIssues: toggleIssues,
-          }}
-          onClickCapture={holdForNote}
-        >
-          {reopenButton}
-          {final && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={barDisabled || !detail}
-              aria-keyshortcuts="Control+P"
-              onClick={() => setOutput("print")}
-            >
-              Print…
-            </button>
-          )}
-          {finalizeButton}
-          {menu({
-            viewOptions: detail &&
-              (boardPrefs.view === "employees" ||
-                boardPrefs.view === "positions") && (
-                <BoardViewMenu
-                  preferences={boardPrefs}
-                  stamping={stamps.isOn}
-                  onToggleStamps={stampsBoard ? toggleStamps : undefined}
-                />
-              ),
-            onPrint: () => setOutput("print"),
-            onExport: () => setOutput("export"),
-            onFreeStaff: canOpenBench ? toggleBench : undefined,
-            onHoursBalance: () => setTool("hours"),
-            onCompare: () => setTool("compare"),
-            onCopyWeek: () => setTool("copy"),
-          })}
-          {outputActions}
-        </BoardTopBar>
-      );
     return (
-      <header className="ws-command-header">
-        <PlanTitle
-          ref={titleRef}
-          plan={plan}
-          schedules={schedules}
-          details={planDetails}
-          currentId={current?.kind === "current" ? current.schedule.id : null}
-          kind={kind}
-          final={final}
-          archived={!!detail?.schedule.archived_at}
-          onSwitch={onSwitch}
-          onGenerate={onGenerate}
-        />
-        {detail && (
-          <WorkspaceViewSwitcher view={boardPrefs.view} onChange={changeView} />
+      <BoardTopBar
+        ref={titleRef}
+        plan={plan}
+        schedules={schedules}
+        details={planDetails}
+        currentId={current?.kind === "current" ? current.schedule.id : null}
+        kind={kind}
+        onSwitch={onSwitch}
+        onGenerate={onGenerate}
+        onImport={() => setTool("import")}
+        view={
+          detail ? { value: boardPrefs.view, onChange: changeView } : undefined
+        }
+        viewMenu={
+          detail &&
+          (boardPrefs.view === "employees" ||
+            boardPrefs.view === "positions") ? (
+            <BoardViewMenu
+              preferences={boardPrefs}
+              stamping={stamps.isOn}
+              onToggleStamps={stampsBoard ? toggleStamps : undefined}
+            />
+          ) : undefined
+        }
+        history={
+          detail && !readOnly
+            ? {
+                state: detail.history,
+                recentLog,
+                disabled: barDisabled,
+                undo,
+                redo,
+                onOpenTimeline: () => {
+                  if (historyTotal > 0) setHistoryOpen((o) => !o);
+                },
+              }
+            : undefined
+        }
+        callOff={
+          detail && !detail.schedule.archived_at
+            ? {
+                open: callOffOpen,
+                onClick: toggleCallOffFromBoard,
+              }
+            : undefined
+        }
+        status={{
+          ref: issuesButton,
+          openCount: openShifts,
+          isEmpty: detail?.roster.rows.length === 0,
+          check: issues.status,
+          counts: issues.counts,
+          result,
+          disabled: !detail || loading,
+          isDocked,
+          issuesOpen,
+          onNextOpen: () => jumpToIssue("open"),
+          onIssues: toggleIssues,
+        }}
+        onClickCapture={holdForNote}
+      >
+        {reopenButton}
+        {final && (
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={barDisabled || !detail}
+            aria-keyshortcuts="Control+P"
+            onClick={() => setOutput("print")}
+          >
+            Print…
+          </button>
         )}
-        <div
-          className="ws-cmd-actions"
-          role="group"
-          aria-label="Schedule actions"
-          onClickCapture={holdForNote}
-        >
-          {detail && !readOnly && (
-            <HistoryActions
-              history={detail.history}
-              recentLog={recentLog}
-              disabled={barDisabled}
-              undo={undo}
-              redo={redo}
-            />
-          )}
-          {detail && (
-            <HoursBalanceButton
-              roster={detail.roster}
-              policy={detail.policy}
-              scheduleStart={detail.schedule.start_date}
-              scheduleEnd={detail.schedule.end_date}
-              disabled={barDisabled}
-              onSelectShift={(shift) => openShift(shift)}
-            />
-          )}
-          <ReviewIssuesButton
-            ref={issuesButton}
-            result={result}
-            counts={issues.counts}
-            status={issues.status}
-            openCount={openShifts ?? 0}
-            disabled={!detail || loading}
-            isDocked={isDocked}
-            issuesOpen={issuesOpen}
-            onClick={toggleIssues}
-            onJumpTier={jumpToIssue}
-          />
-          {outputActions}
-          <span className="ws-cmd-sep" aria-hidden="true" />
-          {reopenButton}
-          {finalizeButton}
-          {menu()}
-        </div>
-      </header>
+        {finalizeButton}
+        {menu({
+          onPrint: () => setOutput("print"),
+          onExport: () => setOutput("export"),
+          onFreeStaff: canOpenBench ? toggleBench : undefined,
+          onHoursBalance: () => setTool("hours"),
+          onCompare: () => setTool("compare"),
+          onCopyWeek: () => setTool("copy"),
+        })}
+        {outputActions}
+      </BoardTopBar>
     );
   }
 
@@ -1503,7 +1520,7 @@ export function PlanWorkspace({
       onTypedNotesChange={setIssueNotes}
       docked={isDocked}
       dialogRef={issuesDialog}
-      canClose={isNewLayout}
+      canClose={!isDocked}
       issues={issues}
       onBoardFocus={lightCause}
       onOpenAssignment={openFromIssues}
@@ -1592,15 +1609,17 @@ export function PlanWorkspace({
         returnTo === REVIEW
           ? "Back to review"
           : returnTo
-            ? isNewLayout
-              ? "Back to checks"
-              : "Back to issues"
+            ? "Back to checks"
             : undefined
       }
-      hideClose={isDocked && !returnTo && !isNewLayout}
+      hideClose={isDocked && !returnTo}
       onClose={isDocked ? closeInspector : () => sheet.current?.close()}
       generationWarnings={generationWarnings}
-      onSwap={(other, shown) => performSwap(row, other, shown)}
+      onSwap={(other, shown) => {
+        setSwapPreviewTarget(null);
+        performSwap(row, other, shown);
+      }}
+      onPreviewSwap={setSwapPreviewTarget}
       onApplyDomino={(chain) =>
         applyDominoChain(
           row,
@@ -1642,6 +1661,7 @@ export function PlanWorkspace({
         editFor(slot, { kind: "assign", employee_id: empId })
       }
       onInspectSlot={(slot, empId) => openShift(slot, null, empId)}
+      onDateHighlight={isDocked ? lightBenchDate : undefined}
       onClose={() =>
         isDocked ? setInspectorMode(null) : benchDialog.current?.close()
       }
@@ -1680,7 +1700,7 @@ export function PlanWorkspace({
           firstCard([gapRow.id]) ??
           title.current,
       );
-    } else if (isNewLayout && !readOnly && free) askWho(free);
+    } else if (!readOnly && free) askWho(free);
     else openShift(first);
   });
   const closeGap = useBoardAction(() => setGapId(null));
@@ -1710,7 +1730,6 @@ export function PlanWorkspace({
   const selectFromBoard = useBoardAction((item: Assignment) => {
     if (stamps.pick(item.id)) return;
     if (
-      isNewLayout &&
       boardPrefs.view === "employees" &&
       item.open_shift &&
       !item.locked &&
@@ -1952,6 +1971,32 @@ export function PlanWorkspace({
       {error && <LoadError message={error} onRetry={reload} />}
 
       {toolBar && <div className="ws-tool-bar">{toolBar}</div>}
+      {historyOpen &&
+        detail &&
+        !readOnly &&
+        !isReviewing &&
+        !callOffOpen &&
+        historyTotal > 0 && (
+          <TimeMachineScrubber
+            history={detail.history}
+            recentLog={recentLog}
+            checkpoints={checkpoints}
+            openCount={detail.roster.openRows.length}
+            otMinutes={historyOtMinutes}
+            disabled={barDisabled}
+            onAddCheckpoint={(cp) =>
+              setCheckpoints((prev) => [
+                ...prev.filter((c) => c.id !== cp.id),
+                cp,
+              ])
+            }
+            onStep={undoSteps}
+            onRedoSteps={redoSteps}
+            onUndo={undo}
+            onRedo={redo}
+            onClose={() => setHistoryOpen(false)}
+          />
+        )}
       {callOffElement}
 
       {detail && (
@@ -2023,9 +2068,15 @@ export function PlanWorkspace({
                   onRemoveShift={!readOnly ? removeFromBoard : undefined}
                   benchOpen={benchOpen}
                   onToggleBench={canOpenBench ? toggleBench : undefined}
-                  onOpenCallOff={
-                    !detail.schedule.archived_at
-                      ? toggleCallOffFromBoard
+                  onOpenHours={() => setTool("hours")}
+                  onOpenTypeIt={() => typeIt.open()}
+                  historyOpen={historyOpen}
+                  historyCount={
+                    detail.history.undo_count + detail.history.redo_count
+                  }
+                  onToggleHistory={
+                    !readOnly
+                      ? () => setHistoryOpen((open) => !open)
                       : undefined
                   }
                 />
@@ -2075,70 +2126,67 @@ export function PlanWorkspace({
                   onWidth={setDockWidth}
                   onResizing={setResizingDock}
                 />
-                {!panelAlone && (
-                  <div className="dock-header-rail">
-                    <div
-                      className="tabs dock-tabs"
-                      role="tablist"
-                      aria-label="Inspector mode"
-                      onKeyDown={onInspectorKey}
-                    >
-                      <button
-                        type="button"
-                        className="tab"
-                        {...tabProps(
-                          inspectorMode === "shift",
-                          `${inspectorTabsId}-shift`,
-                        )}
-                        disabled={!row}
-                        onClick={() => selectInspectorTab("shift")}
-                      >
-                        Shift
-                      </button>
-                      <button
-                        type="button"
-                        className="tab"
-                        {...tabProps(
-                          inspectorMode === "issues",
-                          `${inspectorTabsId}-issues`,
-                        )}
-                        onClick={() => selectInspectorTab("issues")}
-                      >
-                        Issues
-                        {issuesLeft > 0 ? ` (${issuesLeft})` : ""}
-                      </button>
-                      {canOpenBench && (
-                        <button
-                          type="button"
-                          className="tab"
-                          {...tabProps(
-                            inspectorMode === "bench",
-                            `${inspectorTabsId}-bench`,
-                          )}
-                          onClick={() => selectInspectorTab("bench")}
-                        >
-                          Free staff
-                        </button>
+                <div className="dock-header-rail">
+                  <div
+                    className="tabs dock-tabs"
+                    role="tablist"
+                    aria-label="Inspector mode"
+                    onKeyDown={onInspectorKey}
+                  >
+                    <button
+                      type="button"
+                      className="tab"
+                      {...tabProps(
+                        inspectorMode === "shift",
+                        `${inspectorTabsId}-shift`,
                       )}
-                    </div>
-                    <div className="dock-header-actions">
+                      disabled={!row}
+                      onClick={() => selectInspectorTab("shift")}
+                    >
+                      Shift
+                    </button>
+                    <button
+                      type="button"
+                      className="tab"
+                      {...tabProps(
+                        inspectorMode === "issues",
+                        `${inspectorTabsId}-issues`,
+                      )}
+                      onClick={() => selectInspectorTab("issues")}
+                    >
+                      Issues
+                      {issuesLeft > 0 ? ` (${issuesLeft})` : ""}
+                    </button>
+                    {canOpenBench && (
                       <button
                         type="button"
-                        className="btn btn-quiet btn-sm"
-                        onClick={closeInspector}
-                        aria-label="Close inspector"
-                        title="Close inspector (Esc)"
+                        className="tab"
+                        {...tabProps(
+                          inspectorMode === "bench",
+                          `${inspectorTabsId}-bench`,
+                        )}
+                        onClick={() => selectInspectorTab("bench")}
                       >
-                        ✕
+                        Free staff
                       </button>
-                    </div>
+                    )}
                   </div>
-                )}
+                  <div className="dock-header-actions">
+                    <button
+                      type="button"
+                      className="btn btn-quiet btn-sm"
+                      onClick={dismissInspector}
+                      aria-label="Close inspector"
+                      title="Close inspector"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
                 {inspectorMode && (
                   <div
                     className="tab-panel"
-                    {...(!panelAlone &&
-                      panelProps(`${inspectorTabsId}-${inspectorMode}`))}
+                    {...panelProps(`${inspectorTabsId}-${inspectorMode}`)}
                   >
                     {shiftContent}
                     {issuesContent}

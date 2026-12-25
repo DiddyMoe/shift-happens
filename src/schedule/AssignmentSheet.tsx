@@ -197,6 +197,7 @@ export function AssignmentSheet({
   onAssign,
   onApplyDomino,
   onSwap,
+  onPreviewSwap,
   onCallOff,
   onNextOpen,
   notes,
@@ -249,6 +250,7 @@ export function AssignmentSheet({
   onApplyDomino: (chain: TwoPersonMove) => void;
   /** With the codes of the warnings that were on screen. */
   onSwap: (target: Assignment, shown: readonly string[]) => void;
+  onPreviewSwap?: ((target: Assignment | null) => void) | undefined;
   onCallOff?: (() => void) | undefined;
   /** Opens the next open shift of the schedule, when there is one. */
   onNextOpen?: (() => void) | undefined;
@@ -532,7 +534,7 @@ export function AssignmentSheet({
             </button>
           </div>
         )}
-        {!row.open_shift && actions}
+        {actions}
 
         {showsSwap && (
           <section aria-labelledby="swap-title">
@@ -544,6 +546,7 @@ export function AssignmentSheet({
                 type="button"
                 className="btn btn-quiet btn-sm"
                 onClick={() => {
+                  onPreviewSwap?.(null);
                   onSwapping(false);
                   focusAfterRender(() =>
                     document.getElementById("sheet-title"),
@@ -559,6 +562,7 @@ export function AssignmentSheet({
               policy={policy}
               disabled={disabled}
               onSwap={onSwap}
+              onPreviewSwap={onPreviewSwap}
             />
           </section>
         )}
@@ -599,8 +603,6 @@ export function AssignmentSheet({
               ))}
           </>
         )}
-        {row.open_shift && canChange && actions}
-
         {showsNames && candidateRead && pick && (
           <Part title={`${pick.name}’s rest, hours and rules`}>
             <CandidateRest

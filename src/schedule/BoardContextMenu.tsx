@@ -1,12 +1,21 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   boardShiftClock,
   employeeLabel,
   isOpen,
   positionWithSlot,
+  type AssignmentIndex,
 } from "../lib/board";
+import {
+  hoursChange,
+  rankCandidates,
+  type RankedCandidate,
+} from "../lib/candidateRanking";
 import { dayTitle } from "../lib/handoffWeeks";
-import type { Assignment } from "../lib/schedules";
+import { readCommandResult } from "../lib/ipc";
+import { getCandidates } from "../lib/scheduleEditor";
+import type { Assignment, Schedule } from "../lib/schedules";
+import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import { coverageAfter } from "./editSentence";
 
 export type BoardMenuState =
@@ -55,6 +64,9 @@ function Result(props: {
 export function BoardContextMenu({
   menu,
   rows = [],
+  schedule,
+  roster,
+  policy,
   readOnly,
   disabled,
   onClose,
@@ -73,6 +85,9 @@ export function BoardContextMenu({
   menu: BoardMenuState;
   /** All shifts of the schedule, to say what a choice would do to the day. */
   rows?: readonly Assignment[];
+  schedule?: Schedule | undefined;
+  roster?: AssignmentIndex | undefined;
+  policy?: SchedulingPolicy | undefined;
   readOnly: boolean;
   disabled: boolean;
   onClose: () => void;
@@ -89,6 +104,57 @@ export function BoardContextMenu({
   onOpenPerson?: ((employeeId: string) => void) | undefined;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Anchored Floating Micro-Inspector: fetch top 3 clean covers inline for unlocked draft shifts.
+  const [coverResult, setCoverResult] = useState<{
+    targetId: string;
+    items: readonly RankedCandidate[];
+  } | null>(null);
+
+  const shiftMenuTarget =
+    menu.kind === "shift" &&
+    !readOnly &&
+    !menu.assignment.locked &&
+    Boolean(onQuickAssign) &&
+    schedule &&
+    roster &&
+    policy
+      ? menu.assignment
+      : null;
+
+  const coversLoading =
+    shiftMenuTarget !== null && coverResult?.targetId !== shiftMenuTarget.id;
+  const quickCovers =
+    shiftMenuTarget !== null && coverResult?.targetId === shiftMenuTarget.id
+      ? coverResult.items
+      : [];
+
+  useEffect(() => {
+    if (!shiftMenuTarget || !schedule || !roster || !policy) return;
+    let cancelled = false;
+    const targetId = shiftMenuTarget.id;
+    void getCandidates(schedule.id, targetId)
+      .then((res) => {
+        if (cancelled) return;
+        const data = readCommandResult(res);
+        const top3 = rankCandidates(
+          data.candidates.filter(
+            (c) => c.employee_id !== shiftMenuTarget.assigned_employee_id,
+          ),
+          shiftMenuTarget,
+          roster,
+          policy,
+        )
+          .filter((c) => c.tone === "ready" && c.assignable)
+          .slice(0, 3);
+        setCoverResult({ targetId, items: top3 });
+      })
+      .catch(() => {
+        if (!cancelled) setCoverResult({ targetId, items: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shiftMenuTarget, schedule, roster, policy]);
 
   // Closing hands focus back to the cell or button that opened the menu.
   useLayoutEffect(() => {
@@ -111,10 +177,15 @@ export function BoardContextMenu({
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const left = Math.max(8, Math.min(menu.x, window.innerWidth - w - 8));
-    const top = Math.max(8, Math.min(menu.y, window.innerHeight - h - 8));
+    const top = Math.max(8, Math.min(menu.y, window.innerHeight - h - 38));
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
-    el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [menu, coverResult]);
+
+  useLayoutEffect(() => {
+    ref.current
+      ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.focus();
   }, [menu]);
 
   // Keys follow the WAI-ARIA menu pattern. The listener runs first (window,
@@ -314,6 +385,43 @@ export function BoardContextMenu({
                   <span>Remove added shift…</span>
                 </button>
               )}
+            {shiftMenuTarget && onQuickAssign && (
+              <>
+                <hr className="menu-sep" />
+                <div className="board-ctx-subhead">
+                  {coversLoading
+                    ? "Checking clean covers…"
+                    : "Quick-assign (clean)"}
+                </div>
+                {quickCovers.map((person) => (
+                  <button
+                    key={person.employeeId}
+                    type="button"
+                    role="menuitem"
+                    className="board-ctx-item is-accent"
+                    disabled={disabled}
+                    title={person.summary}
+                    onClick={() =>
+                      act(() =>
+                        onQuickAssign(menu.assignment, person.employeeId),
+                      )
+                    }
+                  >
+                    <span>
+                      Assign {person.name}{" "}
+                      <span className="board-ctx-result">
+                        ({hoursChange(person)})
+                      </span>
+                    </span>
+                  </button>
+                ))}
+                {!coversLoading && quickCovers.length === 0 && (
+                  <div className="board-ctx-empty">
+                    No clean cover — inspect for trade-offs
+                  </div>
+                )}
+              </>
+            )}
           </>
         )}
 

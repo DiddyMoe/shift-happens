@@ -65,6 +65,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .ws-top-dates {
+    white-space: nowrap;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
   .ws-top-tags {
     display: inline-flex;
     flex: none;
@@ -141,9 +146,14 @@
   .ws-top-status button:focus-visible {
     outline-offset: -3px;
   }
-  .ws-plan-menu {
+  .popover.ws-plan-menu {
     max-height: calc(100vh - 16px);
     overflow-y: auto;
+  }
+  @container ws-top (max-width: 1280px) {
+    .ws-top-dates {
+      display: none;
+    }
   }
   @container ws-top (max-width: 1160px) {
     .ws-top-group {
@@ -264,18 +274,6 @@
     background: var(--rule-strong);
     opacity: 0.6;
   }
-  .ws-date-inline {
-    color: var(--ink-3);
-    font-family: var(--font-sans);
-    font-size: 12.5px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  @media (max-width: 1360px) {
-    .ws-date-inline {
-      display: none;
-    }
-  }
   .ws-dock-shell {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -321,12 +319,12 @@
     position: absolute;
     top: 50%;
     left: 2px;
-    width: 2px;
-    height: 32px;
+    width: 3px;
+    height: 36px;
     transform: translateY(-50%);
     border-radius: 999px;
     background: var(--rule-strong);
-    opacity: 0;
+    opacity: 0.42;
     transition: opacity 120ms ease;
   }
   .ws-dock-splitter:hover,
@@ -487,9 +485,6 @@
     }
     .page-workspace .ws-dock-shell {
       gap: 10px;
-    }
-    .page-workspace .ws-date-inline {
-      font-size: 12px;
     }
   }
   @media (max-width: 1170px) {

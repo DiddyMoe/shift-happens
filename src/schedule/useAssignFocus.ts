@@ -23,8 +23,8 @@ export function useAssignFocus({
   policy,
   chosenId,
   hoverId,
+  swapPreviewTarget,
   isSwapping,
-  isNewLayout,
   changed,
 }: {
   /** The shift in the panel. */
@@ -36,9 +36,10 @@ export function useAssignFocus({
   policy: SchedulingPolicy | undefined;
   chosenId: string;
   hoverId: string;
+  /** Live shift hovered/focused in SwapPicker for dual board preview. */
+  swapPreviewTarget?: Assignment | null | undefined;
   /** The panel lists shifts to trade with, so nobody is about to take it. */
   isSwapping: boolean;
-  isNewLayout: boolean;
   /** What the last edit changed stays outlined. */
   changed: ReadonlySet<string> | undefined;
 }) {
@@ -61,13 +62,10 @@ export function useAssignFocus({
   const hoverPerson = ranked?.find(
     (p) => p.employeeId === hoverId && p.assignable,
   );
-  // The classic board moves its rows for a preview, so there it waits for the
-  // manager to point at somebody.
-  const fallback = isNewLayout ? pick : chosen;
   const chainOnBoard = hoverChain ?? (hoverPerson ? null : chain);
   const personOnBoard = chainOnBoard
     ? null
-    : (hoverPerson ?? (fallback?.assignable ? fallback : null));
+    : (hoverPerson ?? (pick?.assignable ? pick : null));
 
   const preview = useMemo<ReassignmentPreview | null>(() => {
     if (!row || isSwapping || !(chainOnBoard || personOnBoard)) return null;
@@ -97,7 +95,27 @@ export function useAssignFocus({
   }, [row, isSwapping, chainOnBoard, personOnBoard]);
 
   const assignFocus = useMemo<BoardFocus | null>(() => {
-    if (!row || !isNewLayout) return null;
+    if (!row) return null;
+    if (isSwapping && swapPreviewTarget) {
+      const swapMoves = new Map<string, string | null>();
+      swapMoves.set(
+        row.id,
+        swapPreviewTarget.open_shift
+          ? null
+          : swapPreviewTarget.assigned_employee_id,
+      );
+      swapMoves.set(
+        swapPreviewTarget.id,
+        row.open_shift ? null : row.assigned_employee_id,
+      );
+      return {
+        source: "assign",
+        date: swapPreviewTarget.schedule_date,
+        period: timeOfDayOf(swapPreviewTarget),
+        moves: swapMoves,
+        changed: new Set([row.id, swapPreviewTarget.id]),
+      };
+    }
     return {
       source: "assign",
       date: row.schedule_date,
@@ -108,7 +126,7 @@ export function useAssignFocus({
         }),
       ...(changed && { changed }),
     };
-  }, [row, isNewLayout, isSwapping, chainOnBoard, changed]);
+  }, [row, isSwapping, swapPreviewTarget, chainOnBoard, changed]);
 
   return {
     moves,

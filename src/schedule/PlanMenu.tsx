@@ -1,12 +1,8 @@
-import type { ReactNode } from "react";
 import { Popover } from "../Popover";
 import type { Schedule } from "../lib/schedules";
 
-/** What the new layout's top row keeps in this menu. The classic header has
- * its own buttons for these. */
+/** Schedule-level actions grouped under the "⋯" menu. */
 export interface PlanMenuExtras {
-  /** The board's view options. They stay open while they are changed. */
-  viewOptions?: ReactNode;
   onPrint: () => void;
   onExport: () => void;
   onFreeStaff?: (() => void) | undefined;
@@ -87,12 +83,6 @@ export function PlanMenu({
       panelLabel="More schedule actions"
       panelClassName="menu ws-plan-menu"
     >
-      {extras?.viewOptions && (
-        <>
-          <div data-popover-keep-open="true">{extras.viewOptions}</div>
-          <hr className="menu-sep" />
-        </>
-      )}
       {extras && (
         <>
           <span className="menu-group-label">Print and share</span>

@@ -76,6 +76,7 @@ export function useTypeIt({
     isOpen,
     field,
     bar,
+    open,
     leave,
     /** Puts it away and goes back to where the focus was. */
     close,

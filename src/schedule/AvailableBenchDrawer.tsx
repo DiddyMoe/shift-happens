@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RecordFeedback } from "../RecordControls";
 import {
   assignmentsInRange,
@@ -35,6 +35,7 @@ export function AvailableBenchDrawer({
   onReload,
   onAssign,
   onInspectSlot,
+  onDateHighlight,
   onClose,
 }: {
   roster: AssignmentIndex;
@@ -53,6 +54,8 @@ export function AvailableBenchDrawer({
   onReload: () => void;
   onAssign: (slot: Assignment, employeeId: string) => void;
   onInspectSlot?: ((slot: Assignment, employeeId: string) => void) | undefined;
+  /** Highlights the active bench date column on the board while open. */
+  onDateHighlight?: ((date: string | null) => void) | undefined;
   onClose: () => void;
 }) {
   const [date, setDate] = useState(
@@ -60,13 +63,43 @@ export function AvailableBenchDrawer({
       ? initialDate
       : (dates[0] ?? schedule.start_date),
   );
+  const [seenInitialDate, setSeenInitialDate] = useState(initialDate);
   const [filter, setFilter] = useState<"all" | "prn_pt" | "night">("all");
   const [targetSlotId, setTargetSlotId] = useState("");
+  if (initialDate !== seenInitialDate) {
+    setSeenInitialDate(initialDate);
+    if (dates.includes(initialDate) && initialDate !== date) {
+      setDate(initialDate);
+      setTargetSlotId("");
+    }
+  }
+
+  const openCountByDate = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of roster.rows) {
+      if (r.open_shift && !r.locked) {
+        counts.set(r.schedule_date, (counts.get(r.schedule_date) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [roster.rows]);
+
+  useEffect(() => {
+    onDateHighlight?.(date);
+    return () => onDateHighlight?.(null);
+  }, [date, onDateHighlight]);
 
   const openOnDay = useMemo(
     () =>
       roster.rows.filter(
         (r) => r.schedule_date === date && r.open_shift && !r.locked,
+      ),
+    [roster.rows, date],
+  );
+  const lockedOpenOnDay = useMemo(
+    () =>
+      roster.rows.filter(
+        (r) => r.schedule_date === date && r.open_shift && r.locked,
       ),
     [roster.rows, date],
   );
@@ -135,6 +168,116 @@ export function AvailableBenchDrawer({
     return list;
   }, [roster, dates, date, filter, schedule, policy, ranked]);
 
+  const dateIdx = dates.indexOf(date);
+  const canPrevDay = dateIdx > 0;
+  const canNextDay = dateIdx >= 0 && dateIdx < dates.length - 1;
+  const readyList = bench.filter(
+    ({ choice }) => !choice || choice.tone === "ready",
+  );
+  const cautionList = bench.filter(({ choice }) => choice?.tone === "caution");
+  const blockedList = bench.filter(({ choice }) => choice?.tone === "off");
+  const availableCount = readyList.length + cautionList.length;
+
+  const renderBenchCard = ({
+    emp,
+    scheduled,
+    headroom,
+    choice,
+  }: (typeof bench)[number]) => {
+    const canDragBench = !readOnly && choice?.tone !== "off";
+    return (
+      <div
+        className={`bench-card${choice?.tone === "off" ? " is-away hatch-off" : ""}${canDragBench ? " is-draggable" : ""}`}
+        key={emp.id}
+        draggable={canDragBench}
+        title={
+          canDragBench
+            ? "Drag onto an open shift on the board to assign"
+            : undefined
+        }
+        onDragStart={
+          canDragBench
+            ? (event) => {
+                event.dataTransfer.setData(
+                  "application/x-shifthappens-bench-employee",
+                  emp.id,
+                );
+                event.dataTransfer.effectAllowed = "copy";
+              }
+            : undefined
+        }
+      >
+        <div className="bench-card-main">
+          <div className="cluster" style={{ gap: 5 }}>
+            {canDragBench && (
+              <span
+                className="bench-grip"
+                aria-hidden="true"
+                title="Drag onto an open shift on the board"
+              >
+                ⋮⋮
+              </span>
+            )}
+            <strong>{emp.display_name}</strong>
+            <span className="tag">
+              {emp.employment_type === "prn"
+                ? "PRN"
+                : emp.employment_type === "part_time"
+                  ? "PT"
+                  : "FT"}
+            </span>
+            {choice?.tone === "caution" && (
+              <span className="tag tag-warn">Caution</span>
+            )}
+            {choice?.tone === "off" && <span className="tag">Unavailable</span>}
+          </div>
+          <div className="fine-print">
+            {choice
+              ? `${choice.assignable ? `${hoursChange(choice)}, ` : ""}${choice.summary}`
+              : `${formatHours(scheduled)} in this schedule, ${
+                  headroom > 0
+                    ? `room for ${formatHours(headroom)} more`
+                    : "no room for more"
+                }`}
+          </div>
+        </div>
+        {selectedSlot && !readOnly && choice?.tone !== "off" && (
+          <div className="cluster" style={{ gap: 4, flexShrink: 0 }}>
+            {choice?.assignable && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                aria-disabled={disabled || !data || undefined}
+                onClick={(event) => {
+                  if (!disabled && data && event.detail <= 1)
+                    onAssign(selectedSlot, emp.id);
+                }}
+              >
+                Assign
+                <span className="visually-hidden"> {emp.display_name}</span>
+              </button>
+            )}
+            {onInspectSlot ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                aria-disabled={disabled || undefined}
+                title="Look at the shift with this person picked"
+                onClick={(event) => {
+                  if (!disabled && event.detail <= 1)
+                    onInspectSlot(selectedSlot, emp.id);
+                }}
+              >
+                Review
+                <span className="visually-hidden"> {emp.display_name}</span>
+              </button>
+            ) : null}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <section className="bench-dock" aria-label="Free staff">
       {feedback && (
@@ -157,7 +300,13 @@ export function AvailableBenchDrawer({
             >
               Free staff
             </h2>
-            <span className="tag tag-ok">{bench.length} unscheduled</span>
+            <span
+              className={`tag ${availableCount > 0 ? "tag-ok" : "tag-warn"}`}
+            >
+              {ranked
+                ? `${readyList.length} ready${cautionList.length > 0 ? ` · ${cautionList.length} caution` : ""}`
+                : `${bench.length} unscheduled`}
+            </span>
           </div>
           {!docked && (
             <button
@@ -170,22 +319,56 @@ export function AvailableBenchDrawer({
           )}
         </div>
 
-        <label>
-          Day
+        <div className="bench-day-stepper">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canPrevDay}
+            aria-label="Previous day"
+            title="Previous day"
+            onClick={() => {
+              if (canPrevDay) {
+                setDate(dates[dateIdx - 1]!);
+                setTargetSlotId("");
+              }
+            }}
+          >
+            ‹
+          </button>
           <select
+            aria-label="Choose day"
             value={date}
             onChange={(e) => {
               setDate(e.target.value);
               setTargetSlotId("");
             }}
           >
-            {dates.map((d) => (
-              <option key={d} value={d}>
-                {dayTitle(d)}
-              </option>
-            ))}
+            {dates.map((d) => {
+              const n = openCountByDate.get(d) ?? 0;
+              return (
+                <option key={d} value={d}>
+                  {dayTitle(d)}
+                  {n > 0 ? ` · ${n} open` : ""}
+                </option>
+              );
+            })}
           </select>
-        </label>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!canNextDay}
+            aria-label="Next day"
+            title="Next day"
+            onClick={() => {
+              if (canNextDay) {
+                setDate(dates[dateIdx + 1]!);
+                setTargetSlotId("");
+              }
+            }}
+          >
+            ›
+          </button>
+        </div>
 
         <div className="segmented" role="group" aria-label="Free staff filter">
           {(
@@ -206,7 +389,7 @@ export function AvailableBenchDrawer({
           ))}
         </div>
 
-        {openOnDay.length > 0 && !readOnly && (
+        {openOnDay.length > 0 && !readOnly ? (
           <label>
             Open shift
             <select
@@ -220,6 +403,15 @@ export function AvailableBenchDrawer({
               ))}
             </select>
           </label>
+        ) : (
+          lockedOpenOnDay.length > 0 &&
+          !readOnly && (
+            <p className="fine-print">
+              {lockedOpenOnDay.length === 1
+                ? "1 open shift on this day is locked. Unlock it on the board to assign."
+                : `${lockedOpenOnDay.length} open shifts on this day are locked. Unlock one on the board to assign.`}
+            </p>
+          )
         )}
         {readError && (
           <p role="alert" className="fine-print">
@@ -233,74 +425,35 @@ export function AvailableBenchDrawer({
           <p className="muted">
             No unscheduled staff match this filter on {dayTitle(date)}.
           </p>
+        ) : ranked ? (
+          <>
+            {readyList.length > 0 && (
+              <>
+                <p className="bench-group-label">
+                  Ready now ({readyList.length})
+                </p>
+                {readyList.map(renderBenchCard)}
+              </>
+            )}
+            {cautionList.length > 0 && (
+              <>
+                <p className="bench-group-label">
+                  Caution / trade-off ({cautionList.length})
+                </p>
+                {cautionList.map(renderBenchCard)}
+              </>
+            )}
+            {blockedList.length > 0 && (
+              <details className="as-fold">
+                <summary>Away, PTO, or blocked ({blockedList.length})</summary>
+                <div className="bench-blocked-list">
+                  {blockedList.map(renderBenchCard)}
+                </div>
+              </details>
+            )}
+          </>
         ) : (
-          bench.map(({ emp, scheduled, headroom, choice }) => (
-            <div className="bench-card" key={emp.id}>
-              <div className="bench-card-main">
-                <div className="cluster" style={{ gap: 5 }}>
-                  <strong>{emp.display_name}</strong>
-                  <span className="tag">
-                    {emp.employment_type === "prn"
-                      ? "PRN"
-                      : emp.employment_type === "part_time"
-                        ? "PT"
-                        : "FT"}
-                  </span>
-                </div>
-                <div className="fine-print">
-                  {choice
-                    ? `${choice.assignable ? `${hoursChange(choice)}, ` : ""}${choice.summary}`
-                    : `${formatHours(scheduled)} in this schedule, ${
-                        headroom > 0
-                          ? `room for ${formatHours(headroom)} more`
-                          : "no room for more"
-                      }`}
-                </div>
-              </div>
-              {selectedSlot && !readOnly && (
-                <div className="cluster" style={{ gap: 4, flexShrink: 0 }}>
-                  {onInspectSlot ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      aria-disabled={disabled || undefined}
-                      title="Look at the shift with this person picked"
-                      onClick={(event) => {
-                        // Review moves under the pointer when Assign hides.
-                        if (!disabled && event.detail <= 1)
-                          onInspectSlot(selectedSlot, emp.id);
-                      }}
-                    >
-                      Review
-                      <span className="visually-hidden">
-                        {" "}
-                        {emp.display_name}
-                      </span>
-                    </button>
-                  ) : null}
-                  {choice?.assignable && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-quiet"
-                      aria-disabled={disabled || !data || undefined}
-                      onClick={(event) => {
-                        // The second click of a double click would fill the
-                        // next open shift.
-                        if (!disabled && data && event.detail <= 1)
-                          onAssign(selectedSlot, emp.id);
-                      }}
-                    >
-                      Assign
-                      <span className="visually-hidden">
-                        {" "}
-                        {emp.display_name}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          ))
+          bench.map(renderBenchCard)
         )}
       </div>
     </section>

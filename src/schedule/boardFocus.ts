@@ -59,7 +59,14 @@ export interface BoardFocus {
    * it only outlines what the last edit changed.
    */
   readonly source:
-    "gap" | "stamps" | "assign" | "causes" | "draft" | "type-it" | "edit";
+    | "gap"
+    | "stamps"
+    | "assign"
+    | "causes"
+    | "bench"
+    | "draft"
+    | "type-it"
+    | "edit";
   readonly sections?: readonly BoardSection[];
   /** Everyone else is dimmed. */
   readonly litEmployees?: ReadonlySet<string>;

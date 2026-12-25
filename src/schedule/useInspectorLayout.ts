@@ -1,6 +1,5 @@
 import { emitAppEvent } from "../lib/appEvents";
 import { useEffect, useRef, useState } from "react";
-import { useOutsideClick } from "../hooks/useOutsideClick";
 
 /** Tracks whether viewport is wide enough (>= 1080px) for the Docked Right Inspector. */
 function useDockedViewport(): boolean {
@@ -18,6 +17,11 @@ function useDockedViewport(): boolean {
   return docked;
 }
 
+/**
+ * Coordinates the right docked inspector (>= 1080px) vs slide-over modal sheets
+ * (< 1080px). Docked panels stay open when browsing WeekStrip or toolbar controls
+ * and dismiss cleanly via Escape or the rail's Close button.
+ */
 export function useInspectorLayout({
   shiftOpen,
   issuesOpen,
@@ -25,8 +29,6 @@ export function useInspectorLayout({
   issuesFocus,
   candidateId,
   returnTo,
-  canDismiss,
-  onDismiss,
 }: {
   shiftOpen: boolean;
   issuesOpen: boolean;
@@ -34,8 +36,6 @@ export function useInspectorLayout({
   issuesFocus: string | null;
   candidateId: string;
   returnTo: string | null;
-  canDismiss: boolean;
-  onDismiss: () => void;
 }) {
   const isDocked = useDockedViewport();
   const dockedOpen = isDocked && (shiftOpen || issuesOpen || benchOpen);
@@ -45,8 +45,6 @@ export function useInspectorLayout({
   const benchDialog = useRef<HTMLDialogElement>(null);
   const issuesButton = useRef<HTMLButtonElement>(null);
 
-  useOutsideClick(dockedOpen && canDismiss, inspector, issuesButton, onDismiss);
-  // A suggested employee can be well below the fold in a long candidate list.
   useEffect(() => {
     if (!shiftOpen || !candidateId || !returnTo?.startsWith("minimum:")) return;
     const root = isDocked ? inspector.current : sheet.current;
@@ -57,8 +55,6 @@ export function useInspectorLayout({
     toggle?.scrollIntoView({ block: "start" });
   }, [isDocked, shiftOpen, candidateId, returnTo]);
 
-  // On narrow screens the inspector uses modal drawers. In either layout
-  // return focus to the triggering finding, or the title if it was resolved.
   useEffect(() => {
     const sheetModal = sheet.current;
     const issuesModal = issuesDialog.current;
@@ -70,8 +66,6 @@ export function useInspectorLayout({
       sheetModal.showModal();
     if (!isDocked && benchOpen && benchModal && !benchModal.open)
       benchModal.showModal();
-    // Without a finding to return to, a docked panel takes focus only when
-    // nothing else has it, for example after the Generate dialog closed.
     const active = document.activeElement;
     const settled = isDocked
       ? active !== null && active !== document.body

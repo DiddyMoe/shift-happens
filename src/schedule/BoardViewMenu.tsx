@@ -33,8 +33,7 @@ const shownShifts = [
   ["issues", "Flagged"],
 ] as const;
 
-/** The board's view options in the new layout's "⋯" menu. The classic layout
- * has them in `BoardToolbar`. Shows nothing on Handoff and Fairness. */
+/** Board view options shown in the dedicated View popover in BoardTopBar. */
 export function BoardViewMenu({
   preferences,
   stamping,
@@ -49,7 +48,7 @@ export function BoardViewMenu({
   if (!staff && view !== "positions") return null;
   return (
     <div className="board-view-options" role="group" aria-label="Board view">
-      <span className="menu-group-label">Board view</span>
+      <span className="menu-group-label">Shifts shown</span>
       <div className="segmented" role="group" aria-label="Shifts shown">
         {shownShifts.map(([value, text]) => (
           <button
@@ -78,21 +77,12 @@ export function BoardViewMenu({
         Hide rows with no shifts
       </Check>
       {staff && (
-        <>
-          <Check
-            checked={preferences.showOverlay}
-            onChange={preferences.setShowOverlay}
-          >
-            Show days people can or prefer to work
-          </Check>
-          <Check
-            checked={preferences.fatigueLens}
-            onChange={preferences.setFatigueLens}
-            sub="Short rest and long runs of work days"
-          >
-            Highlight fatigue risks
-          </Check>
-        </>
+        <Check
+          checked={preferences.showOverlay}
+          onChange={preferences.setShowOverlay}
+        >
+          Show days people can or prefer to work
+        </Check>
       )}
       <Check
         checked={preferences.fillByTime}

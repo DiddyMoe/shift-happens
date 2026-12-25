@@ -2,7 +2,7 @@ import { useAnnouncement } from "../lib/announce";
 import { focusNearestHeading } from "../lib/focusNearestHeading";
 
 const message =
-  "The saved current schedule is missing or archived. Clear the saved selection, or open a schedule and choose More › Set as current.";
+  "The saved current schedule is missing or archived. Clear the saved selection, or open a schedule and choose ⋯ › Set as current.";
 
 /** The saved current schedule points at a plan that is missing or archived.
  * Showing another plan never repairs it; only an explicit choice does. */

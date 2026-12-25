@@ -2,35 +2,33 @@ import { useNavigate } from "react-router";
 import type { AssignmentIssue } from "./lib/validation";
 import { boardCoverage } from "./schedule/boardCoverage";
 import {
-  BoardHeader,
-  BoardFooter,
-  BoardRowHeader,
-  BoardLegend,
-} from "./schedule/BoardGrid";
-import {
   BoardContextMenu,
   type BoardMenuState,
 } from "./schedule/BoardContextMenu";
-import { MultiWeekOverview } from "./schedule/MultiWeekOverview";
 import { useBoardKeys } from "./schedule/useBoardKeys";
-import { type useBoardPreferences } from "./schedule/useBoardPreferences";
-import { boardCellKey, type BoardFocus } from "./schedule/boardFocus";
+import {
+  type BoardLens,
+  type useBoardPreferences,
+} from "./schedule/useBoardPreferences";
+import { type BoardFocus } from "./schedule/boardFocus";
 import { neighboringSchedules } from "./schedule/boardWeeks";
 import { useNeighborShifts } from "./schedule/useNeighborShifts";
 import { useBesideRows } from "./schedule/useBesideRows";
 import { useStableHandler } from "./schedule/useStableHandler";
-import { CellMark, TimeLegend, WeekGrid } from "./schedule/WeekGrid";
+import { TimeLegend, WeekGrid } from "./schedule/WeekGrid";
+import {
+  evaluateStaffCircadian,
+  type StaffCircadianProfile,
+} from "./lib/circadian";
+import { BoardLensTelemetry } from "./schedule/SemanticZoomBar";
 import { WeekStrip } from "./schedule/WeekStrip";
 import { SearchIcon } from "./components/icons";
-import { useLayoutPreference } from "./lib/layout";
 import { useBoardNavigation } from "./schedule/useBoardNavigation";
 import { useBoardInteractions } from "./schedule/useBoardInteractions";
 import { useCommandQuery } from "./hooks/useCommandQuery";
-import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { listPositions } from "./lib/positionsCoverage";
 import { useBoardRows } from "./schedule/useBoardRows";
 import { useAvailabilityOverlay } from "./schedule/useAvailabilityOverlay";
-import { Magnet } from "./schedule/Magnet";
 import { LoadingLine } from "./components/LoadingLine";
 import { LoadError } from "./RecordControls";
 import { useAnnouncement } from "./lib/announce";
@@ -47,7 +45,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { BoardToolbar } from "./schedule/BoardToolbar";
 import {
   type AssignmentIndex,
   assignmentsInRange,
@@ -55,7 +52,6 @@ import {
   employeeLabel,
   isOpen,
   positionWithSlot,
-  weekSpanLabel,
 } from "./lib/board";
 import type { Employee } from "./lib/employees";
 import type { Assignment, Schedule } from "./lib/schedules";
@@ -69,6 +65,7 @@ import { dayTitle } from "./lib/handoffWeeks";
 import type { TimeOfDay } from "./lib/employees";
 import { formatHours } from "./lib/duration";
 import { isTypingTarget } from "./lib/dialogFocus";
+
 const DayHandoffView = lazy(() =>
   import("./schedule/DayHandoffView").then((m) => ({
     default: m.DayHandoffView,
@@ -77,18 +74,12 @@ const DayHandoffView = lazy(() =>
 const FairnessView = lazy(() =>
   import("./schedule/FairnessView").then((m) => ({ default: m.FairnessView })),
 );
+
 const batchActions = [
   ["lock", "Lock"],
   ["unlock", "Unlock"],
   ["open", "Mark open"],
 ] as const;
-// One-letter availability tags for the narrow multi-week cells.
-const ghostCodes = {
-  "pto-approved": "P",
-  "pto-requested": "?",
-  unavailable: "U",
-  available: "✓",
-} as const;
 
 export interface ReassignmentPreview {
   readonly assignment: Assignment;
@@ -116,15 +107,12 @@ function BoardDock({
 }) {
   const [rowKey, setRowKey] = useState<string | null>(null);
   useImperativeHandle(ref, () => setRowKey, []);
-  // A drag can end on a card or outside a target without a dragleave on the
-  // last cell. Clear the row so the next drag does not start with it.
   if (!summarize && rowKey !== null) setRowKey(null);
   const summary = summarize && rowKey !== null ? summarize(rowKey) : null;
   if (!summary && !children) return null;
   return (
     <div className="board-floating-dock-anchor">
       {summary ? (
-        // Shown while dragging, so it follows the pointer silently.
         <div className="board-floating-dock">
           <span className="board-floating-dock-label">{summary}</span>
         </div>
@@ -136,10 +124,10 @@ function BoardDock({
 }
 
 /**
- * The schedule staffing board: 1W / 2W / 4W horizons aligned to workweek &
- * two-week pay period anchor, Staff / Position / Fairness views, Y-axis
- * hours/OT meters, pinned daily coverage summary footer, optional availability
- * & PTO ghost overlay, and direct Drag-to-Reassign / Drop-to-Swap.
+ * Unified schedule staffing board: 1W / 2W / 4W / 6W horizons aligned to
+ * workweek & pay period anchor, optional Focus+Context table lens, Floating
+ * Lens Dock, Staff / Position / Handoff / Fairness views, Y-axis hours/OT
+ * meters, pinned daily coverage footer, and direct Drag-to-Reassign / Swap.
  */
 export function ScheduleBoard({
   preferences,
@@ -172,7 +160,11 @@ export function ScheduleBoard({
   onRemoveShift,
   benchOpen = false,
   onToggleBench,
-  onOpenCallOff,
+  onOpenHours,
+  onOpenTypeIt,
+  historyOpen = false,
+  historyCount = 0,
+  onToggleHistory,
   stamping = false,
   onToggleStamps,
   readOnly = true,
@@ -193,7 +185,7 @@ export function ScheduleBoard({
   reassignmentPreview?: ReassignmentPreview | null;
   inspectorOpen?: boolean | undefined;
   focusShift?: Assignment | undefined;
-  /** What a tool outside the board draws on it, in the new layout. */
+  /** What a tool outside the board draws on it. */
   focus?: BoardFocus | null | undefined;
   /** A short day or time of day in the bottom row was chosen. */
   onOpenGap?: ((date: string, period: TimeOfDay) => void) | undefined;
@@ -220,7 +212,11 @@ export function ScheduleBoard({
   onRemoveShift?: ((assignment: Assignment) => void) | undefined;
   benchOpen?: boolean | undefined;
   onToggleBench?: (() => void) | undefined;
-  onOpenCallOff?: (() => void) | undefined;
+  onOpenHours?: (() => void) | undefined;
+  onOpenTypeIt?: (() => void) | undefined;
+  historyOpen?: boolean | undefined;
+  historyCount?: number | undefined;
+  onToggleHistory?: (() => void) | undefined;
   stamping?: boolean | undefined;
   /** Starts and ends the stamps mode. Undefined where it cannot be used. */
   onToggleStamps?: (() => void) | undefined;
@@ -237,10 +233,10 @@ export function ScheduleBoard({
   const [multiSelectedIds, setMultiSelectedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [openRowCollapsed, setOpenRowCollapsed] = useState(false);
   /** The person whose name was clicked. Everyone else is dimmed. */
   const [pickedId, setPickedId] = useState<string | null>(null);
-  const newLook = useLayoutPreference() === "new";
+  const [openCollapsed, setOpenCollapsed] = useState(false);
+
   useLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return;
@@ -256,16 +252,17 @@ export function ScheduleBoard({
       short.removeEventListener("change", measure);
     };
   }, []);
+
   const {
     view,
     setView,
     horizon,
-    setHorizon,
     showOverlay,
+    boardLens,
     fatigueLens,
+    focusContext,
     showLegend,
     density,
-    multiWeekLayout,
     weeks,
     setWeeks,
     fillByTime,
@@ -274,21 +271,26 @@ export function ScheduleBoard({
     hideEmpty,
     setHideEmpty,
   } = preferences;
+  const effectiveLens: BoardLens =
+    view === "employees"
+      ? boardLens
+      : boardLens === "coverage"
+        ? "coverage"
+        : "shifts";
+  const modalToolActive =
+    focus?.source === "gap" ||
+    focus?.source === "stamps" ||
+    focus?.source === "type-it";
+
   const wrapRef = useRef<HTMLDivElement>(null);
-  const theadRef = useRef<HTMLTableSectionElement>(null);
-  const openRowRef = useRef<HTMLTableRowElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
-  const [headHeight, setHeadHeight] = useState(74);
-  const [openRowHeight, setOpenRowHeight] = useState(0);
   const dockRow =
     useRef<React.Dispatch<React.SetStateAction<string | null>>>(null);
-  const focusAfterRender = useFocusAfterRender();
-  // Every save sets `disabled` for a moment. Disabling thousands of cells for
-  // it is slow and drops focus, so the handlers refuse the action instead.
   const disabledRef = useRef(disabled);
   useLayoutEffect(() => {
     disabledRef.current = disabled;
   });
+
   const {
     draggingShift,
     dragCandidates,
@@ -303,7 +305,6 @@ export function ScheduleBoard({
     dragOverTarget,
     leaveTarget,
     dropOnCard,
-    highlightColumn,
   } = useBoardInteractions({
     boardRef,
     roster,
@@ -319,8 +320,6 @@ export function ScheduleBoard({
     onSwapShifts,
   });
 
-  // Use the same ordering as Coverage, including its name and ID tie breaks.
-  // Names and shift details still come from the schedule snapshots.
   const showPositions = view === "positions" || view === "handoff";
   const positions = useCommandQuery(
     showPositions && candidateRefresh !== null
@@ -334,14 +333,15 @@ export function ScheduleBoard({
     );
     return (id: string) => order.get(id) ?? Number.MAX_SAFE_INTEGER;
   }, [positions.data]);
+
   const gridView = view === "employees" || view === "positions";
   const previewAnchor =
     view === "employees"
       ? reassignmentPreview?.assignment.schedule_date
       : undefined;
   const neighbors = useMemo(
-    () => neighboringSchedules(newLook ? schedules : [], schedule),
-    [newLook, schedules, schedule],
+    () => neighboringSchedules(schedules, schedule),
+    [schedules, schedule],
   );
   const navigation = useBoardNavigation({
     assignments,
@@ -354,14 +354,12 @@ export function ScheduleBoard({
     selectedId,
     focusRequest,
     focusShift,
-    // A typed change shows its days before it is saved, and an open shift that
-    // is asked about stays in view with any number of weeks.
     previewAnchor:
       previewAnchor ??
-      (newLook && (focus?.source === "type-it" || focus?.source === "gap")
+      (focus?.source === "type-it" || focus?.source === "gap"
         ? focus.date
         : undefined),
-    stripWeeks: newLook ? weeks : null,
+    stripWeeks: weeks,
     neighbors,
   });
 
@@ -384,30 +382,25 @@ export function ScheduleBoard({
     strip,
     showWeek,
   } = navigation;
+
   const nearby = useNeighborShifts(strip?.weeks, neighbors, besideFailed);
   const gapHidden =
     focus?.source === "gap" && !days.some((d) => d.date === focus.date);
   useEffect(() => {
     if (gapHidden) onGapHidden?.();
   }, [gapHidden, onGapHidden]);
+
   const visibleDateStrings = useMemo(
     () => days.filter((d) => d.inRange).map((d) => d.date),
     [days],
   );
-
-  // Time off is part of the new board. The classic one shows it on request.
   const overlayDates = useMemo(
-    () =>
-      newLook
-        ? days.filter((d) => d.inRange || d.side !== null).map((d) => d.date)
-        : visibleDateStrings,
-    [newLook, days, visibleDateStrings],
+    () => days.filter((d) => d.inRange || d.side !== null).map((d) => d.date),
+    [days],
   );
-  const overlay = useAvailabilityOverlay(
-    (newLook || showOverlay) && view === "employees",
-    overlayDates,
-  );
+  const overlay = useAvailabilityOverlay(view === "employees", overlayDates);
   const { ghostMap } = overlay;
+
   const preview =
     view === "employees" &&
     previewAnchor &&
@@ -417,6 +410,7 @@ export function ScheduleBoard({
   const sourceKey = preview ? (preview.sourceEmployeeId ?? "open") : null;
   const targetKey = preview?.targetEmployeeId;
   const previewDate = preview?.assignment.schedule_date;
+
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
@@ -427,29 +421,19 @@ export function ScheduleBoard({
     if (!preview) {
       if (selectedId)
         wrap
-          .querySelector<HTMLElement>(
-            'button.magnet[aria-pressed="true"], button.sb-card[aria-pressed="true"]',
-          )
+          .querySelector<HTMLElement>('button.sb-card[aria-pressed="true"]')
           ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior });
       return;
     }
-    const ghost = wrap.querySelector<HTMLElement>(
-      ".magnet.is-preview, .sb-card.is-preview",
-    );
+    const ghost = wrap.querySelector<HTMLElement>(".sb-card.is-preview");
     if (!ghost) return;
-    // The classic board moves both rows to the top.
-    if (!newLook)
-      wrap.scrollTo({
-        top: 0,
-        behavior,
-      });
     ghost.scrollIntoView({
       block: "nearest",
       inline: "nearest",
       behavior,
     });
-  }, [preview, horizon, selectedId, focusRequest, view, newLook]);
-  // Who can take a shift is no answer while their marks are out of view.
+  }, [preview, horizon, selectedId, focusRequest, view]);
+
   const answered =
     focus?.source === "gap" && focus.marks
       ? `${focus.date} ${focus.period}`
@@ -460,6 +444,7 @@ export function ScheduleBoard({
         ?.querySelector(".sb-mark")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [answered, horizon]);
+
   const staffMetrics = useMemo(
     () =>
       view !== "employees"
@@ -491,7 +476,23 @@ export function ScheduleBoard({
     [fatigueLens, view, roster.byPerson, policy],
   );
 
-  // The strip counts every week it has a tile for, in all four views.
+  const circadianProfiles = useMemo<ReadonlyMap<
+    string,
+    StaffCircadianProfile
+  > | null>(() => {
+    if (!fatigueLens) return null;
+    const map = new Map<string, StaffCircadianProfile>();
+    for (const id of employeesById.keys()) {
+      const own = roster.byPerson.get(id) ?? [];
+      const near = roster.beside.get(id) ?? [];
+      map.set(
+        id,
+        evaluateStaffCircadian([...own, ...near], policy.minimumRestMinutes),
+      );
+    }
+    return map;
+  }, [fatigueLens, employeesById, roster, policy.minimumRestMinutes]);
+
   const coverageDates = useMemo(
     () =>
       strip
@@ -521,7 +522,6 @@ export function ScheduleBoard({
   const openByDate = useMemo(() => {
     const map = new Map<string, Assignment[]>();
     for (const row of roster.openRows) {
-      // A locked shift must be unlocked before anyone can be assigned.
       if (row.locked) continue;
       const list = map.get(row.schedule_date);
       if (list) list.push(row);
@@ -529,12 +529,6 @@ export function ScheduleBoard({
     }
     return map;
   }, [roster.openRows]);
-
-  const isMultiWeek = horizon === "4w" || horizon === "6w";
-  const showPatternOverview =
-    !newLook && gridView && isMultiWeek && multiWeekLayout === "overview";
-  const showFocusContext =
-    !newLook && gridView && isMultiWeek && multiWeekLayout === "focus";
 
   const effectiveMultiSelected = useMemo(() => {
     if (readOnly || !multiSelectedIds.size) return [] as Assignment[];
@@ -555,8 +549,6 @@ export function ScheduleBoard({
     [effectiveMultiSelected],
   );
 
-  // Stable card handlers let memo(Magnet) skip unchanged cards when a save
-  // runs or the menu or selection changes.
   const selectCard = useCallback(
     (shift: Assignment) => {
       if (disabledRef.current) return;
@@ -576,7 +568,6 @@ export function ScheduleBoard({
   const openShiftMenu = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>, target: Assignment) => {
       e.preventDefault();
-      // The menu would keep the shift as it was before the save.
       if (disabledRef.current) return;
       setContextMenu({
         kind: "shift",
@@ -612,16 +603,10 @@ export function ScheduleBoard({
     return () => window.removeEventListener("keydown", onKey);
   }, [view]);
 
-  const weekSpan = Math.max(1, Math.round(days.length / 7));
-  const otThresholdMinutes = policy.weeklyOvertimeThresholdMinutes * weekSpan;
-
-  // The board's own workweek, minimum and shared-time rules for the people a
-  // move affects.
   const metricsAfterMoves = useCallback(
     (
       moved: readonly {
         readonly assignment: Assignment;
-        /** "open" gives the shift to nobody. */
         readonly to: string;
       }[],
       ids: ReadonlySet<string>,
@@ -645,7 +630,6 @@ export function ScheduleBoard({
                 ...assignment,
                 open_shift: false,
                 assigned_employee_id: to,
-                // A reassigned shift is saved as manager-added.
                 assignment_source: "manual",
               });
           return changes;
@@ -684,33 +668,6 @@ export function ScheduleBoard({
     return `${emp.display_name}: ${formatHours(before.visiblePaidMinutes)} → ${formatHours(after.visiblePaidMinutes)} (+${formatHours(addedMin)})${note}`;
   }
 
-  const focusWeeks = useMemo(() => {
-    if (!showFocusContext) return [];
-    const chunks: (typeof days)[] = [];
-    for (let i = 0; i < days.length; i += 7) {
-      chunks.push(days.slice(i, i + 7));
-    }
-    return chunks;
-  }, [showFocusContext, days]);
-
-  // The anchor follows selections, issue jumps, previews, Today, and paging.
-  const activeFocusWeek = Math.max(
-    0,
-    focusWeeks.findIndex((week) => week.some((d) => d.date === anchor)),
-  );
-
-  const tableDays = showFocusContext
-    ? (focusWeeks[activeFocusWeek] ?? days.slice(0, 7))
-    : days;
-  const tableHorizon = showFocusContext ? "1w" : horizon;
-  const tableIsMultiWeek = isMultiWeek && !showFocusContext;
-
-  function zoomToWeek(date: string) {
-    setAnchor(date);
-    setHorizon("1w");
-  }
-
-  // What a tool or the assign panel would change, drawn in its new place.
   const moves = useMemo(() => {
     const list: { assignment: Assignment; to: string; caution: boolean }[] = [];
     if (preview)
@@ -719,7 +676,7 @@ export function ScheduleBoard({
         to: preview.targetEmployeeId,
         caution: preview.targetStatus === "requires_confirmation",
       });
-    if (!newLook || view !== "employees") return list;
+    if (view !== "employees") return list;
     for (const [id, holder] of focus?.moves ?? []) {
       const assignment = roster.get(id);
       const to = holder ?? "open";
@@ -733,17 +690,15 @@ export function ScheduleBoard({
       list.push({ assignment, to, caution: false });
     }
     return list;
-  }, [preview, newLook, view, focus?.moves, roster]);
+  }, [preview, view, focus?.moves, roster]);
 
-  // Whoever could take the shift may have none yet, so everyone is listed.
   const asksWho = focus?.source === "gap";
   const listsEveryone = asksWho || focus?.source === "stamps";
   const shownFilter = listsEveryone ? "all" : quickFilter;
   const hidesEmpty = hideEmpty && !listsEveryone;
-  // A typed change is drawn before it is saved, so no filter may hide its rows.
+
   const typedRows = useMemo(() => {
-    if (!newLook || view !== "employees" || focus?.source !== "type-it")
-      return null;
+    if (view !== "employees" || focus?.source !== "type-it") return null;
     const keys = new Set(focus.litEmployees);
     for (const { employeeId } of focus.timeOff ?? []) keys.add(employeeId);
     for (const { assignment, to } of moves) {
@@ -752,11 +707,10 @@ export function ScheduleBoard({
         (!isOpen(assignment) && assignment.assigned_employee_id) || "open",
       );
     }
-    // The marks say who can take an open shift.
     if (focus.marks) keys.add("open");
     return keys;
-  }, [newLook, view, focus, moves]);
-  /** Whoever was found by name. The row stays once the typed text is gone. */
+  }, [view, focus, moves]);
+
   const [foundId, setFoundId] = useState<string | null>(null);
   const keepRows = useMemo(
     () => (foundId ? new Set([foundId, ...(typedRows ?? [])]) : typedRows),
@@ -776,7 +730,7 @@ export function ScheduleBoard({
     canOpen: Boolean(onQuickOpen),
     quickFilter: shownFilter,
     hideEmpty: hidesEmpty,
-    keepOrder: newLook,
+    keepOrder: true,
     keepOpenRow: moves.some((move) => move.to === "open"),
     keepRows,
   });
@@ -815,25 +769,20 @@ export function ScheduleBoard({
     }
     return metricsAfterMoves(moves, ids);
   }, [moves, metricsAfterMoves]);
+
   const litEmployees = useMemo(() => {
     if (view !== "employees") return null;
-    // A shift nobody can take leaves everyone dimmed.
     if (focus?.source === "stamps") return focus.litEmployees ?? null;
-    if (!newLook) return null;
     const known = (ids: ReadonlySet<string> | undefined) =>
       ids && rows.some((row) => ids.has(row.key)) ? ids : null;
     return (
       (pickedId && known(new Set([pickedId]))) || known(focus?.litEmployees)
     );
-  }, [newLook, view, rows, pickedId, focus]);
+  }, [view, rows, pickedId, focus]);
 
-  // Escape ends a selection first. Listening on the document
-  // puts this ahead of the workspace's "close inspector" on the window.
-  // Each counts only while it shows. Handoff and Fairness have no bar for a
-  // selection, and a filter or another week can hide the picked person.
   const selecting = gridView && effectiveMultiSelected.length > 0;
   const picking =
-    newLook && view === "employees" && rows.some((row) => row.key === pickedId);
+    view === "employees" && rows.some((row) => row.key === pickedId);
   useEffect(() => {
     if (!selecting && !picking) return;
     function escape(event: KeyboardEvent) {
@@ -851,38 +800,13 @@ export function ScheduleBoard({
     return () => document.removeEventListener("keydown", escape);
   }, [selecting, picking]);
 
-  // The classic board draws only the stamps. Other tools need the new one.
-  const classicStamps =
-    !newLook && view === "employees" && focus?.source === "stamps"
-      ? focus
-      : null;
-  const markedDate = previewDate ?? (newLook ? focus : classicStamps)?.date;
+  const markedDate = previewDate ?? focus?.date;
 
-  // The sticky open row comes and goes with the first open shift.
-  const hasOpenRow = rows.some((row) => row.open);
-  useLayoutEffect(() => {
-    const thead = theadRef.current;
-    const openRow = openRowRef.current;
-    const sync = () => {
-      const h = thead ? Math.round(thead.getBoundingClientRect().height) : 0;
-      if (h > 0) setHeadHeight(h);
-      const oh = openRow
-        ? Math.round(openRow.getBoundingClientRect().height)
-        : 0;
-      setOpenRowHeight(oh);
-    };
-    sync();
-    const ro = new ResizeObserver(sync);
-    if (thead) ro.observe(thead);
-    if (openRow) ro.observe(openRow);
-    return () => ro.disconnect();
-  }, [horizon, view, multiWeekLayout, hasOpenRow]);
-
-  // Sections put the people in another order.
   const order = useMemo(
     () => focus?.sections?.map((s) => s.employeeIds.join()).join("|") ?? "",
     [focus?.sections],
   );
+  const effectiveBands = fillByTime || asksWho || effectiveLens === "coverage";
   const keyboard = useBoardKeys(
     wrapRef,
     rows,
@@ -890,7 +814,7 @@ export function ScheduleBoard({
     disabled,
     !!onSelect,
     shownPage,
-    `${view}|${newLook}|${tableDays[0]?.date ?? ""}|${tableDays.length}|${showPatternOverview}|${openRowCollapsed}|${fillByTime || asksWho}|${listsEveryone}|${order}`,
+    `${view}|${days[0]?.date ?? ""}|${days.length}|${effectiveBands}|${listsEveryone}|${focusContext}|${openCollapsed}|${order}`,
     movePage,
     focus?.marks,
     moves,
@@ -899,8 +823,6 @@ export function ScheduleBoard({
     range ? null : "This schedule’s date range could not be read.",
     "assertive",
   );
-  // The docks below show these modes; announcing them on entry tells a
-  // screen reader user what the next choice on the board will do.
   useAnnouncement(
     keyboardSwapSource
       ? `Swap with ${
@@ -912,6 +834,7 @@ export function ScheduleBoard({
         )}). Choose the shift to swap with, or press Escape to cancel.`
       : null,
   );
+
   const first = days[0]?.date ?? "";
   const last = days.at(-1)?.date ?? "";
   const handoffShifts = useMemo(() => {
@@ -926,6 +849,13 @@ export function ScheduleBoard({
         ]
       : handoffAssignments;
   }, [nearby.assignments, first, last, startDate, handoffAssignments]);
+
+  // Focused week index inside `days` when Focus+Context lens is active.
+  const focusedWeekIdx = useMemo(() => {
+    if (!focusContext || weeks <= 1) return -1;
+    const idx = days.findIndex((d) => d.date === anchor);
+    return idx >= 0 ? Math.floor(idx / 7) : 0;
+  }, [focusContext, weeks, days, anchor]);
 
   function chooseEmptyDay(
     e: React.MouseEvent<HTMLButtonElement>,
@@ -950,7 +880,6 @@ export function ScheduleBoard({
     employeeName: string,
   ) {
     e.preventDefault();
-    // A click made from the keyboard has no pointer position.
     const box =
       e.type === "click" && e.detail === 0
         ? e.currentTarget.getBoundingClientRect()
@@ -968,12 +897,11 @@ export function ScheduleBoard({
     dockRow.current?.(rowKey);
   }
   function leaveCell(e: React.DragEvent<HTMLElement>, rowKey: string) {
-    // Still in this cell, unless it is on a card, which takes a swap instead.
     const to = e.relatedTarget;
     if (
       to instanceof Element &&
       e.currentTarget.contains(to) &&
-      !to.closest(".magnet, .sb-card")
+      !to.closest(".sb-card")
     )
       return;
     leaveTarget(e);
@@ -993,7 +921,6 @@ export function ScheduleBoard({
     onSelect?.(shift);
   }
   function holdFoundRow(e: React.FocusEvent<HTMLElement>) {
-    // The focus goes to whoever was found just before the typed text is gone.
     const key = e.target.dataset.boardKey;
     const id = key?.startsWith("name-") ? key.slice("name-".length) : null;
     if (id && typedRows?.has(id)) setFoundId(id);
@@ -1003,10 +930,10 @@ export function ScheduleBoard({
     e.preventDefault();
     e.stopPropagation();
   }
-  // The new layout keeps the open row while a name matches nobody.
+
   const nothingFound =
     rows.length === 0 ||
-    (newLook && filterText.trim() !== "" && rows.every((row) => row.open));
+    (filterText.trim() !== "" && rows.every((row) => row.open));
   const emptyNotice =
     assignments.length === 0 ? (
       <p className="status-line">This schedule has no shifts.</p>
@@ -1021,8 +948,6 @@ export function ScheduleBoard({
               setFilter("");
               setQuickFilter("all");
               setHideEmpty(false);
-              // This button goes away with the filters. The board moves focus
-              // on to its first shift.
               wrapRef.current?.focus({ preventScroll: true });
             }}
           >
@@ -1031,6 +956,7 @@ export function ScheduleBoard({
         </div>
       )
     );
+
   const pickPerson = useStableHandler((id: string) =>
     setPickedId((picked) => (picked === id ? null : id)),
   );
@@ -1039,7 +965,6 @@ export function ScheduleBoard({
   const onDragOverCell = useStableHandler(dragOverCell);
   const onLeaveCell = useStableHandler(leaveCell);
   const onDropOnCell = useStableHandler(dropOnCell);
-  // Handoff and Fairness draw hundreds of memoized rows with these.
   const selectHandoffShift = useStableHandler((shift: Assignment) => {
     if (disabledRef.current) return;
     if (!clockMode) setAnchor(shift.schedule_date);
@@ -1077,6 +1002,7 @@ export function ScheduleBoard({
       onDropOnCell,
     ],
   );
+
   if (!range)
     return (
       <p className="notice notice-error">
@@ -1085,12 +1011,8 @@ export function ScheduleBoard({
     );
 
   const caption = `${label}, ${dayTitle(first)} to ${dayTitle(last)}, rows by ${view === "employees" ? "staff" : "position"}`;
-  let openInWindow = 0;
-  for (const day of dailyCoverage.values()) {
-    openInWindow += day.open;
-  }
-
   const canDrag = !readOnly && Boolean(onQuickAssign || onSwapShifts);
+
   const dock = (
     <BoardDock
       ref={dockRow}
@@ -1157,8 +1079,6 @@ export function ScheduleBoard({
               className="btn btn-sm btn-quiet"
               onClick={(event) => {
                 setMultiSelectedIds(new Set());
-                // This bar goes away with the selection. From the keyboard,
-                // continue on the board.
                 if (event.detail === 0)
                   wrapRef.current
                     ?.querySelector<HTMLButtonElement>(
@@ -1175,13 +1095,36 @@ export function ScheduleBoard({
     </BoardDock>
   );
 
+  const lensControls = gridView && !modalToolActive && (
+    <BoardLensTelemetry
+      scheduleStart={startDate}
+      scheduleEnd={endDate}
+      roster={roster}
+      policy={policy}
+      preferences={preferences}
+      effectiveLens={effectiveLens}
+      weeks={weeks}
+      todayInRange={todayInRange}
+      benchOpen={benchOpen}
+      historyOpen={historyOpen}
+      historyCount={historyCount}
+      onToday={() => {
+        if (todayInRange) setAnchor(today);
+      }}
+      onOpenHours={() => onOpenHours?.()}
+      onToggleBench={onToggleBench}
+      onToggleHistory={onToggleHistory}
+      onOpenTypeIt={onOpenTypeIt}
+    />
+  );
+
   return (
     <div
       ref={boardRef}
-      className={`board${newLook ? " is-week-board" : ""}${gridView && !showPatternOverview ? " has-grid" : ""}${density === "compact" ? " is-compact-rows" : ""}${compactTools ? " compact-tools" : ""}`}
+      className={`board is-week-board${gridView ? " has-grid" : ""}${inspectorOpen ? " has-inspector" : ""}${density === "compact" ? " is-compact-rows" : ""}${compactTools ? " compact-tools" : ""}${effectiveBands ? " has-three-bands" : ""}`}
       onFocus={holdFoundRow}
     >
-      {strip && (
+      {strip && !(view === "handoff" && dayOpen) ? (
         <WeekStrip
           weeks={strip.weeks}
           endDate={endDate}
@@ -1193,26 +1136,19 @@ export function ScheduleBoard({
           length={weeks}
           onLength={setWeeks}
           onWeek={(firstDay) => {
-            // A tile of a long view opens that one week.
-            if (weeks > 2) setWeeks(1);
-            showWeek(firstDay);
+            if (focusContext && weeks > 1) {
+              // In Focus+Context mode, clicking a week expands that week in place.
+              setAnchor(firstDay);
+            } else {
+              if (weeks > 2) setWeeks(1);
+              showWeek(firstDay);
+            }
           }}
-        />
-      )}
-      {!newLook && view !== "fairness" && (
-        <BoardToolbar
-          preferences={preferences}
-          navigation={navigation}
-          filters={boardRows}
-          gridView={gridView}
-          overlay={overlay}
-          filterInputRef={filterInputRef}
-          stamping={stamping}
-          onToggleStamps={onToggleStamps}
-          benchOpen={benchOpen}
-          onToggleBench={onToggleBench}
-          onOpenCallOff={onOpenCallOff}
-        />
+        >
+          {lensControls}
+        </WeekStrip>
+      ) : (
+        lensControls && <div className="week-bar sb-weeks">{lensControls}</div>
       )}
 
       {gridView && coverageNotice && (
@@ -1254,7 +1190,7 @@ export function ScheduleBoard({
             date={anchor}
             days={days}
             assignments={handoffShifts}
-            {...(newLook && days.length > 0
+            {...(days.length > 0
               ? {
                   weeks,
                   firstDate: days[0]!.date,
@@ -1285,39 +1221,18 @@ export function ScheduleBoard({
             policy={policy}
             startDate={startDate}
             endDate={endDate}
-            weeks={newLook ? weeks : undefined}
-            firstDate={newLook ? days[0]?.date : undefined}
-            lastDate={newLook ? days.at(-1)?.date : undefined}
+            weeks={weeks}
+            firstDate={days[0]?.date}
+            lastDate={days.at(-1)?.date}
             filterText={filterText}
             onFilterChange={setFilter}
             filterInputRef={filterInputRef}
             matchingStaff={matchingStaff}
             onSelectStaff={selectFairnessStaff}
+            onSelectShift={onSelect ? selectHandoffShift : undefined}
           />
         </Suspense>
-      ) : showPatternOverview ? (
-        <>
-          <MultiWeekOverview
-            days={days}
-            rows={rows}
-            view={view}
-            dailyCoverage={dailyCoverage}
-            coverageNotice={coverageNotice}
-            issueDetails={issueDetails}
-            openInWindow={openInWindow}
-            staffMetrics={staffMetrics}
-            ghostMap={ghostMap}
-            showOverlay={showOverlay}
-            busy={disabled}
-            inspectorOpen={inspectorOpen}
-            otThresholdMinutes={otThresholdMinutes}
-            maxConsecutiveLimit={policy.maxConsecutiveWorkdays}
-            onSelectShift={onSelect ? handleCardClick : undefined}
-            onZoomToWeek={zoomToWeek}
-          />
-          {dock}
-        </>
-      ) : newLook ? (
+      ) : (
         <>
           <WeekGrid
             wrapRef={wrapRef}
@@ -1350,6 +1265,12 @@ export function ScheduleBoard({
             compact={density === "compact"}
             days={days}
             weeks={weeks}
+            totalColumns={effectiveLens === "hours"}
+            boardLens={effectiveLens}
+            openCollapsed={openCollapsed}
+            onToggleOpenCollapsed={() => setOpenCollapsed((v) => !v)}
+            focusedWeekIdx={focusedWeekIdx}
+            onFocusWeek={(date) => setAnchor(date)}
             horizon={`${weeks}w`}
             view={view}
             today={today}
@@ -1363,12 +1284,13 @@ export function ScheduleBoard({
             projected={projected}
             issues={issueDetails}
             fatigue={fatigueHighlights}
+            circadian={circadianProfiles}
             ghosts={ghostMap}
-            showAvailable={showOverlay}
+            showAvailable={showOverlay || effectiveLens === "preferences"}
             focus={focus}
             moves={moves}
             markedDate={markedDate}
-            bands={fillByTime || asksWho}
+            bands={effectiveBands}
             pickedId={pickedId}
             litEmployees={litEmployees}
             selectedId={selectedId}
@@ -1382,6 +1304,9 @@ export function ScheduleBoard({
             canEditDays={!readOnly && view === "employees"}
             stamping={stamping}
             onToggleStamps={onToggleStamps}
+            onDropBenchEmployee={
+              !readOnly && onQuickAssign ? onQuickAssign : undefined
+            }
             cards={{
               onSelect: onSelect ? selectCard : undefined,
               onMultiToggle:
@@ -1406,441 +1331,15 @@ export function ScheduleBoard({
           )}
           {emptyNotice}
         </>
-      ) : (
-        <>
-          {showFocusContext && focusWeeks.length > 0 && (
-            <div
-              className="fc-macro-strip"
-              role="region"
-              aria-label={`${focusWeeks.length}-week focus and context overview`}
-            >
-              {focusWeeks.map((week, idx) => {
-                const startD = week[0];
-                const dateLabel = weekSpanLabel(
-                  startD?.date ?? "",
-                  week.at(-1)?.date ?? "",
-                );
-                let weekOpen = 0;
-                let weekErrors = 0;
-                let weekTotal = 0;
-                for (const d of week) {
-                  if (!d.inRange) continue;
-                  const cov = dailyCoverage.get(d.date);
-                  if (!cov) continue;
-                  weekOpen += cov.open;
-                  weekErrors += cov.errors;
-                  weekTotal += cov.total;
-                }
-                const isSelected = idx === activeFocusWeek;
-                const firstDate = week.find((d) => d.inRange)?.date;
-                return (
-                  <button
-                    key={startD?.date ?? idx}
-                    type="button"
-                    className={`fc-week-btn${isSelected ? " is-active" : ""}`}
-                    aria-pressed={isSelected}
-                    disabled={!firstDate}
-                    onClick={() => firstDate && setAnchor(firstDate)}
-                  >
-                    <span className="fc-week-top">
-                      {startD && startD.week !== null && (
-                        <span className="fc-week-title">Wk {startD.week}</span>
-                      )}
-                      <span className="fc-week-dates">{dateLabel}</span>
-                      {firstDate &&
-                        (weekErrors > 0 ? (
-                          <span className="fc-week-badge is-error">
-                            {weekErrors} err
-                          </span>
-                        ) : weekOpen > 0 ? (
-                          <span className="fc-week-badge is-warn">
-                            {weekOpen} open
-                          </span>
-                        ) : weekTotal === 0 ? (
-                          <span className="fc-week-badge" title="No shifts">
-                            <span aria-hidden="true">—</span>
-                            <span className="visually-hidden">No shifts</span>
-                          </span>
-                        ) : coverageNotice ? (
-                          <span
-                            className="fc-week-badge"
-                            title={coverageNotice}
-                          >
-                            <span aria-hidden="true">…</span>
-                            <span className="visually-hidden">Provisional</span>
-                          </span>
-                        ) : (
-                          <span className="fc-week-badge is-ok">OK</span>
-                        ))}
-                    </span>
-                    <span className="fc-week-pips" aria-hidden="true">
-                      {week.map((d) => {
-                        const cov = dailyCoverage.get(d.date);
-                        const pipClass =
-                          !d.inRange || !cov || cov.total === 0
-                            ? "is-outside"
-                            : cov.errors > 0
-                              ? "is-error"
-                              : cov.open > 0 || cov.warnings > 0
-                                ? "is-warn"
-                                : coverageNotice
-                                  ? "is-pending"
-                                  : "is-ok";
-                        return (
-                          <span
-                            key={d.date}
-                            className={`fc-day-pip ${pipClass}`}
-                          />
-                        );
-                      })}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <div
-            className="board-wrap"
-            ref={wrapRef}
-            {...keyboard}
-            tabIndex={-1}
-            aria-label={label}
-            aria-busy={disabled || undefined}
-            role="region"
-            style={
-              {
-                "--board-head-h": `${headHeight}px`,
-                "--board-open-h": `${tableHorizon === "1w" || tableHorizon === "2w" ? openRowHeight : 0}px`,
-              } as React.CSSProperties
-            }
-            onMouseLeave={() => highlightColumn(null)}
-            onDragStartCapture={blockCardDrag}
-          >
-            <table
-              aria-label={caption}
-              className={`board-table is-horizon-${tableHorizon}${tableIsMultiWeek ? " is-compact" : tableHorizon === "2w" ? " is-mid-density" : ""}${tableIsMultiWeek ? " has-week-bands" : ""}`}
-              onMouseOver={(e) =>
-                highlightColumn(
-                  tableIsMultiWeek && e.target instanceof Element
-                    ? e.target.closest<HTMLTableCellElement>("tbody td")
-                    : null,
-                )
-              }
-            >
-              <caption className="visually-hidden">{caption}</caption>
-              <colgroup>
-                <col className="board-row-col" />
-                {tableDays.map((d) => (
-                  <col key={d.date} />
-                ))}
-              </colgroup>
-              <BoardHeader
-                days={tableDays}
-                horizon={tableHorizon}
-                view={view}
-                today={today}
-                previewDate={markedDate}
-                dailyCoverage={dailyCoverage}
-                coverageNotice={coverageNotice}
-                onZoomToWeek={tableIsMultiWeek ? zoomToWeek : undefined}
-                theadRef={theadRef}
-              />
-              <tbody>
-                {rows.map((row) => {
-                  const moving = row.key === sourceKey;
-                  const receiving = row.key === targetKey;
-                  const candStatus =
-                    draggingShift && view === "employees" && dragCandidates
-                      ? (dragCandidates.get(row.key) ?? "blocked")
-                      : undefined;
-                  const rowDragClass =
-                    candStatus === "eligible"
-                      ? "is-drop-valid"
-                      : candStatus === "requires_confirmation"
-                        ? "is-drop-warn"
-                        : candStatus === "blocked"
-                          ? "is-drop-blocked"
-                          : "";
-                  const isDimmed =
-                    view === "employees" &&
-                    !row.open &&
-                    litEmployees !== null &&
-                    !litEmployees.has(row.key);
-                  return (
-                    <tr
-                      key={row.key}
-                      ref={row.open ? openRowRef : undefined}
-                      className={[
-                        row.open ? "is-open-row" : "",
-                        row.open && openRowCollapsed ? "is-open-collapsed" : "",
-                        moving
-                          ? "is-preview-source"
-                          : receiving
-                            ? "is-preview-target"
-                            : "",
-                        isDimmed ? "is-dimmed" : "",
-                        rowDragClass,
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                    >
-                      <BoardRowHeader
-                        row={row}
-                        view={view}
-                        openInWindow={openInWindow}
-                        openRowCollapsed={row.open ? openRowCollapsed : false}
-                        onToggleOpenRow={
-                          row.open
-                            ? () => setOpenRowCollapsed((v) => !v)
-                            : undefined
-                        }
-                        affected={moving || receiving}
-                        staffMetrics={staffMetrics}
-                        projected={projected}
-                        otThresholdMinutes={otThresholdMinutes}
-                        maxConsecutiveLimit={policy.maxConsecutiveWorkdays}
-                        onRowContextMenu={
-                          view === "employees" && !row.open
-                            ? openStaffMenu
-                            : undefined
-                        }
-                      />
-                      {tableDays.map((d, dayIdx) => {
-                        const isWeekStart = d.startsWeek;
-                        const weekEven =
-                          tableIsMultiWeek &&
-                          (Math.floor(dayIdx / 7) + 1) % 2 === 0;
-                        const items = row.byDate.get(d.date) ?? [];
-                        const proposed =
-                          receiving && previewDate === d.date ? preview : null;
-                        const cellKey = boardCellKey(row.key, d.date);
-                        const stamp = classicStamps?.marks?.get(cellKey);
-                        const stampMark = stamp && (
-                          <CellMark
-                            mark={stamp}
-                            boardKey={`mark-${cellKey}`}
-                            short={tableIsMultiWeek}
-                          />
-                        );
-                        const ghost =
-                          showOverlay &&
-                          d.inRange &&
-                          view === "employees" &&
-                          !row.open &&
-                          !row.allByDate.has(d.date)
-                            ? ghostMap.get(cellKey)
-                            : undefined;
-                        const canDropHere =
-                          canDrag &&
-                          draggingShift !== null &&
-                          d.inRange &&
-                          view === "employees" &&
-                          draggingShift.schedule_date === d.date &&
-                          candStatus !== "blocked" &&
-                          (row.open
-                            ? !draggingShift.open_shift && Boolean(onQuickOpen)
-                            : draggingShift.assigned_employee_id !== row.key &&
-                              employeesById.has(row.key) &&
-                              Boolean(onQuickAssign));
-                        // A filter can hide a shift the person works that day.
-                        const canClickEmpty =
-                          !readOnly &&
-                          d.inRange &&
-                          view === "employees" &&
-                          !row.open &&
-                          !row.allByDate.has(d.date) &&
-                          !proposed &&
-                          employeesById.has(row.key);
-                        const emptyLabel = canClickEmpty
-                          ? `Assign or add shift for ${row.label} on ${dayTitle(d.date)}${ghost ? `\n${ghost.title}` : ""}`
-                          : undefined;
-                        const ghostTag = ghost && (
-                          <span
-                            className={`cell-ghost-tag is-${ghost.kind}`}
-                            title={canClickEmpty ? undefined : ghost.title}
-                          >
-                            {tableIsMultiWeek
-                              ? ghostCodes[ghost.kind]
-                              : ghost.label}
-                          </span>
-                        );
-                        const cellClasses = [
-                          d.date === markedDate ? "is-focused-col" : "",
-                          !d.inRange
-                            ? "is-outside"
-                            : d.weekday === 0 || d.weekday === 6
-                              ? "is-weekend"
-                              : weekEven
-                                ? "is-week-even"
-                                : "",
-                          isWeekStart ? "is-week-start" : "",
-                          ghost ? `cell-${ghost.kind}` : "",
-                          canDropHere ? "is-drop-target" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ");
-
-                        return (
-                          <td
-                            key={d.date}
-                            className={cellClasses || undefined}
-                            onDragOver={
-                              canDropHere
-                                ? (e) => dragOverCell(e, row.key)
-                                : undefined
-                            }
-                            onDragLeave={
-                              canDropHere
-                                ? (e) => leaveCell(e, row.key)
-                                : undefined
-                            }
-                            onDrop={
-                              canDropHere
-                                ? (e) => dropOnCell(e, row.key)
-                                : undefined
-                            }
-                          >
-                            {items.length > 0 || proposed || stamp ? (
-                              <div className="board-cell">
-                                {proposed && (
-                                  <Magnet
-                                    assignment={proposed.assignment}
-                                    view={view}
-                                    selected={false}
-                                    horizon={tableHorizon}
-                                    dense={density === "compact"}
-                                    isPreview
-                                    issueSeverity={
-                                      proposed.targetStatus ===
-                                      "requires_confirmation"
-                                        ? "warning"
-                                        : undefined
-                                    }
-                                  />
-                                )}
-                                {row.open && openRowCollapsed
-                                  ? items.length > 0 && (
-                                      <button
-                                        type="button"
-                                        className="open-row-summary-pill"
-                                        title={`${items.length} open ${items.length === 1 ? "shift" : "shifts"} — click to expand open row`}
-                                        onClick={(e) => {
-                                          const cell =
-                                            e.currentTarget.closest("td");
-                                          setOpenRowCollapsed(false);
-                                          focusAfterRender(() =>
-                                            cell?.querySelector("button"),
-                                          );
-                                        }}
-                                      >
-                                        {items.length} open
-                                      </button>
-                                    )
-                                  : items.map((a) => {
-                                      const issue = issueDetails?.get(a.id);
-                                      return (
-                                        <Magnet
-                                          key={a.id}
-                                          isMoving={
-                                            moving &&
-                                            preview?.assignment.id === a.id
-                                          }
-                                          assignment={a}
-                                          horizon={tableHorizon}
-                                          dense={density === "compact"}
-                                          view={view}
-                                          selected={a.id === selectedId}
-                                          ring={
-                                            focus?.changed?.has(a.id)
-                                              ? "changed"
-                                              : undefined
-                                          }
-                                          stamping={stamping}
-                                          multiSelected={multiSelectedIds.has(
-                                            a.id,
-                                          )}
-                                          draggable={canDrag}
-                                          isDragging={
-                                            draggingShift?.id === a.id
-                                          }
-                                          isSwapSource={
-                                            keyboardSwapSource?.id === a.id
-                                          }
-                                          issueSeverity={
-                                            isOpen(a) && issue?.openOnly
-                                              ? undefined
-                                              : issue?.severity
-                                          }
-                                          issueLabel={issue?.labels[0]}
-                                          issueMessages={issue?.messages}
-                                          fatigueHighlight={fatigueHighlights?.get(
-                                            a.id,
-                                          )}
-                                          onSelect={
-                                            onSelect ? selectCard : undefined
-                                          }
-                                          onMultiToggle={
-                                            !readOnly && onBatchEdit
-                                              ? toggleMultiSelected
-                                              : undefined
-                                          }
-                                          onContextMenu={openShiftMenu}
-                                          onDragStart={startCardDrag}
-                                          onDragEnd={endCardDrag}
-                                          onDropOnCard={
-                                            canDrag &&
-                                            draggingShift &&
-                                            onSwapShifts
-                                              ? dropOnCard
-                                              : undefined
-                                          }
-                                          onKeyDown={handleCardKeyDown}
-                                        />
-                                      );
-                                    })}
-                                {stampMark}
-                              </div>
-                            ) : canClickEmpty ? (
-                              <button
-                                type="button"
-                                className={`board-empty-btn${ghost ? " has-ghost" : ""}`}
-                                aria-haspopup="menu"
-                                aria-label={emptyLabel}
-                                title={emptyLabel}
-                                onClick={(e) => chooseEmptyDay(e, row, d.date)}
-                              >
-                                {ghostTag ??
-                                  (tableHorizon === "1w" ? "+ Assign" : "+")}
-                              </button>
-                            ) : (
-                              ghostTag
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <BoardFooter
-                days={tableDays}
-                dailyCoverage={dailyCoverage}
-                coverageNotice={coverageNotice}
-                onSelect={onSelect ? openFromSummary : undefined}
-              />
-            </table>
-          </div>
-          {dock}
-          {showLegend && assignments.length > 0 && (
-            <BoardLegend assignments={assignments} readOnly={readOnly} />
-          )}
-          {emptyNotice}
-        </>
       )}
+
       {contextMenu && (
         <BoardContextMenu
           menu={contextMenu}
           rows={roster.rows}
+          schedule={schedule}
+          roster={roster}
+          policy={policy}
           readOnly={readOnly}
           disabled={disabled}
           onClose={() => setContextMenu(null)}

@@ -54,8 +54,7 @@ the [README](../README.md).
   undo history. It keeps the prior board visible during refresh and suspends
   candidate reads until the new assignments, employees and policy arrive.
   `PlanWorkspace.tsx` owns shift selection, navigation and the inspector.
-  `schedule/BoardTopBar.tsx` is the row above the board, and in the classic
-  layout `schedule/PlanHeader.tsx` with `schedule/BoardToolbar.tsx`.
+  `schedule/BoardTopBar.tsx` is the row above the board.
   `schedule/usePlanShortcuts.ts` handles window shortcuts.
 - `lib/candidateRanking.ts` puts everyone who could take a shift in one order,
   with the reasons shown beside each name. Every list of candidates uses it.

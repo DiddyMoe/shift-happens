@@ -141,14 +141,20 @@
     list-style: none;
   }
   .as-row {
-    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     border-top: 1px solid var(--rule);
+  }
+  .as-row.is-on {
+    background: var(--highlight-soft);
   }
   .as-pick {
     display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 1px 10px;
-    width: 100%;
     min-height: 44px;
     padding: 9px 16px;
     border: 0;
@@ -181,21 +187,17 @@
   .as-pick:hover {
     background: var(--board-2);
   }
+  .as-row.is-on .as-pick:hover {
+    background: transparent;
+  }
   .as-pick:focus-visible,
   .as-fold > summary:focus-visible,
   .as-part > summary:focus-visible {
     outline-offset: -2px;
   }
-  .as-row.is-on .as-pick {
-    /* Room for the button that lies on top. */
-    padding-right: 118px;
-    background: var(--highlight-soft);
-  }
   .as-go {
-    position: absolute;
-    top: 50%;
-    right: 14px;
-    transform: translateY(-50%);
+    flex: none;
+    margin-right: 12px;
   }
   .as-more {
     margin: 8px 16px 12px;
@@ -229,6 +231,72 @@
     color: var(--ink-2);
     font-size: 13.5px;
     line-height: 1.6;
+  }
+  .as-off-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 6px 12px;
+    margin: 0;
+    padding: 4px 16px 14px;
+    list-style: none;
+  }
+  .as-off-item {
+    display: grid;
+    gap: 1px;
+    align-content: start;
+    padding: 5px 8px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 6px;
+    background: var(--board-2);
+  }
+  .as-off-item .as-name {
+    justify-self: start;
+    font-size: 13px;
+  }
+  .as-off-reason {
+    color: var(--ink-3);
+    font-size: 12px;
+    line-height: 1.3;
+  }
+  .board-ctx-subhead {
+    padding: 4px 12px 2px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .board-ctx-empty {
+    padding: 4px 12px 6px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .cause-inline-facts {
+    margin-top: 4px;
+    padding: 6px 9px;
+    border-left: 2px solid var(--rule-strong);
+    background: color-mix(in oklab, var(--board-2) 60%, transparent);
+    border-radius: 0 6px 6px 0;
+  }
+  .bench-card.is-draggable {
+    cursor: grab;
+  }
+  .bench-card.is-draggable:active {
+    cursor: grabbing;
+  }
+  .bench-grip {
+    color: var(--ink-3);
+    font-size: 12px;
+    letter-spacing: -1px;
+    line-height: 1;
+    user-select: none;
+  }
+  .as-domino-wrap .domino-canvas {
+    margin: 4px 16px 12px;
+  }
+  .tod-chip.is-picked {
+    outline: 2px solid var(--highlight);
+    outline-offset: 1px;
   }
   .as-name {
     padding: 1px 2px;
@@ -315,8 +383,11 @@
     flex: 1 1 auto;
     min-width: 0;
   }
-  .swap-picker .as-search .btn {
-    flex: none;
+  .as-swap-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 16px 8px;
   }
   .swap-picker h4 {
     margin: 0;

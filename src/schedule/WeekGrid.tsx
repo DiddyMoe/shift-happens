@@ -1,8 +1,11 @@
 import {
   Fragment,
   memo,
+  useCallback,
   useLayoutEffect,
   useMemo,
+  useRef,
+  useState,
   type DragEvent,
   type HTMLAttributes,
   type MouseEvent,
@@ -12,8 +15,10 @@ import {
 import { Link } from "react-router";
 import { dateSpanLabel, isOpen } from "../lib/board";
 import { shortWeekdays } from "../lib/calendar";
+import type { StaffCircadianProfile } from "../lib/circadian";
 import { hoursText } from "../lib/duration";
 import type { Employee, TimeOfDay } from "../lib/employees";
+import { useLighterLoadIds } from "../lib/lighterLoad";
 import { displayFriendlyDate } from "../lib/localDate";
 import type { PeriodWeeks } from "../lib/periods";
 import { scheduleHref, type Assignment, type Schedule } from "../lib/schedules";
@@ -36,7 +41,7 @@ import type { NeighborSide } from "./boardWeeks";
 import { Magnet } from "./Magnet";
 import type { CellGhost } from "./useAvailabilityOverlay";
 import type { BoardDay } from "./useBoardNavigation";
-import type { BoardHorizon, BoardView } from "./useBoardPreferences";
+import type { BoardHorizon, BoardLens, BoardView } from "./useBoardPreferences";
 import type { useBoardRows } from "./useBoardRows";
 
 export type BoardRow = ReturnType<typeof useBoardRows>["rows"][number];
@@ -100,6 +105,9 @@ interface Shared {
   readonly weeks: PeriodWeeks;
   /** Hours, nights and weekend shifts at the end of each row. */
   readonly withTotals: boolean;
+  readonly boardLens: BoardLens;
+  readonly focusedWeekIdx: number;
+  readonly bulletScale: number;
   readonly horizon: BoardHorizon;
   readonly view: BoardView;
   readonly markedDate: string | undefined;
@@ -107,6 +115,10 @@ interface Shared {
   readonly outsideText: ReadonlyMap<string, string>;
   readonly issues: ReadonlyMap<string, AssignmentIssue> | undefined;
   readonly fatigue: ReadonlyMap<string, FatigueHighlight> | null;
+  readonly circadian: ReadonlyMap<string, StaffCircadianProfile> | null;
+  readonly lighterIds: ReadonlySet<string>;
+  readonly openCollapsed: boolean;
+  readonly onToggleOpenCollapsed: () => void;
   readonly ghosts: ReadonlyMap<string, CellGhost>;
   readonly showAvailable: boolean;
   readonly dragging: Assignment | null;
@@ -117,6 +129,8 @@ interface Shared {
   readonly canEditDays: boolean;
   readonly stamping: boolean;
   readonly onToggleStamps: (() => void) | undefined;
+  readonly onDropBenchEmployee:
+    ((shift: Assignment, employeeId: string) => void) | undefined;
   readonly cards: CardHandlers;
   readonly actions: BoardActions;
 }
@@ -286,6 +300,23 @@ const WeekRow = memo(function WeekRow({
       : ghost;
   };
   const ownDays = days.some((day) => day.inRange);
+  const circadianProfile = person ? shared.circadian?.get(row.key) : undefined;
+  const isLighterLoad = person && shared.lighterIds.has(row.key);
+  const shownMetrics = projected ?? metrics;
+  const targetMin =
+    shownMetrics?.targetMinutes ??
+    (employee?.minimum_paid_minutes
+      ? employee.minimum_period === "two_week"
+        ? Math.round((employee.minimum_paid_minutes / 2) * weeks)
+        : employee.minimum_paid_minutes * weeks
+      : null);
+  const bulletScale = shared.bulletScale;
+  const bulletFillPct = shownMetrics
+    ? Math.min(100, (shownMetrics.visiblePaidMinutes / bulletScale) * 100)
+    : 0;
+  const bulletTargetPct =
+    targetMin !== null ? Math.min(96, (targetMin / bulletScale) * 100) : null;
+  const hasOvertime = Boolean(shownMetrics && shownMetrics.overtimeMinutes > 0);
   const hasTimeOff =
     person &&
     days.some(
@@ -317,6 +348,21 @@ const WeekRow = memo(function WeekRow({
   if (row.open)
     head = (
       <span className="sb-open-name">
+        <button
+          type="button"
+          className="sb-open-collapse"
+          data-board-key="open-toggle"
+          tabIndex={-1}
+          aria-expanded={!shared.openCollapsed}
+          title={
+            shared.openCollapsed
+              ? "Expand pinned open shifts row"
+              : "Collapse pinned open shifts row"
+          }
+          onClick={shared.onToggleOpenCollapsed}
+        >
+          {shared.openCollapsed ? "▸" : "▾"}
+        </button>
         <b>Open shifts</b>
         {openInWindow !== null && (
           <span className={`sb-open-count${openInWindow ? "" : " is-none"}`}>
@@ -355,16 +401,39 @@ const WeekRow = memo(function WeekRow({
           }
           onClick={() => actions.pickPerson(row.key)}
         >
-          <span className="sb-person-name">
-            {sharedName > 0 ? (
-              <>
-                <span className="sb-shared-name">
-                  {row.label.slice(0, fullNameAt)}
-                </span>
-                {row.label.slice(fullNameAt)}
-              </>
-            ) : (
-              row.label
+          <span className="sb-person-head">
+            <span className="sb-person-name">
+              {sharedName > 0 ? (
+                <>
+                  <span className="sb-shared-name">
+                    {row.label.slice(0, fullNameAt)}
+                  </span>
+                  {row.label.slice(fullNameAt)}
+                </>
+              ) : (
+                row.label
+              )}
+            </span>
+            {isLighterLoad && (
+              <span
+                className="sb-strain-pip is-lighter"
+                title="Marked for lighter load in Fairness history"
+              >
+                Lighter
+              </span>
+            )}
+            {circadianProfile && (
+              <span
+                className={`sb-battery-pip is-${circadianProfile.level}`}
+                title={`14d recovery: ${circadianProfile.recoveryScore}% · ${circadianProfile.quickTurnarounds} quick turns, ${circadianProfile.circadianFlips} flips`}
+              >
+                {circadianProfile.recoveryScore}%
+              </span>
+            )}
+            {!circadianProfile && hasOvertime && (
+              <span className="sb-strain-pip is-ot" title="Weekly overtime">
+                OT
+              </span>
             )}
           </span>
           {reason ? (
@@ -374,23 +443,47 @@ const WeekRow = memo(function WeekRow({
             >
               {reason.text}
             </small>
-          ) : short ? (
-            <small>
-              {projected && line.text.includes("→")
-                ? line.text
-                : staffKindLine(employee)}
-            </small>
           ) : (
             ownDays && (
-              <small>
-                {line.text}
-                {line.alert && (
-                  <>
-                    {" "}
-                    <b>{line.alert}</b>
-                  </>
+              <span className="sb-telemetry-line">
+                {shownMetrics && (!short || !withTotals) && (
+                  <span
+                    className="sb-bullet"
+                    aria-hidden="true"
+                    title={
+                      line.alert
+                        ? `${line.text} · ${line.alert}`
+                        : line.text || staffKindLine(employee)
+                    }
+                  >
+                    <span
+                      className={`sb-bullet-fill${hasOvertime ? " is-ot" : line.alert ? " is-short" : ""}`}
+                      style={{ width: `${bulletFillPct}%` }}
+                    />
+                    {bulletTargetPct !== null && (
+                      <i
+                        className="sb-bullet-target"
+                        style={{ left: `${bulletTargetPct}%` }}
+                      />
+                    )}
+                  </span>
                 )}
-              </small>
+                <small>
+                  {short
+                    ? projected && line.text.includes("→")
+                      ? line.text
+                      : shownMetrics
+                        ? `${hoursText(shownMetrics.visiblePaidMinutes)}h`
+                        : staffKindLine(employee)
+                    : line.text}
+                  {!short && line.alert && (
+                    <>
+                      {" "}
+                      <b>{line.alert}</b>
+                    </>
+                  )}
+                </small>
+              </span>
             )
           )}
         </button>
@@ -426,10 +519,16 @@ const WeekRow = memo(function WeekRow({
     <tr
       className={classes(
         row.open && "is-open-row",
+        row.open && shared.openCollapsed && "is-open-collapsed",
         dimmed && "is-dimmed",
         picked && "is-picked",
         lit && "is-lit",
         tone && `is-${tone}`,
+        shared.boardLens === "hours" && hasOvertime && "is-lens-ot",
+        shared.boardLens === "hours" &&
+          !hasOvertime &&
+          line.alert &&
+          "is-lens-short",
         dropStatus === "eligible" && "is-drop-valid",
         dropStatus === "requires_confirmation" && "is-drop-warn",
         dropStatus === "blocked" && "is-drop-blocked",
@@ -448,12 +547,23 @@ const WeekRow = memo(function WeekRow({
       </th>
       {days.map((day, index) => {
         const { date } = day;
+        const weekIdx = Math.floor(index / 7);
+        const isContextDay =
+          shared.focusedWeekIdx >= 0 && weekIdx !== shared.focusedWeekIdx;
+        const isFocusedDay =
+          shared.focusedWeekIdx >= 0 && weekIdx === shared.focusedWeekIdx;
+        const cellHorizon: BoardHorizon = isFocusedDay
+          ? "1w"
+          : isContextDay
+            ? "6w"
+            : horizon;
         const cellKey = boardCellKey(row.key, date);
         const own = row.byDate.get(date) ?? none;
         const near = beside?.get(date) ?? none;
         const moves = incoming?.get(date);
         const hasCards = Boolean(own.length || near.length || moves);
-        const narrow = short && date !== askedDate;
+        const narrow =
+          (short || isContextDay) && !isFocusedDay && date !== askedDate;
         const wanted = person ? focus.marks?.get(cellKey) : undefined;
         // The card itself says why the day is taken.
         const mark =
@@ -496,74 +606,106 @@ const WeekRow = memo(function WeekRow({
                 : null
               : ghostText[ghost.kind]
             : null;
-        const cards_ = (
-          <>
-            {moves?.map((move) => (
-              <Magnet
-                key={`move-${move.assignment.id}`}
-                byTime
-                isPreview
-                assignment={move.assignment}
-                view={view}
-                selected={false}
-                horizon={horizon}
-                issueSeverity={move.caution ? "warning" : undefined}
-              />
-            ))}
-            {own.map((a) => {
-              const issue = issues?.get(a.id);
-              return (
+        const cards_ =
+          row.open && shared.openCollapsed ? (
+            own.length > 0 && (
+              <button
+                type="button"
+                className="sb-open-day-pill"
+                data-board-key={`open-pill-${date}`}
+                tabIndex={-1}
+                title={`${own.length} open ${own.length === 1 ? "shift" : "shifts"} on ${dayNames[index]} — click to expand open row`}
+                onClick={shared.onToggleOpenCollapsed}
+              >
+                {own.length} open
+              </button>
+            )
+          ) : (
+            <>
+              {moves?.map((move) => (
+                <Magnet
+                  key={`move-${move.assignment.id}`}
+                  byTime
+                  isPreview
+                  assignment={move.assignment}
+                  view={view}
+                  selected={false}
+                  horizon={cellHorizon}
+                  issueSeverity={move.caution ? "warning" : undefined}
+                />
+              ))}
+              {own.map((a) => {
+                const issue = issues?.get(a.id);
+                const bridge = circadianProfile?.bridgesByShift.get(a.id);
+                return (
+                  <Magnet
+                    key={a.id}
+                    byTime
+                    assignment={a}
+                    view={view}
+                    horizon={cellHorizon}
+                    selected={a.id === selectedId}
+                    multiSelected={multiSelected?.has(a.id) ?? false}
+                    isMoving={leaving?.has(a.id) ?? false}
+                    draggable={shared.canDrag}
+                    isDragging={dragging?.id === a.id}
+                    isSwapSource={shared.swapSourceId === a.id}
+                    issueSeverity={
+                      isOpen(a) && issue?.openOnly ? undefined : issue?.severity
+                    }
+                    issueLabel={issue?.labels[0]}
+                    issueMessages={issue?.messages}
+                    fatigueHighlight={fatigue?.get(a.id)}
+                    circadianBridge={
+                      bridge && bridge.flipLabel
+                        ? { label: bridge.flipLabel, severity: bridge.severity }
+                        : undefined
+                    }
+                    ring={
+                      focus.changed?.has(a.id)
+                        ? "changed"
+                        : focus.flagged?.has(a.id)
+                          ? "flag"
+                          : undefined
+                    }
+                    stamping={shared.stamping}
+                    onDropBenchEmployee={
+                      row.open && !a.locked && isOpen(a)
+                        ? shared.onDropBenchEmployee
+                        : undefined
+                    }
+                    {...cards}
+                  />
+                );
+              })}
+              {near.map((a) => (
                 <Magnet
                   key={a.id}
                   byTime
                   assignment={a}
                   view={view}
-                  horizon={horizon}
-                  selected={a.id === selectedId}
-                  multiSelected={multiSelected?.has(a.id) ?? false}
-                  isMoving={leaving?.has(a.id) ?? false}
-                  draggable={shared.canDrag}
-                  isDragging={dragging?.id === a.id}
-                  isSwapSource={shared.swapSourceId === a.id}
-                  issueSeverity={
-                    isOpen(a) && issue?.openOnly ? undefined : issue?.severity
+                  horizon={cellHorizon}
+                  selected={false}
+                  outside={
+                    shared.outsideText.get(a.schedule_id) ??
+                    "Part of another schedule"
                   }
-                  issueLabel={issue?.labels[0]}
-                  issueMessages={issue?.messages}
-                  fatigueHighlight={fatigue?.get(a.id)}
-                  ring={
-                    focus.changed?.has(a.id)
-                      ? "changed"
-                      : focus.flagged?.has(a.id)
-                        ? "flag"
-                        : undefined
-                  }
-                  stamping={shared.stamping}
-                  {...cards}
                 />
-              );
-            })}
-            {near.map((a) => (
-              <Magnet
-                key={a.id}
-                byTime
-                assignment={a}
-                view={view}
-                horizon={horizon}
-                selected={false}
-                outside={
-                  shared.outsideText.get(a.schedule_id) ??
-                  "Part of another schedule"
-                }
-              />
-            ))}
-          </>
-        );
+              ))}
+            </>
+          );
+        const canDropBench =
+          row.open &&
+          day.inRange &&
+          Boolean(shared.onDropBenchEmployee) &&
+          own.some((s) => !s.locked);
         return (
           <td
             key={date}
             className={classes(
               dayClasses(days, index, date === markedDate),
+              isContextDay && "is-context-day",
+              isFocusedDay && "is-focused-week-day",
               (proposedOff ||
                 ghost?.kind === "pto-approved" ||
                 ghost?.kind === "unavailable") &&
@@ -580,17 +722,52 @@ const WeekRow = memo(function WeekRow({
             onDragOver={
               canDropHere
                 ? (event) => actions.dragOverCell(event, row.key)
-                : undefined
+                : canDropBench
+                  ? (event) => {
+                      if (
+                        event.dataTransfer.types.includes(
+                          "application/x-shifthappens-bench-employee",
+                        )
+                      ) {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = "copy";
+                        event.currentTarget.setAttribute(
+                          "data-bench-cell-over",
+                          "true",
+                        );
+                      }
+                    }
+                  : undefined
             }
             onDragLeave={
               canDropHere
                 ? (event) => actions.leaveCell(event, row.key)
-                : undefined
+                : canDropBench
+                  ? (event) => {
+                      event.currentTarget.removeAttribute(
+                        "data-bench-cell-over",
+                      );
+                    }
+                  : undefined
             }
             onDrop={
               canDropHere
                 ? (event) => actions.dropOnCell(event, row.key)
-                : undefined
+                : canDropBench
+                  ? (event) => {
+                      event.currentTarget.removeAttribute(
+                        "data-bench-cell-over",
+                      );
+                      const empId = event.dataTransfer.getData(
+                        "application/x-shifthappens-bench-employee",
+                      );
+                      const firstUnlocked = own.find((s) => !s.locked);
+                      if (empId && firstUnlocked) {
+                        event.preventDefault();
+                        shared.onDropBenchEmployee?.(firstUnlocked, empId);
+                      }
+                    }
+                  : undefined
             }
           >
             {(hasCards || mark) && (
@@ -960,6 +1137,11 @@ export function WeekGrid({
   days,
   weeks,
   totalColumns = false,
+  boardLens = "shifts",
+  openCollapsed: controlledOpenCollapsed,
+  onToggleOpenCollapsed: controlledToggleOpenCollapsed,
+  focusedWeekIdx = -1,
+  onFocusWeek,
   horizon,
   view,
   today,
@@ -973,6 +1155,7 @@ export function WeekGrid({
   projected,
   issues,
   fatigue,
+  circadian = null,
   ghosts,
   showAvailable,
   focus,
@@ -992,6 +1175,7 @@ export function WeekGrid({
   canEditDays,
   stamping,
   onToggleStamps,
+  onDropBenchEmployee,
   cards,
   actions,
   onOpenGap,
@@ -1010,6 +1194,12 @@ export function WeekGrid({
   weeks: PeriodWeeks;
   /** Shows the row totals in one and two weeks too. */
   totalColumns?: boolean;
+  boardLens?: BoardLens;
+  openCollapsed?: boolean | undefined;
+  onToggleOpenCollapsed?: (() => void) | undefined;
+  /** Active focused week chunk index when Focus+Context lens is enabled (-1 when off). */
+  focusedWeekIdx?: number;
+  onFocusWeek?: ((date: string) => void) | undefined;
   horizon: BoardHorizon;
   view: BoardView;
   today: string;
@@ -1026,6 +1216,7 @@ export function WeekGrid({
   projected: ReadonlyMap<string, StaffWindowMetrics> | null;
   issues: ReadonlyMap<string, AssignmentIssue> | undefined;
   fatigue: ReadonlyMap<string, FatigueHighlight> | null;
+  circadian?: ReadonlyMap<string, StaffCircadianProfile> | null | undefined;
   ghosts: ReadonlyMap<string, CellGhost>;
   showAvailable: boolean;
   focus: BoardFocus | null;
@@ -1051,6 +1242,8 @@ export function WeekGrid({
   stamping: boolean;
   /** Starts and ends the stamps mode. Undefined where it cannot be used. */
   onToggleStamps: (() => void) | undefined;
+  onDropBenchEmployee?:
+    ((shift: Assignment, employeeId: string) => void) | undefined;
   cards: CardHandlers;
   actions: BoardActions;
   onOpenGap: ((date: string, period: TimeOfDay) => void) | undefined;
@@ -1058,8 +1251,78 @@ export function WeekGrid({
   onDragStartCapture: (event: DragEvent<HTMLElement>) => void;
 }) {
   const staff = view === "employees";
+  const [localOpenCollapsed, setLocalOpenCollapsed] = useState(false);
+  const openCollapsed = controlledOpenCollapsed ?? localOpenCollapsed;
+  const toggleOpenCollapsed = useCallback(() => {
+    if (controlledToggleOpenCollapsed) controlledToggleOpenCollapsed();
+    else setLocalOpenCollapsed((v) => !v);
+  }, [controlledToggleOpenCollapsed]);
+  const tableRef = useRef<HTMLTableElement>(null);
+  const theadRef = useRef<HTMLTableSectionElement>(null);
+  const hoveredColRef = useRef<number | null>(null);
+  const [headHeight, setHeadHeight] = useState<number | null>(null);
+  const [openRowHeight, setOpenRowHeight] = useState(0);
+  const lighterIds = useLighterLoadIds();
   const withTotals = totalColumns || weeks > 2;
   const totals = staff && withTotals ? 3 : 0;
+  // Shared horizontal bullet scale so all staff meters are comparable across 1W/2W/4W/6W.
+  const bulletScale = useMemo(() => {
+    let maxVal = 2400 * weeks;
+    if (metrics) {
+      for (const m of metrics.values()) {
+        maxVal = Math.max(maxVal, m.visiblePaidMinutes, m.targetMinutes ?? 0);
+      }
+    }
+    if (projected) {
+      for (const m of projected.values()) {
+        maxVal = Math.max(maxVal, m.visiblePaidMinutes, m.targetMinutes ?? 0);
+      }
+    }
+    return maxVal;
+  }, [metrics, projected, weeks]);
+  useLayoutEffect(() => {
+    const thead = theadRef.current;
+    const table = tableRef.current;
+    if (!thead || !table) return;
+    const openRow = table.querySelector<HTMLTableRowElement>(
+      "tbody > tr.is-open-row",
+    );
+    const sync = () => {
+      const h = Math.round(thead.getBoundingClientRect().height);
+      if (h > 0) setHeadHeight(h);
+      const oh = openRow
+        ? Math.round(openRow.getBoundingClientRect().height)
+        : 0;
+      setOpenRowHeight(oh);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(thead);
+    if (openRow) ro.observe(openRow);
+    return () => ro.disconnect();
+  }, [weeks, compact, days.length, openCollapsed, rows]);
+
+  function setHoverCol(nextCol: number | null) {
+    if (hoveredColRef.current === nextCol) return;
+    const table = tableRef.current;
+    if (table && hoveredColRef.current !== null) {
+      for (const el of table.querySelectorAll("[data-hover-col]")) {
+        el.removeAttribute("data-hover-col");
+      }
+    }
+    hoveredColRef.current = nextCol;
+    if (table && nextCol !== null && nextCol >= 1 && nextCol <= days.length) {
+      for (const tr of table.rows) {
+        if (
+          tr.classList.contains("sb-schedules") ||
+          tr.classList.contains("sb-section")
+        )
+          continue;
+        const cell = tr.cells[nextCol];
+        if (cell) cell.setAttribute("data-hover-col", "true");
+      }
+    }
+  }
   const dayNames = useMemo(
     () => days.map((day) => displayFriendlyDate(day.date)),
     [days],
@@ -1126,6 +1389,9 @@ export function WeekGrid({
       dayNames,
       weeks,
       withTotals,
+      boardLens,
+      focusedWeekIdx,
+      bulletScale,
       horizon,
       view,
       markedDate,
@@ -1141,6 +1407,10 @@ export function WeekGrid({
       outsideText,
       issues,
       fatigue,
+      circadian,
+      lighterIds,
+      openCollapsed,
+      onToggleOpenCollapsed: toggleOpenCollapsed,
       ghosts,
       showAvailable,
       dragging,
@@ -1151,6 +1421,7 @@ export function WeekGrid({
       canEditDays,
       stamping,
       onToggleStamps,
+      onDropBenchEmployee,
       cards: {
         onSelect,
         onMultiToggle,
@@ -1168,6 +1439,9 @@ export function WeekGrid({
       dayNames,
       weeks,
       withTotals,
+      boardLens,
+      focusedWeekIdx,
+      bulletScale,
       horizon,
       view,
       markedDate,
@@ -1181,6 +1455,10 @@ export function WeekGrid({
       outsideText,
       issues,
       fatigue,
+      circadian,
+      lighterIds,
+      openCollapsed,
+      toggleOpenCollapsed,
       ghosts,
       showAvailable,
       dragging,
@@ -1191,6 +1469,7 @@ export function WeekGrid({
       canEditDays,
       stamping,
       onToggleStamps,
+      onDropBenchEmployee,
       onSelect,
       onMultiToggle,
       onContextMenu,
@@ -1283,26 +1562,62 @@ export function WeekGrid({
       aria-label={label}
       aria-busy={busy || undefined}
       role="region"
+      style={
+        {
+          ...(headHeight !== null ? { "--sb-head-h": `${headHeight}px` } : {}),
+          "--sb-open-h": `${openRowHeight}px`,
+        } as React.CSSProperties
+      }
       onDragStartCapture={onDragStartCapture}
     >
       <table
-        className={`sb-table is-w${weeks}${compact ? " is-compact" : ""}${besideOthers ? " has-schedules" : ""}${bands ? " has-bands" : ""}${sections?.length ? " has-sections" : ""}${asksWho ? " is-asking" : stamps ? " is-stamping" : ""}${rows.length < 11 ? " is-few" : ""}`}
+        ref={tableRef}
+        className={`sb-table is-w${weeks}${compact ? " is-compact" : ""}${besideOthers ? " has-schedules" : ""}${bands ? " has-bands" : ""}${sections?.length ? " has-sections" : ""}${asksWho ? " is-asking" : stamps ? " is-stamping" : ""}${rows.length < 11 ? " is-few" : ""}${focusedWeekIdx >= 0 ? " is-focus-context" : ""}`}
+        data-lens={boardLens}
         aria-label={caption}
+        onMouseOver={(event) => {
+          const cell =
+            event.target instanceof Element
+              ? event.target.closest<HTMLTableCellElement>("td, th")
+              : null;
+          const tr = cell?.closest("tr");
+          if (
+            !cell ||
+            !tr ||
+            tr.classList.contains("sb-schedules") ||
+            tr.classList.contains("sb-section")
+          ) {
+            setHoverCol(null);
+            return;
+          }
+          const idx = cell.cellIndex;
+          setHoverCol(idx >= 1 && idx <= days.length ? idx : null);
+        }}
+        onMouseLeave={() => setHoverCol(null)}
       >
         <caption className="visually-hidden">{caption}</caption>
         <colgroup>
           <col className="sb-col-name" />
-          {days.map((day) => (
-            <col
-              key={day.date}
-              className={
-                asksWho && day.date === markedDate ? "sb-col-asked" : undefined
-              }
-            />
-          ))}
+          {days.map((day, index) => {
+            const weekIdx = Math.floor(index / 7);
+            const isContextDay =
+              focusedWeekIdx >= 0 && weekIdx !== focusedWeekIdx;
+            const isFocusedDay =
+              focusedWeekIdx >= 0 && weekIdx === focusedWeekIdx;
+            return (
+              <col
+                key={day.date}
+                className={classes(
+                  asksWho && day.date === markedDate && "sb-col-asked",
+                  isContextDay && "sb-col-context",
+                  isFocusedDay && "sb-col-focus",
+                )}
+              />
+            );
+          })}
           {totals > 0 && <col span={totals} className="sb-col-total" />}
         </colgroup>
-        <thead>
+        <thead ref={theadRef}>
           {besideOthers && (
             <ScheduleLabels
               days={days}
@@ -1314,6 +1629,13 @@ export function WeekGrid({
             <th className="sb-name sb-corner">{corner}</th>
             {days.map((day, index) => {
               const holiday = coverage.get(day.date)?.holiday;
+              const weekIdx = Math.floor(index / 7);
+              const isContextDay =
+                focusedWeekIdx >= 0 && weekIdx !== focusedWeekIdx;
+              const isFocusedDay =
+                focusedWeekIdx >= 0 && weekIdx === focusedWeekIdx;
+              const useShortLetter =
+                (weeks > 2 && !isFocusedDay) || isContextDay;
               return (
                 <th
                   key={day.date}
@@ -1323,23 +1645,34 @@ export function WeekGrid({
                     dayClasses(days, index, day.date === markedDate),
                     day.date === today && "is-today",
                     holiday && "is-holiday",
+                    isContextDay && "is-context-day",
+                    isFocusedDay && "is-focused-week-day",
                   )}
                   title={[
                     dayNames[index],
                     day.date === today && "today",
                     holiday,
+                    isContextDay &&
+                      "Click to expand this week in Focus + Context",
                   ]
                     .filter(Boolean)
                     .join(", ")}
+                  onClick={
+                    isContextDay && onFocusWeek
+                      ? () => onFocusWeek(day.date)
+                      : undefined
+                  }
                 >
                   <span className="sb-day" aria-hidden="true">
                     <span>
-                      {weeks > 2
+                      {useShortLetter
                         ? letters[day.weekday]
                         : shortWeekdays[day.weekday]}
                     </span>{" "}
                     <b>{Number(day.date.slice(8, 10))}</b>
-                    {holiday && weeks <= 2 && <small>{holiday}</small>}
+                    {holiday && (!useShortLetter || isFocusedDay) && (
+                      <small>{holiday}</small>
+                    )}
                   </span>
                   <span className="visually-hidden">
                     {dayNames[index]}

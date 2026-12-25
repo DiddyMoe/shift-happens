@@ -7,14 +7,113 @@ import type { Schedule } from "../lib/schedules";
 import { plural } from "../lib/text";
 import type { FindingCounts, ValidationResult } from "../lib/validation";
 import { historySummary } from "./editSentence";
-import { HistoryList, WorkspaceViewSwitcher } from "./PlanHeader";
 import { PlanPicker } from "./PlanPicker";
 import { PlanTags } from "./PlanTags";
 import type { BoardView } from "./useBoardPreferences";
 import type { IssuesStatus } from "./useIssues";
 
-/** The new layout's one toolbar row above the schedule. The classic layout
- * uses `PlanHeader` instead. */
+const VIEW_CHOICES: readonly (readonly [BoardView, string, string])[] = [
+  ["employees", "Staff", "View schedule by staff member"],
+  ["positions", "Positions", "View schedule by department position"],
+  ["handoff", "Handoff", "View 24-hour clinical handoff console"],
+  ["fairness", "Fairness", "View workload, weekend, night, and rest fairness"],
+];
+
+export function WorkspaceViewSwitcher({
+  view,
+  onChange,
+}: {
+  view: BoardView;
+  onChange: (next: BoardView) => void;
+}) {
+  return (
+    <div
+      className="segmented ws-view-switcher"
+      role="group"
+      aria-label="Board view"
+    >
+      {VIEW_CHOICES.map(([value, text, title]) => (
+        <button
+          key={value}
+          type="button"
+          title={title}
+          aria-pressed={view === value}
+          onClick={() => onChange(value)}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What Undo and Redo would do next, and the latest edits in this session. */
+export function HistoryList({
+  history,
+  recentLog,
+  onOpenTimeline,
+}: {
+  history: HistoryState;
+  recentLog: readonly { action: string; time: string }[];
+  onOpenTimeline?: (() => void) | undefined;
+}) {
+  return (
+    <>
+      <div className="cluster" style={{ justifyContent: "space-between" }}>
+        <strong>Undo and redo</strong>
+        <span className="fine-print">
+          {history.undo_count} undo · {history.redo_count} redo
+        </span>
+      </div>
+      <ul className="ws-history-list">
+        {history.undo?.summary && (
+          <li className="ws-history-item is-next">
+            <span>Next undo: {historySummary(history.undo.summary)}</span>
+            <kbd>Ctrl+Z</kbd>
+          </li>
+        )}
+        {history.redo?.summary && (
+          <li className="ws-history-item">
+            <span>Next redo: {historySummary(history.redo.summary)}</span>
+            <kbd>Ctrl+Y</kbd>
+          </li>
+        )}
+        {recentLog.map((entry, idx) => (
+          <li className="ws-history-item" key={`${entry.time}:${idx}`}>
+            <span>{entry.action}</span>
+            <span className="fine-print">{entry.time}</span>
+          </li>
+        ))}
+        {!history.undo?.summary &&
+          !history.redo?.summary &&
+          recentLog.length === 0 && (
+            <li className="ws-history-item">
+              <span className="muted">
+                No edits recorded in this session yet.
+              </span>
+            </li>
+          )}
+      </ul>
+      {onOpenTimeline && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={history.undo_count + history.redo_count === 0}
+          title={
+            history.undo_count + history.redo_count === 0
+              ? "Make an edit first to open the edit timeline"
+              : "Open visual edit timeline and checkpoints"
+          }
+          onClick={onOpenTimeline}
+        >
+          Open edit timeline &amp; checkpoints
+        </button>
+      )}
+    </>
+  );
+}
+
+/** The unified slim toolbar row above the schedule workspace. */
 export function BoardTopBar({
   ref,
   plan,
@@ -26,6 +125,7 @@ export function BoardTopBar({
   onGenerate,
   onImport,
   view,
+  viewMenu,
   history,
   callOff,
   status,
@@ -41,16 +141,13 @@ export function BoardTopBar({
   onSwitch: () => void;
   onGenerate: () => void;
   onImport: () => void;
-  /** Absent until the schedule has loaded. */
   view: { value: BoardView; onChange: (next: BoardView) => void } | undefined;
-  /** Absent on a read-only schedule. */
+  /** Dedicated View popover button (keeps view toggles separate from lifecycle menu). */
+  viewMenu?: ReactNode | undefined;
   history: Parameters<typeof HistoryButtons>[0] | undefined;
-  /** Absent where a call-off cannot be recorded. */
   callOff: { open: boolean; onClick: () => void } | undefined;
   status: Parameters<typeof StatusButton>[0];
-  /** Sees every click on the right half first and can hold it back. */
   onClickCapture: (event: MouseEvent<HTMLElement>) => void;
-  /** The main button and the "⋯" menu. */
   children: ReactNode;
 }) {
   const detail = details.get(plan.id);
@@ -86,6 +183,9 @@ export function BoardTopBar({
             </>
           }
         />
+        <span className="ws-top-dates fine-print" title={dates}>
+          {dates}
+        </span>
         <span className="ws-top-tags">
           {kind === "most_recent" && <span className="tag">Most recent</span>}
           <PlanTags schedule={plan} current={false} />
@@ -116,26 +216,41 @@ export function BoardTopBar({
           </button>
         )}
         <StatusButton {...status} />
+        {viewMenu && (
+          <Popover
+            label={
+              <>
+                View <MenuChevron />
+              </>
+            }
+            className="btn btn-sm"
+            title="Board display, overlays, and filters"
+            panelLabel="Board view options"
+            panelClassName="menu ws-view-popover"
+          >
+            <div data-popover-keep-open="true">{viewMenu}</div>
+          </Popover>
+        )}
         {children}
       </div>
     </header>
   );
 }
 
-/** Undo and redo stay focusable while they cannot be used, so pressing one
- * repeatedly by keyboard never drops focus after the last step. */
 function HistoryButtons({
   state,
   recentLog,
   disabled,
   undo,
   redo,
+  onOpenTimeline,
 }: {
   state: HistoryState;
   recentLog: readonly { action: string; time: string }[];
   disabled: boolean;
   undo: () => void;
   redo: () => void;
+  onOpenTimeline?: (() => void) | undefined;
 }) {
   const undoTitle = state.undo?.summary
     ? `Undo: ${historySummary(state.undo.summary)} (Ctrl+Z)`
@@ -176,19 +291,21 @@ function HistoryButtons({
       <Popover
         label={<MenuChevron />}
         className="btn btn-quiet ws-top-history-list"
-        ariaLabel="Recent edits"
-        title="Recent edits"
+        ariaLabel="Recent edits and timeline"
+        title="Recent edits and edit timeline"
         panelLabel="Recent edits"
         panelClassName="ws-history-popover"
       >
-        <HistoryList history={state} recentLog={recentLog} />
+        <HistoryList
+          history={state}
+          recentLog={recentLog}
+          onOpenTimeline={onOpenTimeline}
+        />
       </Popover>
     </div>
   );
 }
 
-/** One button in two halves: the open shifts, and everything else the rule
- * check found. It says so when that check is running, failed or cut short. */
 function StatusButton({
   ref,
   openCount,
@@ -202,14 +319,10 @@ function StatusButton({
   onNextOpen,
   onIssues,
 }: {
-  /** The right half, which opens the issues. */
   ref: Ref<HTMLButtonElement>;
-  /** Null until the schedule has loaded. */
   openCount: number | null;
-  /** The schedule has loaded and holds no shifts at all. */
   isEmpty: boolean;
   check: IssuesStatus;
-  /** What is left once accepted warnings are taken off. */
   counts: FindingCounts | null;
   result: ValidationResult | null;
   disabled: boolean;

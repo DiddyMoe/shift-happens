@@ -16,6 +16,7 @@ import {
   computeCandidateRestContext,
   daysInARowWith,
   prepareRestCalculation,
+  workweekRange,
   type SchedulingPolicy,
 } from "../lib/schedulingPolicy";
 import type { Assignment } from "../lib/schedules";
@@ -195,6 +196,7 @@ export function SwapPicker({
   policy,
   disabled,
   onSwap,
+  onPreviewSwap,
 }: {
   row: Assignment;
   roster: AssignmentIndex;
@@ -202,16 +204,26 @@ export function SwapPicker({
   disabled: boolean;
   /** With the codes of the warnings that were on screen. */
   onSwap: (target: Assignment, shown: readonly string[]) => void;
+  /** Highlights the candidate swap target live on the board before confirming. */
+  onPreviewSwap?: ((target: Assignment | null) => void) | undefined;
 }) {
   const { findRosterIds, rows: swapTargets } = roster;
   const [swapSearch, setSwapSearch] = useState("");
   const [samePositionOnly, setSamePositionOnly] = useState(false);
+  const [sameWeekOnly, setSameWeekOnly] = useState(false);
   const [showBlocked, setShowBlocked] = useState(false);
   const [swapLimit, setSwapLimit] = useState(SWAP_PAGE_SIZE);
   const [blockedLimit, setBlockedLimit] = useState(BLOCKED_PAGE_SIZE);
   const [now] = useState(() => localNow());
   const picker = useRef<HTMLDivElement>(null);
   const focusAfterRender = useFocusAfterRender();
+  const rowWeek = useMemo(
+    () =>
+      policy
+        ? workweekRange(row.schedule_date, policy.workweekStart)
+        : undefined,
+    [policy, row.schedule_date],
+  );
 
   const swapText = useMemo(() => createSwapSearch(), []);
   const short = useMemo(
@@ -260,6 +272,13 @@ export function SwapPicker({
     const keep = ({ other }: SwapEntry) => {
       if (samePositionOnly && other.shift_position_id !== row.shift_position_id)
         return false;
+      if (
+        sameWeekOnly &&
+        rowWeek &&
+        (other.schedule_date < rowWeek.start ||
+          other.schedule_date > rowWeek.endInclusive)
+      )
+        return false;
       if (!q) return true;
       const id = other.assigned_employee_id;
       return Boolean(id && staffIds?.has(id)) || swapText(other).includes(q);
@@ -269,7 +288,16 @@ export function SwapPicker({
       caut: rated.caut.filter(keep),
       blk: rated.blk.filter(keep),
     };
-  }, [rated, query, samePositionOnly, row, findRosterIds, swapText]);
+  }, [
+    rated,
+    query,
+    samePositionOnly,
+    sameWeekOnly,
+    rowWeek,
+    row,
+    findRosterIds,
+    swapText,
+  ]);
 
   if (row.locked) {
     return (
@@ -324,7 +352,14 @@ export function SwapPicker({
         ].filter(Boolean)
       : [];
     return (
-      <li key={other.id} className="as-row as-swap-row">
+      <li
+        key={other.id}
+        className="as-row as-swap-row"
+        onMouseEnter={() => onPreviewSwap?.(other)}
+        onMouseLeave={() => onPreviewSwap?.(null)}
+        onFocus={() => onPreviewSwap?.(other)}
+        onBlur={() => onPreviewSwap?.(null)}
+      >
         <div>
           <b>{who}</b>
           <span>{what}</span>
@@ -338,8 +373,10 @@ export function SwapPicker({
           aria-disabled={disabled || undefined}
           onClick={(event) => {
             // The second click of a double click would answer the next question.
-            if (!disabled && event.detail <= 1)
+            if (!disabled && event.detail <= 1) {
+              onPreviewSwap?.(null);
               onSwap(other, shownCodes(preview));
+            }
           }}
         >
           Swap
@@ -370,6 +407,8 @@ export function SwapPicker({
             setBlockedLimit(BLOCKED_PAGE_SIZE);
           }}
         />
+      </div>
+      <div className="as-swap-filters" role="group" aria-label="Swap filters">
         <button
           type="button"
           className={`btn btn-sm${samePositionOnly ? " btn-primary" : ""}`}
@@ -378,6 +417,16 @@ export function SwapPicker({
         >
           Only {positionLabel(row)}
         </button>
+        {rowWeek && (
+          <button
+            type="button"
+            className={`btn btn-sm${sameWeekOnly ? " btn-primary" : ""}`}
+            aria-pressed={sameWeekOnly}
+            onClick={() => setSameWeekOnly((v) => !v)}
+          >
+            Same week
+          </button>
+        )}
       </div>
 
       {recommended.length > 0 && (

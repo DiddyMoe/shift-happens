@@ -1,22 +1,17 @@
-import { onAppEvent } from "../lib/appEvents";
 import { readPreference, writePreference } from "../lib/preferences";
 import type { PeriodWeeks } from "../lib/periods";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
-  applyMultiWeekLayout,
-  applyShiftCardStyle,
   rememberBoardDensity,
   rememberedBoardDensity,
-  rememberedMultiWeekLayout,
-  rememberedShiftCardStyle,
   type BoardDensity,
-  type MultiWeekLayout,
-  type ShiftCardStyle,
 } from "../lib/theme";
 
 export type BoardView = "employees" | "positions" | "handoff" | "fairness";
 export type BoardHorizon = "1w" | "2w" | "4w" | "6w";
 export type BoardQuickFilter = "all" | "open" | "issues";
+export type BoardLens =
+  "shifts" | "fatigue" | "coverage" | "hours" | "preferences";
 
 const horizonWeeks = {
   "1w": 1,
@@ -41,7 +36,7 @@ function usePreference<T extends string | boolean>(
 }
 
 /** The same object until a preference changes, so the memoized board can skip
- * renders that do not concern it. */
+ * renders that do not concern it. Keeps all 4 viewports: 1W, 2W, 4W, and 6W. */
 export function useBoardPreferences(opensShift: boolean) {
   const [view, setView, showView] = usePreference<BoardView>(
     "shifthappens.boardView",
@@ -52,7 +47,6 @@ export function useBoardPreferences(opensShift: boolean) {
         ? value
         : "employees",
   );
-  // Fairness has no shifts in it. The next visit starts there again.
   const showShifts = useCallback(
     () => showView((shown) => (shown === "fairness" ? "employees" : shown)),
     [showView],
@@ -66,38 +60,45 @@ export function useBoardPreferences(opensShift: boolean) {
     "shifthappens.showAvailabilityOverlay",
     (value) => value === "1",
   );
-  const [fatigueLens, setFatigueLens] = usePreference(
-    "shifthappens.fatigueLens",
+  const [boardLens, setBoardLensRaw] = usePreference<BoardLens>(
+    "shifthappens.boardLens",
+    (value) =>
+      value === "fatigue" ||
+      value === "coverage" ||
+      value === "hours" ||
+      value === "preferences"
+        ? value
+        : "shifts",
+  );
+  const [focusContext, setFocusContext] = usePreference(
+    "shifthappens.focusContext",
     (value) => value === "1",
   );
-  // Legend starts hidden to reclaim vertical board space; toggleable in Display ▾.
   const [showLegend, setShowLegend] = usePreference(
     "shifthappens.showBoardLegend",
     (value) => value === "1",
   );
-  // The new layout's bottom row counts the whole day, or each time of day.
   const [fillByTime, setFillByTime] = usePreference(
     "shifthappens.boardFilledByTime",
     (value) => value === "1",
   );
-  // Set from the board's toolbar or, in the new layout, from the "⋯" menu
-  // outside the board. They last until the workspace closes.
   const [quickFilter, setQuickFilter] = useState<BoardQuickFilter>("all");
   const [hideEmpty, setHideEmpty] = useState(false);
   const [density, showDensity] = useState(rememberedBoardDensity);
-  const [cardStyle, showCardStyle] = useState(rememberedShiftCardStyle);
-  const [multiWeekLayout, showMultiWeekLayout] = useState(
-    rememberedMultiWeekLayout,
-  );
 
-  useEffect(() => {
-    const offCards = onAppEvent("shift-cards", showCardStyle);
-    const offLayout = onAppEvent("multi-week-layout", showMultiWeekLayout);
-    return () => {
-      offCards();
-      offLayout();
-    };
-  }, []);
+  const fatigueLens = boardLens === "fatigue";
+  const setFatigueLens = useCallback(
+    (on: boolean) => setBoardLensRaw(on ? "fatigue" : "shifts"),
+    [setBoardLensRaw],
+  );
+  // Coverage lens expands Day/Eve/Night bands transiently via effectiveBands
+  // without mutating the user's persisted fillByTime preference.
+  const setBoardLens = useCallback(
+    (next: BoardLens) => {
+      setBoardLensRaw(next);
+    },
+    [setBoardLensRaw],
+  );
 
   const setWeeks = useCallback(
     (weeks: PeriodWeeks) => setHorizon(`${weeks}w`),
@@ -106,14 +107,6 @@ export function useBoardPreferences(opensShift: boolean) {
   const setDensity = useCallback((next: BoardDensity) => {
     showDensity(next);
     rememberBoardDensity(next);
-  }, []);
-  const setCardStyle = useCallback((next: ShiftCardStyle) => {
-    showCardStyle(next);
-    applyShiftCardStyle(next);
-  }, []);
-  const setMultiWeekLayout = useCallback((next: MultiWeekLayout) => {
-    showMultiWeekLayout(next);
-    applyMultiWeekLayout(next);
   }, []);
 
   return useMemo(
@@ -133,16 +126,16 @@ export function useBoardPreferences(opensShift: boolean) {
       setFillByTime,
       showOverlay,
       setShowOverlay,
+      boardLens,
+      setBoardLens,
       fatigueLens,
       setFatigueLens,
+      focusContext,
+      setFocusContext,
       showLegend,
       setShowLegend,
       density,
       setDensity,
-      cardStyle,
-      setCardStyle,
-      multiWeekLayout,
-      setMultiWeekLayout,
     }),
     [
       view,
@@ -159,16 +152,18 @@ export function useBoardPreferences(opensShift: boolean) {
       setFillByTime,
       showOverlay,
       setShowOverlay,
+      boardLens,
+      setBoardLens,
       fatigueLens,
       setFatigueLens,
+      focusContext,
+      setFocusContext,
       showLegend,
       setShowLegend,
       density,
       setDensity,
-      cardStyle,
-      setCardStyle,
-      multiWeekLayout,
-      setMultiWeekLayout,
     ],
   );
 }
+
+export type BoardPreferences = ReturnType<typeof useBoardPreferences>;
