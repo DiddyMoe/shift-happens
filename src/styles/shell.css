@@ -573,6 +573,14 @@
   .startup-recovery-stack > .startup-card {
     width: 100%;
   }
+  .startup-recovery-stack > .startup-card .fluent-card {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .startup-recovery-stack > .startup-card .fluent-card-body {
+    padding: 0;
+  }
   .startup-recovery-stack > .page,
   .startup-recovery-stack > .section {
     padding: 20px 24px;

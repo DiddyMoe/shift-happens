@@ -1,5 +1,5 @@
 import { useCommandQuery } from "./hooks/useCommandQuery";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { App } from "./App";
 import { Backup, RestoreSection } from "./Backup";
 import { CopyButton } from "./components/CopyPath";
@@ -37,11 +37,18 @@ export function StartupGate() {
   );
   const report = created ?? currentData;
   const [showLoading, setShowLoading] = useState(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     if (report || error) return;
     const timer = window.setTimeout(() => setShowLoading(true), 120);
     return () => window.clearTimeout(timer);
+  }, [report, error]);
+
+  useEffect(() => {
+    if ((report && !report.ready && !report.needs_creation) || error) {
+      titleRef.current?.focus();
+    }
   }, [report, error]);
 
   // Deduplicate reasons that repeat the top-level classification label.
@@ -83,8 +90,8 @@ export function StartupGate() {
       <FirstLaunch
         report={report}
         onCreated={(next) => {
-          // A new workspace has nothing in its Inbox yet.
-          if (next.ready) void navigate("/", { replace: true });
+          // Open on Inbox so SetupCard and the guided checklist lead next steps cleanly.
+          if (next.ready) void navigate("/inbox", { replace: true });
           setCreated(next);
         }}
       />
@@ -100,11 +107,10 @@ export function StartupGate() {
               <img src="./icon.svg" alt="" width="30" height="30" />
               <p className="brand-name">Shift Happens</p>
             </div>
-            {(report || error) && (
-              <span className="tag tag-danger">Paused</span>
-            )}
+            {report && <span className="tag tag-danger">Paused</span>}
+            {!report && error && <span className="tag tag-danger">Error</span>}
           </div>
-          <h1 id="startup-title">
+          <h1 id="startup-title" ref={titleRef} tabIndex={-1}>
             {report || error
               ? "Shift Happens couldn't open your workspace"
               : "Opening Shift Happens…"}
@@ -181,13 +187,35 @@ export function StartupGate() {
               </dl>
               <p className="fine-print rule-top">
                 Shift Happens paused so your existing data would not be
-                modified. You can save a safety copy or restore from a previous
-                backup below, or close the app and share these details with IT
-                support.
+                modified. Follow the recovery steps below: save a safety copy
+                first, restore from a verified backup, or copy support details
+                for IT.
               </p>
+              {report.warnings.map((warning, index) => (
+                <p className="notice notice-warn" key={index}>
+                  {warning.message}
+                </p>
+              ))}
+              {!report.preservation_available && (
+                <p className="fine-print">
+                  Safety copy unavailable:{" "}
+                  {report.preservation_unavailable_reason}
+                </p>
+              )}
               <div className="startup-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={(event) => {
+                    focusNearestHeading(event);
+                    setShowLoading(true);
+                    reload();
+                  }}
+                >
+                  Retry opening workspace
+                </button>
                 <CopyButton
-                  label="Copy support info"
+                  label="Step 3 · Copy IT support bundle"
                   copied="Support info copied"
                   text={[
                     `Shift Happens ${report.version}`,
@@ -206,34 +234,35 @@ export function StartupGate() {
                     .join("\n")}
                 />
               </div>
-              {report.warnings.map((warning, index) => (
-                <p className="notice notice-warn" key={index}>
-                  {warning.message}
-                </p>
-              ))}
-              {!report.preservation_available && (
-                <p className="fine-print">
-                  Safety copy unavailable:{" "}
-                  {report.preservation_unavailable_reason}
-                </p>
-              )}
             </>
           )}
         </section>
         {report?.preservation_available && (
-          <Backup
-            preservationFilename={
-              report.preservation_filename ??
-              "shift-happens-preservation.sqlite"
-            }
-          />
+          <div className="startup-step-wrap">
+            <span className="startup-step-badge">
+              Step 1 · Save a safety copy
+            </span>
+            <Backup
+              preservationFilename={
+                report.preservation_filename ??
+                "shift-happens-preservation.sqlite"
+              }
+            />
+          </div>
         )}
         {report && report.database_path !== null && (
-          <RestoreSection
-            blocked
-            outcome={report.restore}
-            preservationFirst={report.preservation_available}
-          />
+          <div className="startup-step-wrap">
+            <span className="startup-step-badge">
+              {report.preservation_available
+                ? "Step 2 · Restore a verified backup"
+                : "Step 1 · Restore a verified backup"}
+            </span>
+            <RestoreSection
+              blocked
+              outcome={report.restore}
+              preservationFirst={report.preservation_available}
+            />
+          </div>
         )}
       </div>
     </main>
