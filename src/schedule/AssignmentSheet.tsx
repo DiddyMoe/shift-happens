@@ -668,24 +668,39 @@ export function AssignmentSheet({
           >
             <div className="as-notes-head">
               <h3>Shift notes</h3>
-              <span
-                className={!notesDirty && savedNotes ? "is-saved" : undefined}
-                aria-live="polite"
-              >
-                {row.locked
-                  ? notesDirty
-                    ? "Unlock to save"
-                    : "Locked"
-                  : noteInvalid
-                    ? "Too long to save"
-                    : notesDirty
-                      ? !busy && noteFailed
-                        ? "Not saved"
-                        : "Saving…"
-                      : savedNotes
-                        ? "✓ Saved · Ctrl+Z to undo"
-                        : "Auto-saves"}
-              </span>
+              <div className="cluster" style={{ gap: 6 }}>
+                {notesDirty && !noteInvalid && !row.locked && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={notesDisabled}
+                    onClick={() => {
+                      setTypedNotes(null);
+                      onNotesBlur(null);
+                    }}
+                  >
+                    Save note
+                  </button>
+                )}
+                <span
+                  className={!notesDirty && savedNotes ? "is-saved" : undefined}
+                  aria-live="polite"
+                >
+                  {row.locked
+                    ? notesDirty
+                      ? "Unlock to save"
+                      : "Locked"
+                    : noteInvalid
+                      ? "Too long to save"
+                      : notesDirty
+                        ? !busy && noteFailed
+                          ? "Not saved"
+                          : "Unsaved"
+                        : savedNotes
+                          ? "✓ Saved · Ctrl+Z to undo"
+                          : "Auto-saves"}
+                </span>
+              </div>
             </div>
             <NotesInput
               label="Shift notes"
