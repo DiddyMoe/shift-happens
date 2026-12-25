@@ -3,8 +3,27 @@ import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { announce, useAnnouncement } from "../lib/announce";
 import type { AssignmentIndex } from "../lib/board";
 import { hoursChange, type RankedCandidate } from "../lib/candidateRanking";
+import type { Employee } from "../lib/employees";
 import { capitalize, plural } from "../lib/text";
 import type { Reply } from "./calls";
+
+/** Surfaces an optional phone, pager, or extension line already in staff notes. */
+function extractContactNote(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  for (const rawLine of notes.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (
+      /^(?:tel|phone|cell|mobile|pager|ext|contact)\s*[:#-]/i.test(line) ||
+      /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|(?:ext|x)\.?\s*\d{2,6}/i.test(
+        line,
+      )
+    ) {
+      return line.length > 56 ? `${line.slice(0, 55)}…` : line;
+    }
+  }
+  return null;
+}
 
 const PAGE_SIZE = 50;
 const replyLabel: Record<Reply, string> = {
@@ -19,6 +38,8 @@ type Answer = "yes" | Reply;
 export function CallList({
   ranked,
   position,
+  shiftWhen,
+  employeesById,
   answers,
   busy,
   checking,
@@ -28,6 +49,8 @@ export function CallList({
 }: {
   ranked: readonly RankedCandidate[];
   position: string;
+  shiftWhen?: string | undefined;
+  employeesById?: ReadonlyMap<string, Employee> | undefined;
   answers: ReadonlyMap<string, Reply>;
   /** A change is saving. */
   busy: boolean;
@@ -40,9 +63,40 @@ export function CallList({
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [showsOff, setShowsOff] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyFailedId, setCopyFailedId] = useState<string | null>(null);
+  const [copiedBatch, setCopiedBatch] = useState<"ok" | "fail" | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   const focusAfterRender = useFocusAfterRender();
+
+  function copyOutreach(person: RankedCandidate) {
+    const firstName = person.name.split(/\s+/)[0] || person.name;
+    const whenPart = shiftWhen ? ` on ${shiftWhen.replace(/\.$/, "")}` : "";
+    const msg = `Hi ${firstName}, could you cover ${position}${whenPart}? Please let me know if that works.`;
+    if (!navigator.clipboard?.writeText) {
+      setCopyFailedId(person.employeeId);
+      announce("Clipboard is unavailable in this window.", "assertive");
+      return;
+    }
+    void navigator.clipboard
+      .writeText(msg)
+      .then(() => {
+        setCopyFailedId(null);
+        setCopiedId(person.employeeId);
+        announce(`Copied outreach message for ${person.name}.`);
+        window.setTimeout(() => {
+          setCopiedId((cur) => (cur === person.employeeId ? null : cur));
+        }, 1800);
+      })
+      .catch(() => {
+        setCopyFailedId(person.employeeId);
+        announce("Could not copy message to clipboard.", "assertive");
+        window.setTimeout(() => {
+          setCopyFailedId((cur) => (cur === person.employeeId ? null : cur));
+        }, 2400);
+      });
+  }
 
   const [open, off] = useMemo(
     () => [
@@ -67,6 +121,44 @@ export function CallList({
     );
   const next = upNext(null);
   const waiting = busy || checking;
+  const callable = open.filter((r) => r.assignable);
+  let noAnswerCount = 0;
+  let declinedCount = 0;
+  for (const r of callable) {
+    const a = answers.get(r.employeeId);
+    if (a === "no_answer") noAnswerCount += 1;
+    else if (a === "no") declinedCount += 1;
+  }
+  const calledCount = noAnswerCount + declinedCount;
+  const topUncalled = callable
+    .filter((r) => !answers.has(r.employeeId))
+    .slice(0, 3);
+
+  function copyTopThree() {
+    if (!topUncalled.length) return;
+    const whenPart = shiftWhen ? ` on ${shiftWhen.replace(/\.$/, "")}` : "";
+    const names = topUncalled
+      .map((p) => p.name.split(/\s+/)[0] || p.name)
+      .join(", ");
+    const msg = `Hi ${names} — we have an open ${position} shift${whenPart}. Reply if you are able to pick it up.`;
+    if (!navigator.clipboard?.writeText) {
+      setCopiedBatch("fail");
+      announce("Clipboard is unavailable in this window.", "assertive");
+      return;
+    }
+    void navigator.clipboard
+      .writeText(msg)
+      .then(() => {
+        setCopiedBatch("ok");
+        announce(`Copied outreach message for ${topUncalled.length} staff.`);
+        window.setTimeout(() => setCopiedBatch(null), 2000);
+      })
+      .catch(() => {
+        setCopiedBatch("fail");
+        announce("Could not copy message to clipboard.", "assertive");
+        window.setTimeout(() => setCopiedBatch(null), 2400);
+      });
+  }
 
   const emptyText = !ranked.length
     ? "No other employees are available."
@@ -113,6 +205,44 @@ export function CallList({
 
   return (
     <>
+      {callable.length > 0 && (
+        <div
+          className="co-progress-box"
+          role="region"
+          aria-label="Outreach progress"
+        >
+          <div className="co-progress-top">
+            <span className="fine-print">
+              <strong>
+                {calledCount}/{callable.length} called
+              </strong>
+              {noAnswerCount > 0 ? ` · ${noAnswerCount} no answer` : ""}
+              {declinedCount > 0 ? ` · ${declinedCount} declined` : ""}
+            </span>
+            {topUncalled.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={copyTopThree}
+                title={`Copy one text message for ${topUncalled.map((p) => p.name).join(", ")}`}
+              >
+                {copiedBatch === "ok"
+                  ? "Copied top 3"
+                  : copiedBatch === "fail"
+                    ? "Copy failed"
+                    : `Copy top ${topUncalled.length} text`}
+              </button>
+            )}
+          </div>
+          <div className="co-progress-track" aria-hidden="true">
+            <span
+              style={{
+                width: `${Math.round((calledCount / callable.length) * 100)}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
       <div className="co-find">
         <input
           ref={searchBox}
@@ -142,6 +272,9 @@ export function CallList({
           const { employeeId, name, assignable } = r;
           const answer = answers.get(employeeId);
           const isNext = r === next;
+          const contact = extractContactNote(
+            employeesById?.get(employeeId)?.notes,
+          );
           return (
             <li
               key={employeeId}
@@ -151,8 +284,26 @@ export function CallList({
               }
             >
               <div>
-                <b>{name}</b>
+                <div className="co-person-head">
+                  <b>{name}</b>
+                  {r.clash ? (
+                    <span className="tag tag-danger">Double shift</span>
+                  ) : r.tone === "ready" ? (
+                    <span className="tag tag-ok">Clean</span>
+                  ) : r.tone === "caution" ? (
+                    r.reasons.slice(0, 2).map((reason) => (
+                      <span
+                        key={reason.tag}
+                        className="tag tag-warn"
+                        title={reason.text}
+                      >
+                        {reason.tag}
+                      </span>
+                    ))
+                  ) : null}
+                </div>
                 <small>{capitalize(r.summary)}</small>
+                {contact && <span className="co-contact">{contact}</span>}
               </div>
               <span
                 className="co-hours"
@@ -204,6 +355,18 @@ export function CallList({
                       {replyLabel[value]}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className="btn btn-quiet co-copy-btn"
+                    title={`Copy outreach text message for ${name}`}
+                    onClick={() => copyOutreach(r)}
+                  >
+                    {copyFailedId === employeeId
+                      ? "Copy failed"
+                      : copiedId === employeeId
+                        ? "Copied"
+                        : "Copy text"}
+                  </button>
                 </div>
               )}
             </li>

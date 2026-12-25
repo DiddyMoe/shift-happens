@@ -5,6 +5,7 @@ use crate::{
     employees::read_employee,
     entry_intervals::EntryShape,
     error::{AppError, AppResult, CommandResult, ErrorCode},
+    local_values::LocalDateTime,
     metadata::{
         MetadataClock, advance_source_metadata, check_revision, clock_timestamp, verify_metadata,
     },
@@ -648,6 +649,90 @@ async fn write_pto(
     }
     Ok(())
 }
+/// A continuous civil interval, unlike the repeated daily hours in a PTO entry.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallOff {
+    pub employee_id: String,
+    pub start: String,
+    pub end: String,
+}
+
+impl CallOff {
+    pub(crate) async fn record(
+        self,
+        tx: &mut Transaction<'_, Sqlite>,
+        clock: &dyn MetadataClock,
+        shift: &crate::schedule_assignments::Assignment,
+    ) -> AppResult<()> {
+        let start = LocalDateTime::parse(&self.start)?;
+        let end = LocalDateTime::parse(&self.end)?;
+        if start >= end
+            || !self.start.ends_with(":00")
+            || !self.end.ends_with(":00")
+            || self.start >= shift.structure.actual_end_datetime
+            || self.end <= shift.structure.actual_start_datetime
+            || shift
+                .editable
+                .assigned_employee_id
+                .as_ref()
+                .is_some_and(|id| id != &self.employee_id)
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidInterval,
+                "Choose an absence that covers this employee's shift.",
+            ));
+        }
+        let hhmm = |value: &str| value[11..16].replace(':', "");
+        let from = hhmm(&self.start);
+        let to = hhmm(&self.end);
+        let mut first = start.date();
+        let last = end.date();
+        // A short overnight fits one entry. Longer absences need at most
+        // two partial days and one inclusive run of full days.
+        let mut spans = Vec::new();
+        if first == last || (last.days_since(first) == 1 && to < from) {
+            spans.push((first, first, Some(from), Some(to)));
+        } else {
+            if from != "0000" {
+                spans.push((first, first, Some(from), Some("0000".into())));
+                first = first.add_days(1)?;
+            }
+            if first < last {
+                spans.push((first, last.subtract_days(1)?, None, None));
+            }
+            if to != "0000" {
+                spans.push((last, last, Some("0000".into()), Some(to)));
+            }
+        }
+        for (first, last, start_time, end_time) in spans {
+            let entry = PtoData {
+                employee_id: self.employee_id.clone(),
+                start_date: first.format(),
+                end_date: last.format(),
+                is_full_day: start_time.is_none(),
+                start_time,
+                end_time,
+                active_status: ActiveStatus::Active,
+                status: PtoStatus::Approved,
+                notes: Some("Sick leave recorded during call-off".into()),
+            };
+            // Covering another shift of the same absence reuses the approval.
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pto_entries WHERE employee_id=? AND archived_at IS NULL
+                 AND active_status='active' AND status='approved' AND start_date=? AND end_date=?
+                 AND is_full_day=? AND start_time IS ? AND end_time IS ?)"
+            ).bind(&entry.employee_id).bind(&entry.start_date).bind(&entry.end_date)
+            .bind(entry.is_full_day).bind(&entry.start_time).bind(&entry.end_time)
+            .fetch_one(&mut **tx).await?;
+            if !exists {
+                insert_pto(tx, clock, entry).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub async fn create_pto(
     pool: &SqlitePool,
     clock: &dyn MetadataClock,

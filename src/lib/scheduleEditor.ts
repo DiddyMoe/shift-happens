@@ -110,6 +110,7 @@ export interface PairLeg {
 }
 /** Assigns two shifts as one change: one confirmation, one undo. */
 export interface PairRequest {
+  readonly call_off?: CallOffWindow | undefined;
   readonly schedule_id: string;
   readonly expected_schedule_revision: number;
   readonly first: PairLeg;

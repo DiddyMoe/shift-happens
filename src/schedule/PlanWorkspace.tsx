@@ -1806,7 +1806,23 @@ export function PlanWorkspace({
         schedule={detail.schedule}
         policy={detail.policy}
         busy={disabled}
-        onEdit={(row, action, shown) => editFor(row, action, false, shown)}
+        onEdit={(row, action, shown, window) =>
+          editFor(row, action, false, shown, window)
+        }
+        onApplyDomino={(targetRow, chain, window) =>
+          applyDominoChain(
+            targetRow,
+            chain.empAId,
+            chain.shiftA,
+            chain.empBId,
+            chain.cover.candidate.warnings
+              .map((w) => w.code)
+              .filter(
+                (c) => c !== "source_employee_minimum_shortfall_worsened",
+              ),
+            window,
+          )
+        }
         onReload={reload}
         onClose={closeCallOff}
         onReview={(a) => {

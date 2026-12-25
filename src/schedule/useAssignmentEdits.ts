@@ -21,6 +21,7 @@ import {
   replayAssignment,
   swapAssignments,
   type ActionRequest,
+  type CallOffWindow,
   type AddShiftRequest,
   type EditorAction,
   type EditorOutcome,
@@ -232,6 +233,11 @@ export function useAssignmentEdits({
           message: made
             ? [
                 describeEdit(command, result.data, plan),
+                ...("call_off" in command.request && command.request.call_off
+                  ? [
+                      "Sick time off is approved. Manage the absence in Time off.",
+                    ]
+                  : []),
                 ...(command.kind === "add" && plan.history.undo
                   ? ["Changes before it can’t be undone any more."]
                   : []),
@@ -422,6 +428,7 @@ export function useAssignmentEdits({
     advance = false,
     /** Ids of the warnings shown before the click. Any other one asks. */
     shown: readonly string[] | null = null,
+    callOff?: CallOffWindow,
   ) {
     if (!schedule) return;
     void submit(
@@ -431,6 +438,7 @@ export function useAssignmentEdits({
         request: {
           schedule_id: schedule.id,
           assignment_id: targetRow.id,
+          call_off: callOff,
           expected_assignment_revision: targetRow.revision,
           expected_schedule_revision: schedule.revision,
           action,
@@ -637,12 +645,14 @@ export function useAssignmentEdits({
     empBId: string,
     /** Codes of the warnings shown before the click. Any other one asks. */
     shown: readonly string[] | null = null,
+    callOff?: CallOffWindow,
   ) {
     if (!schedule || target.id === shiftA.id) return;
     void submit(
       {
         kind: "pair",
         request: {
+          call_off: callOff,
           schedule_id: schedule.id,
           expected_schedule_revision: schedule.revision,
           first: {

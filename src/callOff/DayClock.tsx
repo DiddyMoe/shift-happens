@@ -41,6 +41,7 @@ export function DayClock({
   position,
   absentName,
   nameOf,
+  onSelectShift,
 }: {
   gap: DayGap;
   targetId: string;
@@ -48,6 +49,7 @@ export function DayClock({
   absentName: string;
   /** What a sentence calls whoever has a shift. */
   nameOf: (shift: Assignment) => string;
+  onSelectShift?: ((shift: Assignment) => void) | undefined;
 }) {
   const { axis, lanes, steps, thin, covered } = gap;
   const box = useRef<HTMLDivElement>(null);
@@ -108,13 +110,9 @@ export function DayClock({
       .join(", ");
     const isNarrow = carried && (visibleEnd - visibleStart) / length <= 0.12;
     const room = ((bars[index + 1]?.start ?? axis.end) - visibleEnd) / length;
-    const drawn = (
-      <span
-        key={shift.id}
-        className={`clock-bar co-bar ${timeOfDayClass[timeOfDayOf(shift)]}${empty ? " is-open" : ""}${carried ? " is-carried" : ""}${target && !empty ? " is-marked" : ""}`}
-        style={place(visibleStart, visibleEnd)}
-        title={text}
-      >
+    const barClass = `clock-bar co-bar ${timeOfDayClass[timeOfDayOf(shift)]}${empty ? " is-open" : ""}${carried ? " is-carried" : ""}${target && !empty ? " is-marked" : ""}${!carried && onSelectShift ? " is-clickable" : ""}`;
+    const barContent = (
+      <>
         <span className="visually-hidden">{text}</span>
         {!isNarrow && (
           <span className="co-bar-text" aria-hidden="true">
@@ -123,8 +121,30 @@ export function DayClock({
             {was && <em>{was}</em>}
           </span>
         )}
-      </span>
+      </>
     );
+    const drawn =
+      !carried && onSelectShift ? (
+        <button
+          key={shift.id}
+          type="button"
+          className={barClass}
+          style={place(visibleStart, visibleEnd)}
+          title={`${text} · Click to inspect shift`}
+          onClick={() => onSelectShift(shift)}
+        >
+          {barContent}
+        </button>
+      ) : (
+        <span
+          key={shift.id}
+          className={barClass}
+          style={place(visibleStart, visibleEnd)}
+          title={text}
+        >
+          {barContent}
+        </span>
+      );
     // The end of last night is too short to write in, so it is named beside it.
     if (!isNarrow || start >= axis.start || empty || room < 0.2) return drawn;
     return (

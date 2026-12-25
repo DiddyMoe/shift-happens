@@ -55,7 +55,10 @@ still typing saves by itself, and the window then closes without an answer.
   - **Check:** **N to check** opens all findings, grouped by cause. One finding
     can involve two shifts, and a shift can have several findings.
   - **Call-off:** Open it above the board, or right-click a shift, to see the
-    day without one person and who to call, in order.
+    day without one person and who to call, in order. Select **Also record
+    approved sick time off** to save the absence with the shift change.
+    Undo leaves the approval in place. To put the employee back on the shift,
+    first change the approval in **Time off**.
   - **Handoff and Fairness:** See who hands over to whom on one 0700 to 0700
     clock, or compare everyone's hours, weekends, evenings and nights.
   - **Review and finalize:** Decide what is left and lock the schedule. Select

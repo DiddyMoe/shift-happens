@@ -61,11 +61,28 @@ export function WhoIsOut({
 }) {
   const { rows, byPerson, findRosterIds } = roster;
   const [search, setSearch] = useState("");
+  const [pickedDate, setPickedDate] = useState("");
   const [allOf, setAllOf] = useState<string | null>(null);
   const view = useRef<HTMLElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const today = now.slice(0, 10);
   const days = useMemo(() => nextWorkingDays(rows, now), [rows, now]);
+  const pickedShifts = useMemo(
+    () =>
+      pickedDate
+        ? rows.filter(
+            (r) =>
+              r.schedule_date === pickedDate &&
+              !r.open_shift &&
+              r.assigned_employee_id,
+          )
+        : [],
+    [rows, pickedDate],
+  );
+  const dateBounds = useMemo(() => {
+    if (!rows.length) return { min: undefined, max: undefined };
+    return { min: rows[0]!.schedule_date, max: rows.at(-1)!.schedule_date };
+  }, [rows]);
   const found = useMemo(() => {
     const ids = findRosterIds(search);
     return ids && [...ids];
@@ -119,22 +136,56 @@ export function WhoIsOut({
         <p className="muted">This schedule has no assigned shifts.</p>
       ) : (
         <>
-          <input
-            type="search"
-            placeholder="Find anyone by name"
-            aria-label="Find who is out"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setAllOf(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key !== "Escape" || !search) return;
-              e.preventDefault();
-              setSearch("");
-            }}
-          />
-          {!found ? (
+          <div className="co-start-tools">
+            <input
+              type="search"
+              placeholder="Find anyone by name"
+              aria-label="Find who is out"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setAllOf(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape" || !search) return;
+                e.preventDefault();
+                setSearch("");
+              }}
+            />
+            <label className="co-date-jump">
+              <span>Jump to date</span>
+              <input
+                type="date"
+                min={dateBounds.min}
+                max={dateBounds.max}
+                value={pickedDate}
+                onChange={(e) => setPickedDate(e.target.value)}
+              />
+            </label>
+            {pickedDate && (
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => setPickedDate("")}
+              >
+                Show upcoming
+              </button>
+            )}
+          </div>
+          {pickedDate && !found ? (
+            <section>
+              <h3>{dayTitle(pickedDate)}</h3>
+              {pickedShifts.length > 0 ? (
+                <div className="co-cards">
+                  {pickedShifts.map((shift) => (
+                    <ShiftCard key={shift.id} shift={shift} onPick={onPick} />
+                  ))}
+                </div>
+              ) : (
+                <p className="muted">No assigned shifts on this date.</p>
+              )}
+            </section>
+          ) : !found ? (
             days.map((day) => (
               <section key={`${day.date}${day.running ? " running" : ""}`}>
                 <h3>{dayName(day)}</h3>

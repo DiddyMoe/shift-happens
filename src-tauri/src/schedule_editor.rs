@@ -79,6 +79,7 @@ fn require_employee_id(employee_id: &str) -> AppResult<()> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRequest {
+    pub call_off: Option<crate::availability_pto::CallOff>,
     pub schedule_id: String,
     pub assignment_id: String,
     pub expected_assignment_revision: i64,
@@ -109,6 +110,7 @@ pub struct PairLeg {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairRequest {
+    pub call_off: Option<crate::availability_pto::CallOff>,
     pub schedule_id: String,
     pub expected_schedule_revision: i64,
     pub first: PairLeg,
@@ -471,6 +473,9 @@ pub async fn edit(
             ));
         }
         let analysis = if let EditableTarget::Employee(employee) = &target {
+            if let Some(absence) = request.call_off {
+                absence.record(&mut tx, clock, &row).await?;
+            }
             let replacement = match employee {
                 EmployeeTarget::Assign(id) => Some(id.as_str()),
                 EmployeeTarget::Open => None,
@@ -694,6 +699,7 @@ pub async fn edit_pair(
             expected_schedule_revision,
             first: ref first_leg,
             second: ref second_leg,
+            call_off,
             acknowledged_warning_ids,
         } = request;
         if first_leg.assignment_id == second_leg.assignment_id {
@@ -754,6 +760,9 @@ pub async fn edit_pair(
             ));
         }
 
+        if let Some(absence) = call_off {
+            absence.record(&mut tx, clock, &first).await?;
+        }
         let analysis = analyze_change(
             &mut tx,
             &schedule,
