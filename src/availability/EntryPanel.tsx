@@ -21,14 +21,23 @@ import {
   type AvailabilityType,
   type Entry,
   type EntryFilters,
+  type PtoEntry,
   type PtoStatus,
 } from "../lib/availabilityPto";
+import { desktopInvoke, readCommandResult } from "../lib/ipc";
+import { positionLabel } from "../lib/board";
 import type { Employee } from "../lib/employees";
 import { displayFriendlyDate } from "../lib/localDate";
 import { isActive } from "../lib/records";
+import { plural } from "../lib/text";
 import { rangeText } from "../inbox/words";
 import { useAnnouncement } from "../lib/announce";
-import { HowItWorks, LoadError, RecordFeedback } from "../RecordControls";
+import {
+  Confirmation,
+  HowItWorks,
+  LoadError,
+  RecordFeedback,
+} from "../RecordControls";
 import { EntryEditor } from "./EntryEditor";
 import { newEntry, useEntryEditor, usePtoDecision } from "./useEntryEditor";
 
@@ -94,12 +103,59 @@ export const EntryPanel = memo(function EntryPanel({
     });
   useOtherScreenChanges(entries.reload);
   const [edited, setEdited] = useState<Entry | null>(null);
+  const [checkingApproveId, setCheckingApproveId] = useState<string | null>(
+    null,
+  );
+  const [approveWarning, setApproveWarning] = useState<{
+    row: PtoEntry;
+    employeeName: string;
+    shifts: readonly {
+      id: string;
+      actual_start_datetime: string;
+      position_name_snapshot: string;
+      position_display_snapshot: string | null;
+      position_seed_key_snapshot: string | null;
+      coverage_required_count_snapshot: number;
+      coverage_slot_index_snapshot: number;
+    }[];
+  } | null>(null);
   const editor = useEntryEditor((entry) => {
     if (entry) setEdited(entry);
     entries.reload();
   });
   const { draft, busy, feedback, setFeedback, setConfirmation } = editor;
   const decision = usePtoDecision(editor.run, entries.reload);
+  async function approveWithCheck(row: PtoEntry, name: string) {
+    setCheckingApproveId(row.id);
+    try {
+      const review = readCommandResult(
+        await desktopInvoke<{
+          shifts: {
+            id: string;
+            actual_start_datetime: string;
+            position_name_snapshot: string;
+            position_display_snapshot: string | null;
+            position_seed_key_snapshot: string | null;
+            coverage_required_count_snapshot: number;
+            coverage_slot_index_snapshot: number;
+          }[];
+        }>("get_pto_impact", {
+          request: { ...entryData(row), status: "approved", notes: null },
+          editedId: row.id,
+        }),
+      );
+      if (review.shifts.length > 0) {
+        setApproveWarning({ row, employeeName: name, shifts: review.shifts });
+        return;
+      }
+      decision.decide(row, "approved", name, null);
+    } catch {
+      // If impact lookup fails, open the full review drawer so conflicts stay visible.
+      choose(row);
+    } finally {
+      setCheckingApproveId(null);
+    }
+  }
   const lastDecision = decision.last;
   // Once the editor changes the entry again, the decision can't be undone.
   if (
@@ -507,13 +563,15 @@ export const EntryPanel = memo(function EntryPanel({
                           <button
                             className="btn btn-sm btn-primary"
                             type="button"
-                            disabled={busy}
+                            disabled={busy || checkingApproveId !== null}
                             onClick={(e) => {
                               rememberPress(e, row.id, index);
-                              decision.decide(row, "approved", name, null);
+                              void approveWithCheck(row, name);
                             }}
                           >
-                            Approve
+                            {checkingApproveId === row.id
+                              ? "Checking…"
+                              : "Approve"}
                             <span className="visually-hidden">
                               {" "}
                               time off for {name}
@@ -570,6 +628,37 @@ export const EntryPanel = memo(function EntryPanel({
       )}
       {paginationBar}
       <EntryEditor editor={editor} employees={employees} />
+      {approveWarning && (
+        <Confirmation
+          title={`Approve time off with ${plural(approveWarning.shifts.length, "scheduled shift")}?`}
+          confirmLabel="Approve anyway"
+          busyLabel="Approving…"
+          busy={busy}
+          onConfirm={() => {
+            const target = approveWarning;
+            setApproveWarning(null);
+            decision.decide(target.row, "approved", target.employeeName, null);
+          }}
+          onCancel={() => setApproveWarning(null)}
+        >
+          <p>
+            <strong>{approveWarning.employeeName}</strong> is currently
+            scheduled on{" "}
+            {plural(approveWarning.shifts.length, "overlapping shift")}:{" "}
+            {approveWarning.shifts
+              .slice(0, 4)
+              .map(
+                (s) =>
+                  `${displayFriendlyDate(s.actual_start_datetime.slice(0, 10))} (${positionLabel(s)})`,
+              )
+              .join(", ")}
+            {approveWarning.shifts.length > 4
+              ? ` and ${approveWarning.shifts.length - 4} more`
+              : ""}
+            . You will need to cover those shifts on the board.
+          </p>
+        </Confirmation>
+      )}
     </section>
   );
 });

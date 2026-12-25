@@ -2,20 +2,25 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { rangeText } from "../inbox/words";
 import { entryKinds, type EntryKind } from "./entryKinds";
 
-/** What to add on the days just chosen, next to the pointer or the cell. */
+/** 1-click quick-save popover for chosen days, with an option to open the full
+ * drawer when partial hours, notes, or repeating patterns are needed. */
 export function AddChooser({
   name,
   from,
   to,
   at,
-  onChoose,
+  busy = false,
+  onQuickSave,
+  onChooseDetails,
   onClose,
 }: {
   name: string;
   from: string;
   to: string;
   at: { readonly x: number; readonly y: number };
-  onChoose: (kind: EntryKind) => void;
+  busy?: boolean;
+  onQuickSave: (kind: EntryKind) => void;
+  onChooseDetails: (kind: EntryKind) => void;
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -53,14 +58,14 @@ export function AddChooser({
         aria-modal="true"
         aria-labelledby="off-chooser-title"
         style={{
-          left: Math.max(12, Math.min(at.x, window.innerWidth - 312)),
-          top: Math.max(12, Math.min(at.y, window.innerHeight - 236)),
+          left: Math.max(12, Math.min(at.x, window.innerWidth - 332)),
+          top: Math.max(12, Math.min(at.y, window.innerHeight - 310)),
         }}
       >
         <header>
           <p id="off-chooser-title">
             <b>{name}</b>
-            <span>{rangeText(from, to)}</span>
+            <span>{rangeText(from, to)} · 1 click saves all-day</span>
           </p>
           <button
             type="button"
@@ -77,7 +82,8 @@ export function AddChooser({
               key={kind.label}
               type="button"
               className="off-chooser-kind"
-              onClick={() => onChoose(kind)}
+              disabled={busy}
+              onClick={() => onQuickSave(kind)}
             >
               <span
                 className={`off-swatch is-${kind.looks}`}
@@ -86,6 +92,16 @@ export function AddChooser({
               {kind.label}
             </button>
           ))}
+        </div>
+        <div className="off-chooser-foot">
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            disabled={busy}
+            onClick={() => onChooseDetails(entryKinds[0]!)}
+          >
+            Hours, notes or repeat…
+          </button>
         </div>
       </div>
     </>

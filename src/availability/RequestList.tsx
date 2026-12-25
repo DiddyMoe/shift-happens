@@ -21,6 +21,9 @@ export function RequestList({
   feedback,
   onReload,
   effectOf,
+  suggestionOf,
+  onJumpWindow,
+  onMoveWindow,
   scheduleHrefOf,
   selectedId,
   onSelect,
@@ -43,6 +46,12 @@ export function RequestList({
   onReload: () => void;
   /** What approving would do, or did. */
   effectOf: (row: RequestRow) => string;
+  /** Nearest conflict-free alternative span when approving would overlap shifts or coworkers. */
+  suggestionOf?: (
+    row: RequestRow,
+  ) => { start: string; end: string; label: string } | null;
+  onJumpWindow?: (row: RequestRow, start: string) => void;
+  onMoveWindow?: (row: RequestRow, start: string, end: string) => void;
   /** Where to move the shifts of an approved request, when there are any. */
   scheduleHrefOf: (row: RequestRow) => string | null;
   selectedId: string | null;
@@ -86,6 +95,8 @@ export function RequestList({
             const dates = rangeText(entry.start_date, entry.end_date);
             const about = `${employeeName}, ${dates}`;
             const href = scheduleHrefOf(row);
+            const suggestion =
+              status === "requested" ? (suggestionOf?.(row) ?? null) : null;
             const selected = entry.id === selectedId;
             return (
               <li
@@ -125,6 +136,30 @@ export function RequestList({
                   {effectOf(row)}{" "}
                   {href && <Link to={href}>Open the schedule</Link>}
                 </p>
+                {suggestion && (
+                  <div className="off-open-window-bar">
+                    <button
+                      type="button"
+                      className="off-open-window-chip"
+                      onClick={() => onJumpWindow?.(row, suggestion.start)}
+                    >
+                      <strong>Nearest open window:</strong> {suggestion.label}
+                    </button>
+                    {onMoveWindow && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        aria-disabled={busy}
+                        onClick={() => {
+                          if (!busy)
+                            onMoveWindow(row, suggestion.start, suggestion.end);
+                        }}
+                      >
+                        Move here
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="off-card-actions">
                   {status === "requested" ? (
                     <>

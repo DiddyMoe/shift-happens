@@ -45,7 +45,7 @@ const availabilityChipTone: Record<AvailabilityType, string> = {
   available: "is-ok",
   preferred: "is-neutral",
   unavailable: "is-block",
-  hard_block: "is-block",
+  hard_block: "is-hard-block",
 };
 
 const ptoChipTone: Record<PtoStatus, string> = {
@@ -66,6 +66,7 @@ export function EntryForm({
   onCancel,
   closeRequest,
   onArchive,
+  onKindChange,
 }: {
   noun: string;
   row: Entry | null;
@@ -81,6 +82,7 @@ export function EntryForm({
   onCancel: () => void;
   closeRequest: RefObject<(() => void) | null>;
   onArchive: (dirty: boolean) => void;
+  onKindChange?: ((kind: "availability" | "pto") => void) | undefined;
 }) {
   const [following, setFollowing] = useState(false);
   const [source, setSource] = useState(initial);
@@ -301,6 +303,41 @@ export function EntryForm({
         <fieldset className="form-section" disabled={busy || archived}>
           <legend>Details</legend>
           <div className="entry-details-stack">
+            {row === null && (
+              <div className="entry-choice-group">
+                <span className="entry-choice-label">Entry kind</span>
+                <div className="segmented" role="group" aria-label="Entry kind">
+                  <button
+                    type="button"
+                    aria-pressed={"status" in data}
+                    onClick={() => {
+                      if ("entry_type" in data) {
+                        const { entry_type, ...shared } = data;
+                        void entry_type;
+                        setData({ ...shared, status: "requested" });
+                        onKindChange?.("pto");
+                      }
+                    }}
+                  >
+                    Time off (PTO)
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={"entry_type" in data}
+                    onClick={() => {
+                      if ("status" in data) {
+                        const { status, ...shared } = data;
+                        void status;
+                        setData({ ...shared, entry_type: "unavailable" });
+                        onKindChange?.("availability");
+                      }
+                    }}
+                  >
+                    Availability
+                  </button>
+                </div>
+              </div>
+            )}
             <label>
               Employee
               <select
@@ -500,7 +537,9 @@ export function EntryForm({
                   ? "Preferred hours guide assignment choices without blocking other times."
                   : data.entry_type === "available"
                     ? "Available hours count toward explicit availability."
-                    : "Overlapping shifts are blocked during generation."}
+                    : data.entry_type === "hard_block"
+                      ? "Hard block strictly prevents scheduling on overlapping shifts, even for manual warnings."
+                      : "Unavailable prevents automatic scheduling on overlapping shifts."}
               </p>
               {!row && <Recurrence series={series} data={data} />}
             </>
@@ -553,7 +592,7 @@ export function EntryForm({
                           data.status === "approved" &&
                           data.active_status === "active"
                         ? "Save approved time off"
-                        : `Save ${noun} entry`}
+                        : `Save ${"entry_type" in data ? "availability" : "time off"} entry`}
             </button>
           )}
           <button

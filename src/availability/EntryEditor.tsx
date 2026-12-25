@@ -73,6 +73,14 @@ function EntryDrawer({
   const { draft, busy, feedback, reload, save, close } = editor;
   const heading = useRef<HTMLHeadingElement>(null);
   const wasBusy = useRef(false);
+  const initialKind: "availability" | "pto" =
+    draft && "entry_type" in draft.data ? "availability" : "pto";
+  const [liveKind, setLiveKind] = useState<"availability" | "pto">(initialKind);
+  const [draftKey, setDraftKey] = useState(draft);
+  if (draft !== draftKey) {
+    setDraftKey(draft);
+    setLiveKind(initialKind);
+  }
   useEffect(() => {
     // Every control is disabled during a save or reload, which drops focus. The
     // title takes it, because Save can stay disabled while the dates are checked.
@@ -81,7 +89,7 @@ function EntryDrawer({
     wasBusy.current = busy;
   }, [busy]);
   if (!draft) return null;
-  const noun = "entry_type" in draft.data ? "availability" : "time off";
+  const noun = liveKind === "availability" ? "availability" : "time off";
   const title = `${draft.row ? "Edit" : "New"} ${noun} entry`;
   return (
     <ModalDialog
@@ -125,6 +133,7 @@ function EntryDrawer({
           onSave={save}
           onCancel={close}
           onArchive={onRequestArchive}
+          onKindChange={setLiveKind}
         />
       </div>
     </ModalDialog>

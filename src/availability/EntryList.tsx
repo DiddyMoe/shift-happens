@@ -75,10 +75,22 @@ export function EntryList({
     filters.start_date > filters.end_date;
   useAnnouncement(dateRangeInvalid ? RANGE_ERROR : "");
   const allSelected = employeeId === null;
+  const todayDate = localToday();
+  const thisMonthRange = calendarMonthRange(currentLocalCalendarMonth());
+  const next30End = moveDate(todayDate, 30) || null;
+  const isThisMonth =
+    thisMonthRange.ok &&
+    filters.start_date === thisMonthRange.value.start_date &&
+    filters.end_date === thisMonthRange.value.end_date;
+  const isNext30 =
+    filters.start_date === todayDate &&
+    next30End !== null &&
+    filters.end_date === next30End;
+
   return (
     <>
       <div
-        className="toolbar"
+        className="toolbar avail-list-toolbar"
         role="group"
         aria-label="Date and status filters"
       >
@@ -131,12 +143,12 @@ export function EntryList({
             type="button"
             className="pill"
             aria-pressed={
-              filters.start_date === localToday() && filters.end_date === null
+              filters.start_date === todayDate && filters.end_date === null
             }
             onClick={() =>
               setFilters((f) => ({
                 ...f,
-                start_date: localToday(),
+                start_date: todayDate,
                 end_date: null,
               }))
             }
@@ -146,13 +158,13 @@ export function EntryList({
           <button
             type="button"
             className="pill"
+            aria-pressed={isThisMonth}
             onClick={() => {
-              const range = calendarMonthRange(currentLocalCalendarMonth());
-              if (range.ok) {
+              if (thisMonthRange.ok) {
                 setFilters((f) => ({
                   ...f,
-                  start_date: range.value.start_date,
-                  end_date: range.value.end_date,
+                  start_date: thisMonthRange.value.start_date,
+                  end_date: thisMonthRange.value.end_date,
                 }));
               }
             }}
@@ -162,12 +174,12 @@ export function EntryList({
           <button
             type="button"
             className="pill"
+            aria-pressed={isNext30}
             onClick={() => {
-              const today = localToday();
               setFilters((f) => ({
                 ...f,
-                start_date: today,
-                end_date: moveDate(today, 30) || null,
+                start_date: todayDate,
+                end_date: next30End,
               }));
             }}
           >

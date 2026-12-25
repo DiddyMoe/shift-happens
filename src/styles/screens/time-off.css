@@ -7,7 +7,7 @@
   /* Where the People page has the same tabs. */
   .time-off > .people-tabs {
     width: max-content;
-    margin: 0 0 8px -12px;
+    margin: 0 0 8px 0;
   }
   .time-off .view-head {
     margin-bottom: 12px;
@@ -125,12 +125,119 @@
     container: off-calendar / inline-size;
     min-width: 0;
   }
+  .off-drag-pill {
+    position: fixed;
+    z-index: 60;
+    padding: 4px 10px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--board);
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+    pointer-events: none;
+    box-shadow: var(--overlay-shadow);
+    white-space: nowrap;
+  }
+  .off-floor-row > th,
+  .off-floor-row > td {
+    height: 30px;
+    padding: 3px 2px;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1.5px solid var(--rule-strong);
+    background: var(--board-2);
+    vertical-align: middle;
+  }
+  .off-floor-head {
+    display: grid;
+    gap: 1px;
+    padding: 2px 8px 2px 4px;
+    text-align: left;
+    line-height: 1.15;
+  }
+  .off-floor-head strong {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .off-floor-head small {
+    color: var(--ink-3);
+    font-size: 10px;
+  }
+  .off-floor-bar {
+    display: flex;
+    align-items: flex-end;
+    width: 100%;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--rule) 45%, transparent);
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .off-floor-bar:hover,
+  .off-floor-bar.is-active {
+    outline: 1.5px solid var(--ink);
+    outline-offset: 0;
+  }
+  .off-floor-fill {
+    display: block;
+    width: 100%;
+    border-radius: 2px 2px 0 0;
+    background: var(--ok);
+    opacity: 0.72;
+  }
+  .off-floor-bar.is-warn .off-floor-fill {
+    background: var(--warn);
+    opacity: 0.9;
+  }
+  .off-floor-bar.is-danger .off-floor-fill {
+    background: var(--danger);
+    opacity: 0.95;
+  }
+  .off-month-eyebrow {
+    display: block;
+    color: var(--marker);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    line-height: 1.1;
+    text-transform: uppercase;
+  }
+  .off-open-window-bar {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+  }
+  .off-open-window-chip {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 9px;
+    border: 1px solid color-mix(in oklab, var(--ok) 45%, var(--rule));
+    border-radius: 7px;
+    background: color-mix(in oklab, var(--ok-soft) 72%, var(--board));
+    color: var(--ink);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .off-open-window-chip:hover {
+    border-color: var(--ok);
+  }
   .off-scroll {
     --off-col: 20px;
     position: relative;
     overflow: auto;
     overscroll-behavior: contain;
-    scroll-padding: 48px 0 76px var(--off-name);
+    scroll-padding: 82px 0 76px var(--off-name);
   }
   .off-scroll[data-days="7"] {
     --off-col: 64px;
@@ -404,29 +511,38 @@
   }
   .off-bar.is-away,
   .off-swatch.is-away {
-    background-color: color-mix(in oklab, var(--ink) 6%, transparent);
+    border-color: color-mix(in oklab, var(--ink-2) 55%, transparent);
+    background-color: color-mix(in oklab, var(--ink) 8%, transparent);
     background-image: repeating-linear-gradient(
       135deg,
       transparent 0 5px,
       var(--hatch) 5px 6px
     );
   }
+  .off-bar.is-away.is-hard,
+  .off-swatch.is-away.is-hard {
+    border-color: color-mix(in oklab, var(--danger) 70%, var(--ink));
+    background-color: color-mix(in oklab, var(--danger-soft) 75%, transparent);
+    color: var(--danger);
+  }
   .off-bar.is-away {
-    font-size: 12.5px;
+    font-size: 12px;
     text-shadow:
       0 0 2px var(--board),
       0 0 3px var(--board),
       0 0 4px var(--board);
   }
-  .off-bar.is-denied {
+  .off-bar.is-denied,
+  .off-swatch.is-denied {
     border-color: var(--rule-strong);
     color: var(--ink-2);
     text-decoration: line-through;
   }
   .off-bar.is-can,
   .off-swatch.is-can {
-    border-color: var(--rule-strong);
-    color: var(--ink-2);
+    border-color: color-mix(in oklab, var(--ok) 65%, var(--rule-strong));
+    background-color: color-mix(in oklab, var(--ok-soft) 65%, transparent);
+    color: var(--ok);
   }
   .off-bar.is-off {
     justify-content: flex-start;
@@ -582,10 +698,39 @@
   .off-below {
     flex: none;
     display: grid;
-    gap: 5px;
+    gap: 8px;
     margin: 9px 0 0 var(--off-name);
     color: var(--ink-2);
     font-size: 13.5px;
+  }
+  .off-day-card {
+    display: grid;
+    gap: 6px;
+    padding: 10px 13px;
+    border: 1px solid var(--rule-strong);
+    border-left: 4px solid var(--highlight);
+    border-radius: 9px;
+    background: var(--board-2);
+    color: var(--ink);
+  }
+  .off-day-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .off-day-card-body {
+    display: grid;
+    gap: 3px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .off-day-card-body p {
+    margin: 0;
+  }
+  .off-day-card-body b {
+    color: var(--ink);
   }
   .off-hint {
     margin: 0;
@@ -750,7 +895,7 @@
   .off-answer {
     position: fixed;
     right: 0;
-    bottom: 10px;
+    bottom: calc(var(--rail-bottom, 30px) + 12px);
     left: 0;
     z-index: 38;
     margin-inline: auto;
@@ -781,12 +926,19 @@
   .off-chooser {
     position: fixed;
     z-index: 46;
-    width: 300px;
+    width: 320px;
     padding: 12px;
     border: 1px solid var(--rule-strong);
     border-radius: 9px;
     background: var(--raised);
     box-shadow: var(--overlay-shadow);
+  }
+  .off-chooser-foot {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--rule-alpha);
   }
   .off-chooser > header {
     display: flex;
@@ -847,6 +999,9 @@
     grid-template-columns: minmax(0, 1fr) 316px;
     min-height: 0;
   }
+  .time-off.is-calendar > .off-columns.is-rail-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .off-columns .off-calendar {
     display: flex;
     flex-direction: column;
@@ -889,6 +1044,9 @@
   .time-off.is-calendar > .off-columns {
     grid-template-columns: minmax(0, 1fr) 276px;
     gap: 16px;
+  }
+  .time-off.is-calendar > .off-columns.is-rail-collapsed {
+    grid-template-columns: minmax(0, 1fr);
   }
   .off-columns .off-calendar {
     --off-name: 116px;

@@ -8,7 +8,8 @@ import {
 } from "../components/WeekTiles";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { firstShiftHref, shiftsSentence } from "../inbox/requestText";
-import { useRequestChecks } from "../inbox/useRequestChecks";
+import { useAsyncQuery } from "../hooks/useCommandQuery";
+import { affectedShifts, useRequestChecks } from "../inbox/useRequestChecks";
 import {
   useRequestDecisions,
   type RequestRow,
@@ -16,7 +17,15 @@ import {
 import { daysBetween, rangeText } from "../inbox/words";
 import { useAnnouncement } from "../lib/announce";
 import { EMPTY_ATTENTION } from "../lib/attentionSignals";
-import { entryData, type Entry } from "../lib/availabilityPto";
+import {
+  archiveEntry,
+  entryData,
+  saveEntry,
+  updatePto,
+  type Entry,
+  type PtoEntry,
+} from "../lib/availabilityPto";
+import { useRecordMutation } from "../hooks/useRecordMutation";
 import type { Employee } from "../lib/employees";
 import { moveDate } from "../lib/localDate";
 import type { PeriodWeeks } from "../lib/periods";
@@ -393,6 +402,141 @@ export function TimeOffView({
     [rows, checkFor, surroundings],
   );
   const planHref = (row: RequestRow) => effects.get(row.entry.id)?.href ?? null;
+  // Read actual intervals across every non-archived plan, including carry-in
+  // from the previous night. One impact read per person covers the strip.
+  const candidates = useMemo(() => {
+    const people = new Map<string, PtoEntry>();
+    if (!windows) return people;
+    for (const { entry, status } of rows) {
+      if (status !== "requested") continue;
+      const check = checkFor(entry);
+      if (!check || check === "skipped" || !check.shifts) continue;
+      if (check.shifts.length || overlappingCoworkers(entry, windows.off))
+        people.set(entry.employee_id, entry);
+    }
+    return people;
+  }, [rows, windows, checkFor]);
+  const firstDate = stripDates[0] ?? "";
+  const impact = useAsyncQuery(
+    firstDate && candidates.size && schedulesKnown
+      ? JSON.stringify([
+          firstDate,
+          lastDate,
+          [...candidates.keys()],
+          schedules.map((p) => [p.id, p.revision]),
+        ])
+      : null,
+    async () =>
+      new Map(
+        await Promise.all(
+          [...candidates].map(
+            async ([id, entry]) =>
+              [
+                id,
+                await affectedShifts({
+                  ...entry,
+                  start_date: firstDate,
+                  end_date: moveDate(lastDate, 1) || lastDate,
+                  is_full_day: true,
+                  start_time: null,
+                  end_time: null,
+                }),
+              ] as const,
+          ),
+        ),
+      ),
+  );
+  const shiftsInStrip = impact.currentData;
+  const openWindows = useMemo(() => {
+    const map = new Map<
+      string,
+      { start: string; end: string; label: string }
+    >();
+    if (!stripPeople || !shiftsInStrip || !saved.currentData) return map;
+    for (const row of rows) {
+      if (row.status !== "requested") continue;
+      const { entry } = row;
+      const check = checkFor(entry);
+      const hasShiftConflict =
+        check && check !== "skipped" && (check.shifts?.length ?? 0) > 0;
+      const coworkerOverlap = windows
+        ? overlappingCoworkers(entry, windows.off)
+        : 0;
+      if (!hasShiftConflict && coworkerOverlap === 0) continue;
+      const len = daysBetween(entry.start_date, entry.end_date) + 1;
+      const shifts = shiftsInStrip.get(entry.employee_id);
+      if (!shifts || len < 1 || len > stripDates.length) continue;
+      const from = entry.start_time ?? "0000";
+      const to = entry.end_time ?? "0000";
+      const clock = (date: string, time: string) =>
+        `${date}T${time.slice(0, 2)}:${time.slice(2)}:00`;
+      const occupied = stripDates.map((d) => {
+        const start = clock(d, from);
+        const end = clock(to <= from ? moveDate(d, 1) : d, to);
+        return (
+          end <= start ||
+          shifts.some(
+            (shift) =>
+              shift.actual_start_datetime < end &&
+              shift.actual_end_datetime > start,
+          )
+        );
+      });
+      let best: {
+        start: string;
+        end: string;
+        dist: number;
+        away: number;
+      } | null = null;
+      for (let i = 0; i + len <= stripDates.length; i++) {
+        const start = stripDates[i]!;
+        const end = stripDates[i + len - 1]!;
+        if (start === entry.start_date && end === entry.end_date) continue;
+        if (start < today) continue;
+        let empBusy = false;
+        let maxAway = 0;
+        for (let k = i; k < i + len; k++) {
+          if (occupied[k]) {
+            empBusy = true;
+            break;
+          }
+          const p = stripPeople[k];
+          if (p) {
+            const away =
+              p.off.filter((id) => id !== entry.employee_id).length +
+              p.away.filter((id) => id !== entry.employee_id).length;
+            if (away > maxAway) maxAway = away;
+          }
+        }
+        if (empBusy) continue;
+        const dist = Math.abs(daysBetween(entry.start_date, start));
+        if (
+          !best ||
+          maxAway < best.away ||
+          (maxAway === best.away && dist < best.dist)
+        ) {
+          best = { start, end, dist, away: maxAway };
+        }
+      }
+      if (best && (best.away === 0 || best.away < coworkerOverlap)) {
+        map.set(entry.id, {
+          start: best.start,
+          end: best.end,
+          label: `${rangeText(best.start, best.end)}${best.away === 0 ? " · 0 off" : ` · ${best.away} off`}`,
+        });
+      }
+    }
+    return map;
+  }, [
+    rows,
+    stripDates,
+    stripPeople,
+    checkFor,
+    windows,
+    shiftsInStrip,
+    saved.currentData,
+    today,
+  ]);
   /** Nothing to move, nobody off, and not at the same time as another one. */
   const clear = useMemo(() => {
     if (!windows) return [];
@@ -533,6 +677,112 @@ export function TimeOffView({
     [focusAfter],
   );
 
+  /* ---------- Quick-save and request window moves ---------- */
+  const quickAction = useRecordMutation();
+  const [quickUndo, setQuickUndo] = useState<
+    | { kind: "created"; entry: Entry; label: string; employeeName: string }
+    | {
+        kind: "moved";
+        entry: PtoEntry;
+        prevStart: string;
+        prevEnd: string;
+        employeeName: string;
+      }
+    | null
+  >(null);
+
+  function quickSaveEntry(
+    kind: EntryKind,
+    employeeId: string,
+    from: string,
+    to: string,
+  ) {
+    const empName =
+      staff.find((e) => e.id === employeeId)?.display_name ?? "Employee";
+    const payload = draftOf(kind, employeeId, from, to);
+    void quickAction.run(() => saveEntry(null, payload), {
+      success: "",
+      onSuccess: (created) => {
+        setAnswered([]);
+        setQuickUndo({
+          kind: "created",
+          entry: created,
+          label: kind.label,
+          employeeName: empName,
+        });
+        reloadEntries();
+      },
+    });
+  }
+
+  function moveRequestWindow(row: RequestRow, start: string, end: string) {
+    const prevStart = row.entry.start_date;
+    const prevEnd = row.entry.end_date;
+    void quickAction.run(
+      async () => {
+        const moved = { ...row.entry, start_date: start, end_date: end };
+        if ((await affectedShifts(moved)).length) {
+          impact.reload();
+          throw new Error(
+            "The schedule changed. Choose another time off window.",
+          );
+        }
+        return updatePto(row.entry, {
+          ...entryData(moved),
+          status: moved.status,
+        });
+      },
+      {
+        success: "",
+        onSuccess: (updated) => {
+          setAnswered([]);
+          setQuickUndo({
+            kind: "moved",
+            entry: updated,
+            prevStart,
+            prevEnd,
+            employeeName: row.employeeName,
+          });
+          onShow(row.entry.employee_id, start);
+          setSelectedId(updated.id);
+          reloadEntries();
+        },
+      },
+    );
+  }
+
+  function undoQuickAction() {
+    if (!quickUndo || quickAction.busy) return;
+    if (quickUndo.kind === "created") {
+      const target = quickUndo.entry;
+      void quickAction.run(() => archiveEntry(target), {
+        success: "",
+        onSuccess: () => {
+          setQuickUndo(null);
+          reloadEntries();
+        },
+      });
+    } else {
+      const { entry, prevStart, prevEnd } = quickUndo;
+      void quickAction.run(
+        () =>
+          updatePto(entry, {
+            ...entryData(entry),
+            status: entry.status,
+            start_date: prevStart,
+            end_date: prevEnd,
+          }),
+        {
+          success: "",
+          onSuccess: () => {
+            setQuickUndo(null);
+            reloadEntries();
+          },
+        },
+      );
+    }
+  }
+
   /* ---------- Adding and editing ---------- */
   const opened = useRef<string | null>(null);
   const editor = useEntryEditor(() => {
@@ -647,6 +897,11 @@ export function TimeOffView({
   const onlyPerson = visible.length === 1 ? (visible[0]?.id ?? "") : "";
 
   const waiting = rows.filter((row) => row.status === "requested").length;
+  const collapseRail =
+    rows.length === 0 &&
+    requests.data !== null &&
+    !requests.error &&
+    !decisions.feedback;
   return (
     <>
       <div className="week-bar off-weeks">
@@ -676,6 +931,36 @@ export function TimeOffView({
           ›
         </button>
         <PeriodSwitch value={view.weeks} onChange={onWeeks} />
+        {staff.length > 0 && (
+          <Popover
+            label="+ Add time off"
+            className="btn btn-primary btn-sm off-add-top"
+            align="right"
+            panelLabel="What to add"
+          >
+            {entryKinds.map((kind) => (
+              <button
+                key={kind.label}
+                type="button"
+                className="menu-item"
+                onClick={() =>
+                  openNew(kind, highlightedId ?? onlyPerson, newDate, newDate)
+                }
+              >
+                <span
+                  className={`off-swatch is-${kind.looks}`}
+                  aria-hidden="true"
+                />
+                <span className="menu-item-label">{kind.label}</span>
+              </button>
+            ))}
+          </Popover>
+        )}
+        {collapseRail && (
+          <span className="tag tag-ok" role="status">
+            0 pending requests
+          </span>
+        )}
         {waiting > 0 && (
           <button
             type="button"
@@ -691,8 +976,8 @@ export function TimeOffView({
       </div>
       {!draft && (
         <RecordFeedback
-          feedback={editor.feedback}
-          busy={editor.busy}
+          feedback={editor.feedback ?? quickAction.feedback}
+          busy={editor.busy || quickAction.busy}
           onReload={reloadEntries}
           reloadLabel="Reload"
         />
@@ -700,13 +985,19 @@ export function TimeOffView({
       {saved.error && (
         <LoadError message={saved.error} onRetry={saved.reload} />
       )}
+      {impact.error && (
+        <LoadError
+          message="Couldn’t check alternative dates for time off."
+          onRetry={impact.reload}
+        />
+      )}
       {loadedShifts.error && (
         <LoadError
           message="The shifts behind the calendar couldn't be loaded. Time off is still shown."
           onRetry={loadedShifts.reload}
         />
       )}
-      <div className="off-columns">
+      <div className={`off-columns${collapseRail ? " is-rail-collapsed" : ""}`}>
         <TimeOffCalendar
           tableRef={table}
           staff={visible}
@@ -714,6 +1005,7 @@ export function TimeOffView({
           days={days}
           bars={bars}
           people={people}
+          activeStaffCount={names.size}
           night={night}
           shifts={byPerson}
           selectedId={selectedId}
@@ -727,62 +1019,39 @@ export function TimeOffView({
           onOpen={openEntry}
           onShowAll={onShowAll}
         />
-        <RequestList
-          listRef={list}
-          titleRef={listTitle}
-          rows={rows}
-          loaded={requests.data !== null}
-          error={requests.error}
-          onRetry={requests.reload}
-          busy={busy}
-          feedback={decisions.feedback}
-          onReload={() => {
-            decisions.forget();
-            reloadEntries();
-            listTitle.current?.focus();
-          }}
-          effectOf={(row) => effects.get(row.entry.id)?.text ?? ""}
-          scheduleHrefOf={planHref}
-          selectedId={selectedId}
-          onSelect={show}
-          onDecide={decide}
-          onUndo={undo}
-          onOpen={(row) => openEntry(row.entry)}
-          clear={clear.length}
-          onApproveClear={() => approveAll(clear, [])}
-          addButton={
-            staff.length > 0 && (
-              <Popover
-                label="Add time off"
-                className="btn off-add"
-                align="left"
-                panelLabel="What to add"
-              >
-                {entryKinds.map((kind) => (
-                  <button
-                    key={kind.label}
-                    type="button"
-                    className="menu-item"
-                    onClick={() =>
-                      openNew(
-                        kind,
-                        highlightedId ?? onlyPerson,
-                        newDate,
-                        newDate,
-                      )
-                    }
-                  >
-                    <span
-                      className={`off-swatch is-${kind.looks}`}
-                      aria-hidden="true"
-                    />
-                    <span className="menu-item-label">{kind.label}</span>
-                  </button>
-                ))}
-              </Popover>
-            )
-          }
-        />
+        {!collapseRail && (
+          <RequestList
+            listRef={list}
+            titleRef={listTitle}
+            rows={rows}
+            loaded={requests.data !== null}
+            error={requests.error}
+            onRetry={requests.reload}
+            busy={busy || quickAction.busy}
+            feedback={decisions.feedback}
+            onReload={() => {
+              decisions.forget();
+              reloadEntries();
+              listTitle.current?.focus();
+            }}
+            effectOf={(row) => effects.get(row.entry.id)?.text ?? ""}
+            suggestionOf={(row) => openWindows.get(row.entry.id) ?? null}
+            onJumpWindow={(row, start) => {
+              onShow(row.entry.employee_id, start);
+              setSelectedId(row.entry.id);
+            }}
+            onMoveWindow={moveRequestWindow}
+            scheduleHrefOf={planHref}
+            selectedId={selectedId}
+            onSelect={show}
+            onDecide={decide}
+            onUndo={undo}
+            onOpen={(row) => openEntry(row.entry)}
+            clear={clear.length}
+            onApproveClear={() => approveAll(clear, [])}
+            addButton={null}
+          />
+        )}
       </div>
       {justAnswered.length > 0 && (
         <AnswerBar
@@ -806,6 +1075,39 @@ export function TimeOffView({
           )}
         </AnswerBar>
       )}
+      {quickUndo && justAnswered.length === 0 && (
+        <AnswerBar
+          key={quickUndo.entry.id + quickUndo.entry.revision}
+          busy={quickAction.busy}
+          onUndo={undoQuickAction}
+          onClose={() => setQuickUndo(null)}
+        >
+          {quickUndo.kind === "created" ? (
+            <>
+              Added {quickUndo.label.toLowerCase()} for {quickUndo.employeeName}
+              ,{" "}
+              {rangeText(quickUndo.entry.start_date, quickUndo.entry.end_date)}.{" "}
+              <button
+                type="button"
+                className="btn-link"
+                style={{ color: "inherit" }}
+                onClick={() => {
+                  const e = quickUndo.entry;
+                  setQuickUndo(null);
+                  openEntry(e);
+                }}
+              >
+                Edit hours or notes
+              </button>
+            </>
+          ) : (
+            <>
+              Moved {quickUndo.employeeName}&rsquo;s request to{" "}
+              {rangeText(quickUndo.entry.start_date, quickUndo.entry.end_date)}.
+            </>
+          )}
+        </AnswerBar>
+      )}
       {chooser && (
         <AddChooser
           name={
@@ -815,10 +1117,17 @@ export function TimeOffView({
           from={chooser.from}
           to={chooser.to}
           at={chooser.at}
+          busy={quickAction.busy}
           onClose={() => setChooser(null)}
-          onChoose={(kind) => {
+          onQuickSave={(kind) => {
+            const target = chooser;
             setChooser(null);
-            openNew(kind, chooser.employeeId, chooser.from, chooser.to);
+            quickSaveEntry(kind, target.employeeId, target.from, target.to);
+          }}
+          onChooseDetails={(kind) => {
+            const target = chooser;
+            setChooser(null);
+            openNew(kind, target.employeeId, target.from, target.to);
           }}
         />
       )}

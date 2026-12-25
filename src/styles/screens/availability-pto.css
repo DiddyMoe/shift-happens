@@ -140,6 +140,11 @@
     border-color: var(--ink-2);
     color: var(--ink);
   }
+  .entry-pill.is-hard-block[aria-pressed="true"] {
+    background: var(--danger-soft);
+    border-color: var(--danger);
+    color: var(--danger);
+  }
   .entry-pill.is-warn[aria-pressed="true"] {
     background: var(--warn-soft);
     border-color: var(--warn);
@@ -181,11 +186,25 @@
     background: var(--board-2);
     font-size: 13px;
   }
-  .avail-date-presets {
+  .avail-list-toolbar {
     align-items: flex-end;
+    gap: 8px 10px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 9px;
+    background: var(--board-2);
+  }
+  .avail-list-toolbar > label {
+    flex: 0 1 150px;
+    max-width: 175px;
+  }
+  .avail-date-presets {
+    align-items: center;
+    margin-left: auto;
     padding-bottom: 2px;
   }
-  .avail-sticky-footer {
+  .avail-form .avail-sticky-footer {
     position: sticky;
     bottom: 0;
     z-index: 3;
