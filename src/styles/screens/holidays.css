@@ -41,16 +41,16 @@
   /* Yearly overview: compact Fluent rotation bar + 12-month holiday strip. */
   .hol-overview {
     display: grid;
-    gap: 12px;
-    margin: 4px 0 18px;
+    gap: 8px;
+    margin: 2px 0 12px;
   }
   .hol-status-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px 18px;
-    padding: 12px 16px;
+    gap: 8px 16px;
+    padding: 9px 14px;
     border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board-2);
@@ -58,6 +58,19 @@
   .hol-rotation-block {
     display: grid;
     gap: 6px;
+  }
+  .hol-staff-groups {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .hol-staff-groups a.tag {
+    text-decoration: none;
+  }
+  .hol-staff-groups a.tag:hover {
+    filter: brightness(0.95);
+    text-decoration: underline;
   }
   .hol-rotation-pills {
     display: flex;
@@ -145,8 +158,8 @@
   .hol-month-strip {
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 6px;
-    padding: 10px 12px;
+    gap: 5px;
+    padding: 7px 10px;
     border: 1px solid var(--rule-alpha);
     border-radius: 10px;
     background: var(--board-2);
@@ -154,9 +167,9 @@
   .hol-month-cell {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    min-height: 62px;
-    padding: 6px;
+    gap: 3px;
+    min-height: 48px;
+    padding: 4px 5px;
     border: 1px solid var(--rule-alpha);
     border-radius: 7px;
     background: var(--board);
@@ -209,6 +222,32 @@
     border-color: var(--highlight);
     box-shadow: 0 0 0 1px var(--highlight);
   }
+  .hol-month-pill.is-dimmed {
+    opacity: 0.28;
+  }
+  .hol-equity-wrap {
+    margin-top: 8px;
+  }
+  .hol-equity-table th[scope="row"] {
+    font-weight: 600;
+  }
+  .hol-equity-cell {
+    display: grid;
+    gap: 3px;
+    justify-items: start;
+  }
+  .hol-equity-date {
+    font-size: 12px;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .hol-equity-date.is-weekend {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-weight: 650;
+  }
 
   /* Holiday list rows: date on one line, set and coverage on the next. */
   .hol-item-meta {
@@ -236,12 +275,12 @@
     margin-top: 12px;
   }
 
-  @media (max-width: 1360px) {
+  @container setup-pane (max-width: 1020px) {
     .hol-month-strip {
       grid-template-columns: repeat(6, minmax(0, 1fr));
     }
   }
-  @media (max-width: 640px) {
+  @container setup-pane (max-width: 580px) {
     .hol-month-strip {
       grid-template-columns: repeat(4, minmax(0, 1fr));
     }

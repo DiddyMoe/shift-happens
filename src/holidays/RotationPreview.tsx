@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { HowItWorks } from "../RecordControls";
 import type { HolidaySet, RotationPreview as Rotation } from "../lib/holidays";
 import { groupLabel } from "./labels";
@@ -12,6 +13,7 @@ export function RotationPreview({
   setACount,
   setBCount,
   noneCount,
+  groupCounts,
   selectedSet,
   onSelectSet,
 }: {
@@ -19,6 +21,7 @@ export function RotationPreview({
   setACount?: number | undefined;
   setBCount?: number | undefined;
   noneCount?: number | undefined;
+  groupCounts?: { a: number; b: number; none: number } | undefined;
   selectedSet?: HolidaySet | "all" | undefined;
   onSelectSet?: ((set: HolidaySet | "all") => void) | undefined;
 }) {
@@ -107,6 +110,22 @@ export function RotationPreview({
           ))}
         </div>
       </div>
+      {groupCounts && (
+        <div className="hol-staff-groups">
+          <span className="fine-print">Active staff by group:</span>
+          <Link className="tag tag-set-a" to="/employees?group=a">
+            Group A · {groupCounts.a} staff
+          </Link>
+          <Link className="tag tag-set-b" to="/employees?group=b">
+            Group B · {groupCounts.b} staff
+          </Link>
+          {groupCounts.none > 0 && (
+            <Link className="tag" to="/employees?group=none">
+              No group · {groupCounts.none}
+            </Link>
+          )}
+        </div>
+      )}
       <HowItWorks label="How yearly rotation works">
         <p>
           Holiday groups alternate every year starting from{" "}

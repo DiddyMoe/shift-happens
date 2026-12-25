@@ -241,7 +241,7 @@ export function HolidayForm({
         />
       </fieldset>
       <div className="form-actions">
-        {!archived && (
+        {!archived && !dirty && !row && (
           <button className="btn btn-primary" type="submit" disabled={busy}>
             {busy ? "Saving…" : "Save holiday"}
           </button>
