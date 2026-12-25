@@ -1,5 +1,6 @@
 import { CopyButton, CopyPath } from "./components/CopyPath";
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { useAsyncQuery, useCommandQuery } from "./hooks/useCommandQuery";
 import { useAnnouncement } from "./lib/announce";
 import { getDatabaseHealth, type DatabaseHealth } from "./lib/ipc";
@@ -81,6 +82,9 @@ function HealthPanel({
       <div className="cluster set-note">
         <CopyPath path={health.path} label="Copy file path" />
         {diagnostics}
+        <Link className="btn btn-sm" to="/backup">
+          Open Backup →
+        </Link>
       </div>
       <details className="set-technical">
         <summary>Technical details</summary>
@@ -114,10 +118,10 @@ export function About({ startup }: { startup: StartupReport }) {
   const health = useCommandQuery("database-health", getDatabaseHealth);
   return (
     <section className="page page-narrow" aria-labelledby="page-title">
-      <header className="page-header">
-        <div className="page-heading">
+      <header className="view-head">
+        <div>
           <h1 id="page-title">About</h1>
-          <p className="page-lede">
+          <p>
             App version, local workspace health, intended use, and open-source
             licenses.
           </p>
@@ -128,7 +132,7 @@ export function About({ startup }: { startup: StartupReport }) {
           {warning.message}
         </p>
       ))}
-      <div className="stack">
+      <div className="about-cards">
         <section className="fluent-card">
           <div className="fluent-card-head">
             <h2>Shift Happens</h2>
@@ -136,8 +140,6 @@ export function About({ startup }: { startup: StartupReport }) {
           </div>
           <div className="fluent-card-body">
             <dl className="facts">
-              <dt>Version</dt>
-              <dd className="display">{__APP_VERSION__}</dd>
               {startup.version !== __APP_VERSION__ && (
                 <>
                   <dt>Installed version</dt>
@@ -178,7 +180,7 @@ export function About({ startup }: { startup: StartupReport }) {
 
         <section className="fluent-card">
           <div className="fluent-card-head">
-            <h2>Intended use</h2>
+            <h2>Intended use &amp; limitations</h2>
           </div>
           <div className="fluent-card-body">
             <p className="set-intended-use">
@@ -186,14 +188,6 @@ export function About({ startup }: { startup: StartupReport }) {
               department manager. Your hospital&rsquo;s official scheduling,
               timekeeping, and payroll systems remain the system of record.
             </p>
-          </div>
-        </section>
-
-        <section className="fluent-card">
-          <div className="fluent-card-head">
-            <h2>Limitations</h2>
-          </div>
-          <div className="fluent-card-body">
             <ul className="bullets set-limitations">
               {limitations.map((limit) => (
                 <li key={limit}>{limit}</li>
@@ -308,30 +302,43 @@ function ThirdPartyNotices() {
               <label>
                 Package ({matching.length} of {currentData.entries.length})
                 <select
+                  disabled={Boolean(needle) && matching.length === 0}
                   value={selected ? selection : -1}
                   onChange={(event) => setSelection(Number(event.target.value))}
                 >
-                  {matching.map(({ entry, idx }) => (
-                    <option key={idx} value={idx}>
-                      {entry.label}
-                    </option>
-                  ))}
-                  <option value={-1}>All packages (full text)</option>
+                  {needle && matching.length === 0 ? (
+                    <option value={-1}>No matching packages</option>
+                  ) : (
+                    <>
+                      {matching.map(({ entry, idx }) => (
+                        <option key={idx} value={idx}>
+                          {entry.label}
+                        </option>
+                      ))}
+                      <option value={-1}>All packages (full text)</option>
+                    </>
+                  )}
                 </select>
               </label>
             </div>
           )}
-          <pre
-            key={selection}
-            className="about-notices-text"
-            tabIndex={0}
-            role="region"
-            aria-label={selected?.label ?? "Third-party notices"}
-          >
-            {selected
-              ? selected.label + "\n\n" + selected.license
-              : currentData.text}
-          </pre>
+          {needle && matching.length === 0 ? (
+            <p className="status-line" role="status">
+              No packages match “{query.trim()}”.
+            </p>
+          ) : (
+            <pre
+              key={selection}
+              className="about-notices-text"
+              tabIndex={0}
+              role="region"
+              aria-label={selected?.label ?? "Third-party notices"}
+            >
+              {selected
+                ? selected.label + "\n\n" + selected.license
+                : currentData.text}
+            </pre>
+          )}
         </>
       )}
     </details>
