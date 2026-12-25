@@ -119,3 +119,25 @@
   --tick: #6a6a6a;
   --bar: #000000;
 }
+
+/* Okabe-Ito colorblind-safe shift fills: sky blue Day, warm amber Evening,
+   deep navy Night, and vermilion dashed Open — distinct across protanopia,
+   deuteranopia, tritanopia, and greyscale print. */
+:root[data-theme="colorblind-safe"] {
+  --tod-day: #d6eef8;
+  --tod-day-ink: #0d1b2a;
+  --tod-day-sub: #1c3a54;
+  --tod-day-line: #0072b2;
+  --tod-eve: #fde6b8;
+  --tod-eve-ink: #2b1900;
+  --tod-eve-sub: #5c3600;
+  --tod-eve-line: #d55e00;
+  --tod-nig: #0d2238;
+  --tod-nig-ink: #ffffff;
+  --tod-nig-sub: #d2e1ee;
+  --tod-nig-line: #0d2238;
+  --open-line: #8f3700;
+  --open-ink: #6b2900;
+  --open-fill: #fff8f2;
+  --open-row: color-mix(in oklab, #d55e00 8%, var(--well));
+}
