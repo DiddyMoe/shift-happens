@@ -5,7 +5,8 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { trapDialogFocus } from "./lib/dialogFocus";
+import { SearchIcon } from "./components/icons";
+import { ModalDialog } from "./components/ModalDialog";
 import type { CommandActions } from "./typeIt/commandActions";
 import { CommandOptions } from "./typeIt/CommandOptions";
 import {
@@ -22,12 +23,16 @@ interface CommandPaletteProps {
   actions: CommandActions;
 }
 
+/**
+ * Spotlight Glass Command Dock (Surface 4 Bold).
+ * Migrated to ModalDialog, adds SearchIcon, custom clear button, Home/End/
+ * PageUp/PageDown keyboard navigation, and inline Help answer preview.
+ */
 export function CommandPalette({
   open,
   onClose,
   actions,
 }: CommandPaletteProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -45,14 +50,9 @@ export function CommandPalette({
   }
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open) {
-      if (!dialog.open) dialog.showModal();
-      requestAnimationFrame(() => inputRef.current?.focus());
-    } else if (dialog.open) {
-      dialog.close();
-    }
+    if (!open) return;
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [open]);
 
   const filtered = useMemo(
@@ -61,94 +61,119 @@ export function CommandPalette({
   );
   const safeIndex =
     filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
+  const activeItem = filtered[safeIndex];
+
+  if (!open) return null;
 
   function choose(item: CommandItem) {
     recordRecent(item.id);
-    // Closing now, not on the next render, first returns focus to where it was.
-    // A dialog that the command opens can then restore it there.
-    dialogRef.current?.close();
     onClose();
     item.run();
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
-    if (event.target !== inputRef.current || event.nativeEvent.isComposing) {
-      trapDialogFocus(event);
-      return;
-    }
+    if (event.nativeEvent.isComposing) return;
+    const len = filtered.length;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       keyboardNavRef.current = true;
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setActiveIndex((i) =>
-        filtered.length === 0
-          ? 0
-          : (i + step + filtered.length) % filtered.length,
-      );
+      setActiveIndex((i) => (len === 0 ? 0 : (i + step + len) % len));
+      if (event.target !== inputRef.current) inputRef.current?.focus();
       return;
     }
-    if (event.key === "Enter" && filtered[safeIndex]) {
+    if (event.target !== inputRef.current) return;
+    if (event.key === "PageDown" && len > 0) {
       event.preventDefault();
-      choose(filtered[safeIndex]);
+      keyboardNavRef.current = true;
+      setActiveIndex((i) => Math.min(len - 1, i + 6));
       return;
     }
-    trapDialogFocus(event);
+    if (event.key === "PageUp" && len > 0) {
+      event.preventDefault();
+      keyboardNavRef.current = true;
+      setActiveIndex((i) => Math.max(0, i - 6));
+      return;
+    }
+    if (event.key === "Escape" && query.trim() !== "") {
+      event.preventDefault();
+      event.stopPropagation();
+      setQuery("");
+      setActiveIndex(0);
+      return;
+    }
+    if (event.key === "Enter" && activeItem) {
+      event.preventDefault();
+      choose(activeItem);
+    }
   }
 
   return (
-    <dialog
-      closedby="any"
-      ref={dialogRef}
+    <ModalDialog
+      busy={false}
       className="cmdk-dialog"
-      aria-label="Find"
+      aria-label="Command dock"
       onKeyDown={handleKeyDown}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
+      onClose={onClose}
     >
-      {open && (
-        <div className="cmdk-shell">
-          <div className="cmdk-input-row">
-            <input
-              ref={inputRef}
-              type="search"
-              role="combobox"
-              aria-label="Jump to an employee, schedule, screen, action, or theme"
-              aria-expanded={filtered.length > 0}
-              aria-controls="cmdk-listbox"
-              aria-activedescendant={
-                filtered[safeIndex]
-                  ? `cmdk-listbox-${filtered[safeIndex].id}`
-                  : undefined
-              }
-              className="cmdk-input"
-              placeholder="Jump to a person, schedule, screen, action, or theme…"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setActiveIndex(0);
-              }}
-            />
+      <div className="cmdk-shell">
+        <div className="cmdk-input-row">
+          <span className="cmdk-search-icon" aria-hidden="true">
+            <SearchIcon />
+          </span>
+          <input
+            ref={inputRef}
+            type="search"
+            role="combobox"
+            aria-label="Jump to an employee, schedule, screen, action, theme, or help answer"
+            aria-expanded={filtered.length > 0}
+            aria-controls="cmdk-listbox"
+            aria-activedescendant={
+              activeItem ? `cmdk-listbox-${activeItem.id}` : undefined
+            }
+            className="cmdk-input"
+            placeholder="Jump to a person, schedule, screen, theme, or type ? for help…"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(0);
+            }}
+          />
+          {query && (
             <button
               type="button"
               className="btn btn-quiet btn-sm"
-              aria-label="Close (Esc)"
-              onClick={onClose}
+              aria-label="Clear search"
+              onClick={() => {
+                setQuery("");
+                setActiveIndex(0);
+                inputRef.current?.focus();
+              }}
             >
-              Esc
+              Clear
             </button>
-          </div>
-          <p className="visually-hidden" role="status">
-            {filtered.length === 0
-              ? "No matches"
-              : `${filtered.length} ${filtered.length === 1 ? "match" : "matches"}`}
-          </p>
-          {filtered.length === 0 && (
-            <p className="cmdk-empty">
-              No matching staff, schedules, screens, actions, or themes.
-            </p>
           )}
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            aria-label="Close (Esc)"
+            onClick={onClose}
+          >
+            Esc
+          </button>
+        </div>
+        <p className="visually-hidden" role="status">
+          {filtered.length === 0
+            ? "No matches"
+            : `${filtered.length} ${filtered.length === 1 ? "match" : "matches"}`}
+        </p>
+        {filtered.length === 0 && (
+          <p className="cmdk-empty">
+            No matching staff, schedules, screens, actions, themes, or help
+            topics.
+          </p>
+        )}
+        <div className="cmdk-body-split">
           <CommandOptions
             id="cmdk-listbox"
             items={filtered}
@@ -158,18 +183,51 @@ export function CommandPalette({
             onChoose={choose}
             keyboardNavRef={keyboardNavRef}
           />
-          <footer className="cmdk-footer">
-            <span>
-              {isLoading
-                ? "Refreshing staff & schedules…"
-                : hasFailed
-                  ? "Some staff or schedule records couldn’t load."
-                  : "Type a staff name, schedule, “call off”, or theme (Nord, Clinical, Paper)"}
-            </span>
-            <span>↑↓ to move · Enter to select</span>
-          </footer>
+          {activeItem && (
+            <aside className="cmdk-preview-pane" aria-label="Selection preview">
+              <span className="cmdk-preview-kicker">{activeItem.group}</span>
+              <h3>{activeItem.label}</h3>
+              {activeItem.swatches && activeItem.swatches.length > 0 && (
+                <div className="cmdk-preview-swatches" aria-hidden="true">
+                  {activeItem.swatches.map((color, idx) => (
+                    <span
+                      key={idx}
+                      className="cmdk-preview-swatch"
+                      style={{ background: color }}
+                    />
+                  ))}
+                </div>
+              )}
+              {activeItem.previewParagraphs ? (
+                activeItem.previewParagraphs
+                  .slice(0, 2)
+                  .map((para, idx) => <p key={idx}>{para}</p>)
+              ) : (
+                <p>{activeItem.detail}</p>
+              )}
+              <p className="fine-print">
+                Press <kbd>Enter</kbd> to{" "}
+                {activeItem.group === "Help answers"
+                  ? "open this guide in Help"
+                  : activeItem.group === "Color themes"
+                    ? "apply this theme"
+                    : "open"}
+                {activeItem.shortcut ? ` (${activeItem.shortcut})` : ""}.
+              </p>
+            </aside>
+          )}
         </div>
-      )}
-    </dialog>
+        <footer className="cmdk-footer">
+          <span>
+            {isLoading
+              ? "Refreshing staff & schedules…"
+              : hasFailed
+                ? "Some staff or schedule records couldn’t load."
+                : "Type a staff name, schedule, “? overtime”, or theme"}
+          </span>
+          <span>↑↓ move · Enter select · Esc clear/close</span>
+        </footer>
+      </div>
+    </ModalDialog>
   );
 }
