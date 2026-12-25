@@ -213,8 +213,9 @@ export const THEMES: readonly ThemeDefinition[] = [
   },
 ];
 
-/** Curated starter set shown inside the Welcome Guide (keeps onboarding focused). */
+/** Curated starter set shown inside the Welcome Guide (8 cards for an even grid). */
 export const WELCOME_CURATED_THEME_IDS: readonly ThemePreference[] = [
+  "light",
   "dark",
   "clinical-calm",
   "paper-sepia",
