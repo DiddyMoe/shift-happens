@@ -18,8 +18,10 @@ import {
   type RestorePreview,
 } from "./lib/backup";
 import { onAppEvent } from "./lib/appEvents";
+import { listEmployees } from "./lib/employees";
 import { readCommandResult, type AppError } from "./lib/ipc";
 import { displayLocalDate } from "./lib/localDate";
+import { listSchedules } from "./lib/schedules";
 import { useAnnouncement } from "./lib/announce";
 import {
   savePreservationBackup,
@@ -78,6 +80,60 @@ function BackupFreshnessTag({ run }: { run: BackupRun }) {
         ? "Backed up today"
         : `Fresh · ${ageDays === 1 ? "1 day" : `${ageDays} days`} ago`}
     </span>
+  );
+}
+
+function BackupFreshnessGauge({ saved }: { saved: BackupRun | null }) {
+  const ageDays = saved ? backupAgeDays(saved.completed_at) : null;
+  // Intuitive protection meter: 100% full green when backed up today, draining
+  // toward 0% amber/danger as the 14-day backup window elapses.
+  const remainingPct =
+    ageDays === null
+      ? 0
+      : Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round(
+              ((BACKUP_STALE_DAYS - ageDays) / BACKUP_STALE_DAYS) * 100,
+            ),
+          ),
+        );
+  const tone =
+    ageDays === null || ageDays > BACKUP_STALE_DAYS
+      ? "is-warn"
+      : ageDays > 7
+        ? "is-mid"
+        : "is-fresh";
+  const summary =
+    ageDays === null
+      ? "0% protected · No verified backup on record yet"
+      : ageDays === 0
+        ? "100% protected · Backed up today"
+        : ageDays > BACKUP_STALE_DAYS
+          ? `0% remaining · ${ageDays} days since last verified backup`
+          : `${remainingPct}% remaining · ${ageDays} of ${BACKUP_STALE_DAYS} days elapsed`;
+  return (
+    <div className="bk-freshness-gauge" aria-label="Backup protection meter">
+      <div className="bk-freshness-head">
+        <strong>Workspace protection</strong>
+        <span className="fine-print">{summary}</span>
+      </div>
+      <div className="bk-freshness-track" aria-hidden="true">
+        <span
+          className={`bk-freshness-fill ${tone}`}
+          style={{
+            width: `${Math.max(remainingPct, ageDays === null ? 0 : 4)}%`,
+          }}
+        />
+        <span className="bk-freshness-mid-tick" style={{ left: "50%" }} />
+      </div>
+      <div className="bk-freshness-ticks" aria-hidden="true">
+        <span>{BACKUP_STALE_DAYS}d overdue (0%)</span>
+        <span>7d · ideal</span>
+        <span>Backed up today (100%)</span>
+      </div>
+    </div>
   );
 }
 
@@ -187,9 +243,9 @@ export function Backup({
   useAnnouncement(failure?.message, "assertive", failure);
   useAnnouncement(earlierProblem, "assertive");
   useAnnouncement(warnings.map((warning) => warning.message).join(" "));
-  const waiting = busy || loading || !!confirmation;
+  const waiting = busy || (!preservationFilename && loading) || !!confirmation;
   async function start() {
-    if (!screen) return;
+    if (!preservationFilename && !screen) return;
     setEarlierProblem("");
     const status = confirmation
       ? await save.confirm()
@@ -200,7 +256,7 @@ export function Backup({
           // open for hours.
           const { default_filename } = await getBackupScreen()
             .then(readCommandResult)
-            .catch(() => screen);
+            .catch(() => screen!);
           return chooseBackupDestination(default_filename);
         }, createBackup);
     if (status && status !== "requires_overwrite" && status !== "canceled")
@@ -223,11 +279,11 @@ export function Backup({
           </p>
         </div>
       ) : (
-        <header className="page-header">
-          <div className="page-heading">
+        <header className="view-head">
+          <div>
             <h1 id="page-title">Backup</h1>
-            <p className="page-lede">
-              Save a verified backup copy of your workspace or restore from a
+            <p>
+              Save a verified copy of your workspace or inspect and restore a
               saved file.
             </p>
           </div>
@@ -236,34 +292,46 @@ export function Backup({
       {!preservationFilename && startup?.restore && (
         <RestoreOutcomeNotice outcome={startup.restore} />
       )}
-      {file && <FileResult file={file} />}
       <section className="fluent-card bk-card">
         {!preservationFilename && (
           <div className="fluent-card-head">
             <h2>Workspace backup</h2>
-            {screen && !file && screen.last_manual_backup && (
-              <BackupFreshnessTag run={screen.last_manual_backup} />
+            {file ? (
+              <span className="tag tag-ok">Backed up just now</span>
+            ) : (
+              screen?.last_manual_backup && (
+                <BackupFreshnessTag run={screen.last_manual_backup} />
+              )
             )}
           </div>
         )}
         <div className="fluent-card-body bk-action">
-          {screen && !file && (
-            <div className="bk-last-run">
-              {screen.last_manual_backup ? (
-                <History
-                  run={screen.last_manual_backup}
-                  saved={screen.last_successful_backup}
-                />
-              ) : (
-                <p className="muted">
-                  {screen.history_available
-                    ? "No backup has been saved yet."
-                    : "Backup history isn't available right now, but you can still save a safety copy."}
-                </p>
-              )}
-            </div>
+          {file && <FileResult file={file} />}
+          {!preservationFilename && screen && (
+            <BackupFreshnessGauge saved={screen.last_successful_backup} />
           )}
-          <div className={`bk-action-row${screen && !file ? " rule-top" : ""}`}>
+          {screen &&
+            !(
+              file &&
+              screen.last_manual_backup?.destination_path ===
+                file.destination_path
+            ) && (
+              <div className="bk-last-run">
+                {screen.last_manual_backup ? (
+                  <History
+                    run={screen.last_manual_backup}
+                    saved={screen.last_successful_backup}
+                  />
+                ) : (
+                  <p className="muted">
+                    {screen.history_available
+                      ? "No backup has been saved yet."
+                      : "Backup history isn't available right now, but you can still save a safety copy."}
+                  </p>
+                )}
+              </div>
+            )}
+          <div className={`bk-action-row${screen ? " rule-top" : ""}`}>
             <p className="muted">
               Writes all staff, rules, and schedules to one verified file on
               this computer or network drive.
@@ -271,7 +339,7 @@ export function Backup({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={!screen}
+              disabled={!preservationFilename && !screen}
               // Stays focusable while it works, so focus is not lost.
               aria-disabled={waiting}
               onClick={() => {
@@ -424,22 +492,46 @@ export function RestoreOutcomeNotice({ outcome }: { outcome: RestoreOutcome }) {
 function RestoreConfirmation({
   preview,
   firstLaunch,
+  blocked = false,
   onConfirm,
   onCancel,
 }: {
   preview: RestorePreview;
   firstLaunch: boolean;
+  blocked?: boolean | undefined;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   const [restoreAck, setRestoreAck] = useState(false);
+  const liveSnapshot = useAsyncQuery(
+    firstLaunch || blocked ? null : `live-compare:${preview.staged_id}`,
+    async () => {
+      const [schedules, employees] = await Promise.all([
+        listSchedules("non_archived")
+          .then(readCommandResult)
+          .catch(() => null),
+        listEmployees("active", null, "", { omit_notes: true })
+          .then(readCommandResult)
+          .catch(() => null),
+      ]);
+      return {
+        scheduleCount: schedules?.length ?? null,
+        employeeCount: employees?.length ?? null,
+        latestEnd: schedules?.length
+          ? schedules.reduce(
+              (latest, s) => (s.end_date > latest ? s.end_date : latest),
+              schedules[0]!.end_date,
+            )
+          : null,
+      };
+    },
+  );
   const summary = contents(preview);
+  const live = liveSnapshot.data;
   return (
     <Confirmation
       title={
-        firstLaunch
-          ? "Restore this backup?"
-          : "Replace all current data with this backup?"
+        firstLaunch ? "Restore this backup?" : "Inspect backup before restoring"
       }
       confirmLabel="Restore and restart"
       danger={!firstLaunch}
@@ -469,17 +561,107 @@ function RestoreConfirmation({
           </>
         )}
       </dl>
+      {!firstLaunch && (
+        <div className="bk-tm-compare" aria-label="Backup comparison">
+          <div className="bk-tm-col">
+            <span className="bk-tm-head">This backup</span>
+            <strong>
+              {preview.schedule_count ?? "—"} schedules ·{" "}
+              {preview.employee_count ?? "—"} staff
+            </strong>
+            <span className="fine-print">
+              {preview.latest_schedule_end_date
+                ? `Latest ends ${displayLocalDate(preview.latest_schedule_end_date)}`
+                : "No schedules inside"}
+            </span>
+          </div>
+          <div className="bk-tm-col">
+            <span className="bk-tm-head">Current workspace</span>
+            {blocked ? (
+              <>
+                <strong>Unreadable (startup paused)</strong>
+                <span className="fine-print">
+                  Existing files will be moved aside safely before restoring.
+                </span>
+              </>
+            ) : (
+              <>
+                <strong>
+                  {live
+                    ? `${live.scheduleCount ?? "—"} schedules · ${live.employeeCount ?? "—"} active staff`
+                    : "Comparing current workspace…"}
+                </strong>
+                <span className="fine-print">
+                  {live
+                    ? live.latestEnd
+                      ? `Latest ends ${displayLocalDate(live.latestEnd)}`
+                      : "No schedules currently"
+                    : "\u00a0"}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {preview.schedules.length > 0 && (
+        <div className="bk-tm-box">
+          <p className="bk-tm-title">
+            Schedules inside this backup ({preview.schedules.length} shown)
+          </p>
+          <ul className="bk-tm-list">
+            {preview.schedules.map((sched, idx) => (
+              <li key={`${sched.name}-${sched.start_date}-${idx}`}>
+                <span className="bk-tm-sched-name">
+                  <strong>{sched.name}</strong>
+                  <span
+                    className={`tag ${sched.status === "final" ? "tag-ok" : "tag-warn"}`}
+                  >
+                    {sched.status === "final" ? "Final" : "Draft"}
+                  </span>
+                </span>
+                <span className="bk-tm-sched-meta">
+                  {displayLocalDate(sched.start_date)} to{" "}
+                  {displayLocalDate(sched.end_date)} ·{" "}
+                  {sched.total_shifts - sched.open_shifts}/{sched.total_shifts}{" "}
+                  filled
+                  {sched.open_shifts > 0 ? ` (${sched.open_shifts} open)` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {preview.employee_names.length > 0 && (
+        <details className="bk-tm-staff">
+          <summary>
+            Active staff in backup ({preview.employee_names.length} shown)
+          </summary>
+          <div className="bk-tm-chips">
+            {preview.employee_names.map((name) => (
+              <span key={name} className="tag">
+                {name}
+              </span>
+            ))}
+          </div>
+        </details>
+      )}
       {firstLaunch ? (
         <p>Shift Happens will restart and open with this data.</p>
       ) : (
         <>
-          <p>
-            {preview.safety_backup
-              ? "Your current data will be saved to "
-              : "Your current database files will be moved to "}
-            <span className="literal">{preview.restore_backups_path}</span>{" "}
-            before restoring.
-          </p>
+          <div className="bk-safety-path-row">
+            <p style={{ margin: 0 }}>
+              {preview.safety_backup
+                ? "Your current data will be saved to "
+                : "Your current database files will be moved to "}
+              <span className="literal">{preview.restore_backups_path}</span>{" "}
+              before restoring.
+            </p>
+            <CopyPath
+              path={preview.restore_backups_path}
+              label="Copy folder path"
+            />
+          </div>
           <label className="choice-line bk-restore-ack">
             <input
               type="checkbox"
@@ -502,10 +684,12 @@ function RestoreConfirmation({
 export function RestoreSteps({
   restore,
   firstLaunch = false,
+  blocked = false,
 }: {
   restore: ReturnType<typeof useRestore>;
   /** No data exists yet, so nothing is replaced or saved first. */
   firstLaunch?: boolean;
+  blocked?: boolean;
 }) {
   const { phase, preview, failure, notice } = restore;
   return (
@@ -523,6 +707,7 @@ export function RestoreSteps({
         <RestoreConfirmation
           preview={preview}
           firstLaunch={firstLaunch}
+          blocked={blocked}
           onConfirm={() => void restore.confirm()}
           onCancel={restore.cancel}
         />
@@ -565,7 +750,7 @@ export function RestoreSection({
           ? "Checking the backup…"
           : "Restore from backup…"}
       </button>
-      <RestoreSteps restore={restore} />
+      <RestoreSteps restore={restore} blocked={blocked} />
     </>
   );
   return blocked ? (
@@ -589,11 +774,29 @@ export function RestoreSection({
         <span className="tag tag-warn">Restarts app</span>
       </div>
       <div className="fluent-card-body bk-action">
-        <p className="muted">
-          Replaces all current data with a saved backup file. Shift Happens
-          saves a safety copy of your current data first, then restarts.
-        </p>
-        {body}
+        <div className="bk-restore-card">
+          <div>
+            <strong>Inspect a saved backup file before restoring</strong>
+            <p className="muted">
+              Read-only preview first: compare schedules and staff inside before
+              making any change. Shift Happens saves an automatic safety copy of
+              your current workspace before restarting.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            aria-disabled={restore.phase !== "idle"}
+            onClick={() => {
+              if (restore.phase === "idle") void restore.choose();
+            }}
+          >
+            {restore.phase === "checking"
+              ? "Inspecting backup…"
+              : "Choose .sqlite file…"}
+          </button>
+        </div>
+        <RestoreSteps restore={restore} />
       </div>
     </section>
   );

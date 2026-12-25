@@ -75,6 +75,14 @@ export const chooseBackupDestination = (defaultFilename: string) =>
     filters: [{ name: "Shift Happens backup", extensions: ["sqlite"] }],
   });
 
+export interface BackupScheduleSummary {
+  readonly name: string;
+  readonly status: string;
+  readonly start_date: string;
+  readonly end_date: string;
+  readonly total_shifts: number;
+  readonly open_shifts: number;
+}
 export interface RestorePreview {
   readonly staged_id: string;
   readonly file_name: string;
@@ -87,6 +95,8 @@ export interface RestorePreview {
   readonly employee_count: number | null;
   readonly schedule_count: number | null;
   readonly latest_schedule_end_date: string | null;
+  readonly schedules: readonly BackupScheduleSummary[];
+  readonly employee_names: readonly string[];
   /** True when the current data is copied first; false during blocked startup,
    * when the current files are moved aside instead. */
   readonly safety_backup: boolean;

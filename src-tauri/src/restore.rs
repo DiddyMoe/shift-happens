@@ -151,6 +151,15 @@ pub struct StageRestoreRequest {
     pub source_path: Option<String>,
 }
 #[derive(Serialize)]
+pub struct BackupScheduleSummary {
+    pub name: String,
+    pub status: String,
+    pub start_date: String,
+    pub end_date: String,
+    pub total_shifts: i64,
+    pub open_shifts: i64,
+}
+#[derive(Serialize)]
 pub struct RestorePreview {
     pub staged_id: String,
     pub file_name: String,
@@ -163,6 +172,8 @@ pub struct RestorePreview {
     pub employee_count: Option<i64>,
     pub schedule_count: Option<i64>,
     pub latest_schedule_end_date: Option<String>,
+    pub schedules: Vec<BackupScheduleSummary>,
+    pub employee_names: Vec<String>,
     /// True when the running app saves a copy of the current data first. During
     /// blocked startup the current files are moved aside instead.
     pub safety_backup: bool,
@@ -453,30 +464,83 @@ fn copy_error(error: AppError) -> AppError {
     shown.context.sqlite_code = error.context.sqlite_code;
     shown
 }
-async fn read_contents(
-    staged: &DatabasePaths,
-    deadline: Instant,
-) -> (Option<i64>, Option<i64>, Option<String>) {
+struct BackupContents {
+    employee_count: Option<i64>,
+    schedule_count: Option<i64>,
+    latest_schedule_end_date: Option<String>,
+    schedules: Vec<BackupScheduleSummary>,
+    employee_names: Vec<String>,
+}
+async fn read_contents(staged: &DatabasePaths, deadline: Instant) -> BackupContents {
+    let empty = BackupContents {
+        employee_count: None,
+        schedule_count: None,
+        latest_schedule_end_date: None,
+        schedules: Vec::new(),
+        employee_names: Vec::new(),
+    };
     let Ok(mut connection) = database::open_main_until(staged, deadline).await else {
-        return (None, None, None);
+        return empty;
     };
     // Older backups may lack a table; each fact is optional.
-    let employees: Option<i64> =
-        sqlx::query_scalar("SELECT count(*) FROM employees WHERE archived_at IS NULL")
-            .fetch_one(&mut connection)
-            .await
-            .ok();
-    let schedules: Option<(i64, Option<String>)> =
+    let employee_count: Option<i64> = sqlx::query_scalar(
+        "SELECT count(*) FROM employees WHERE archived_at IS NULL AND active_status='active'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .ok();
+    let schedules_meta: Option<(i64, Option<String>)> =
         sqlx::query_as("SELECT count(*), max(end_date) FROM schedules WHERE archived_at IS NULL")
             .fetch_one(&mut connection)
             .await
             .ok();
+    let schedule_rows: Vec<(String, String, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT s.name, s.status, s.start_date, s.end_date,
+                count(a.id) AS total_shifts,
+                coalesce(sum(CASE WHEN a.id IS NOT NULL AND (a.open_shift = 1 OR a.assigned_employee_id IS NULL) THEN 1 ELSE 0 END), 0) AS open_shifts
+         FROM schedules s
+         LEFT JOIN schedule_assignments a ON a.schedule_id = s.id
+         WHERE s.archived_at IS NULL
+         GROUP BY s.id
+         ORDER BY s.start_date DESC, s.name ASC
+         LIMIT 24",
+    )
+    .fetch_all(&mut connection)
+    .await
+    .unwrap_or_default();
+    let employee_names: Vec<String> = sqlx::query_scalar(
+        "SELECT display_name FROM employees WHERE archived_at IS NULL AND active_status='active' ORDER BY display_name ASC LIMIT 32",
+    )
+    .fetch_all(&mut connection)
+    .await
+    .unwrap_or_default();
     let _ = connection.close().await;
-    let (schedule_count, latest) = match schedules {
+    let (schedule_count, latest_schedule_end_date) = match schedules_meta {
         Some((count, latest)) => (Some(count), latest),
         None => (None, None),
     };
-    (employees, schedule_count, latest)
+    let schedules = schedule_rows
+        .into_iter()
+        .map(
+            |(name, status, start_date, end_date, total_shifts, open_shifts)| {
+                BackupScheduleSummary {
+                    name,
+                    status,
+                    start_date,
+                    end_date,
+                    total_shifts,
+                    open_shifts,
+                }
+            },
+        )
+        .collect();
+    BackupContents {
+        employee_count,
+        schedule_count,
+        latest_schedule_end_date,
+        schedules,
+        employee_names,
+    }
 }
 
 pub async fn stage(
@@ -574,20 +638,17 @@ async fn stage_copy(
         schema_version,
         current_schema_version: MIGRATOR.iter().last().map_or(0, |m| m.version),
         will_migrate,
-        employee_count: contents.0,
-        schedule_count: contents.1,
-        latest_schedule_end_date: contents.2,
+        employee_count: contents.employee_count,
+        schedule_count: contents.schedule_count,
+        latest_schedule_end_date: contents.latest_schedule_end_date,
+        schedules: contents.schedules,
+        employee_names: contents.employee_names,
         safety_backup: running,
         restore_backups_path: display_path(&paths.restore_backups()),
     })
 }
 
-type StagedFacts = (
-    i64,
-    bool,
-    (Option<i64>, Option<i64>, Option<String>),
-    (u64, String),
-);
+type StagedFacts = (i64, bool, BackupContents, (u64, String));
 /// The same read-only classification that startup uses. Only a current or
 /// upgradeable Shift Happens history is accepted.
 async fn inspect_staged(
