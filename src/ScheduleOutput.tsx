@@ -3,9 +3,6 @@ import { MenuChevron, Popover } from "./Popover";
 import type { Weekday } from "./lib/ipc";
 import type { Schedule } from "./lib/schedules";
 
-const ExportDialog = lazy(() =>
-  import("./ScheduleDocuments").then((m) => ({ default: m.ExportDialog })),
-);
 const PrintDialog = lazy(() =>
   import("./ScheduleDocuments").then((m) => ({ default: m.PrintDialog })),
 );
@@ -107,23 +104,14 @@ export function ScheduleOutputActions({
           </span>
         }
       >
-        {open === "export" && (
-          <ExportDialog
-            onReload={onReload}
-            unsavedNotes={unsavedNotes}
-            key={JSON.stringify([schedule.id, schedule.revision])}
-            schedule={schedule}
-            onClose={() => setOpen(null)}
-          />
-        )}
-        {open === "print" && (
+        {open !== null && (
           <PrintDialog
             onReload={onReload}
-            onExport={() => setOpen("export")}
             unsavedNotes={unsavedNotes}
-            key={JSON.stringify([schedule.id, schedule.revision])}
+            key={JSON.stringify([schedule.id, schedule.revision, open])}
             weekStart={weekStart}
             schedule={schedule}
+            initialTab={open === "export" ? "export" : "wall"}
             onClose={() => setOpen(null)}
           />
         )}

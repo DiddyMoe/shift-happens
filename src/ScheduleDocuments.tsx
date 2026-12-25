@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { CopyPath } from "./components/CopyPath";
 import { ModalDialog } from "./components/ModalDialog";
@@ -22,11 +22,7 @@ import {
 import { formatFileSize, formatLocalTimestamp } from "./lib/fileDetails";
 import { focusNearestHeading } from "./lib/focusNearestHeading";
 import { readCommandResult, type Weekday } from "./lib/ipc";
-import {
-  displayLocalDate,
-  localDateOrdinal,
-  parseLocalDate,
-} from "./lib/localDate";
+import { localDateOrdinal, parseLocalDate } from "./lib/localDate";
 import { PERIOD_WEEKS, type PeriodWeeks } from "./lib/periods";
 import type { Schedule } from "./lib/schedules";
 import { plural } from "./lib/text";
@@ -40,22 +36,10 @@ import {
   ScheduleChanged,
   UnsavedNotesNotice,
 } from "./schedule/OutputNotices";
-import { ScheduleStatusTag } from "./schedule/PlanTags";
+import { PhoneCalendarPanel } from "./schedule/PhoneCalendarPanel";
+import { PrintBar } from "./schedule/PrintBar";
 import { PrintLayouts, type LayoutChoice } from "./schedule/PrintLayouts";
 import { PrintPages } from "./schedule/PrintPages";
-
-function Subject({ schedule }: { schedule: Schedule }) {
-  return (
-    <p className="out-subject">
-      <strong>{schedule.name}</strong>
-      <span className="display">
-        {displayLocalDate(schedule.start_date)} to{" "}
-        {displayLocalDate(schedule.end_date)}
-      </span>
-      <ScheduleStatusTag schedule={schedule} />
-    </p>
-  );
-}
 
 const formats: readonly {
   value: ExportFormat;
@@ -154,16 +138,20 @@ function ExportSample({
   );
 }
 
-export function ExportDialog({
+function ExportStudioPane({
   unsavedNotes,
   schedule,
   onReload,
+  studioTabs,
   onClose,
+  onBusyChange,
 }: {
   unsavedNotes: number;
   schedule: Schedule;
   onReload: () => void;
+  studioTabs: ReactNode;
   onClose: () => void;
+  onBusyChange: (busy: boolean) => void;
 }) {
   const [format, setFormat] = useState<ExportFormat>("xlsx");
   const [staffCopy, setStaffCopy] = useState(true);
@@ -191,6 +179,10 @@ export function ExportDialog({
   const save = useFileSave<ExportFile>("Export");
   const { busy, failure, file, confirmation, notice, warnings, clearResult } =
     save;
+  useEffect(() => {
+    onBusyChange(busy);
+    return () => onBusyChange(false);
+  }, [busy, onBusyChange]);
   const exportButton = useRef<HTMLButtonElement>(null);
   const sampleFailure = sample.currentData?.failure;
   const currentSample = sample.currentData?.snapshot ?? null;
@@ -222,6 +214,11 @@ export function ExportDialog({
   }
   const label = (f: ExportFormat) => (f === "xlsx" ? "Excel" : "PDF");
   const pdfPages = preview?.pdf_pages;
+  const info = pdfPages
+    ? `${plural(pdfPages.roster + pdfPages.appendix, "page")}, ${staffCopy ? "Staff PDF" : compactManager ? "Manager summary" : "Manager PDF"}`
+    : preview
+      ? `${plural(preview.assignment_count, "shift")}, ${staffCopy ? "Staff copy" : "Manager detail"}`
+      : "Excel (.xlsx) or PDF";
   useAnnouncement(
     sample.loading
       ? format === "pdf"
@@ -247,90 +244,97 @@ export function ExportDialog({
   );
   return (
     <>
-      <ModalDialog
-        portal
-        className="dialog out-dialog"
-        aria-labelledby="export-title"
+      <PrintBar
+        back="Schedule"
+        onBack={onClose}
         busy={busy}
-        onClose={onClose}
+        title="Excel & PDF"
+        schedule={schedule}
+        info={info}
+        tabs={studioTabs}
       >
-        <div className="out-dialog-head">
-          <div>
-            <h2 id="export-title">Export schedule</h2>
-            <Subject schedule={schedule} />
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-quiet"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Close
-          </button>
-        </div>
-        <div className="out-config-grid">
-          <div className="out-config-card">
-            <span className="out-config-label">Audience &amp; privacy</span>
-            <div
-              className="segmented"
-              role="group"
-              aria-label="Export audience"
-            >
-              {[true, false].map((staff) => (
-                <button
-                  key={String(staff)}
-                  type="button"
-                  disabled={controlsDisabled}
-                  aria-pressed={staffCopy === staff}
-                  onClick={() => {
-                    setStaffCopy(staff);
-                    clearResult();
-                  }}
-                >
-                  {staff ? "Staff copy" : "Manager detail"}
-                </button>
-              ))}
-            </div>
-            <p className="fine-print">
-              {staffCopy
-                ? "Includes names, shifts and scheduled hours. Omits notes, internal IDs and editing history."
-                : compactManager
-                  ? "Includes every shift, plus schedule notes, shift notes and open, locked or edited shifts."
-                  : format === "pdf"
-                    ? "Includes schedule and shift notes, internal IDs and full assignment records."
-                    : "Includes the schedule ID, shift notes, coverage and edit flags."}
-            </p>
-          </div>
-          <div className="out-config-card">
-            <fieldset className="out-formats" disabled={controlsDisabled}>
-              <legend className="out-config-label">File format</legend>
-              {formats.map((f) => (
-                <label key={f.value} className="out-format">
-                  <input
-                    type="radio"
-                    name="export-format"
-                    value={f.value}
-                    checked={format === f.value}
-                    onChange={() => {
-                      setFormat(f.value);
+        <button
+          ref={exportButton}
+          type="button"
+          className="btn btn-primary"
+          aria-disabled={controlsDisabled || !preview}
+          onClick={start}
+        >
+          {busy ? "Exporting…" : `Export as ${label(format)}…`}
+        </button>
+      </PrintBar>
+      <div className="print-studio-grid">
+        <aside
+          className="print-studio-rail export-controls"
+          aria-label="Export settings"
+        >
+          <div className="print-studio-rail-body">
+            <div className="print-studio-group">
+              <span className="out-config-label">Audience &amp; privacy</span>
+              <div
+                className="segmented print-studio-seg"
+                role="group"
+                aria-label="Export audience"
+              >
+                {[true, false].map((staff) => (
+                  <button
+                    key={String(staff)}
+                    type="button"
+                    disabled={controlsDisabled}
+                    aria-pressed={staffCopy === staff}
+                    onClick={() => {
+                      setStaffCopy(staff);
                       clearResult();
                     }}
-                  />
-                  <span>
-                    <span className="out-format-title">{f.title}</span>
-                    <span className="out-format-detail">
-                      {f.detail} Up to{" "}
-                      <span className="display">{f.limit}</span> rows.
+                  >
+                    {staff ? "Staff copy" : "Manager detail"}
+                  </button>
+                ))}
+              </div>
+              <p className="fine-print">
+                {staffCopy
+                  ? "Includes names, shifts and scheduled hours. Omits notes, internal IDs and editing history."
+                  : compactManager
+                    ? "Includes every shift, plus schedule notes, shift notes and open, locked or edited shifts."
+                    : format === "pdf"
+                      ? "Includes schedule and shift notes, internal IDs and full assignment records."
+                      : "Includes the schedule ID, shift notes, coverage and edit flags."}
+              </p>
+            </div>
+            <div className="print-studio-group">
+              <fieldset
+                className="out-formats out-formats-rail"
+                disabled={controlsDisabled}
+              >
+                <legend className="out-config-label">File format</legend>
+                {formats.map((f) => (
+                  <label key={f.value} className="out-format">
+                    <input
+                      type="radio"
+                      name="studio-export-format"
+                      value={f.value}
+                      checked={format === f.value}
+                      onChange={() => {
+                        setFormat(f.value);
+                        clearResult();
+                      }}
+                    />
+                    <span>
+                      <span className="out-format-title">{f.title}</span>
+                      <span className="out-format-detail">
+                        {f.detail} Up to{" "}
+                        <span className="display">{f.limit}</span> rows.
+                      </span>
                     </span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+                  </label>
+                ))}
+              </fieldset>
+            </div>
             {!staffCopy && format === "pdf" && (
-              <div className="out-pdf-depth">
+              <div className="print-studio-group">
                 <span className="out-config-label">Manager PDF layout</span>
                 <div
-                  className="segmented"
+                  className="segmented print-studio-seg"
                   role="group"
                   aria-label="Manager PDF layout"
                 >
@@ -345,133 +349,120 @@ export function ExportDialog({
                         clearResult();
                       }}
                     >
-                      {compact ? "Compact summary" : "Full assignment details"}
+                      {compact ? "Compact summary" : "Full details"}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-          </div>
-        </div>
-        {!staffCopy && <UnsavedNotesNotice count={unsavedNotes} />}
-        {sample.loading && (
-          <p>{format === "pdf" ? "Counting PDF pages…" : "Loading preview…"}</p>
-        )}
-        {changed && !busy && <ScheduleChanged onReload={onReload} />}
-        {preview?.pdf_pages && (
-          <p className="notice notice-info">
-            <strong>
-              {preview.pdf_pages.roster + preview.pdf_pages.appendix}{" "}
-              {preview.pdf_pages.roster + preview.pdf_pages.appendix === 1
-                ? "page"
-                : "pages"}
-            </strong>
-            {" · "}
-            Roster {preview.pdf_pages.roster}
-            {!staffCopy &&
-              ` · ${compactManager ? "Exceptions and notes" : "Assignment details"} ${preview.pdf_pages.appendix}`}
-          </p>
-        )}
-        {sampleFailure && !changed && (
-          <Failure error={sampleFailure} onRetry={sample.reload} />
-        )}
-        {sample.error && (
-          <p className="notice notice-error">
-            {sample.error}{" "}
-            <button
-              className="btn"
-              onClick={(event) => {
-                focusNearestHeading(event);
-                sample.reload();
-              }}
-            >
-              Retry
-            </button>
-          </p>
-        )}
-        {preview && <ExportSample data={preview} format={format} />}
-        <HowItWorks label="About exported files">
-          <p>
-            Exported files aren&rsquo;t encrypted, so save them in a folder only
-            authorized staff can access. Both formats support up to{" "}
-            <span className="display">64</span> MB of text.
-          </p>
-          <p>
-            Each export uses the schedule as it is right now. Paid hours use
-            clock time with no daylight-saving adjustment.
-          </p>
-        </HowItWorks>
-        {busy && (
-          <p className="status-line">
-            Creating and checking the file… Keep this window open.
-          </p>
-        )}
-        {notice && <p className="notice notice-info">{notice}</p>}
-        {failure && !changed && (
-          <Failure
-            error={failure}
-            onRetry={() => {
-              // This button goes with the error, so focus has to move first.
-              exportButton.current?.focus();
-              start();
-            }}
-          />
-        )}
-        {warnings.length > 0 && (
-          <div className="notice notice-warn">
-            {warnings.map((w, i) => (
-              <p key={i}>
-                {w.message}{" "}
-                <span className="literal">{w.context.destination_path}</span>
+            <HowItWorks label="About exported files">
+              <p>
+                Exported files aren&rsquo;t encrypted, so save them in a folder
+                only authorized staff can access. Both formats support up to{" "}
+                <span className="display">64</span> MB of text.
               </p>
-            ))}
+              <p>
+                Each export uses the schedule as it is right now. Paid hours use
+                clock time with no daylight-saving adjustment.
+              </p>
+            </HowItWorks>
           </div>
-        )}
-        {file && (
-          <div className="out-result">
-            <div className="cluster">
-              <h3>{label(file.format)} file saved</h3>
-              <CopyPath path={file.destination_path} />
-            </div>
-            <dl className="facts">
-              <dt>File</dt>
-              <dd className="literal">{file.destination_path}</dd>
-              <dt>Size</dt>
-              <dd>{formatFileSize(file.file_size_bytes)}</dd>
-              <dt>Shifts</dt>
-              <dd className="display">
-                {file.assignment_count.toLocaleString()}
-              </dd>
-              <dt>Saved</dt>
-              <dd>{formatLocalTimestamp(file.exported_at_utc)}</dd>
-            </dl>
-            <Diagnostics
-              values={file.diagnostics}
-              omitted={file.omitted_diagnostic_count}
-            />
+        </aside>
+        <div className="print-studio-canvas">
+          <div className="export-studio-stage">
+            {!staffCopy && <UnsavedNotesNotice count={unsavedNotes} />}
+            {changed && !busy && <ScheduleChanged onReload={onReload} />}
+            {busy && (
+              <p className="status-line">
+                Creating and checking the file… Keep this window open.
+              </p>
+            )}
+            {notice && <p className="notice notice-info">{notice}</p>}
+            {failure && !changed && (
+              <Failure
+                error={failure}
+                onRetry={() => {
+                  exportButton.current?.focus();
+                  start();
+                }}
+              />
+            )}
+            {warnings.length > 0 && (
+              <div className="notice notice-warn">
+                {warnings.map((w, i) => (
+                  <p key={i}>
+                    {w.message}{" "}
+                    <span className="literal">
+                      {w.context.destination_path}
+                    </span>
+                  </p>
+                ))}
+              </div>
+            )}
+            {file && (
+              <div className="out-result">
+                <div className="cluster">
+                  <h3>{label(file.format)} file saved</h3>
+                  <CopyPath path={file.destination_path} />
+                </div>
+                <dl className="facts">
+                  <dt>File</dt>
+                  <dd className="literal">{file.destination_path}</dd>
+                  <dt>Size</dt>
+                  <dd>{formatFileSize(file.file_size_bytes)}</dd>
+                  <dt>Shifts</dt>
+                  <dd className="display">
+                    {file.assignment_count.toLocaleString()}
+                  </dd>
+                  <dt>Saved</dt>
+                  <dd>{formatLocalTimestamp(file.exported_at_utc)}</dd>
+                </dl>
+                <Diagnostics
+                  values={file.diagnostics}
+                  omitted={file.omitted_diagnostic_count}
+                />
+              </div>
+            )}
+            {sample.loading && (
+              <p className="status-line">
+                {format === "pdf" ? "Counting PDF pages…" : "Loading preview…"}
+              </p>
+            )}
+            {preview?.pdf_pages && (
+              <p className="notice notice-info">
+                <strong>
+                  {preview.pdf_pages.roster + preview.pdf_pages.appendix}{" "}
+                  {preview.pdf_pages.roster + preview.pdf_pages.appendix === 1
+                    ? "page"
+                    : "pages"}
+                </strong>
+                {" · "}
+                Roster {preview.pdf_pages.roster}
+                {!staffCopy &&
+                  ` · ${compactManager ? "Exceptions and notes" : "Assignment details"} ${preview.pdf_pages.appendix}`}
+              </p>
+            )}
+            {sampleFailure && !changed && (
+              <Failure error={sampleFailure} onRetry={sample.reload} />
+            )}
+            {sample.error && (
+              <p className="notice notice-error">
+                {sample.error}{" "}
+                <button
+                  className="btn"
+                  onClick={(event) => {
+                    focusNearestHeading(event);
+                    sample.reload();
+                  }}
+                >
+                  Retry
+                </button>
+              </p>
+            )}
+            {preview && <ExportSample data={preview} format={format} />}
           </div>
-        )}
-        <div className="dialog-actions">
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={onClose}
-          >
-            {file ? "Done" : "Cancel"}
-          </button>
-          <button
-            ref={exportButton}
-            type="button"
-            className="btn btn-primary"
-            // Stays focusable, so focus is still here after the file picker.
-            aria-disabled={controlsDisabled || !preview}
-            onClick={start}
-          >
-            {busy ? "Exporting…" : `Export as ${label(format)}…`}
-          </button>
         </div>
-      </ModalDialog>
+      </div>
       {confirmation && !changed && (
         <RecordConfirmation
           title={`Replace this existing ${label(format)} file?`}
@@ -507,27 +498,39 @@ function wholeSchedule({ start_date, end_date }: Schedule): PeriodWeeks {
   return PERIOD_WEEKS.find((weeks) => weeks * 7 >= days) ?? 6;
 }
 
-/** Print, laid over the schedule as a page of its own. It opens on the page
- * for the wall; the older layouts are one step further. It renders at the
- * document root so print rules can show it without the app shell around it. */
+export type StudioTab =
+  "wall" | "people" | "weekly" | "summary" | "export" | "phone";
+
+const studioTabsList: readonly { id: StudioTab; label: string }[] = [
+  { id: "wall", label: "Wall page" },
+  { id: "people", label: "Each person" },
+  { id: "weekly", label: "Weekly grid" },
+  { id: "summary", label: "Summary & log" },
+  { id: "export", label: "Excel & PDF" },
+  { id: "phone", label: "Phone calendar" },
+];
+
+/** Unified 6-tab Output Studio layered over the schedule: Wall page, Each
+ * person, Weekly grid, Summary & log, Excel & PDF, and Phone calendar. */
 export function PrintDialog({
   unsavedNotes,
   schedule,
   onReload,
   weekStart,
-  onExport,
+  initialTab = "wall",
   onClose,
 }: {
   schedule: Schedule;
   weekStart: Weekday;
   unsavedNotes: number;
   onReload: () => void;
-  onExport: () => void;
+  initialTab?: StudioTab | undefined;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<"pages" | "layouts">("pages");
+  const [tab, setTab] = useState<StudioTab>(initialTab);
+  const [exportBusy, setExportBusy] = useState(false);
   const [choice, setChoice] = useState<PagesChoice>(() => ({
-    kind: "wall",
+    kind: initialTab === "people" ? "people" : "wall",
     weeks: wholeSchedule(schedule),
     range: null,
     paper: "letter",
@@ -536,11 +539,12 @@ export function PrintDialog({
   }));
   // Held here, like the pages' choice, so it lasts until Print is closed.
   const [layout, setLayout] = useState<LayoutChoice>({
-    mode: "wall_grid",
+    mode: initialTab === "summary" ? "summary" : "wall_grid",
     size: "standard",
   });
   const save = useFileSave<ExportFile>("Export");
-  const { busy, confirmation } = save;
+  const { busy: pagesBusy, confirmation } = save;
+  const busy = pagesBusy || exportBusy;
   const content = useRef<HTMLDivElement>(null);
   useContentPlacement(content, (control) => {
     if (busy) return;
@@ -548,11 +552,43 @@ export function PrintDialog({
     flushSync(onClose);
     control.click();
   });
-  function show(next: "pages" | "layouts") {
-    flushSync(() => setView(next));
-    // The button that was pressed left with the other view.
-    content.current?.closest("dialog")?.focus({ preventScroll: true });
+  function switchTab(next: StudioTab) {
+    if (busy || next === tab) return;
+    save.clearResult();
+    flushSync(() => {
+      setTab(next);
+      if (next === "wall" || next === "people") {
+        setChoice((cur) => ({ ...cur, kind: next }));
+      } else if (next === "weekly") {
+        setLayout((cur) => ({ ...cur, mode: "wall_grid" }));
+      } else if (next === "summary") {
+        setLayout((cur) => ({
+          ...cur,
+          mode: cur.mode === "details" ? "details" : "summary",
+        }));
+      }
+    });
   }
+  const studioTabs = (
+    <div
+      className="segmented studio-tabs"
+      role="tablist"
+      aria-label="Output format"
+    >
+      {studioTabsList.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === t.id}
+          disabled={busy}
+          onClick={() => switchTab(t.id)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <>
       <ModalDialog
@@ -564,20 +600,48 @@ export function PrintDialog({
         onClose={onClose}
       >
         <div ref={content} className="print-page-content">
-          {view === "pages" ? (
+          {tab === "wall" || tab === "people" ? (
             <PrintPages
               schedule={schedule}
               choice={choice}
-              onChoose={setChoice}
-              save={save}
-              onReload={onReload}
-              onLayouts={() => {
-                save.clearResult();
-                show("layouts");
+              onChoose={(next) => {
+                setChoice(next);
+                if (next.kind !== tab) setTab(next.kind);
               }}
-              onExport={onExport}
+              save={save}
+              studioTabs={studioTabs}
+              onReload={onReload}
               onClose={onClose}
             />
+          ) : tab === "export" ? (
+            <ExportStudioPane
+              schedule={schedule}
+              unsavedNotes={unsavedNotes}
+              onReload={onReload}
+              studioTabs={studioTabs}
+              onClose={onClose}
+              onBusyChange={setExportBusy}
+            />
+          ) : tab === "phone" ? (
+            <>
+              <PrintBar
+                back="Schedule"
+                onBack={onClose}
+                busy={busy}
+                title="Phone calendar"
+                schedule={schedule}
+                info="Apple Calendar, Google & Outlook"
+                tabs={studioTabs}
+              >
+                <span className="fine-print">Staff-safe .ics &amp; QR</span>
+              </PrintBar>
+              <PhoneCalendarPanel
+                key={schedule.id + ":" + schedule.revision}
+                schedule={schedule}
+                onReload={onReload}
+                onBusyChange={setExportBusy}
+              />
+            </>
           ) : (
             <PrintLayouts
               schedule={schedule}
@@ -585,12 +649,15 @@ export function PrintDialog({
               unsavedNotes={unsavedNotes}
               onReload={onReload}
               choice={layout}
-              onChoose={setLayout}
+              onChoose={(next) => {
+                setLayout(next);
+                setTab(next.mode === "wall_grid" ? "weekly" : "summary");
+              }}
               pagesPaper={choice.paper}
               onPaper={(paper) => setChoice({ ...choice, paper })}
-              back={choice.kind === "wall" ? "Wall page" : "Calendars"}
-              onExport={onExport}
-              onBack={() => show("pages")}
+              back="Schedule"
+              studioTabs={studioTabs}
+              onBack={onClose}
             />
           )}
         </div>
@@ -600,7 +667,7 @@ export function PrintDialog({
           title="Replace this existing PDF file?"
           confirmLabel="Replace PDF file"
           danger
-          busy={busy}
+          busy={pagesBusy}
           onConfirm={() => void save.confirm()}
           onCancel={save.cancel}
         >

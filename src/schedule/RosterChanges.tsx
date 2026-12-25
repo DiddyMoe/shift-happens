@@ -14,6 +14,14 @@ import { ModalDialog } from "../components/ModalDialog";
 import { useAnnouncement } from "../lib/announce";
 import { CopyButton } from "../components/CopyPath";
 import { readPreference, writePreference } from "../lib/preferences";
+import {
+  buildRawScheduleIcs,
+  buildRawShiftQrPayload,
+  suggestedIcsFileName,
+  type CalendarTarget,
+} from "../lib/calendarExport";
+import { useCalendarSave } from "./useCalendarSave";
+import { QrCodeGraphic } from "./PhoneCalendarPanel";
 
 /** The changes each employee was marked as told about, by employee id. */
 function readNotified(key: string): Map<string, string> {
@@ -234,7 +242,13 @@ export function RosterChanges({
   onClose: () => void;
 }) {
   const today = useLocalToday();
-  const [busy, setBusy] = useState(false);
+  const [publishing, setBusy] = useState(false);
+  const [qrOpenId, setQrOpenId] = useState<string | null>(null);
+  const [qrShiftIndex, setQrShiftIndex] = useState(0);
+  const [qrTarget, setQrTarget] = useState<CalendarTarget>("apple");
+  const { saveCalendar, saving, saveError, saveNote, confirmation } =
+    useCalendarSave();
+  const busy = publishing || saving;
   const notifiedKey = `shifthappens.notified.${source}.${schedule.id}`;
   const [notified, setNotified] = useState(() => readNotified(notifiedKey));
   const dateEdit = useDraftSwitch();
@@ -274,13 +288,41 @@ export function RosterChanges({
     setNotified(next);
   }
 
+  function markAllNotified(done: boolean) {
+    const next = new Map(notified);
+    for (const g of staffGroups) {
+      if (!g.id) continue;
+      if (done) next.set(g.id, g.told);
+      else next.delete(g.id);
+    }
+    writePreference(notifiedKey, JSON.stringify([...next]));
+    setNotified(next);
+  }
+
+  function exportStaffAddedIcs(label: string, added: ShiftChange[]) {
+    const name = `${schedule.name} (Updated shifts)`;
+    return saveCalendar(suggestedIcsFileName(name, label), () =>
+      buildRawScheduleIcs({
+        scheduleName: name,
+        personName: label,
+        target: qrTarget,
+        events: added.map((a) => ({
+          assignmentId: a.assignment_id,
+          summary: a.position,
+          start: a.actual_start_datetime,
+          end: a.actual_end_datetime,
+        })),
+      }),
+    );
+  }
+
   function staffMessage(group: {
     label: string;
     removed: ShiftChange[];
     added: ShiftChange[];
   }) {
     return [
-      `Hi ${group.label} — schedule update for ${schedule.name}:`,
+      `Hi ${group.label}, schedule update for ${schedule.name}:`,
       ...group.removed.map(
         (r) => `  Removed: ${displayShiftInterval(r)} (${r.position})`,
       ),
@@ -290,6 +332,12 @@ export function RosterChanges({
       "Please reply to confirm you received this update.",
     ].join("\n");
   }
+
+  const allMessagesText = useMemo(
+    () => staffGroups.map((g) => staffMessage(g)).join("\n\n---\n\n"),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [staffGroups, schedule.name],
+  );
 
   const baseline = published ? "publication" : "last final";
   const canRecord =
@@ -307,6 +355,7 @@ export function RosterChanges({
       busy={busy}
       onClose={close}
     >
+      {confirmation}
       {dateEdit.pending && (
         <DirtySwitchDialog
           subject="the publication date"
@@ -315,6 +364,8 @@ export function RosterChanges({
         />
       )}
       <div className="print-dialog-bar">
+        {saveNote && <span role="status">{saveNote}</span>}
+        {saveError && <span role="alert">{saveError}</span>}
         <h2 id="change-title">
           {onRecorded ? "Record publication" : "Changes since " + baseline}
         </h2>
@@ -408,6 +459,26 @@ export function RosterChanges({
                 )}
               </div>
             )}
+            {report.changed > 0 && staffGroups.length > 0 && (
+              <div className="change-bulk-bar export-controls">
+                <CopyButton
+                  text={allMessagesText}
+                  label={`Copy all messages (${staffGroups.length})`}
+                  copied="All messages copied"
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() =>
+                    markAllNotified(notifiedCount < staffGroups.length)
+                  }
+                >
+                  {notifiedCount < staffGroups.length
+                    ? "Mark all notified"
+                    : "Clear notified marks"}
+                </button>
+              </div>
+            )}
             <article className="schedule-print-preview">
               <header className="schedule-print-header">
                 <h2>
@@ -490,37 +561,173 @@ export function RosterChanges({
                             <td className="export-controls">
                               {/* Messages and notices go to staff, not to the open shifts row. */}
                               {g.id !== null && (
-                                <div
-                                  className="cluster"
-                                  style={{ gap: 6, flexWrap: "nowrap" }}
-                                >
-                                  <CopyButton
-                                    text={staffMessage(g)}
-                                    label="Copy message"
-                                    copied="Message copied"
-                                  />
-                                  <label
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 4,
-                                      fontSize: 12,
-                                      // Labels take the theme's text color,
-                                      // but this paper is always white.
-                                      color: "inherit",
-                                      cursor: "pointer",
-                                      whiteSpace: "nowrap",
-                                    }}
+                                <div className="change-dispatch-cell">
+                                  <div
+                                    className="cluster"
+                                    style={{ gap: 6, flexWrap: "wrap" }}
                                   >
-                                    <input
-                                      type="checkbox"
-                                      checked={isNotified}
-                                      onChange={() =>
-                                        toggleNotified(g.id!, g.told)
-                                      }
+                                    <CopyButton
+                                      text={staffMessage(g)}
+                                      label="Copy message"
+                                      copied="Message copied"
                                     />
-                                    Notified
-                                  </label>
+                                    {g.added.length > 0 && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm"
+                                          aria-expanded={qrOpenId === g.id}
+                                          onClick={() => {
+                                            setQrShiftIndex(0);
+                                            setQrOpenId((cur) =>
+                                              cur === g.id ? null : g.id!,
+                                            );
+                                          }}
+                                        >
+                                          {qrOpenId === g.id
+                                            ? "Hide QR"
+                                            : `Phone QR${g.added.length > 1 ? ` (${g.added.length})` : ""}`}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm"
+                                          disabled={busy}
+                                          title={`Save ${g.label}'s added shifts as a personal .ics calendar file`}
+                                          onClick={() =>
+                                            void exportStaffAddedIcs(
+                                              g.label,
+                                              g.added,
+                                            )
+                                          }
+                                        >
+                                          .ics
+                                        </button>
+                                      </>
+                                    )}
+                                    <label className="change-notified-check">
+                                      <input
+                                        type="checkbox"
+                                        checked={isNotified}
+                                        onChange={() =>
+                                          toggleNotified(g.id!, g.told)
+                                        }
+                                      />
+                                      Notified
+                                    </label>
+                                  </div>
+                                  {qrOpenId === g.id &&
+                                    g.added.length > 0 &&
+                                    (() => {
+                                      const idx = Math.min(
+                                        qrShiftIndex,
+                                        g.added.length - 1,
+                                      );
+                                      const currentShift = g.added[idx]!;
+                                      return (
+                                        <div className="change-qr-slip">
+                                          <div className="change-qr-head">
+                                            <strong>
+                                              Add shift to phone
+                                              {g.added.length > 1
+                                                ? ` (${idx + 1} of ${g.added.length})`
+                                                : ""}
+                                            </strong>
+                                            <div
+                                              className="segmented"
+                                              role="group"
+                                              aria-label="Phone calendar type"
+                                            >
+                                              <button
+                                                type="button"
+                                                aria-pressed={
+                                                  qrTarget === "apple"
+                                                }
+                                                onClick={() =>
+                                                  setQrTarget("apple")
+                                                }
+                                              >
+                                                Apple
+                                              </button>
+                                              <button
+                                                type="button"
+                                                aria-pressed={
+                                                  qrTarget === "standard"
+                                                }
+                                                onClick={() =>
+                                                  setQrTarget("standard")
+                                                }
+                                              >
+                                                Google / Outlook
+                                              </button>
+                                            </div>
+                                          </div>
+                                          {g.added.length > 1 && (
+                                            <div
+                                              className="cluster"
+                                              style={{ gap: 6 }}
+                                            >
+                                              <button
+                                                type="button"
+                                                className="btn btn-sm"
+                                                disabled={idx === 0}
+                                                onClick={() =>
+                                                  setQrShiftIndex((i) =>
+                                                    Math.max(0, i - 1),
+                                                  )
+                                                }
+                                              >
+                                                ‹ Prev shift
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="btn btn-sm"
+                                                disabled={
+                                                  idx >= g.added.length - 1
+                                                }
+                                                onClick={() =>
+                                                  setQrShiftIndex((i) =>
+                                                    Math.min(
+                                                      g.added.length - 1,
+                                                      i + 1,
+                                                    ),
+                                                  )
+                                                }
+                                              >
+                                                Next shift ›
+                                              </button>
+                                            </div>
+                                          )}
+                                          <div className="change-qr-body">
+                                            <QrCodeGraphic
+                                              size={110}
+                                              payload={buildRawShiftQrPayload({
+                                                summary: currentShift.position,
+                                                start:
+                                                  currentShift.actual_start_datetime,
+                                                end: currentShift.actual_end_datetime,
+                                                target: qrTarget,
+                                              })}
+                                              label={`Calendar QR for ${g.label} ${currentShift.position}`}
+                                            />
+                                            <div className="change-qr-meta">
+                                              <strong>
+                                                {currentShift.position}
+                                              </strong>
+                                              <span>
+                                                {displayShiftInterval(
+                                                  currentShift,
+                                                )}
+                                              </span>
+                                              <small>
+                                                {qrTarget === "apple"
+                                                  ? "Scan with iPhone Camera to add to Apple Calendar."
+                                                  : "Scan with phone camera to add to Google or Outlook Calendar."}
+                                              </small>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
                                 </div>
                               )}
                             </td>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { CopyPath } from "../components/CopyPath";
 import { PeriodSwitch } from "../components/PeriodSwitch";
 import { PrintIcon } from "../components/icons";
@@ -26,15 +26,6 @@ import { PrintSheet } from "./PrintSheet";
 
 /** More ranges than this become a list, so the pages stay in reach. */
 const MAX_RANGE_BUTTONS = 8;
-
-const audiences = [
-  { kind: "wall", title: "The wall", detail: "Everyone on one page" },
-  {
-    kind: "people",
-    title: "Each person",
-    detail: "Their own shifts, one page each",
-  },
-] as const;
 
 const spans = ["", "week", "two weeks", "three weeks", "four weeks"];
 
@@ -80,21 +71,22 @@ export function PrintPages({
   choice,
   onChoose,
   save,
+  studioTabs,
   onReload,
-  onLayouts,
-  onExport,
   onClose,
 }: {
   schedule: Schedule;
   choice: PagesChoice;
   onChoose: (choice: PagesChoice) => void;
   save: ReturnType<typeof useFileSave<ExportFile>>;
+  studioTabs?: ReactNode;
   onReload: () => void;
-  onLayouts: () => void;
-  onExport: () => void;
   onClose: () => void;
 }) {
-  const [actualSize, setActualSize] = useState(false);
+  const [previewScale, setPreviewScale] = useState<
+    "fit" | "actual" | "distance"
+  >("fit");
+  const [peopleSearch, setPeopleSearch] = useState("");
   const { busy, confirmation, failure, file, notice, warnings } = save;
   const query = useAsyncQuery(
     JSON.stringify([schedule.id, schedule.revision, choice]),
@@ -172,8 +164,10 @@ export function PrintPages({
         back="Schedule"
         onBack={onClose}
         busy={busy}
-        title="Print"
+        title={choice.kind === "wall" ? "Wall page" : "Each person"}
+        schedule={schedule}
         info={info}
+        tabs={studioTabs}
       >
         {/* Both stay focusable while pages load or a file is written. */}
         <button
@@ -182,7 +176,7 @@ export function PrintPages({
           aria-disabled={locked || !ready}
           onClick={savePdf}
         >
-          {busy ? "Saving…" : "Save as PDF…"}
+          {busy ? "Saving…" : "Save PDF…"}
         </button>
         <button
           type="button"
@@ -239,26 +233,7 @@ export function PrintPages({
         >
           <fieldset disabled={locked}>
             <section>
-              <h2>Who is it for?</h2>
-              <div className="wp-audiences">
-                {audiences.map(({ kind, title, detail }) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    className="wp-audience"
-                    aria-pressed={choice.kind === kind}
-                    onClick={() => {
-                      if (choice.kind !== kind) choose({ kind });
-                    }}
-                  >
-                    <b>{title}</b>
-                    <small>{detail}</small>
-                  </button>
-                ))}
-              </div>
-            </section>
-            <section>
-              <h2>How many weeks?</h2>
+              <h2>How many weeks per page?</h2>
               <PeriodSwitch
                 value={choice.weeks}
                 onChange={chooseWeeks}
@@ -297,29 +272,60 @@ export function PrintPages({
             </section>
             {choice.kind === "people" && pages && (
               <section>
-                <h2>Page for</h2>
-                <div className="wp-picks" role="group" aria-label="Page for">
-                  <button
-                    type="button"
-                    className="is-wide"
-                    aria-pressed={choice.people === null}
-                    onClick={() => {
-                      if (choice.people) choose({ people: null });
-                    }}
-                  >
-                    Everyone
-                  </button>
-                  {pages.people.map(({ id, name }) => (
+                <div className="wp-people-head">
+                  <h2>Page for</h2>
+                  {choice.people && choice.people.length > 0 && (
                     <button
-                      key={id}
                       type="button"
-                      title={name}
-                      aria-pressed={choice.people?.includes(id) ?? false}
-                      onClick={() => togglePerson(id)}
+                      className="btn-link"
+                      onClick={() => choose({ people: null })}
                     >
-                      {names.get(id)}
+                      Clear ({choice.people.length})
                     </button>
-                  ))}
+                  )}
+                </div>
+                {pages.people.length >= 6 && (
+                  <input
+                    type="search"
+                    className="wp-people-search"
+                    aria-label="Filter people"
+                    placeholder="Filter people…"
+                    value={peopleSearch}
+                    onChange={(e) => setPeopleSearch(e.target.value)}
+                  />
+                )}
+                <div className="wp-picks" role="group" aria-label="Page for">
+                  {!peopleSearch.trim() && (
+                    <button
+                      type="button"
+                      className="is-wide"
+                      aria-pressed={choice.people === null}
+                      onClick={() => {
+                        if (choice.people) choose({ people: null });
+                      }}
+                    >
+                      Everyone
+                    </button>
+                  )}
+                  {pages.people
+                    .filter(
+                      ({ name }) =>
+                        !peopleSearch.trim() ||
+                        name
+                          .toLowerCase()
+                          .includes(peopleSearch.trim().toLowerCase()),
+                    )
+                    .map(({ id, name }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        title={name}
+                        aria-pressed={choice.people?.includes(id) ?? false}
+                        onClick={() => togglePerson(id)}
+                      >
+                        {names.get(id)}
+                      </button>
+                    ))}
                 </div>
                 {choice.people === null && without > 0 && (
                   <p>
@@ -353,72 +359,91 @@ export function PrintPages({
                 ))}
               </div>
             </section>
-            <section className="wp-size">
-              <h2>Preview size</h2>
+          </fieldset>
+        </aside>
+        <div className="wp-canvas">
+          <div
+            className={`wp-stage is-${choice.paper}${previewScale === "actual" ? " is-actual" : previewScale === "distance" ? " is-distance" : ""}`}
+            aria-busy={query.loading}
+          >
+            {query.loading && !pages && (
+              <p className="status-line">Laying out the pages…</p>
+            )}
+            {query.currentData?.failure && !changed && (
+              <Failure
+                error={query.currentData.failure}
+                onRetry={query.reload}
+              />
+            )}
+            {query.error && !changed && (
+              <div className="notice notice-error export-controls">
+                <p>{query.error}</p>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={(event) => {
+                    focusNearestHeading(event);
+                    query.reload();
+                  }}
+                >
+                  Try again
+                </button>
+              </div>
+            )}
+            {pages && !pages.pages.length && (
+              <p className="notice notice-info export-controls">
+                {choice.people
+                  ? "The people you chose are not on these days. Choose others, or Everyone."
+                  : "Nobody has a shift on these days, so there are no pages."}
+              </p>
+            )}
+            {pages?.pages.map((page, i) => (
+              <PrintSheet
+                key={i}
+                page={page}
+                width={pages.width}
+                height={pages.height}
+              />
+            ))}
+          </div>
+          {pages && pages.pages.length > 0 && (
+            <div
+              className="print-studio-dock export-controls"
+              role="toolbar"
+              aria-label="Preview scale"
+            >
               <div className="segmented" role="group" aria-label="Preview size">
-                {[false, true].map((actual) => (
+                {(
+                  [
+                    ["fit", "Fit"],
+                    ["actual", "100%"],
+                    ["distance", "3-ft wall"],
+                  ] as const
+                ).map(([mode, label]) => (
                   <button
-                    key={String(actual)}
+                    key={mode}
                     type="button"
-                    aria-pressed={actualSize === actual}
-                    onClick={() => setActualSize(actual)}
+                    aria-pressed={previewScale === mode}
+                    title={
+                      mode === "distance"
+                        ? "Simulate viewing the breakroom printout from 3 feet away"
+                        : undefined
+                    }
+                    onClick={() => setPreviewScale(mode)}
                   >
-                    {actual ? "Actual size" : "Fit"}
+                    {label}
                   </button>
                 ))}
               </div>
-            </section>
-            <section className="wp-others">
-              <h2>Other layouts</h2>
-              <button type="button" className="btn-link" onClick={onLayouts}>
-                Week by week, summary or full log
-              </button>
-              <button type="button" className="btn-link" onClick={onExport}>
-                Excel, staff PDF or manager PDF
-              </button>
-            </section>
-          </fieldset>
-        </aside>
-        <div
-          className={`wp-stage is-${choice.paper}${actualSize ? " is-actual" : ""}`}
-          aria-busy={query.loading}
-        >
-          {query.loading && !pages && (
-            <p className="status-line">Laying out the pages…</p>
-          )}
-          {query.currentData?.failure && !changed && (
-            <Failure error={query.currentData.failure} onRetry={query.reload} />
-          )}
-          {query.error && !changed && (
-            <div className="notice notice-error export-controls">
-              <p>{query.error}</p>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={(event) => {
-                  focusNearestHeading(event);
-                  query.reload();
-                }}
-              >
-                Try again
-              </button>
+              {previewScale === "distance" && (
+                <span className="wp-dock-tip">
+                  {choice.weeks > 2
+                    ? "Breakroom 3-ft check: if names look tight, try 2 weeks per page."
+                    : "Breakroom 3-ft check: simulated viewing distance for posting."}
+                </span>
+              )}
             </div>
           )}
-          {pages && !pages.pages.length && (
-            <p className="notice notice-info export-controls">
-              {choice.people
-                ? "The people you chose are not on these days. Choose others, or Everyone."
-                : "Nobody has a shift on these days, so there are no pages."}
-            </p>
-          )}
-          {pages?.pages.map((page, i) => (
-            <PrintSheet
-              key={i}
-              page={page}
-              width={pages.width}
-              height={pages.height}
-            />
-          ))}
         </div>
       </div>
     </>

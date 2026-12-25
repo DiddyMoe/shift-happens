@@ -16,6 +16,8 @@
     "allow-build-print-pages",
     "allow-export-schedule-xlsx",
     "allow-export-schedule-pdf",
+    "allow-export-schedule-ics",
+    "allow-export-report-csv",
     "allow-get-backup-screen",
     "allow-create-manual-backup",
     "allow-stage-database-restore",

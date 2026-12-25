@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PrintIcon } from "../components/icons";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import { useScheduleChanged } from "../hooks/useScheduleChanged";
@@ -44,7 +44,7 @@ export function PrintLayouts({
   pagesPaper,
   onPaper,
   back,
-  onExport,
+  studioTabs,
   onBack,
 }: {
   schedule: Schedule;
@@ -53,12 +53,12 @@ export function PrintLayouts({
   onReload: () => void;
   choice: LayoutChoice;
   onChoose: (choice: LayoutChoice) => void;
-  /** The paper of the wall page and the calendars, which the weekly grid shares. */
+  /** The paper of the wall page and the calendars, which all layouts share. */
   pagesPaper: PagesChoice["paper"];
   onPaper: (paper: PagesChoice["paper"]) => void;
   /** Names the page that `onBack` returns to. */
   back: string;
-  onExport: () => void;
+  studioTabs?: ReactNode;
   onBack: () => void;
 }) {
   const { mode: layoutMode, size } = choice;
@@ -188,18 +188,17 @@ export function PrintLayouts({
       <PrintBar
         back={back}
         onBack={onBack}
-        title="Print another layout"
+        title={layoutMode === "wall_grid" ? "Weekly grid" : "Summary & log"}
+        schedule={schedule}
+        tabs={studioTabs}
         info={
           layoutMode !== "wall_grid"
-            ? "Landscape Letter"
+            ? `Landscape ${paper}`
             : wallMeta && preview
               ? `${plural(wallMeta.pages, "page")}, landscape ${paper}`
               : `Landscape ${paper}`
         }
       >
-        <button type="button" className="btn" onClick={onExport}>
-          Excel or PDF file…
-        </button>
         <button
           type="button"
           className="btn btn-primary"
@@ -216,69 +215,61 @@ export function PrintLayouts({
           aria-label="Print layout settings"
         >
           <div className="print-studio-rail-body">
+            {layoutMode !== "wall_grid" && (
+              <div className="print-studio-group">
+                <span className="out-config-label">Report detail</span>
+                <div
+                  className="segmented print-studio-seg"
+                  role="group"
+                  aria-label="Summary or full log"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={layoutMode === "summary"}
+                    title="Compact summary table"
+                    onClick={() => chooseLayout("summary")}
+                  >
+                    Summary
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={layoutMode === "details"}
+                    title="Manager detail · Full shift log"
+                    onClick={() => chooseLayout("details")}
+                  >
+                    Full log
+                  </button>
+                </div>
+                <p className="fine-print">
+                  {layoutMode === "summary"
+                    ? "Compact chronological table of every scheduled shift."
+                    : "Complete manager record with schedule notes, shift notes, and IDs."}
+                </p>
+              </div>
+            )}
+
             <div className="print-studio-group">
-              <span className="out-config-label">Layout</span>
+              <span className="out-config-label">Landscape paper</span>
               <div
                 className="segmented print-studio-seg"
                 role="group"
-                aria-label="Print layout"
+                aria-label="Landscape paper"
               >
-                <button
-                  type="button"
-                  aria-pressed={layoutMode === "wall_grid"}
-                  title="Staff copy · One table for each week"
-                  onClick={() => chooseLayout("wall_grid")}
-                >
-                  Weekly grid
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={layoutMode === "summary"}
-                  title="Compact summary table"
-                  onClick={() => chooseLayout("summary")}
-                >
-                  Summary
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={layoutMode === "details"}
-                  title="Manager detail · Full shift log"
-                  onClick={() => chooseLayout("details")}
-                >
-                  Full log
-                </button>
+                {(["letter", "a4"] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    aria-pressed={pagesPaper === option}
+                    onClick={() => onPaper(option)}
+                  >
+                    {option === "a4" ? "A4" : "Letter"}
+                  </button>
+                ))}
               </div>
-              <p className="fine-print">
-                {layoutMode === "wall_grid"
-                  ? "Everyone by day, one week on each page, with every shift time written out."
-                  : layoutMode === "summary"
-                    ? "Compact chronological table of every scheduled shift."
-                    : "Complete manager record with schedule notes, shift notes, and IDs."}
-              </p>
             </div>
 
             {layoutMode === "wall_grid" && (
               <>
-                <div className="print-studio-group">
-                  <span className="out-config-label">Landscape paper</span>
-                  <div
-                    className="segmented print-studio-seg"
-                    role="group"
-                    aria-label="Landscape paper"
-                  >
-                    {(["letter", "a4"] as const).map((option) => (
-                      <button
-                        key={option}
-                        type="button"
-                        aria-pressed={pagesPaper === option}
-                        onClick={() => onPaper(option)}
-                      >
-                        {option === "a4" ? "A4" : "Letter"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 <div className="print-studio-group">
                   <span className="out-config-label">Text &amp; fit</span>
                   <div

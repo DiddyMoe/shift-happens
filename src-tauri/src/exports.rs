@@ -11,7 +11,7 @@ use crate::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc};
+use std::{fs, io::Write, path::PathBuf, sync::Arc};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -238,6 +238,131 @@ impl<'a> Ready<'a> {
         }
     }
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextExportRequest {
+    pub destination_path: Option<String>,
+    pub overwrite_token: Option<String>,
+    pub content: String,
+}
+#[derive(Serialize)]
+pub struct TextExportFile {
+    pub destination_path: String,
+    pub file_size_bytes: u64,
+}
+const TEXT_EXPORT_LIMIT: usize = 4 * 1024 * 1024;
+
+pub async fn export_text(
+    paths: &DatabasePaths,
+    destinations: Arc<SafeDestinationService>,
+    request: TextExportRequest,
+    extension: &'static str,
+) -> CommandResult<TextExportFile> {
+    let Some(destination) = request.destination_path else {
+        return CommandResult::Canceled;
+    };
+    if request.content.is_empty() || request.content.len() > TEXT_EXPORT_LIMIT {
+        return CommandResult::ValidationError {
+            error: AppError::new(
+                ErrorCode::ExportTextBudgetExceeded,
+                "This export is empty or larger than the 4 MB limit.",
+            ),
+        };
+    }
+    if extension == "ics"
+        && (!request.content.starts_with("BEGIN:VCALENDAR")
+            || !request.content.trim_end().ends_with("END:VCALENDAR"))
+    {
+        return CommandResult::ValidationError {
+            error: AppError::new(
+                ErrorCode::ExportStructureInvalid,
+                "The calendar file data is incomplete.",
+            ),
+        };
+    }
+    let source = paths.main.clone();
+    let token = request.overwrite_token;
+    let content = request.content;
+    tauri::async_runtime::spawn_blocking(move || {
+        write_text_export(source, destination, token, content, destinations, extension)
+    })
+    .await
+    .unwrap_or_else(|_| CommandResult::Failure {
+        error: export_xlsx::generation_error(),
+    })
+}
+
+fn write_text_export(
+    source: PathBuf,
+    destination: String,
+    token: Option<String>,
+    content: String,
+    destinations: Arc<SafeDestinationService>,
+    extension: &'static str,
+) -> CommandResult<TextExportFile> {
+    let prepared = match destinations.prepare(
+        &source,
+        &PathBuf::from(destination),
+        extension,
+        token.as_deref(),
+        DestinationPolicy::Manual,
+    ) {
+        Ok(PreparedResult::Ready(value)) => value,
+        Ok(PreparedResult::RequiresOverwrite {
+            destination_path,
+            overwrite_token,
+        }) => {
+            return CommandResult::RequiresOverwrite {
+                destination_path,
+                overwrite_token,
+            };
+        }
+        Err(error) => return CommandResult::Failure { error },
+    };
+    let mut temporary = match destinations.claim_temporary(&prepared, false) {
+        Ok(temporary) => temporary,
+        Err(error) => return CommandResult::Failure { error },
+    };
+    let result: AppResult<_> = (|| {
+        {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&temporary.path)
+                .map_err(|_| {
+                    safe_destination::file_error(
+                        ErrorCode::FileWriteFailed,
+                        "The export file could not be written.",
+                        prepared.final_path(),
+                    )
+                })?;
+            file.write_all(content.as_bytes()).map_err(|_| {
+                safe_destination::file_error(
+                    ErrorCode::FileWriteFailed,
+                    "The export file could not be written.",
+                    prepared.final_path(),
+                )
+            })?;
+        }
+        let size = temporary.synchronize()?;
+        let warnings = destinations.publish(&prepared, &mut temporary, false)?;
+        Ok((size, warnings))
+    })();
+    match result {
+        Ok((file_size_bytes, warnings)) => CommandResult::Success {
+            data: TextExportFile {
+                destination_path: safe_destination::display_path(prepared.final_path()),
+                file_size_bytes,
+            },
+            warnings,
+        },
+        Err(mut error) => {
+            error.context.cleanup_warnings.extend(temporary.cleanup());
+            CommandResult::Failure { error }
+        }
+    }
+}
+
 fn generate(
     document: Document,
     source: PathBuf,

@@ -287,7 +287,7 @@ fn validate_path(path: &Path) -> AppResult<()> {
     Ok(())
 }
 fn normalize_extension(path: &Path, extension: &str) -> AppResult<PathBuf> {
-    if !matches!(extension, "sqlite" | "xlsx" | "pdf") {
+    if !matches!(extension, "sqlite" | "xlsx" | "pdf" | "ics" | "csv") {
         return Err(invalid_path());
     }
     match path.extension().and_then(|s| s.to_str()) {

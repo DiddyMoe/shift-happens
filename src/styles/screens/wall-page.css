@@ -41,30 +41,59 @@
     flex: none;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
+    gap: 8px 12px;
     padding: 9px 14px 8px;
+    border-bottom: 1px solid var(--rule);
     background: var(--board);
   }
   .wp-bar .btn {
     min-height: 34px;
     white-space: nowrap;
   }
+  .wp-bar-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+  }
   .wp-bar h1 {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 700;
     line-height: 1.2;
   }
   .wp-bar p {
     margin: 0;
     color: var(--ink-2);
-    font-size: 13.5px;
+    font-size: 13px;
+  }
+  .wp-bar-tabs {
+    display: flex;
+    align-items: center;
+  }
+  .studio-tabs button {
+    font-size: 12.5px;
+    white-space: nowrap;
   }
   .wp-bar-actions {
     display: flex;
-    gap: 10px;
+    gap: 8px;
     margin-left: auto;
+  }
+  .wp-people-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px;
+  }
+  .wp-people-search {
+    width: 100%;
+    min-height: 30px;
+    padding: 3px 9px;
+    font-size: 13px;
   }
 
   .wp-notices {
@@ -86,18 +115,20 @@
   .wp-body {
     display: grid;
     flex: 1;
-    grid-template-columns: 256px minmax(0, 1fr);
+    grid-template-columns: 272px minmax(0, 1fr);
     min-height: 0;
   }
   .wp-options {
     min-height: 0;
-    padding: 18px 4px 18px 18px;
+    padding: 16px 14px 18px 16px;
+    border-right: 1px solid var(--rule);
+    background: var(--board);
     overflow-y: auto;
     scrollbar-gutter: stable;
   }
   .wp-options fieldset {
     display: grid;
-    gap: 22px;
+    gap: 20px;
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -105,44 +136,20 @@
   }
   .wp-options section {
     display: grid;
-    gap: 9px;
+    gap: 8px;
     justify-items: start;
   }
   .wp-options h2 {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 20px;
+    font-size: 16px;
     font-weight: 700;
     line-height: 1.2;
   }
   .wp-options p {
     margin: 0;
     color: var(--ink-2);
-    font-size: 14.5px;
-  }
-  .wp-audiences {
-    display: grid;
-    gap: 9px;
-    width: 100%;
-  }
-  .wp-audience {
-    padding: 12px 14px;
-    border: 1px solid var(--rule-strong);
-    border-radius: 9px;
-    background: var(--board);
-    color: var(--ink);
-    text-align: left;
-  }
-  .wp-audience b {
-    display: block;
-    font-size: 16px;
-  }
-  .wp-audience small {
-    color: var(--ink-2);
-    font-size: 14px;
-  }
-  .wp-audience:hover {
-    border-color: var(--ink-3);
+    font-size: 13.5px;
   }
   .wp-options .period-switch {
     display: grid;
@@ -151,7 +158,7 @@
   }
   .wp-options .segmented button {
     min-height: 28px;
-    font-size: 14px;
+    font-size: 13px;
   }
   .wp-picks {
     display: grid;
@@ -165,9 +172,9 @@
     padding: 4px 8px;
     border: 1px solid var(--rule-strong);
     border-radius: 6px;
-    background: var(--board);
+    background: var(--board-2);
     color: var(--ink);
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 1.2;
     overflow-wrap: anywhere;
   }
@@ -177,20 +184,13 @@
   .wp-picks .is-wide {
     grid-column: 1 / -1;
   }
-  .wp-audience[aria-pressed="true"],
   .wp-picks button[aria-pressed="true"] {
     border-color: var(--on-highlight);
     background: var(--highlight);
     color: var(--on-highlight);
-  }
-  .wp-picks button[aria-pressed="true"] {
     font-weight: 700;
   }
-  .wp-audience[aria-pressed="true"] small {
-    color: inherit;
-  }
   @media (forced-colors: active) {
-    .wp-audience[aria-pressed="true"],
     .wp-picks button[aria-pressed="true"] {
       outline: 2px solid Highlight;
     }
@@ -198,20 +198,27 @@
   .wp-options fieldset:disabled button {
     opacity: 0.6;
   }
-  .wp-others .btn-link {
-    padding-block: 3px;
-    font-size: 14.5px;
-  }
-  /* Offered only where the paper has to shrink to fit. */
-  .wp-options .wp-size {
-    display: none;
-  }
 
-  .wp-stage {
+  .wp-canvas {
+    position: relative;
+    display: flex;
+    flex-direction: column;
     min-width: 0;
-    padding: 4px 16px 10px 0;
+    min-height: 0;
+    background: var(--well);
+  }
+  .wp-stage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    padding: 16px 20px 76px;
     overflow: auto;
     overscroll-behavior: none;
+  }
+  .wp-dock-tip {
+    color: var(--ink-2);
+    font-size: 12px;
+    white-space: nowrap;
   }
   .wp-stage > .notice,
   .wp-stage > .status-line {
@@ -230,6 +237,12 @@
   }
   .is-actual .wp-sheet {
     width: calc(var(--page-width) * 1pt);
+  }
+  .is-distance .wp-sheet {
+    width: calc(var(--page-width) * 0.62pt);
+    max-width: 100%;
+    margin-inline: auto;
+    filter: contrast(0.96);
   }
   .wp-sheet + .wp-sheet {
     margin-top: 16px;
@@ -250,16 +263,13 @@
   }
 
   @container print-page (max-width: 1327px) {
-    .wp-options .wp-size {
-      display: grid;
-    }
     .wp-stage {
-      padding: 10px 16px 14px 8px;
+      padding: 12px 16px 76px;
     }
   }
   /* Beside the paper there is no room left: the choices go above it and the
      whole page scrolls. */
-  @container print-page (max-width: 760px) {
+  @container print-page (max-width: 820px) {
     .wp-body {
       display: block;
       overflow: auto;
@@ -267,28 +277,24 @@
     }
     .wp-options {
       padding: 12px 14px;
+      border-right: 0;
+      border-bottom: 1px solid var(--rule);
       overflow: visible;
       scrollbar-gutter: auto;
     }
     .wp-options fieldset {
       display: flex;
       flex-wrap: wrap;
-      gap: 14px 28px;
+      gap: 14px 24px;
     }
     .wp-options fieldset > * {
       flex: 1 0 100%;
     }
-    .wp-options fieldset > :is(.wp-paper, .wp-size) {
+    .wp-options fieldset > .wp-paper {
       flex: none;
     }
-    .wp-others {
-      gap: 2px;
-    }
     .wp-options h2 {
-      font-size: 17px;
-    }
-    .wp-audiences {
-      grid-template-columns: 1fr 1fr;
+      font-size: 15.5px;
     }
     .wp-options .period-switch {
       grid-template-columns: repeat(4, 1fr);
@@ -297,8 +303,38 @@
       grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
     }
     .wp-stage {
-      padding: 2px 14px 14px;
+      padding: 12px 14px 72px;
       overflow: visible;
     }
+  }
+}
+
+@media print {
+  .phone-cal-panel,
+  .phone-cal-canvas,
+  .phone-cal-detail,
+  .phone-cal-qr-card,
+  .phone-cal-qr-split {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+  }
+  .phone-cal-slip {
+    max-width: 4.5in;
+    margin: 0.4in auto 0;
+    padding: 18px 20px;
+    border: 1.5px solid #0f172a !important;
+    border-radius: 10px;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    break-inside: avoid;
+  }
+  .phone-cal-slip-schedule,
+  .phone-cal-slip-tip {
+    color: #334155 !important;
   }
 }

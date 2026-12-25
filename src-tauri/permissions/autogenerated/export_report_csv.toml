@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-report-csv"
+description = "Enables the export_report_csv command without any pre-configured scope."
+commands.allow = ["export_report_csv"]
+
+[[permission]]
+identifier = "deny-export-report-csv"
+description = "Denies the export_report_csv command without any pre-configured scope."
+commands.deny = ["export_report_csv"]

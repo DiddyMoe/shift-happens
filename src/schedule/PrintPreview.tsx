@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { shortWeekdays, weekdayOffset } from "../lib/calendar";
+import { monthDay } from "../inbox/words";
 import {
   addLocalDays,
   displayLocalDate,
@@ -332,8 +333,7 @@ function WallGridPreview({
               <th scope="col">Staff</th>
               {week.days.map((d) => (
                 <th key={d.date} scope="col" className={d.weekendClass}>
-                  {/* Month and day only, to keep seven day columns narrow. */}
-                  {shortWeekdays[d.weekday]} {d.date.slice(5)}
+                  {shortWeekdays[d.weekday]} {monthDay(d.date)}
                   {!d.inRange && <div>Outside roster</div>}
                 </th>
               ))}

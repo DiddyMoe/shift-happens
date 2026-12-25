@@ -188,6 +188,30 @@ async fn export_schedule_pdf(
         .await,
     )
 }
+#[tauri::command]
+async fn export_schedule_ics(
+    state: tauri::State<'_, AppState>,
+    runtime: tauri::State<'_, crate::backup::BackupRuntime>,
+    request: crate::exports::TextExportRequest,
+) -> Result<CommandResult<crate::exports::TextExportFile>, ()> {
+    logged(
+        "export_schedule_ics",
+        crate::exports::export_text(&state.paths, runtime.destinations.clone(), request, "ics")
+            .await,
+    )
+}
+#[tauri::command]
+async fn export_report_csv(
+    state: tauri::State<'_, AppState>,
+    runtime: tauri::State<'_, crate::backup::BackupRuntime>,
+    request: crate::exports::TextExportRequest,
+) -> Result<CommandResult<crate::exports::TextExportFile>, ()> {
+    logged(
+        "export_report_csv",
+        crate::exports::export_text(&state.paths, runtime.destinations.clone(), request, "csv")
+            .await,
+    )
+}
 
 #[tauri::command]
 async fn get_backup_screen(

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-schedule-ics"
+description = "Enables the export_schedule_ics command without any pre-configured scope."
+commands.allow = ["export_schedule_ics"]
+
+[[permission]]
+identifier = "deny-export-schedule-ics"
+description = "Denies the export_schedule_ics command without any pre-configured scope."
+commands.deny = ["export_schedule_ics"]

@@ -218,6 +218,10 @@
   size: letter landscape;
   margin: 0.5in;
 }
+@page qr-slip {
+  size: letter portrait;
+  margin: 0.5in;
+}
 
 @media print {
   :root {
@@ -609,6 +613,11 @@
       :has(dialog.help-dialog[open])
     ) {
     page: sheet-a4;
+  }
+  body:has(dialog.print-dialog[open] .phone-cal-panel):not(
+      :has(dialog.help-dialog[open])
+    ) {
+    page: qr-slip;
   }
   .wp-bar {
     display: none;

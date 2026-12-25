@@ -9,6 +9,8 @@ desktop_commands! {
     build_print_pages,
     export_schedule_xlsx,
     export_schedule_pdf,
+    export_schedule_ics,
+    export_report_csv,
     get_backup_screen,
     create_manual_backup,
     stage_database_restore,
