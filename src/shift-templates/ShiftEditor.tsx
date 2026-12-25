@@ -26,7 +26,6 @@ import { scrollIntoViewGently } from "../lib/reveal";
 import type { ShiftTemplate, ShiftTemplateData } from "../lib/shiftTemplates";
 import type { ShiftTimeCalculation } from "../lib/shiftTime";
 import { plural } from "../lib/text";
-import { BoardColorField } from "./BoardColorField";
 import { TimeOfDayChoice } from "./TimeOfDayChoice";
 import {
   crossesMidnight,
@@ -436,19 +435,6 @@ export function ShiftEditor({
               }
             />
           </Row>
-        </fieldset>
-        <fieldset disabled={locked}>
-          <legend>Card color</legend>
-          <p className="field-help">
-            Only the classic layout shows this color. In the new layout a
-            card&rsquo;s color means the time of day.
-          </p>
-          <BoardColorField
-            color={data.color_hex}
-            title={shiftTitle({ ...data, ...drawn })}
-            time={timesText(drawn)}
-            onChange={(color_hex) => onChange({ color_hex })}
-          />
         </fieldset>
         <fieldset disabled={locked}>
           <legend>Notes</legend>

@@ -109,7 +109,7 @@ still typing saves by itself, and the window then closes without an answer.
   shift to compare replacements. For the same weekday every week, select
   weekdays and skip the exceptions.
 - **Setup:** **Shifts** (every shift drawn on one clock, with hours, paid time,
-  night and recovery flags and card colors, plus the hours nobody covers, the
+  day, evening or night categories and recovery flags, plus the hours nobody covers, the
   hours that overlap at handoff and how many shifts are active), **Weekly
   needs** (how many people each position needs on each day, compared with the
   staff's weekly minimums, with single dates, positions, coverage plans and
