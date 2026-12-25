@@ -415,12 +415,20 @@ export function HolidayFields({ data, change, disabled }: FactEditorProps) {
 export function WeekendFields({ data, change, disabled }: FactEditorProps) {
   const helpId = useId();
   const today = useLocalToday();
-  const rotating = data.weekend_rotation_pattern === "every_other_weekend";
+  const weekendsOff = !data.can_work_weekends;
+  const rotating =
+    !weekendsOff && data.weekend_rotation_pattern === "every_other_weekend";
   const weekends = rotating
     ? upcomingWeekendSaturdays(today, data.weekend_rotation_anchor_date)
     : [];
   return (
     <>
+      {weekendsOff && (
+        <p className="notice notice-info">
+          This person does not work weekends (change under “Works”). Weekend
+          rotation is disabled until weekends are enabled.
+        </p>
+      )}
       <Choices
         label="Weekends"
         options={[
@@ -428,7 +436,7 @@ export function WeekendFields({ data, change, disabled }: FactEditorProps) {
           ["every_other_weekend", "Every other weekend"],
         ]}
         value={data.weekend_rotation_pattern}
-        disabled={disabled}
+        disabled={disabled || weekendsOff}
         onChoose={(weekend_rotation_pattern) =>
           change({
             weekend_rotation_pattern,
