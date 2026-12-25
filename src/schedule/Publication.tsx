@@ -11,7 +11,7 @@ import {
 import { monthDay } from "../inbox/words";
 import { errorText } from "../lib/recordFeedback";
 import type { Schedule } from "../lib/schedules";
-import { planLabel } from "../year/yearPlan";
+import { ownName, planLabel } from "../year/yearPlan";
 
 function leadTime(start: string, published: string | null) {
   const a = parseLocalDate(start),
@@ -114,12 +114,16 @@ export function Publication({
     >
       <div>
         <strong>{plan.name}</strong>
-        <div className="fine-print">
-          {monthDay(plan.start_date)} – {monthDay(plan.end_date)},{" "}
-          {plan.end_date.slice(0, 4)}
-          {plan.archived_at && " · Archived"}
-          {detail && " · " + detail}
-        </div>
+        {(ownName(plan) !== null || plan.archived_at || detail) && (
+          <div className="fine-print">
+            {ownName(plan) !== null &&
+              `${monthDay(plan.start_date)} – ${monthDay(plan.end_date)}, ${plan.end_date.slice(0, 4)}`}
+            {plan.archived_at &&
+              `${ownName(plan) !== null ? " · " : ""}Archived`}
+            {detail &&
+              `${ownName(plan) !== null || plan.archived_at ? " · " : ""}${detail}`}
+          </div>
+        )}
       </div>
       {plan.archived_at ? (
         <span>{saved ? displayFriendlyDate(saved) : "—"}</span>
@@ -164,8 +168,14 @@ export function Publication({
           </button>
         </div>
       )}
-      <span role="status" className={saved ? "tag tag-ok" : "tag"}>
-        {leadTime(plan.start_date, saved)}
+      <span
+        className={
+          clearing ? "tag tag-warn" : draft && !invalid ? "tag tag-ok" : "tag"
+        }
+      >
+        {clearing
+          ? "Will clear"
+          : leadTime(plan.start_date, !invalid && draft ? draft : saved)}
       </span>
       {dateError && <p className="notice notice-error">{dateError}</p>}
       {clearing && (
