@@ -1,11 +1,30 @@
-/* "Type the change": the yellow field over the board. */
+/* "Type the change": floating bottom-center omni-composer with zero board layout shift. */
 @layer components {
+  .ws-tool-bar:has(> .type-it) {
+    height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+  /* Spotlight Glass Command Dock */
   .type-it {
-    --line: color-mix(in oklab, var(--highlight) 70%, var(--ink));
+    --line: var(--rule-strong);
+    anchor-name: --ws-type-it;
+    position: fixed;
+    bottom: calc(var(--rail-bottom, 30px) + 12px);
+    left: var(--pane-center, 50%);
+    z-index: 42;
+    transform: translateX(-50%);
+    width: min(860px, calc(100vw - var(--rail-w, 76px) - 32px));
     display: grid;
     gap: 10px;
-    padding: 12px;
-    border-radius: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 14px;
+    background: color-mix(in oklab, var(--board) 95%, transparent);
+    backdrop-filter: blur(12px);
+    box-shadow: var(--overlay-shadow);
+    color: var(--ink);
   }
   .type-it-main {
     display: flex;
@@ -81,12 +100,13 @@
     outline-offset: -4px;
   }
 
-  /* Pages and actions under it */
+  /* Pages and actions open upward from the floating composer */
   .type-it-pages {
     position: absolute;
-    top: calc(100% + 6px);
+    bottom: calc(100% + 8px);
+    top: auto;
     left: -2px;
-    z-index: 39;
+    z-index: 45;
     width: min(520px, 100vw - 40px);
     overflow: hidden;
     border: 1px solid var(--rule-strong);
@@ -121,19 +141,93 @@
     border-radius: 5px;
     background: var(--cell);
     box-shadow: inset 0 0 0 1px var(--line);
-    font-size: 14.5px;
+    font-size: 14px;
     font-variant-numeric: tabular-nums;
+  }
+  .type-it-chips b.chip-who {
+    background: color-mix(in oklab, var(--accent) 14%, var(--cell));
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--accent) 55%, var(--rule));
+  }
+  .type-it-chips b.chip-what {
+    background: color-mix(in oklab, var(--warn-soft) 70%, var(--cell));
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--warn) 50%, var(--rule));
+  }
+  .type-it-chips b.chip-when {
+    background: color-mix(in oklab, var(--ok-soft) 70%, var(--cell));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ok) 45%, var(--rule));
+  }
+  .type-it-stage-btn {
+    min-height: 46px;
+    padding: 0 12px !important;
+    font-size: 13.5px !important;
+  }
+  .type-it-staged {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--cell);
+  }
+  .type-it-staged-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .type-it-staged-label {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+  .type-it-staged-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border: 1px solid var(--rule-strong);
+    border-radius: 999px;
+    background: var(--board-2);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .type-it-staged-pill button {
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+    cursor: pointer;
+  }
+  .type-it-staged-pill button:hover {
+    color: var(--danger);
   }
   .type-it-text {
     margin: 0;
-    font-size: 15px;
+    font-size: 14.5px;
     line-height: 20px;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+    color: var(--ink-2);
   }
-  .type-it-text.is-caution,
-  .type-it-text.is-off {
+  .type-it-text.is-caution {
     font-weight: 600;
+    color: var(--warn);
+  }
+  .type-it-text.is-off {
+    font-weight: 650;
+    color: var(--danger);
+  }
+  .type-it-text.is-off::before {
+    content: "! ";
+    font-weight: 800;
   }
   .type-it-main > .btn {
     flex: none;
@@ -226,10 +320,16 @@
     }
   }
 
-  /* Over the board's last line, so that it does not cover the field. */
+  /* Keep result bar cleanly above the floating composer regardless of staged queue height. */
   .ws-result-bar:has(+ .ws-tool-bar > .type-it) {
     top: auto;
-    bottom: 12px;
+    bottom: max(
+      186px,
+      calc(
+        anchor(--ws-type-it bottom, 42px) +
+          anchor-size(--ws-type-it height, 134px) + 12px
+      )
+    );
     position-try-fallbacks: none;
   }
 }

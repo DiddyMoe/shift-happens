@@ -2,17 +2,32 @@ import { useEffect, useRef, type RefObject } from "react";
 import type { CommandItem } from "./commands";
 
 function highlightMatch(text: string, query: string) {
-  const q = query.trim();
-  if (!q) return text;
-  const firstTerm = q.split(/\s+/)[0] ?? "";
-  if (!firstTerm) return text;
-  const idx = text.toLowerCase().indexOf(firstTerm.toLowerCase());
-  if (idx < 0) return text;
+  const cleaned = query.trim().replace(/^\?+/, "").trim();
+  if (!cleaned) return text;
+  const terms = Array.from(
+    new Set(
+      cleaned
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0),
+    ),
+  ).sort((a, b) => b.length - a.length);
+  if (terms.length === 0) return text;
+  const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`(${escaped.join("|")})`, "gi");
+  const parts = text.split(re);
+  if (parts.length <= 1) return text;
   return (
     <>
-      {text.slice(0, idx)}
-      <mark className="cmdk-hl">{text.slice(idx, idx + firstTerm.length)}</mark>
-      {text.slice(idx + firstTerm.length)}
+      {parts.map((part, idx) =>
+        idx % 2 === 1 ? (
+          <mark className="cmdk-hl" key={idx}>
+            {part}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
     </>
   );
 }

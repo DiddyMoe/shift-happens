@@ -38,7 +38,7 @@ import {
 } from "./commands";
 import { examplesFor } from "./examples";
 import { carriedText, carryText } from "./opener";
-import { outcomeOf, spoken } from "./outcome";
+import { movesOf, outcomeOf, sameRequest, spoken } from "./outcome";
 import { buildBook, parse } from "./parse";
 import { previewKey, previewOf } from "./preview";
 import { resolve, type ReadOnly } from "./resolve";
@@ -93,10 +93,21 @@ function whyReadOnly({ status, archived_at }: Schedule): ReadOnly | null {
     : null;
 }
 
+interface StagedCommand {
+  readonly effect: string;
+  readonly id: number;
+  readonly text: string;
+  readonly label: string;
+}
+
+const isStageableKind = (kind: string | undefined): boolean =>
+  kind === "assign" || kind === "open" || kind === "swap" || kind === "off";
+
 /**
- * The field over the board. It says what it understood of a typed change,
- * shows it on the board, and saves it on Enter. What it is not sure about it
- * asks. It finds pages and actions too, as the quick jump does.
+ * The floating omni-composer at the bottom of the board. It shows color-coded
+ * parsed tokens, previews changes live on the board, supports multi-action
+ * batch staging (Shift+Enter or "+ Stage"), and saves sequentially with full
+ * rule checks.
  */
 export function TypeItBar({
   ref,
@@ -159,6 +170,12 @@ export function TypeItBar({
   const isKeyboard = useRef(false);
   /** The view that a preview left. It comes back if nothing is saved. */
   const [leftView, setLeftView] = useState<BoardView | null>(null);
+  /** Multi-action staged queue executed sequentially with fresh revisions. */
+  const [staged, setStaged] = useState<readonly StagedCommand[]>([]);
+  const [applyingBatch, setApplyingBatch] = useState(false);
+  const [confirmDiscardStaged, setConfirmDiscardStaged] = useState(false);
+  const attemptedBatchId = useRef<number | null>(null);
+  const nextStageId = useRef(1);
   const typed = text.trim();
 
   useEffect(() => field.current?.focus(), [field]);
@@ -194,6 +211,21 @@ export function TypeItBar({
     onSaved: (saved) => {
       if (text !== saved) return;
       setLeftView(null);
+      if (applyingBatch) {
+        attemptedBatchId.current = null;
+        const rest = staged.slice(1);
+        const nextItem = rest[0];
+        if (nextItem) {
+          setText(nextItem.text);
+        } else {
+          setApplyingBatch(false);
+          setText("");
+          setTouched(false);
+          setCursor(null);
+        }
+        setStaged(rest);
+        return;
+      }
       setText("");
       setTouched(false);
       setCursor(null);
@@ -202,11 +234,127 @@ export function TypeItBar({
 
   function write(next: string) {
     forget();
+    if (applyingBatch) setApplyingBatch(false);
+    if (confirmDiscardStaged) setConfirmDiscardStaged(false);
     setText(next);
     setTouched(true);
     setCursor(null);
     setList("auto");
   }
+
+  // Resolve against the live schedule, but only apply what was reviewed.
+  // An open slot can now have a holder, or a name can resolve to another ID.
+  function stagedEffect() {
+    const { action } = reading;
+    if (
+      !action ||
+      !isStageableKind(action.kind) ||
+      !outcome.isReady ||
+      !outcome.byEnter
+    )
+      return null;
+    const moves = movesOf(action, check).map(([id, to]) => [
+      id,
+      roster.get(id)?.assigned_employee_id,
+      to,
+    ]);
+    const request =
+      action.kind === "off" && check.timeOff
+        ? sameRequest(check.timeOff, action)
+        : null;
+    const timeOff =
+      action.kind === "off"
+        ? [
+            action.id,
+            action.first,
+            action.last,
+            request?.id,
+            request?.revision,
+            check.timeOff?.locked.map((r) => r.id),
+            check.timeOff?.elsewhere.map((r) => r.id),
+          ]
+        : null;
+    const warnings = (
+      check.swap ?? (check.person ? [check.person] : [])
+    ).flatMap((person) => person.candidate.warnings.map((w) => w.warning_id));
+    return JSON.stringify([
+      schedule.id,
+      action.kind,
+      moves,
+      timeOff,
+      warnings,
+      outcome.tone,
+    ]);
+  }
+  const canStage =
+    typed !== "" &&
+    !busy &&
+    !applyingBatch &&
+    !check.isChecking &&
+    stagedEffect() !== null;
+
+  function stageCurrent() {
+    const effect = stagedEffect();
+    if (!canStage || !effect) return;
+    const summaryLabel =
+      [reading.who, reading.what, reading.when].filter(Boolean).join(" · ") ||
+      typed;
+    const entry: StagedCommand = {
+      effect,
+      id: nextStageId.current++,
+      text: typed,
+      label: summaryLabel,
+    };
+    setStaged((prev) => [...prev, entry]);
+    forget();
+    setText("");
+    setTouched(false);
+    setCursor(null);
+    field.current?.focus();
+  }
+
+  function startBatchApply() {
+    if (staged.length === 0 || busy) return;
+    attemptedBatchId.current = null;
+    setApplyingBatch(true);
+    setText(staged[0]!.text);
+    setCursor(null);
+    setList("closed");
+  }
+
+  // Advance sequential batch apply once rules check completes for the active staged item.
+  // Each staged item is attempted at most once so a save error or warning-gated confirmation
+  // pauses cleanly instead of looping every 40ms.
+  const runBatchStep = useEffectEvent(() => {
+    if (!applyingBatch || busy || check.isChecking) return;
+    const head = staged[0];
+    if (!head || text !== head.text) return;
+    if (attemptedBatchId.current === head.id) {
+      setApplyingBatch(false);
+      return;
+    }
+    const { action } = reading;
+    if (!action || stagedEffect() !== head.effect) {
+      // Leave the changed command in the field for explicit review.
+      setApplyingBatch(false);
+      setStaged(staged.slice(1));
+      setFeedback({
+        message:
+          "Batch paused. The next change no longer matches its preview. Review it before saving.",
+        failed: true,
+        stale: false,
+      });
+      field.current?.focus();
+      return;
+    }
+    attemptedBatchId.current = head.id;
+    save(action, check, book, text);
+  });
+  useEffect(() => {
+    if (!applyingBatch) return;
+    const timer = window.setTimeout(() => runBatchStep(), 40);
+    return () => window.clearTimeout(timer);
+  }, [applyingBatch, busy, check.isChecking, text, outcome.isReady]);
 
   // The board shows it before it is saved
   const preview = typed ? previewOf(reading, check, book) : null;
@@ -342,7 +490,7 @@ export function TypeItBar({
 
   function act() {
     const { action } = reading;
-    if (!action || !outcome.isReady || busy) return;
+    if (!action || !outcome.isReady || busy || applyingBatch) return;
     switch (action.kind) {
       case "go": {
         // The fairness view has no days.
@@ -377,10 +525,16 @@ export function TypeItBar({
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      if (event.repeat) return;
+      if (event.repeat || applyingBatch) return;
+      if (event.shiftKey && canStage) {
+        stageCurrent();
+        return;
+      }
       if (at >= 0) {
         if (isListOpen) choose(matches[at]!);
         else options[at]!.run();
+      } else if (typed === "" && staged.length > 0 && !applyingBatch) {
+        startBatchApply();
       } else if (outcome.isReady && !outcome.byEnter)
         mainButton.current?.focus();
       else act();
@@ -408,11 +562,16 @@ export function TypeItBar({
   // The sentence beside the field
   const isEmpty = typed === "";
   const lastOff = isEmpty ? timeOff : null;
+  const activeCommandItem = isListOpen && at >= 0 ? matches[at] : undefined;
   const command =
     isListOpen && (isAuto || isCommand) && at >= 0 ? matches[at] : null;
   const isWaiting = !isEmpty && (busy || check.isChecking);
   let sentence = outcome.text;
-  if (isEmpty)
+  if (confirmDiscardStaged && staged.length > 0)
+    sentence = `Press Esc again to close and discard ${plural(staged.length, "staged change")}, or Enter to apply.`;
+  else if (isEmpty && staged.length > 0 && !applyingBatch)
+    sentence = `${plural(staged.length, "change")} staged. Press Enter to apply all, or keep typing to add another.`;
+  else if (isEmpty)
     sentence = readOnly
       ? `${readOnly.text} You can still find people, days and pages.`
       : "Names, shifts and dates work in any order. Pages and actions work too.";
@@ -444,15 +603,28 @@ export function TypeItBar({
   useAnnouncement(said && told === said ? said : null);
 
   // Above a page to open, the words were not a change to the schedule.
-  const chips =
+  const tokenChips: readonly {
+    kind: "who" | "what" | "when";
+    label: string;
+  }[] =
     isEmpty || (isListOpen && isAuto)
       ? []
-      : [reading.who, reading.what, reading.when].filter(Boolean);
+      : [
+          ...(reading.who
+            ? [{ kind: "who" as const, label: reading.who }]
+            : []),
+          ...(reading.what
+            ? [{ kind: "what" as const, label: reading.what }]
+            : []),
+          ...(reading.when
+            ? [{ kind: "when" as const, label: reading.when }]
+            : []),
+        ];
   const tone = isEmpty || isListOpen ? "plain" : outcome.tone;
 
   return (
     <section
-      className="ask-bar type-it"
+      className="type-it"
       aria-label="Type the change"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
@@ -461,6 +633,11 @@ export function TypeItBar({
           field.current?.focus();
           setList("closed");
           setCursor(null);
+        } else if (text.trim() !== "") {
+          write("");
+          field.current?.focus();
+        } else if (staged.length > 0 && !confirmDiscardStaged) {
+          setConfirmDiscardStaged(true);
         } else leave();
       }}
       onBlur={(event) => {
@@ -517,6 +694,16 @@ export function TypeItBar({
                 onChoose={choose}
                 keyboardNavRef={isKeyboard}
               />
+              {activeCommandItem?.group === "Help answers" &&
+                activeCommandItem.detail && (
+                  <div
+                    className="cmdk-help-preview"
+                    aria-label="Help answer preview"
+                  >
+                    <strong>{activeCommandItem.label}</strong>
+                    <p>{activeCommandItem.detail}</p>
+                  </div>
+                )}
               {(isLoading || hasFailed) && (
                 <p>
                   {isLoading
@@ -528,10 +715,15 @@ export function TypeItBar({
           )}
         </div>
         <div className="type-it-result">
-          {chips.length > 0 && (
+          {tokenChips.length > 0 && (
             <p className="type-it-chips">
-              {chips.map((chip, index) => (
-                <b key={index}>{chip}</b>
+              {tokenChips.map((chip) => (
+                <b
+                  key={`${chip.kind}-${chip.label}`}
+                  className={`chip-${chip.kind}`}
+                >
+                  {chip.label}
+                </b>
               ))}
             </p>
           )}
@@ -567,12 +759,22 @@ export function TypeItBar({
             Try again
           </button>
         )}
+        {canStage && (
+          <button
+            type="button"
+            className="btn type-it-stage-btn"
+            title="Queue this change and keep typing more (Shift+Enter)"
+            onClick={stageCurrent}
+          >
+            + Stage <kbd aria-hidden="true">Shift+Enter</kbd>
+          </button>
+        )}
         {!isEmpty && !command && outcome.button && (
           <button
             ref={mainButton}
             type="button"
             className="btn btn-primary"
-            aria-disabled={busy || !outcome.isReady}
+            aria-disabled={busy || applyingBatch || !outcome.isReady}
             onClick={() => {
               field.current?.focus();
               act();
@@ -585,6 +787,57 @@ export function TypeItBar({
           </button>
         )}
       </div>
+      {staged.length > 0 && (
+        <div
+          className="type-it-staged"
+          role="region"
+          aria-label="Staged changes"
+        >
+          <div className="type-it-staged-pills">
+            <span className="type-it-staged-label">
+              Staged ({staged.length}):
+            </span>
+            {staged.map((item, idx) => (
+              <span key={item.id} className="type-it-staged-pill">
+                <span>
+                  {idx + 1}. {item.label}
+                </span>
+                {!applyingBatch && (
+                  <button
+                    type="button"
+                    aria-label={`Remove staged change ${item.label}`}
+                    onClick={() =>
+                      setStaged((prev) => prev.filter((s) => s.id !== item.id))
+                    }
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+          <div className="cluster" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              disabled={applyingBatch}
+              onClick={() => setStaged([])}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={busy || applyingBatch}
+              onClick={startBatchApply}
+            >
+              {applyingBatch
+                ? `Applying (${staged.length} left)…`
+                : `Apply all ${staged.length} ${staged.length === 1 ? "change" : "changes"}`}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="type-it-try">
         {options.length > 0 && (
           <>
