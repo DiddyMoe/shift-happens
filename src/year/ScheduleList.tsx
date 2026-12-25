@@ -57,18 +57,42 @@ export function ScheduleList({
   actions: ScheduleActions;
 }) {
   const [search, setSearch] = useState("");
-  const searchField = useRef<HTMLInputElement>(null);
-  const newest = useMemo(
-    () =>
-      [...schedules].sort(
-        (a, b) =>
-          b.start_date.localeCompare(a.start_date) ||
-          b.end_date.localeCompare(a.end_date) ||
-          b.created_at.localeCompare(a.created_at),
-      ),
-    [schedules],
+  const [sortCol, setSortCol] = useState<"dates" | "state" | "updated">(
+    "dates",
   );
-  const matching = newest.filter((s) => inFilter(s, filter, reminder, today));
+  const [sortAsc, setSortAsc] = useState(false);
+  const searchField = useRef<HTMLInputElement>(null);
+  const sorted = useMemo(() => {
+    const dir = sortAsc ? 1 : -1;
+    const rank = (s: Schedule) =>
+      s.archived_at ? 3 : s.status === "final" ? 2 : 1;
+    return [...schedules].sort((a, b) => {
+      if (sortCol === "updated") {
+        return (
+          dir * a.updated_at.localeCompare(b.updated_at) ||
+          b.start_date.localeCompare(a.start_date)
+        );
+      }
+      if (sortCol === "state") {
+        return (
+          dir * (rank(a) - rank(b)) || b.start_date.localeCompare(a.start_date)
+        );
+      }
+      return (
+        dir * a.start_date.localeCompare(b.start_date) ||
+        dir * a.end_date.localeCompare(b.end_date) ||
+        dir * a.created_at.localeCompare(b.created_at)
+      );
+    });
+  }, [schedules, sortCol, sortAsc]);
+  function toggleSort(col: "dates" | "state" | "updated") {
+    if (sortCol === col) setSortAsc((v) => !v);
+    else {
+      setSortCol(col);
+      setSortAsc(col === "state");
+    }
+  }
+  const matching = sorted.filter((s) => inFilter(s, filter, reminder, today));
   const query = searchText(search.trim());
   const rows = query
     ? matching.filter((s) => searchable(s).includes(query))
@@ -77,12 +101,24 @@ export function ScheduleList({
   const countOf = (value: ListFilter) =>
     value === "due" && reminder.kind !== "on"
       ? null
-      : newest.filter((s) => inFilter(s, value, reminder, today)).length;
+      : sorted.filter((s) => inFilter(s, value, reminder, today)).length;
 
   function help() {
+    const orderLabel =
+      sortCol === "dates"
+        ? sortAsc
+          ? "oldest dates first"
+          : "newest dates first"
+        : sortCol === "state"
+          ? sortAsc
+            ? "drafts first"
+            : "archived first"
+          : sortAsc
+            ? "oldest edits first"
+            : "most recently changed first";
     switch (filter) {
       case "all":
-        return "Every saved schedule, newest first.";
+        return `Every saved schedule, ${orderLabel}.`;
       case "non_archived":
         return "Drafts and finals that are not archived.";
       case "draft":
@@ -90,7 +126,7 @@ export function ScheduleList({
       case "awaiting":
         return "Finals with no publish date. Review any changes, then record when staff received the schedule. Printing or exporting leaves it on this list.";
       case "final": {
-        const finals = newest.filter((s) =>
+        const finals = sorted.filter((s) =>
           inFilter(s, "final", reminder, today),
         );
         const published = finals.filter((s) => s.published_on).length;
@@ -205,10 +241,62 @@ export function ScheduleList({
             </caption>
             <thead>
               <tr>
-                <th scope="col">Schedule</th>
-                <th scope="col">State</th>
+                <th
+                  scope="col"
+                  aria-sort={
+                    sortCol === "dates"
+                      ? sortAsc
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`hist-sort-btn${sortCol === "dates" ? " is-active" : ""}`}
+                    onClick={() => toggleSort("dates")}
+                  >
+                    Schedule {sortCol === "dates" ? (sortAsc ? "↑" : "↓") : ""}
+                  </button>
+                </th>
+                <th
+                  scope="col"
+                  aria-sort={
+                    sortCol === "state"
+                      ? sortAsc
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`hist-sort-btn${sortCol === "state" ? " is-active" : ""}`}
+                    onClick={() => toggleSort("state")}
+                  >
+                    State {sortCol === "state" ? (sortAsc ? "↑" : "↓") : ""}
+                  </button>
+                </th>
                 <th scope="col">Publishing</th>
-                <th scope="col">Last changed</th>
+                <th
+                  scope="col"
+                  aria-sort={
+                    sortCol === "updated"
+                      ? sortAsc
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`hist-sort-btn${sortCol === "updated" ? " is-active" : ""}`}
+                    onClick={() => toggleSort("updated")}
+                  >
+                    Last changed{" "}
+                    {sortCol === "updated" ? (sortAsc ? "↑" : "↓") : ""}
+                  </button>
+                </th>
                 <th scope="col" className="actions">
                   <span className="visually-hidden">Actions</span>
                 </th>
@@ -240,7 +328,7 @@ export function ScheduleList({
                           schedule={schedule}
                           current={schedule.id === currentId}
                         />
-                        {count && !archived && (
+                        {count && !archived && schedule.end_date >= today && (
                           <span className="fine-print">
                             {count.total === 0
                               ? "No shifts"

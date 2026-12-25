@@ -174,23 +174,37 @@ export function YearAxis({
   function bar(row: Row) {
     const box = span(axis, dayNumber(row.start), dayNumber(row.end) + 1);
     if (!box) return null;
+    const label = periodLabel(row);
     if (row.open)
       return (
         <Link
           className="yr-bar is-open"
           style={box}
           to={startHref(row)}
+          title={`${label} · Not started (click to start a new draft)`}
           tabIndex={-1}
         />
       );
     const count = counts.get(row.schedule.id);
     const share =
       count?.total && count.open > 0 ? (count.open / count.total) * 100 : 0;
+    const barTip = [
+      ownName(row.schedule),
+      label,
+      stateWords(row.schedule, count),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const isUnpubFinal =
+      row.schedule.status === "final" && !row.schedule.published_on;
+    const isPubFinal =
+      row.schedule.status === "final" && Boolean(row.schedule.published_on);
     return (
       <Link
-        className={`yr-bar is-${row.schedule.status}`}
+        className={`yr-bar is-${row.schedule.status}${isUnpubFinal ? " is-unpub" : isPubFinal ? " is-pub" : ""}`}
         style={{ ...box, "--open": `${share}%` } as CSSProperties}
         to={scheduleHref(row.schedule.id)}
+        title={barTip}
         tabIndex={-1}
       >
         {share > 0 && <i />}
@@ -310,42 +324,53 @@ export function YearAxis({
                       : publishWords(row.start, reminder, today)
                   }
                 />
-                {!schedule ? (
-                  <Link
-                    className={isNext ? "btn btn-primary" : "btn btn-quiet"}
-                    aria-label={`${isNext ? "Start" : "Plan"} ${label}`}
-                    to={startHref(row)}
-                  >
-                    {isNext ? "Start" : "Plan"}
-                  </Link>
-                ) : record ? (
-                  <button
-                    type="button"
-                    className="btn"
-                    aria-haspopup="dialog"
-                    aria-label={`Record publication of ${fullLabel}`}
-                    onClick={() => actions.changes(schedule, "published")}
-                  >
-                    Record…
-                  </button>
-                ) : (
-                  <Link
-                    className="btn"
-                    aria-label={`Open ${fullLabel}`}
-                    to={scheduleHref(schedule.id)}
-                  >
-                    Open
-                  </Link>
-                )}
-                {schedule && (
-                  <ScheduleRowMenu
-                    schedule={schedule}
-                    label={fullLabel}
-                    isCurrent={schedule.id === currentId}
-                    hasTwin={sameDateDrafts(schedule, schedules).length > 0}
-                    actions={actions}
-                  />
-                )}
+                <div className="yr-do-actions">
+                  {!schedule ? (
+                    <Link
+                      className={isNext ? "btn btn-primary" : "btn btn-quiet"}
+                      aria-label={`${isNext ? "Start" : "Plan"} ${label}`}
+                      to={startHref(row)}
+                    >
+                      {isNext ? "Start" : "Plan"}
+                    </Link>
+                  ) : record ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn"
+                        aria-haspopup="dialog"
+                        aria-label={`Record publication of ${fullLabel}`}
+                        onClick={() => actions.changes(schedule, "published")}
+                      >
+                        Record…
+                      </button>
+                      <Link
+                        className="btn btn-quiet"
+                        aria-label={`Open ${fullLabel}`}
+                        to={scheduleHref(schedule.id)}
+                      >
+                        Open
+                      </Link>
+                    </>
+                  ) : (
+                    <Link
+                      className="btn"
+                      aria-label={`Open ${fullLabel}`}
+                      to={scheduleHref(schedule.id)}
+                    >
+                      Open
+                    </Link>
+                  )}
+                  {schedule && (
+                    <ScheduleRowMenu
+                      schedule={schedule}
+                      label={fullLabel}
+                      isCurrent={schedule.id === currentId}
+                      hasTwin={sameDateDrafts(schedule, schedules).length > 0}
+                      actions={actions}
+                    />
+                  )}
+                </div>
               </div>
             </li>
           );
@@ -356,14 +381,19 @@ export function YearAxis({
       )}
       <div className="yr-foot">
         <div className="yr-track" aria-hidden="true">
-          {todayNumber >= axis.start && todayNumber < axis.end && (
-            <b
-              className="yr-today"
-              style={{ left: `${place(axis, todayNumber)}%` }}
-            >
-              Today
-            </b>
-          )}
+          {todayNumber >= axis.start &&
+            todayNumber < axis.end &&
+            (() => {
+              const pct = place(axis, todayNumber);
+              return (
+                <b
+                  className={`yr-today${pct > 86 ? " is-right" : ""}`}
+                  style={{ left: `${pct}%` }}
+                >
+                  Today
+                </b>
+              );
+            })()}
         </div>
         {(hidden > 0 || (allOpen && open.length > OPEN_ROWS)) && (
           <button
@@ -379,17 +409,41 @@ export function YearAxis({
         )}
       </div>
       <p className="yr-legend">
+        <span>
+          <i className="yr-swatch is-final is-pub" aria-hidden="true" />
+          Published final
+        </span>
+        <span>
+          <i className="yr-swatch is-final is-unpub" aria-hidden="true" />
+          Final (unpublished)
+        </span>
+        <span>
+          <i className="yr-swatch is-draft" aria-hidden="true" />
+          Draft
+        </span>
+        <span>
+          <i className="yr-swatch is-open-share" aria-hidden="true" />
+          Open shifts
+        </span>
+        <span>
+          <i className="yr-swatch is-unstarted" aria-hidden="true" />
+          Not started
+        </span>
         {reminder.kind === "on" ? (
           <>
             <span>
               <i className="yr-mark is-target" aria-hidden="true" />
               {reminder.lead === 0
-                ? "Publish target, the day the schedule starts"
-                : `Publish target, ${plural(reminder.lead, "day")} before the start`}
+                ? "Publish target, start day"
+                : `Publish target (${plural(reminder.lead, "day")} lead)`}
+            </span>
+            <span>
+              <i className="yr-mark is-late" aria-hidden="true" />
+              Past target
             </span>
             <span>
               <i className="yr-lead" aria-hidden="true" />
-              Time staff have to see it
+              Staff lead time
             </span>
           </>
         ) : (
