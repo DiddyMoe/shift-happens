@@ -2,11 +2,26 @@
    starts it, and how its marks differ from other tools' marks. */
 @layer components {
   .stamp-bar {
-    align-items: flex-start;
+    align-items: center;
     gap: 6px 10px;
   }
-  .stamp-bar > b {
-    line-height: 32px;
+  .stamp-tray-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+  }
+  .stamp-band-filter button {
+    min-height: 24px;
+    padding: 1px 8px;
+    font-size: 12px;
+  }
+  .stamp .tod-swatch {
+    width: 8px;
+    height: 8px;
+    flex: none;
+    margin-right: 4px;
+    vertical-align: middle;
   }
   /* Its size never depends on the words, so that the board stays put while the
      pointer goes over it. */
@@ -123,7 +138,7 @@
   /* Over the board's last line, so that it hides nobody who is lit. */
   .ws-result-bar:has(+ .ws-tool-bar > .stamp-bar) {
     top: auto;
-    bottom: 12px;
+    bottom: calc(var(--rail-bottom, 30px) + 12px);
     position-try-fallbacks: none;
   }
 
@@ -139,9 +154,10 @@
     color: var(--ok);
     font-weight: 700;
   }
-  /* The bar names the shift they have that day where it matters. */
+  /* Keep existing same-day shift visible alongside the double-shift stamp mark
+     so managers always see they are assigning a second shift that day. */
   .is-stamping .has-both .sb-card-wrap {
-    display: none;
+    opacity: 0.78;
   }
   /* Rows keep their height from pick to pick. */
   .is-stamping.is-w1 tbody td {

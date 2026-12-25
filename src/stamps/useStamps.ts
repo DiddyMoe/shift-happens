@@ -18,6 +18,7 @@ import {
 } from "../lib/candidateRanking";
 import { isTypingTarget } from "../lib/dialogFocus";
 import { formatHours, hoursText } from "../lib/duration";
+import type { TimeOfDay } from "../lib/employees";
 import type { EditorOutcome } from "../lib/scheduleEditor";
 import type { Assignment, Schedule } from "../lib/schedules";
 import type { SchedulingPolicy } from "../lib/schedulingPolicy";
@@ -45,10 +46,18 @@ interface Session {
 /** Only the first nine have a number key. */
 const NUMBERED = 9;
 const canPlace = (row: Assignment) => isOpen(row) && !row.locked;
+const matchesBand = (row: Assignment, band: "all" | TimeOfDay) =>
+  band === "all" || timeOfDayOf(row) === band;
 
-/** The open shift that follows this one, going round at the end. */
-function openAfter({ openRows, indexOf }: AssignmentIndex, id: string) {
-  const open = openRows.filter((row) => canPlace(row) && row.id !== id);
+/** The open shift that follows this one in the active time-of-day filter, going round at the end. */
+function openAfter(
+  { openRows, indexOf }: AssignmentIndex,
+  id: string,
+  band: "all" | TimeOfDay = "all",
+) {
+  const open = openRows.filter(
+    (row) => canPlace(row) && row.id !== id && matchesBand(row, band),
+  );
   const at = indexOf(id);
   return open.find((row) => indexOf(row.id) > at) ?? open[0] ?? null;
 }
@@ -170,21 +179,26 @@ export function useStamps({
 }) {
   const today = useLocalToday();
   const [session, setSession] = useState<Session | null>(null);
+  const [bandFilter, setBandFilterRaw] = useState<"all" | TimeOfDay>("all");
   const isOn =
     session !== null &&
     session.board === board &&
     !interrupted &&
     (boardFocus === null || boardFocus.source === "stamps");
-  if (session && !isOn) setSession(null);
+  if (session && !isOn) {
+    setSession(null);
+    if (bandFilter !== "all") setBandFilterRaw("all");
+  }
 
   const roster = plan?.roster;
   const picked = isOn && session.picked ? roster?.get(session.picked) : null;
   const shift =
     !isOn || !roster
       ? null
-      : picked && canPlace(picked)
+      : picked && canPlace(picked) && matchesBand(picked, bandFilter)
         ? picked
-        : openAfter(roster, session.picked ?? "");
+        : (openAfter(roster, session.picked ?? "", bandFilter) ??
+          (picked && canPlace(picked) ? picked : null));
   const list = useMemo(
     () =>
       isOn && roster
@@ -196,6 +210,28 @@ export function useStamps({
         : [],
     [isOn, roster, session],
   );
+  const visibleList = useMemo(
+    () =>
+      bandFilter === "all"
+        ? list
+        : list.filter((row) => row === shift || matchesBand(row, bandFilter)),
+    [list, bandFilter, shift],
+  );
+  function setBandFilter(nextBand: "all" | TimeOfDay) {
+    setBandFilterRaw(nextBand);
+    if (isOn && roster && session) {
+      const current = session.picked ? roster.get(session.picked) : null;
+      if (!current || !canPlace(current) || !matchesBand(current, nextBand)) {
+        const firstInBand = roster.openRows.find(
+          (row) => canPlace(row) && matchesBand(row, nextBand),
+        );
+        if (firstInBand) {
+          setSession({ ...session, picked: firstInBand.id });
+          onShowDay();
+        }
+      }
+    }
+  }
 
   const { data, previous, error } = useAssignmentCandidates(
     plan?.schedule,
@@ -340,7 +376,8 @@ export function useStamps({
     goOn();
     return true;
   }
-  const next = isOn && roster && shift ? openAfter(roster, shift.id) : null;
+  const next =
+    isOn && roster && shift ? openAfter(roster, shift.id, bandFilter) : null;
 
   /** Takes over after a save that filled an open shift, or undid that. */
   const saved = useStableHandler(
@@ -357,7 +394,7 @@ export function useStamps({
         picked: id,
         placed: opened ? others : [...others, id],
       });
-      const following = opened ? null : openAfter(roster, id);
+      const following = opened ? null : openAfter(roster, id, bandFilter);
       if (following)
         setFeedback(
           (current) =>
@@ -386,7 +423,10 @@ export function useStamps({
       toggle();
       return;
     }
-    const row = /^[1-9]$/.test(event.key) ? list[Number(event.key) - 1] : null;
+    const unfilled = visibleList.filter((item) => item.open_shift);
+    const row = /^[1-9]$/.test(event.key)
+      ? unfilled[Number(event.key) - 1]
+      : null;
     if (row && pick(row.id)) event.preventDefault();
   });
   const offered = board !== null;
@@ -421,14 +461,25 @@ export function useStamps({
     };
   }, [isOn]);
 
+  const bestClean = lit?.find((person) => person.tone === "ready") ?? null;
+
   return {
     isOn,
     bar,
     /** The open shifts in schedule order, with the ones filled meanwhile. */
     list,
+    /** The subset matching the active Day/Eve/Night band filter. */
+    visibleList,
+    bandFilter,
+    setBandFilter,
     numbered: NUMBERED,
     /** The one that is picked up. */
     shift,
+    /** Top zero-warning candidate for the active stamp, when ready. */
+    bestClean: ready && !busy ? bestClean : null,
+    placeBestClean: () => {
+      if (bestClean) place(bestClean);
+    },
     message,
     /** What a click on each lit cell would do. */
     marks: view?.marks,
