@@ -71,6 +71,7 @@ function crossingRuns(
   names: ReadonlyMap<string, string>,
 ) {
   const result: {
+    employeeId: string;
     name: string;
     kind: RunKind;
     count: number;
@@ -113,6 +114,7 @@ function crossingRuns(
         // A short draft can be part of a single run spanning both finals.
         const tail = end === last ? next : 0;
         result.push({
+          employeeId: id,
           name,
           kind,
           count: count + tail,
@@ -128,7 +130,14 @@ function crossingRuns(
           start = moveDate(start, -1);
           count++;
         }
-        result.push({ name, kind, count, start, end: moveDate(last, next) });
+        result.push({
+          employeeId: id,
+          name,
+          kind,
+          count,
+          start,
+          end: moveDate(last, next),
+        });
       }
     }
   }
@@ -144,10 +153,17 @@ function analyze(
   next: Edge | null,
   policy: SchedulingPolicy,
 ) {
-  const alerts: string[] = [];
+  const alerts: {
+    readonly employeeId: string;
+    readonly date: string;
+    readonly text: string;
+  }[] = [];
   const weeks = new Map<
     string,
-    Map<string, { name: string; draft: number; final: number }>
+    Map<
+      string,
+      { employeeId: string; name: string; draft: number; final: number }
+    >
   >();
   if (!previous && !next) return { alerts, weeks, runs: [] };
   const before = previous?.shifts;
@@ -192,6 +208,7 @@ function analyze(
     const totals = weeks.get(week.start);
     if (!totals) return;
     const item = totals.get(id) ?? {
+      employeeId: id,
       name: names.get(id)!,
       draft: 0,
       final: 0,
@@ -203,16 +220,19 @@ function analyze(
     if (a.schedule_date <= startLimit || a.schedule_date >= endLimit) add(a);
   before?.forEach(add);
   after?.forEach(add);
-  function checkRest(prior: Shift, current: Shift, name: string) {
+  function checkRest(prior: Shift, current: Shift, id: string, name: string) {
     if (prior.schedule_id === current.schedule_id) return;
     const rest = shortRestMinutes(prior, current, policy);
     if (rest === null) return;
     const manual =
       prior.assignment_source === "manual" ||
       current.assignment_source === "manual";
-    alerts.push(
-      `${name}, ${formatHours(rest)} rest from ${dayAndTime(prior.actual_end_datetime)} to ${dayAndTime(current.actual_start_datetime)} (at least ${formatHours(policy.minimumRestMinutes)}${manual ? ", placed by hand" : ""})`,
-    );
+    const draftShift = prior.schedule_id === schedule.id ? prior : current;
+    alerts.push({
+      employeeId: id,
+      date: draftShift.schedule_date,
+      text: `${name}, ${formatHours(rest)} rest from ${dayAndTime(prior.actual_end_datetime)} to ${dayAndTime(current.actual_start_datetime)} (at least ${formatHours(policy.minimumRestMinutes)}${manual ? ", placed by hand" : ""})`,
+    });
   }
   for (const [id, items] of grouped) {
     if (items.length < 2) continue;
@@ -235,18 +255,23 @@ function analyze(
           active.splice(i, 1);
           continue;
         }
-        if (prior.schedule_id !== current.schedule_id)
-          alerts.push(
-            `${name}, two shifts at once from ${dayAndTime(current.actual_start_datetime)} to ${dayAndTime(prior.actual_end_datetime < current.actual_end_datetime ? prior.actual_end_datetime : current.actual_end_datetime)}`,
-          );
+        if (prior.schedule_id !== current.schedule_id) {
+          const draftShift =
+            prior.schedule_id === schedule.id ? prior : current;
+          alerts.push({
+            employeeId: id,
+            date: draftShift.schedule_date,
+            text: `${name}, two shifts at once from ${dayAndTime(current.actual_start_datetime)} to ${dayAndTime(prior.actual_end_datetime < current.actual_end_datetime ? prior.actual_end_datetime : current.actual_end_datetime)}`,
+          });
+        }
       }
       active.push(current);
-      if (latest) checkRest(latest, current, name);
+      if (latest) checkRest(latest, current, id, name);
       // Show manual overrides as well as the generated-only gaps that
       // validation would report if the rosters were a single schedule.
       if (current.assignment_source === "generated") {
         if (generated && generated !== latest)
-          checkRest(generated, current, name);
+          checkRest(generated, current, id, name);
         generated = stretchEnd(generated, current, policy);
       }
       latest = stretchEnd(latest, current, policy);

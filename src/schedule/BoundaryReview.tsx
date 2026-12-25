@@ -1,4 +1,5 @@
 import { useAnnouncement } from "../lib/announce";
+import type { AssignmentIndex } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import { dayTitle } from "../lib/handoffWeeks";
 import { moveDate } from "../lib/localDate";
@@ -49,13 +50,33 @@ function NeighborChoice({
 
 export function BoundaryReview({
   schedule,
+  roster,
   policy,
   boundary,
+  onOpenAssignment,
 }: {
   schedule: Schedule;
+  roster?: AssignmentIndex | undefined;
   policy: SchedulingPolicy;
   boundary: Boundary;
+  onOpenAssignment?: ((assignmentId: string) => void) | undefined;
 }) {
+  function findBoundaryShift(
+    employeeId: string,
+    preferStart: string,
+    preferEnd: string,
+  ): string | null {
+    if (!roster) return null;
+    const personShifts = roster.byPerson.get(employeeId) ?? [];
+    const match =
+      personShifts.find(
+        (r) =>
+          !r.open_shift &&
+          r.schedule_date >= preferStart &&
+          r.schedule_date <= preferEnd,
+      ) ?? personShifts.find((r) => !r.open_shift);
+    return match?.id ?? null;
+  }
   const {
     previous,
     next,
@@ -132,9 +153,28 @@ export function BoundaryReview({
             {alerts.length ? (
               <div className="notice notice-warn">
                 <ul className="boundary-alert-list">
-                  {alerts.map((text, i) => (
-                    <li key={i}>{text}</li>
-                  ))}
+                  {alerts.map((alert, i) => {
+                    const shiftId = findBoundaryShift(
+                      alert.employeeId,
+                      alert.date,
+                      alert.date,
+                    );
+                    return (
+                      <li key={i}>
+                        {shiftId && onOpenAssignment ? (
+                          <button
+                            type="button"
+                            className="btn-link boundary-alert-link"
+                            onClick={() => onOpenAssignment(shiftId)}
+                          >
+                            {alert.text}
+                          </button>
+                        ) : (
+                          alert.text
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ) : (
@@ -157,23 +197,42 @@ export function BoundaryReview({
                   breaks included.
                 </p>
                 <ul className="boundary-runs">
-                  {runs.map((r, i) => (
-                    <li key={i} className="boundary-run-row">
-                      <div className="boundary-run-main">
-                        <strong>{r.name}</strong>
-                        <span className="tag">
-                          {r.count} {runLabels[r.kind]}
-                        </span>
-                        {r.kind === "work" &&
-                          r.count > policy.maxConsecutiveWorkdays && (
-                            <span className="tag tag-warn">Over the limit</span>
+                  {runs.map((r, i) => {
+                    const shiftId = findBoundaryShift(
+                      r.employeeId,
+                      r.start,
+                      r.end,
+                    );
+                    return (
+                      <li key={i} className="boundary-run-row">
+                        <div className="boundary-run-main">
+                          {shiftId && onOpenAssignment ? (
+                            <button
+                              type="button"
+                              className="btn-link"
+                              onClick={() => onOpenAssignment(shiftId)}
+                            >
+                              <strong>{r.name}</strong>
+                            </button>
+                          ) : (
+                            <strong>{r.name}</strong>
                           )}
-                      </div>
-                      <span className="fine-print">
-                        {dayTitle(r.start)} – {dayTitle(r.end)}
-                      </span>
-                    </li>
-                  ))}
+                          <span className="tag">
+                            {r.count} {runLabels[r.kind]}
+                          </span>
+                          {r.kind === "work" &&
+                            r.count > policy.maxConsecutiveWorkdays && (
+                              <span className="tag tag-warn">
+                                Over the limit
+                              </span>
+                            )}
+                        </div>
+                        <span className="fine-print">
+                          {dayTitle(r.start)} – {dayTitle(r.end)}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </details>
             ) : (
@@ -226,10 +285,25 @@ export function BoundaryReview({
                         <tbody>
                           {staff.map((t, i) => {
                             const total = t.draft + t.final;
+                            const shiftId = findBoundaryShift(
+                              t.employeeId,
+                              date,
+                              weekEnd,
+                            );
                             return (
                               <tr key={i}>
                                 <td>
-                                  <strong>{t.name}</strong>
+                                  {shiftId && onOpenAssignment ? (
+                                    <button
+                                      type="button"
+                                      className="btn-link"
+                                      onClick={() => onOpenAssignment(shiftId)}
+                                    >
+                                      <strong>{t.name}</strong>
+                                    </button>
+                                  ) : (
+                                    <strong>{t.name}</strong>
+                                  )}
                                 </td>
                                 <td className="num display">
                                   {formatHours(t.draft)}

@@ -492,8 +492,10 @@ export function ReviewPage({
                 >
                   <BoundaryReview
                     schedule={schedule}
+                    roster={roster}
                     policy={policy}
                     boundary={boundary}
+                    onOpenAssignment={(id) => onOpenAssignment(id)}
                   />
                 </Suspense>
               </>
