@@ -10,10 +10,12 @@ import { formatHours } from "../lib/duration";
 import { listHolidays } from "../lib/holidays";
 import { getSettings, readCommandResult } from "../lib/ipc";
 import { localToday } from "../lib/localDate";
+import { readPreference } from "../lib/preferences";
 import { isActive } from "../lib/records";
 import { policyFromSettings } from "../lib/schedulingPolicy";
 import { listShiftTemplates } from "../lib/shiftTemplates";
 import { plural } from "../lib/text";
+import { CIRCADIAN_AUTO_KEY } from "../lib/theme";
 import { getThemeDefinition, isThemePreference } from "../lib/themes";
 import { loadWeeklyUsage } from "../shift-templates/shiftUsage";
 
@@ -30,6 +32,7 @@ const loaders = {
       listShiftTemplates("active").then(readCommandResult),
       loadWeeklyUsage().catch(() => null),
     ]);
+    if (shifts.length === 0) return { alert: "No active shifts" };
     const unused = usage
       ? shifts.filter((row) => !usage.shifts.has(row.id)).length
       : 0;
@@ -38,9 +41,12 @@ const loaders = {
       ...(unused > 0 && { alert: `${unused} not used` }),
     };
   },
-  needs: async (): Promise<SetupLine> => ({
-    text: `${plural((await loadWeeklyUsage()).total, "shift")} a week`,
-  }),
+  needs: async (): Promise<SetupLine> => {
+    const usage = await loadWeeklyUsage();
+    return usage.total === 0
+      ? { alert: "No shifts set" }
+      : { text: `${plural(usage.total, "shift")} a week` };
+  },
   rules: async (): Promise<SetupLine> => {
     const policy = policyFromSettings(readCommandResult(await getSettings()));
     const rest = policy.quickTurnaroundRuleEnabled
@@ -48,6 +54,9 @@ const loaders = {
       : "No rest rule";
     return {
       text: `${rest}, ${plural(policy.maxConsecutiveWorkdays, "day")} in a row`,
+      ...(policy.twoWeekAnchorDate === null && {
+        alert: "Pay-period start not set",
+      }),
     };
   },
   holidays: async (): Promise<SetupLine> => {
@@ -58,8 +67,17 @@ const loaders = {
     const groups = new Set(
       rows.map((row) => row.holiday_set).filter((set) => set !== "none"),
     ).size;
+    const byDate = new Map<string, number>();
+    for (const row of rows) {
+      if (!row.resolved_date) continue;
+      byDate.set(row.resolved_date, (byDate.get(row.resolved_date) ?? 0) + 1);
+    }
+    const collisions = [...byDate.values()].filter((n) => n > 1).length;
     return {
       text: `${rows.length} in ${year}${groups === 2 ? ", two groups" : ""}`,
+      ...(collisions > 0 && {
+        alert: plural(collisions, "date collision"),
+      }),
     };
   },
   backup: async (): Promise<SetupLine> => {
@@ -82,19 +100,18 @@ const loaders = {
       : { text };
   },
   appearance: async (): Promise<SetupLine> => {
+    const auto = readPreference(CIRCADIAN_AUTO_KEY) === "true";
     const saved = readCommandResult(await getSettings()).find(
       ({ key }) => key === "theme_preference",
     )?.value?.value;
-    // The page can show another theme than the saved one: the light and dark
-    // halves of the Windows theme, or the theme for this time of day.
     const shown = document.documentElement.dataset.theme;
     const theme =
       saved === "system" && (shown === "light" || shown === "dark")
         ? saved
         : shown;
-    return isThemePreference(theme)
-      ? { text: getThemeDefinition(theme).name }
-      : {};
+    if (!isThemePreference(theme)) return {};
+    const name = getThemeDefinition(theme).name;
+    return { text: auto ? `Auto · ${name}` : name };
   },
 };
 type LoadedKey = keyof typeof loaders;
@@ -111,8 +128,6 @@ function show(next: SetupLines) {
   for (const listener of listeners) listener();
 }
 
-/** A line keeps its old text until the new one arrives, and says nothing when
- * it can't be read. Only the newest read of a line may write it. */
 function load(key: LoadedKey) {
   const request = Symbol();
   newest.set(key, request);
@@ -127,15 +142,12 @@ function loadAll() {
 
 let watching = false;
 
-/** Starts when the list first shows and lasts until the app closes, so a
- * change made while the list is away never comes back as an old line. */
 function watch() {
   if (watching) return;
   watching = true;
   const changed = () => {
     if (listeners.size) return loadAll();
     lines = about;
-    // A read still on its way began before the change.
     newest.clear();
   };
   onAppEvent("operation", changed);

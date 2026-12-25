@@ -1,11 +1,13 @@
 /* The Setup list, with what each entry says about itself, and its pane. */
 @layer components {
   /* Hidden labels are placed against the pane, so they scroll with it instead
-     of making the window behind it scroll as well. */
+     of making the window behind it scroll as well. Container queries let Setup
+     screens adapt to the pane width instead of the full window width. */
   .setup-pane {
     position: relative;
+    container: setup-pane / inline-size;
   }
-  .setup-nav-item > span {
+  .setup-nav-item > span:not(.setup-nav-icon) {
     display: grid;
     min-width: 0;
     line-height: 1.35;
@@ -26,6 +28,10 @@
 }
 
 @media (max-width: 720px) {
+  .setup-shell,
+  .setup-shell.is-slim {
+    --pane-center: 50%;
+  }
   /* The list wraps above the page, where the lines keep each entry short. */
   .setup-nav-state {
     font-size: 12.5px;

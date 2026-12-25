@@ -9,9 +9,7 @@ import {
 
 /**
  * A button that shows a small panel of choices in the top layer. It uses the
- * native `popover` attribute, so Escape and a click outside close it. The
- * panel opens under the button, aligned to its right edge, and focus returns
- * to the button when it closes.
+ * native `popover` attribute, so Escape and a click outside close it.
  *
  * Choosing a link or button in the panel closes it before the choice's own
  * click handler runs: focus moves to the button first, so a dialog opened by
@@ -24,6 +22,7 @@ export function Popover({
   className = "btn",
   disabled = false,
   align = "right",
+  side = "bottom",
   panelLabel,
   panelClassName,
   children,
@@ -33,8 +32,10 @@ export function Popover({
   title?: string | undefined;
   className?: string | undefined;
   disabled?: boolean | undefined;
-  /** Which edge of the trigger the panel aligns to when space permits. */
+  /** Which edge of the trigger the panel aligns to when `side="bottom"`. */
   align?: "left" | "right" | undefined;
+  /** `"bottom"` opens below/above the trigger; `"right"` flies out beside a left rail. */
+  side?: "bottom" | "right" | undefined;
   /** Names the panel for assistive technology. */
   panelLabel: string;
   panelClassName?: string | undefined;
@@ -52,12 +53,32 @@ export function Popover({
       if (!anchor || !element) return;
       // Read size before writing position so scrolling needs only one layout.
       const box = measure ? element.getBoundingClientRect() : null;
+      const bottomLimit = window.innerHeight - 38;
+      const effectiveSide =
+        side === "right" && window.innerWidth <= 560 ? "bottom" : side;
+      if (effectiveSide === "right") {
+        const preferredLeft = Math.round(anchor.right + 8);
+        const maxLeft = box
+          ? Math.max(8, Math.round(window.innerWidth - box.width - 8))
+          : preferredLeft;
+        const left = Math.min(preferredLeft, maxLeft);
+        let top = Math.round(anchor.top);
+        if (box && top + box.height > bottomLimit) {
+          top = Math.max(8, Math.round(anchor.bottom - box.height));
+        }
+        if (box && top + box.height > bottomLimit) {
+          top = Math.max(8, Math.round(bottomLimit - box.height));
+        }
+        element.style.left = `${left}px`;
+        element.style.right = "auto";
+        element.style.top = `${Math.floor(top)}px`;
+        return;
+      }
       let top = Math.round(anchor.bottom + 4);
-      if (box && top + box.height > window.innerHeight - 8) {
+      if (box && top + box.height > bottomLimit) {
         const above = anchor.top - box.height - 4;
         // A long menu can be taller than the space on either side.
-        top =
-          above >= 8 ? above : Math.max(8, window.innerHeight - box.height - 8);
+        top = above >= 8 ? above : Math.max(8, bottomLimit - box.height);
       }
       element.style.top = `${Math.floor(top)}px`;
       if (align === "left") {
@@ -74,7 +95,7 @@ export function Popover({
         element.style.right = alignLeft ? "auto" : `${right}px`;
       }
     },
-    [align],
+    [align, side],
   );
   function close() {
     button.current?.focus();
@@ -96,7 +117,7 @@ export function Popover({
     if (isTextInput && (event.key === "Home" || event.key === "End")) return;
     const items = Array.from(
       panel.current?.querySelectorAll<HTMLElement>(
-        ".menu-item:not(:disabled), .plan-picker-item",
+        '.menu-item:not(:disabled):not([aria-disabled="true"]), .plan-picker-item:not(:disabled), [role="menuitem"]:not(:disabled)',
       ) ?? [],
     );
     if (items.length === 0) return;
@@ -131,15 +152,10 @@ export function Popover({
         place();
       });
     }
-    // Responsive toolbars can wrap or change their controls after the
-    // window resize event. A menu can also grow when details expand.
     const resize = new ResizeObserver(reposition);
     resize.observe(menu);
-    // The sidebar can move a whole toolbar without resizing its buttons.
     for (let node: HTMLElement | null = anchor; node; node = node.parentElement)
       resize.observe(node);
-    // A fixed top-layer panel doesn't move with a scrolling toolbar.
-    // Ignore scrolls inside the menu itself and in unrelated panes.
     function onScroll(event: Event) {
       if (event.target instanceof Node && event.target.contains(anchor))
         reposition();
@@ -170,7 +186,6 @@ export function Popover({
         aria-controls={id}
         popoverTarget={id}
         onClick={(event) => {
-          // A click made with the keyboard has a count of 0.
           openedByPointer.current = event.detail > 0;
         }}
       >

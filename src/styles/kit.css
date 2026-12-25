@@ -5,23 +5,49 @@
  * in its file under screens/.
  */
 @layer components {
-  /* ---------- Rail ---------- */
-  .app-shell.is-rail {
-    grid-template-columns: 84px minmax(0, 1fr);
-  }
+  /* ---------- Adaptive Canvas Rail ---------- */
   .app-rail {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
     min-height: 0;
-    padding: 14px 6px 10px;
+    padding: 12px 6px 10px;
     overflow-y: auto;
     overscroll-behavior: none;
+    background: var(--wall);
+    z-index: 20;
+  }
+  .app-rail-head {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    margin-bottom: 10px;
+  }
+  .app-rail-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
   }
   .app-rail-logo {
     flex: none;
-    margin-bottom: 12px;
     border-radius: 8px;
+  }
+  .app-rail-brand-name {
+    font-family: var(--font-display);
+    font-size: 16.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .app-rail-cycle {
+    margin-left: auto;
+    padding: 4px;
+    min-width: 28px;
   }
   .rail-list {
     display: grid;
@@ -29,35 +55,43 @@
     margin: 0;
     padding: 0;
     list-style: none;
+    width: 100%;
   }
   .rail-item {
     position: relative;
     display: grid;
     justify-items: center;
     gap: 3px;
-    width: 72px;
-    padding: 9px 0 7px;
+    width: 64px;
+    padding: 8px 0 6px;
     border: 0;
     border-radius: 8px;
     background: none;
     color: var(--ink-2);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
-    line-height: 1.35;
+    line-height: 1.3;
     text-align: center;
     text-decoration: none;
   }
   .rail-item:hover {
-    background: color-mix(in oklab, var(--board) 50%, transparent);
+    background: color-mix(in oklab, var(--board) 55%, transparent);
     color: var(--ink);
   }
   .rail-item svg {
-    width: 20px;
-    height: 20px;
+    width: 19px;
+    height: 19px;
+    flex: none;
+  }
+  .rail-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .rail-item.rail-find {
     flex: none;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
     background: var(--board);
     color: var(--ink);
     box-shadow: 0 1px 1px rgb(0 0 0 / 0.12);
@@ -72,52 +106,212 @@
   .rail-count {
     position: absolute;
     top: 3px;
-    right: 12px;
+    right: 8px;
     min-width: 18px;
     height: 18px;
     padding: 0 4px;
     border-radius: 9px;
     background: var(--highlight);
     color: var(--on-highlight);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 700;
     line-height: 18px;
     font-variant-numeric: tabular-nums;
+  }
+  .rail-alert-dot {
+    position: absolute;
+    top: 6px;
+    right: 12px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--warn);
+    box-shadow: 0 0 0 1.5px var(--wall);
   }
   .rail-foot {
     display: grid;
     gap: 4px;
     margin-top: auto;
-    padding-top: 12px;
+    padding-top: 10px;
+    width: 100%;
+    justify-items: center;
   }
   .rail-item.rail-small {
     font-weight: 500;
   }
+  .rail-lighting-dot {
+    position: absolute;
+    top: 6px;
+    right: 13px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--ok);
+    box-shadow: 0 0 0 1.5px var(--wall);
+  }
   .rail-help {
-    min-width: 236px;
+    min-width: 240px;
+  }
+
+  /* Expanded 212px Rail Mode */
+  .app-rail.is-expanded {
+    align-items: stretch;
+    padding: 12px 10px 10px;
+  }
+  .app-rail.is-expanded .app-rail-head {
+    justify-content: space-between;
+    padding: 0 4px;
+  }
+  .app-rail.is-expanded .rail-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    font-size: 13.5px;
+    text-align: left;
+  }
+  .app-rail.is-expanded .rail-item kbd {
+    margin-left: auto;
+    font-size: 10.5px;
+  }
+  .app-rail.is-expanded .rail-count {
+    position: static;
+    margin-left: auto;
+  }
+  .app-rail.is-expanded .rail-alert-dot,
+  .app-rail.is-expanded .rail-lighting-dot {
+    position: static;
+    margin-left: auto;
+    box-shadow: none;
+  }
+  .app-rail.is-expanded .rail-foot {
+    justify-items: stretch;
+    border-top: 1px solid var(--rule);
+  }
+
+  /* Auto-hide Rail Mode: crisp edge pull-tab glides out on hover or keyboard focus */
+  .app-rail.is-auto {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: var(--rail-bottom, 30px);
+    width: 76px;
+    transform: translateX(-64px);
+    opacity: 0.42;
+    border-right: 1px solid var(--rule-strong);
+    box-shadow: none;
+    transition:
+      transform 160ms ease,
+      opacity 160ms ease,
+      box-shadow 160ms ease;
+    z-index: 40;
+  }
+  .app-rail.is-auto::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 3px;
+    width: 4px;
+    height: 36px;
+    border-radius: 999px;
+    background: var(--rule-strong);
+    transform: translateY(-50%);
+    pointer-events: none;
+    transition: opacity 140ms ease;
+  }
+  .app-rail.is-auto:hover,
+  .app-rail.is-auto:focus-within {
+    transform: translateX(0);
+    opacity: 1;
+    box-shadow: var(--overlay-shadow);
+  }
+  .app-rail.is-auto:hover::after,
+  .app-rail.is-auto:focus-within::after {
+    opacity: 0;
+  }
+
+  /* Setup grouped nav labels and alert dot */
+  .setup-nav-group + .setup-nav-group {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--rule);
+  }
+  .setup-nav-group-label {
+    margin: 0 0 5px;
+    padding: 0 10px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .setup-nav-dirty.is-alert {
+    background: var(--danger);
   }
 
   /* ---------- Setup list beside a setup page ---------- */
   .setup-shell {
+    --setup-nav-w: 244px;
     display: grid;
-    grid-template-columns: 252px minmax(0, 1fr);
+    grid-template-columns: var(--setup-nav-w) minmax(0, 1fr);
     height: 100%;
     min-height: 0;
+    transition: grid-template-columns 140ms ease;
+  }
+  .setup-shell.is-slim {
+    --setup-nav-w: 64px;
+  }
+  /* Auto-slim Setup nav when the outer AppRail is Wide so double rails never squeeze content. */
+  .app-shell.is-rail-expanded .setup-shell {
+    --setup-nav-w: 64px;
+  }
+  .app-shell.is-rail-expanded .setup-shell .setup-nav-head {
+    justify-content: center;
+    padding: 0;
+  }
+  .app-shell.is-rail-expanded .setup-shell .setup-nav-title,
+  .app-shell.is-rail-expanded .setup-shell .setup-nav-group-label,
+  .app-shell.is-rail-expanded .setup-shell .setup-nav-label,
+  .app-shell.is-rail-expanded .setup-shell .setup-nav-state {
+    display: none;
+  }
+  .app-shell.is-rail-expanded .setup-shell .setup-nav-item {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    padding: 9px 0;
   }
   .setup-nav {
     min-height: 0;
-    padding: 20px 12px;
+    padding: 18px 10px;
     overflow-y: auto;
     border-right: 1px solid var(--rule);
     background: var(--board-2);
   }
-  .setup-nav-title {
+  .setup-nav-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
     margin: 0 0 12px;
-    padding: 0 10px;
+    padding: 0 8px;
+  }
+  .setup-shell.is-slim .setup-nav-head {
+    justify-content: center;
+    padding: 0;
+  }
+  .setup-nav-title {
+    margin: 0;
     font-family: var(--font-display);
     font-size: 22px;
     font-weight: 700;
     line-height: 1.2;
+  }
+  .setup-nav-toggle {
+    min-width: 28px;
+    padding-inline: 6px;
+    font-size: 16px;
+    line-height: 1;
   }
   .setup-nav ul {
     display: grid;
@@ -135,6 +329,27 @@
     border-radius: 8px;
     color: var(--ink-2);
     text-decoration: none;
+  }
+  .setup-shell.is-slim .setup-nav-item {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    padding: 9px 0;
+  }
+  .setup-nav-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .setup-nav-dirty {
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--warn);
+    box-shadow: 0 0 0 1.5px var(--board-2);
   }
   .setup-nav-item svg {
     width: 20px;
@@ -639,62 +854,324 @@
     bottom: 0;
     min-width: 3px;
   }
+  @media (max-width: 900px) {
+    .setup-shell:not(.is-slim) {
+      --setup-nav-w: 200px;
+    }
+  }
+  @media (max-width: 720px) {
+    .setup-shell,
+    .setup-shell.is-slim {
+      --setup-nav-w: 0px;
+      display: block;
+      overflow: auto;
+    }
+    .setup-nav {
+      padding: 10px 12px;
+      border-right: 0;
+      border-bottom: 1px solid var(--rule);
+    }
+    .setup-nav-title,
+    .setup-nav-group-label {
+      display: none;
+    }
+    .setup-nav-group + .setup-nav-group {
+      margin-top: 6px;
+      padding-top: 6px;
+    }
+    .setup-nav ul {
+      display: flex;
+      flex-wrap: wrap;
+    }
+    .setup-pane {
+      overflow: visible;
+    }
+  }
+  @media (max-width: 560px) {
+    .app-rail,
+    .app-rail.is-expanded,
+    .app-rail.is-auto {
+      position: static;
+      transform: none;
+      opacity: 1;
+      width: auto;
+      flex-direction: row;
+      align-items: center;
+      padding: 6px 8px;
+      overflow: auto hidden;
+      border-right: 0;
+      border-bottom: 1px solid var(--rule);
+    }
+    .app-rail-head {
+      display: none;
+    }
+    .rail-item,
+    .app-rail.is-expanded .rail-item {
+      display: grid;
+      justify-items: center;
+      width: auto;
+      min-width: 56px;
+      padding: 6px 8px;
+      font-size: 11.5px;
+    }
+    .rail-item.rail-find {
+      margin: 0 4px 0 0;
+    }
+    .rail-list,
+    .rail-foot {
+      display: flex;
+      width: auto;
+    }
+    .rail-foot {
+      margin: 0 0 0 auto;
+      padding: 0;
+      border-top: 0;
+    }
+  }
 }
 
-@media (max-width: 900px) {
-  /* The sidebar's own width rules at this size are outside the layer. */
-  .app-shell.is-rail {
-    grid-template-columns: 84px minmax(0, 1fr);
+/* ---------- B2: Domino-Arc Swap Canvas & Recipe Cards ---------- */
+@layer components {
+  .domino-canvas {
+    display: grid;
+    gap: 10px;
   }
-  .setup-shell {
-    grid-template-columns: 200px minmax(0, 1fr);
+  .domino-canvas.is-compact {
+    margin-bottom: 12px;
   }
-}
-@media (max-width: 720px) {
-  .setup-shell {
-    display: block;
-    overflow: auto;
+  .domino-recipes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 8px;
   }
-  .setup-nav {
+  .domino-recipe {
+    display: grid;
+    gap: 5px;
+    align-content: start;
     padding: 10px 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--rule);
+    border: 1px solid var(--rule-alpha);
+    border-radius: 10px;
+    background: var(--board-2);
   }
-  .setup-nav-title {
-    display: none;
+  .domino-recipe.is-domino {
+    border-color: color-mix(in oklab, var(--highlight) 55%, var(--rule));
+    background: color-mix(in oklab, var(--highlight-soft) 55%, var(--board));
   }
-  .setup-nav ul {
+  .domino-recipe-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .domino-recipe strong {
+    font-size: 14px;
+    line-height: 1.25;
+  }
+  .domino-recipe .btn {
+    justify-self: start;
+    margin-top: 2px;
+  }
+
+  .domino-arc-card {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in oklab, var(--highlight) 50%, var(--rule));
+    border-radius: 10px;
+    background: var(--board);
+  }
+  .domino-arc-head {
     display: flex;
     flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
   }
-  .setup-pane {
-    overflow: visible;
+  .domino-arc-head h4 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 700;
   }
-}
-@media (max-width: 560px) {
-  .app-shell.is-rail {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+  .domino-arc-head p {
+    margin: 2px 0 0;
   }
-  .app-rail {
-    flex-direction: row;
-    padding: 6px 8px;
-    overflow: auto hidden;
-    border-bottom: 1px solid var(--rule);
+  .domino-svg-wrap {
+    width: 100%;
+    overflow-x: auto;
   }
-  .app-rail-logo {
-    display: none;
+  .domino-svg {
+    display: block;
+    width: 100%;
+    min-width: 320px;
+    height: auto;
   }
-  .rail-item.rail-find {
-    margin: 0 4px 0 0;
+  .domino-node {
+    fill: var(--board-2);
+    stroke: var(--rule-strong);
+    stroke-width: 1.4;
   }
-  .rail-list,
-  .rail-foot {
+  .domino-node.is-cover {
+    fill: color-mix(in oklab, var(--ok-soft) 55%, var(--board));
+    stroke: var(--ok);
+  }
+  .domino-node.is-bridge {
+    fill: color-mix(in oklab, var(--highlight-soft) 60%, var(--board));
+    stroke: var(--highlight);
+  }
+  .domino-node.is-target {
+    fill: var(--open-fill);
+    stroke: var(--open-line);
+    stroke-dasharray: 5 3;
+  }
+  .domino-node-kicker {
+    fill: var(--ink-3);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+  }
+  .domino-node-title {
+    fill: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .domino-node-meta {
+    fill: var(--ink-2);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .domino-arc-lbl {
+    fill: var(--ink-2);
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .domino-arc-foot {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--rule);
   }
-  .rail-foot {
-    margin: 0 0 0 auto;
-    padding: 0;
+
+  /* ---------- B3: 24-Hour Radial Circadian Dial ---------- */
+  .circadian-dial-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px 20px;
+    padding: 12px 16px;
+    margin-bottom: 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 10px;
+    background: var(--board-2);
+  }
+  .circadian-dial-svg-wrap {
+    flex: 0 0 216px;
+    width: 216px;
+    height: 216px;
+  }
+  .circadian-dial-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .circadian-wocl-wedge {
+    fill: color-mix(in oklab, var(--danger) 14%, transparent);
+    stroke: color-mix(in oklab, var(--danger) 35%, transparent);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+  }
+  .circadian-wocl-label {
+    fill: var(--danger);
+    font-size: 8.5px;
+    font-weight: 700;
+  }
+  .circadian-clock-label {
+    fill: var(--ink-2);
+    font-size: 9.5px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .circadian-arc {
+    opacity: 0.88;
+    transition: opacity 120ms ease;
+  }
+  :root[data-color-scheme="dark"] .circadian-arc.is-night {
+    stroke: color-mix(in oklab, var(--tod-nig-line) 70%, var(--ink));
+  }
+  .circadian-arc.is-clickable {
+    cursor: pointer;
+  }
+  .circadian-arc:hover,
+  .circadian-arc.is-selected {
+    opacity: 1;
+  }
+  .circadian-arc.is-selected {
+    filter: drop-shadow(0 0 3px var(--highlight));
+  }
+  .circadian-center-main {
+    fill: var(--ink);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .circadian-center-sub {
+    fill: var(--ink-2);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .circadian-center-meta {
+    fill: var(--ink-3);
+    font-size: 9.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .circadian-dial-info {
+    flex: 1 1 240px;
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+  .circadian-dial-info h4 {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 700;
+  }
+  .circadian-dial-info p {
+    margin: 0;
+  }
+  .circadian-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .circadian-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .circadian-legend i {
+    display: inline-block;
+    width: 12px;
+    height: 4px;
+    border-radius: 99px;
+  }
+  .circadian-legend i.is-wocl {
+    height: 10px;
+    border-radius: 2px;
+    border: 1px dashed var(--danger);
+    background: color-mix(in oklab, var(--danger) 18%, transparent);
+  }
+  .circadian-steppers {
+    display: grid;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--rule);
   }
 }
 @media (prefers-reduced-motion: no-preference) {

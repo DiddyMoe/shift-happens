@@ -111,7 +111,133 @@
     gap: 12px;
   }
 
+  .set-playground {
+    display: grid;
+    gap: 14px;
+    max-width: 960px;
+  }
+  .set-circadian-box {
+    display: grid;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--board-2);
+  }
+  .set-circadian-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 18px;
+  }
+  .set-circadian-top > div:first-child {
+    flex: 1 1 300px;
+  }
+  .set-circadian-top h3 {
+    margin: 0 0 3px;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .set-circadian-top .field-help {
+    margin: 0;
+  }
+  .set-circadian-layout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px 20px;
+  }
+  .set-circadian-ring {
+    flex: none;
+    width: 96px;
+    height: 96px;
+  }
+  .set-ring-tick {
+    fill: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 7px;
+    font-weight: 700;
+  }
+  .set-circadian-controls {
+    flex: 1 1 320px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px 14px;
+    align-items: end;
+  }
+  .set-circadian-phase {
+    display: grid;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--rule-alpha);
+    border-radius: 8px;
+    background: var(--board);
+  }
+  .set-circadian-phase label {
+    display: grid;
+    gap: 3px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+  }
+  .set-circadian-phase select {
+    min-height: 28px;
+    padding: 2px 6px;
+    font-size: 12px;
+  }
+  .set-circadian-phase input[type="range"] {
+    width: 100%;
+    min-height: 20px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    accent-color: var(--accent);
+  }
+  .set-live-preview {
+    display: grid;
+    gap: 10px;
+    padding: 12px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--board);
+  }
+  .set-live-preview-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+  }
+  .set-live-preview-head > div:first-child {
+    display: grid;
+    gap: 2px;
+  }
+  .set-live-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+  }
+  .set-live-cards .tod-card {
+    padding: 7px 10px;
+  }
+  .set-live-pto {
+    display: grid;
+    place-items: center;
+    padding: 7px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
   /* ---------- About ---------- */
+  .about-cards {
+    display: grid;
+    gap: 14px;
+    margin-top: 16px;
+  }
   .set-note {
     margin-top: 10px;
   }

@@ -1,14 +1,208 @@
 @layer components {
-  /* The sidebar sits on the wall; the main region is the board mounted on it. */
+  /* Unified Adaptive Canvas Shell: single-source geometry tokens + 30px Clinical Telemetry Rail. */
   .app-shell {
+    --rail-w: 76px;
+    --setup-nav-w: 0px;
+    --rail-bottom: 30px;
+    --pane-center: calc(50vw + (var(--rail-w) + var(--setup-nav-w)) / 2);
     display: grid;
-    grid-template-columns: 236px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) var(--rail-bottom);
     height: 100dvh;
     background: var(--wall);
+  }
+  .app-shell-body {
+    position: relative;
+    display: grid;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    min-height: 0;
     transition: grid-template-columns 150ms ease;
   }
-  .app-shell.is-sidebar-collapsed {
-    grid-template-columns: 68px minmax(0, 1fr);
+  .app-shell.is-rail-expanded {
+    --rail-w: 204px;
+  }
+  .app-shell.is-rail-auto {
+    --rail-w: 12px;
+  }
+
+  /* Permanent 30px Clinical Telemetry Rail (zero duplication with AppRail) */
+  .status-rail {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    height: var(--rail-bottom);
+    padding: 0 12px;
+    border-top: 1px solid var(--rule);
+    background: var(--board-2);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    z-index: 25;
+  }
+  .status-rail-phase {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--ink);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .status-rail-quiet {
+    color: var(--ink-3);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .status-rail-dirty {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 9px;
+    border: 1px solid var(--highlight);
+    border-radius: 999px;
+    background: var(--highlight-soft);
+    color: var(--ink);
+    font-size: 11.5px;
+    font-weight: 650;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .status-rail-dirty:hover {
+    filter: brightness(1.06);
+  }
+  .status-rail-dirty kbd {
+    font-size: 10px;
+    padding: 0 4px;
+  }
+  .status-rail-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .status-rail-group.is-right {
+    flex: none;
+  }
+  .status-rail-center {
+    flex: 1 1 auto;
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .status-rail-btn,
+  .status-rail-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .status-rail-btn:hover,
+  .status-rail-link:hover {
+    background: color-mix(in oklab, var(--board) 85%, transparent);
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .status-rail-btn svg,
+  .status-rail-link svg {
+    width: 13px;
+    height: 13px;
+    flex: none;
+  }
+  .status-rail-btn kbd {
+    font-size: 10px;
+    padding: 0 4px;
+  }
+  .status-rail-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--rule);
+    flex: none;
+  }
+  .status-rail-crumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .status-rail-crumb strong {
+    color: var(--ink);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status-rail-detail {
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status-rail-pill {
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 650;
+    background: var(--board);
+    color: var(--ink-2);
+  }
+  .status-rail-pill.is-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+  }
+  .status-rail-pill.is-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .status-rail-pill.is-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .status-rail-toast {
+    padding: 1px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--ok-soft);
+    color: var(--ok);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .status-rail-toast.is-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .status-rail-toast.is-error {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .status-rail-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex: none;
+  }
+  .status-rail-dot.is-ok {
+    background: var(--ok);
+  }
+  .status-rail-dot.is-warn {
+    background: var(--warn);
+  }
+  .status-rail-link.is-warn {
+    color: var(--warn);
+    font-weight: 600;
   }
 
   .skip-link {
@@ -28,29 +222,6 @@
     transform: none;
   }
 
-  .sidebar {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: none;
-    padding: 14px 10px 12px;
-  }
-
-  /* Header row: when expanded, brand on left + collapse button on right.
-     When collapsed, brand icon and expand button stack cleanly with zero overlap. */
-  .sidebar-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 2px 4px 12px;
-  }
-  .is-sidebar-collapsed .sidebar-top {
-    flex-direction: column;
-    padding: 2px 0 12px;
-  }
   .brand {
     display: flex;
     align-items: center;
@@ -71,267 +242,12 @@
     letter-spacing: -0.01em;
     white-space: nowrap;
   }
-  .sidebar-collapse-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    flex: 0 0 auto;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--ink-3);
-    cursor: pointer;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease,
-      border-color 120ms ease;
-  }
-  .is-sidebar-collapsed .sidebar-collapse-btn {
-    width: 34px;
-    border-color: var(--rule);
-    background: var(--board);
-    color: var(--ink-2);
-  }
-  .sidebar-collapse-btn:hover {
-    border-color: var(--rule-strong);
-    background: var(--board);
-    color: var(--ink);
-  }
 
-  .sidebar-quick-jump {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 32px;
-    margin-bottom: 6px;
-    padding: 5px 9px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 7px;
-    background: var(--board);
-    color: var(--ink-3);
-    font-size: 12.5px;
-    text-align: left;
-    cursor: pointer;
-    transition:
-      border-color 120ms ease,
-      color 120ms ease;
-  }
-  .sidebar-quick-jump:hover {
-    border-color: var(--rule-strong);
-    color: var(--ink);
-  }
-  .sidebar-quick-jump-label,
-  .sidebar-attention-label,
-  .nav-label {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .sidebar-quick-jump kbd {
-    font-size: 11px;
-    padding: 0 5px;
-  }
-  .is-sidebar-collapsed .sidebar-quick-jump {
-    justify-content: center;
-    padding: 5px 0;
-  }
-  .sidebar-attention-pill {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 32px;
-    margin-bottom: 12px;
-    padding: 5px 9px;
-    border: 1px solid var(--rule-alpha);
-    border-radius: 7px;
-    background: transparent;
-    color: var(--ink-2);
-    font-size: 12.5px;
-    font-weight: 500;
-    text-align: left;
-    cursor: pointer;
-    transition:
-      border-color 120ms ease,
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .sidebar-attention-pill.has-items {
-    border-color: color-mix(in oklab, var(--warn) 48%, transparent);
-    background: var(--warn-soft);
-    color: var(--warn);
-    font-weight: 600;
-  }
-  .sidebar-attention-pill:hover {
-    border-color: var(--rule-strong);
-    background: color-mix(in oklab, var(--board) 70%, transparent);
-    color: var(--ink);
-  }
-  .sidebar-attention-pill.has-items:hover {
-    border-color: currentColor;
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-  .sidebar-attention-pill kbd {
-    font-size: 10.5px;
-    padding: 0 5px;
-    color: var(--ink-2);
-  }
-  .is-sidebar-collapsed .sidebar-attention-pill {
-    justify-content: center;
-    padding: 5px 0;
-  }
-
-  /* The nav fills the sidebar so the utility links settle at its foot. */
-  .sidebar nav {
-    display: flex;
-    flex: 1 0 auto;
-    flex-direction: column;
-  }
-  .nav-group + .nav-group,
-  .nav-list.nav-utility {
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--rule);
-  }
-  .nav-group-label {
-    padding: 0 10px 5px;
-    color: var(--ink-3);
-    font-family: var(--font-sans);
-    font-size: 11px;
-    font-weight: 650;
-    line-height: 16px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    cursor: default;
-    user-select: none;
-  }
-  .nav-list.nav-utility {
-    margin-top: auto;
-  }
-  .nav-group:last-of-type {
-    margin-bottom: 12px;
-  }
-  .nav-list {
-    display: grid;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .nav-link {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    min-height: 32px;
-    padding: 5px 10px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--ink-2);
-    font: inherit;
-    font-size: 13.5px;
-    line-height: 1.3;
-    text-align: left;
-    text-decoration: none;
-    cursor: pointer;
-  }
-  .nav-link:hover {
-    background: color-mix(in oklab, var(--board) 75%, transparent);
-    color: var(--ink);
-    text-decoration: none;
-  }
-  .nav-link.active {
-    background: var(--board);
-    box-shadow: inset 3px 0 0 var(--highlight);
-    color: var(--ink);
-    font-weight: 600;
-  }
-  .is-sidebar-collapsed .nav-link {
-    justify-content: center;
-    padding: 6px 0;
-  }
-
-  .sidebar-footer {
-    position: relative;
-    display: grid;
-    gap: 4px;
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--rule);
-  }
-  .sidebar-utility-dock {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .is-sidebar-collapsed .sidebar-utility-dock {
-    flex-direction: column;
-  }
-  .sidebar-dock-btn {
-    flex: 1;
-    min-width: 0;
-  }
-  .sidebar-dock-icon {
-    width: 34px;
-    flex: 0 0 auto;
-    justify-content: center;
-    padding: 5px 0;
-  }
-  .sidebar-version {
-    margin: 0;
-    padding: 0 10px;
-    color: var(--ink-3);
-    font-size: 11px;
-    font-family: var(--font-mono);
-  }
-  .sidebar-help-popover {
-    width: 296px;
-  }
-  .nav-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 999px;
-    font-family: var(--font-display);
-    font-size: 11px;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-  }
-  .nav-badge.is-warn {
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-  .nav-badge-dot {
-    position: absolute;
-    top: 5px;
-    right: 12px;
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    border: 1.5px solid var(--wall);
-  }
-  .nav-badge-dot.is-warn {
-    background: var(--warn);
-  }
-
-  /* Floating zero-layout-shift unsaved-changes pill for master-detail forms */
+  /* Floating zero-layout-shift unsaved-changes pill docked above the StatusRail */
   .dirty-bar {
     position: fixed;
-    bottom: 18px;
-    left: 50%;
+    bottom: calc(var(--rail-bottom, 30px) + 12px);
+    left: var(--pane-center, 50%);
     transform: translateX(-50%);
     z-index: 32;
     display: flex;
@@ -339,7 +255,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px 18px;
-    width: min(560px, calc(100vw - 32px));
+    width: min(540px, calc(100vw - var(--rail-w, 76px) - 32px));
     padding: 9px 14px;
     border: 1px solid var(--highlight);
     border-radius: 999px;
@@ -348,6 +264,9 @@
     font-size: 13px;
     font-weight: 600;
     box-shadow: var(--overlay-shadow);
+  }
+  :is(form, section):has(> .dirty-bar) {
+    padding-bottom: 72px;
   }
   .dirty-bar-label {
     display: inline-flex;
@@ -393,10 +312,18 @@
     overscroll-behavior-x: none;
   }
   .theme-modal-head {
+    position: sticky;
+    top: -24px;
+    z-index: 3;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 14px;
+    gap: 10px;
+    margin: -24px -24px 14px;
+    padding: 16px 24px 12px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--board);
   }
   .theme-modal-sections {
     display: grid;
@@ -446,39 +373,27 @@
   :root[data-theme^="high-contrast"] .main-content {
     border-color: var(--rule-strong);
   }
-  /* Most pages are as tall as this box, so they get what a notice leaves. */
-  @media screen {
-    .main-content:has(> .shell-notices) {
-      display: grid;
-      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-      align-items: start;
-    }
-  }
+  /* Floating async shell notices never push the active page downward. */
   .shell-notices {
-    padding: 16px 32px 0;
+    position: fixed;
+    top: 14px;
+    right: 18px;
+    z-index: 44;
+    display: grid;
+    gap: 8px;
+    width: min(460px, calc(100vw - 36px));
+    pointer-events: none;
   }
   .shell-notices .notice {
-    margin: 0 0 8px;
-  }
-  .shell-toast {
-    position: fixed;
-    right: 20px;
-    bottom: 20px;
-    z-index: 35;
-    padding: 8px 14px;
-    border: 1px solid var(--ok);
-    border-radius: 8px;
-    background: var(--ok-soft);
-    color: var(--ok);
-    font-size: 13px;
-    font-weight: 600;
+    margin: 0;
+    pointer-events: auto;
     box-shadow: var(--overlay-shadow);
   }
 
   /* ---------- Command Palette (Ctrl+K) ---------- */
   .cmdk-dialog {
-    width: min(580px, calc(100vw - 32px));
-    margin: 12vh auto auto;
+    width: min(760px, calc(100vw - 32px));
+    margin: 10vh auto auto;
     padding: 0;
     overflow: hidden;
     border: 1px solid var(--rule-strong);
@@ -637,42 +552,56 @@
     flex-wrap: wrap;
     gap: 10px;
   }
+  .startup-step-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--board-2);
+    border: 1px solid var(--rule);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
 }
 
 @media (max-width: 900px) {
-  .app-shell {
-    grid-template-columns: 196px minmax(0, 1fr);
-  }
-  .app-shell.is-sidebar-collapsed {
-    grid-template-columns: 64px minmax(0, 1fr);
-  }
-  .brand-name {
-    font-size: 16.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .page:not(.page-workspace) {
     padding: 22px 20px 32px;
   }
   .shell-notices {
-    padding-left: 20px;
-    padding-right: 20px;
+    right: 12px;
+    width: calc(100vw - 24px);
+  }
+  .status-rail-detail,
+  .status-rail-phase {
+    display: none;
   }
 }
 
 @media (max-width: 560px) {
   .app-shell,
-  .app-shell.is-sidebar-collapsed {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+  .app-shell.is-rail,
+  .app-shell.is-rail-expanded,
+  .app-shell.is-rail-auto {
+    --rail-w: 0px;
+    --setup-nav-w: 0px;
+    --pane-center: 50vw;
   }
-  .sidebar {
-    max-height: 200px;
-    border-bottom: 1px solid var(--rule);
+  .app-shell-body {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .main-content {
     margin: 0;
     border: 0;
     border-radius: 0;
+  }
+  .dirty-bar {
+    width: calc(100vw - 24px);
   }
 }

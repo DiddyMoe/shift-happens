@@ -264,7 +264,8 @@
   /* Fixed elements repeat on every page. A skip link moved off the top of one
      page would show at the foot of the page before it. */
   .skip-link,
-  .shell-toast,
+  .status-rail,
+  .shell-notices,
   .dirty-bar,
   .window-close-error,
   .popover {

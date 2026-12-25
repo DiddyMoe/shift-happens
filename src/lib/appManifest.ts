@@ -5,7 +5,7 @@ import { THEMES } from "./themes";
  * Welcome Guide tour cards, Help topics, Command Palette actions, and printable
  * quick-reference content.
  *
- * Update routes, labels, or feature summaries here once and Sidebar, Welcome,
+ * Update routes, labels, or feature summaries here once and AppRail, Welcome,
  * Help (F1), Printable Quick Reference, and Ctrl+K Find stay in sync.
  */
 
@@ -141,7 +141,7 @@ export const welcomeTourAreas: readonly {
     title: "Inbox",
     routeKeys: ["inbox"],
     summary:
-      "The app opens here, or on the schedule in the classic layout. Late schedules, open shifts and time-off requests wait in one list, most urgent first, and you can answer a request without leaving it.",
+      "The app opens here. Late schedules, open shifts and time-off requests wait in one list, most urgent first, with live context and instant actions beside each item.",
   },
   {
     id: "schedule",
@@ -319,15 +319,15 @@ export const howTo = [
     title: "Fill open shifts",
     text: [
       "Shifts filled, along the bottom of the schedule, gives the filled and needed shifts of each day. 5/6 means one shift is still open. Choose an open day to see who can take its open shift.",
-      "In Staff view, choose an open shift to sort everyone into ready, possible with a trade-off, and not possible. Choose the hours in a person’s row to assign it. Show as a list opens the same people in a panel, sometimes with a move for two people. Filled shifts, and every shift in the classic layout, open the panel directly.",
+      "In Staff view, choose an open shift to sort everyone into ready, possible with a trade-off, and not possible. Choose the hours in a person’s row to assign it. Show as a list opens the same people in a panel, sometimes with a move for two people.",
       "To fill several in a row, press B or choose Stamp beside Open shifts. Only people who could take the shift stay lit. Select one to give it to them, and the next open shift is picked up for you. Press Escape to stop. Each one is saved at once, and Undo takes it back.",
     ],
   },
   {
     title: "Type a change",
     text: [
-      "With a schedule open in the new layout, press Ctrl+K or choose Find. Type a name, a day and a shift, such as “maria fri t1”. The change is drawn on the board with its hours and any warning, and nothing is saved until you press Enter.",
-      "You can also type time off, a call-off, a swap or taking someone off a shift, and jump to a person or a date. If something could mean two things, you are asked which one. Names, screens, actions and themes are in the same list.",
+      "Press Ctrl+K or choose Find in the left rail on any screen to open the command bar. On an open schedule, type a name, a day and a shift, such as “maria fri t1”, to preview changes live on the board before pressing Enter, or press Shift+Enter to stage multiple changes in a row.",
+      "You can also type time off, a call-off, a swap or taking someone off a shift, jump to a person or a date, or prefix with ? to search Help. If something could mean two things, you are asked which one.",
     ],
   },
   {
@@ -396,7 +396,7 @@ export const howTo = [
     title: "Change the look, the layout or the welcome guide",
     text: [
       `Shift Happens includes ${THEMES.length} color themes—covering classic, low-glare clinical, warm paper, focused dark, high-contrast WCAG AAA, and colorblind-safe palettes. Switch anytime from the theme button at the bottom of the menu on the left, or in Appearance.`,
-      "Appearance also has the layout choice. Classic brings back the wide sidebar and the older schedule board, and opens on the schedule instead of the Inbox. The other pages, the rules and your data stay the same in both.",
+      "Appearance also lets you customize automatic day, dusk, and night shift lighting hours and switch navigation rail density (Compact, Wide, or Auto-hide) with Ctrl+B.",
       "To see the first-time walkthrough or your setup progress again, open Help and choose Welcome guide.",
     ],
   },
@@ -406,6 +406,7 @@ export const howTo = [
  * overlay all show it, so a shortcut is described in one place. */
 export const shortcutCategories = [
   "Navigation",
+  "Inbox triage",
   "Board editing",
   "Selection and swaps",
   "Views and tools",
@@ -419,7 +420,7 @@ export const shortcuts: readonly {
   {
     keys: "Ctrl+K",
     action:
-      "Type a change on an open schedule, or find a screen, action or theme",
+      "Type a change on an open schedule, or find a screen, action, theme or help guide",
     category: "Navigation",
   },
   {
@@ -428,14 +429,9 @@ export const shortcuts: readonly {
     category: "Navigation",
   },
   {
-    keys: "/",
-    action: "Focus the staff or position filter on Schedule",
-    category: "Navigation",
-  },
-  {
-    keys: "F1",
-    action: "Open help and quick reference",
-    category: "Navigation",
+    keys: "Ctrl+S",
+    action: "Save unsaved changes in Rules, Shifts, People and setup forms",
+    category: "Board editing",
   },
   {
     keys: "Ctrl+Z",
@@ -443,9 +439,34 @@ export const shortcuts: readonly {
     category: "Board editing",
   },
   {
+    keys: "Ctrl+B",
+    action: "Cycle navigation rail (Compact / Wide / Auto-hide)",
+    category: "Navigation",
+  },
+  {
+    keys: "?",
+    action: "Show or hide these keyboard shortcuts",
+    category: "Navigation",
+  },
+  {
+    keys: "F1",
+    action: "Open searchable help and quick reference",
+    category: "Navigation",
+  },
+  {
     keys: "Ctrl+P",
-    action: "Open Print for the active schedule",
+    action: "Open Print & share studio for the active schedule",
     category: "Views and tools",
+  },
+  {
+    keys: "/",
+    action: "Focus the staff or position filter on Schedule",
+    category: "Navigation",
+  },
+  {
+    keys: "Shift+Enter",
+    action: "Stage a typed change in the command bar to apply as a batch",
+    category: "Board editing",
   },
   {
     keys: "Ctrl+Y or Ctrl+Shift+Z",
@@ -455,32 +476,22 @@ export const shortcuts: readonly {
   {
     keys: "Down / Up or J / K",
     action: "Next or previous item in the Inbox",
-    category: "Navigation",
+    category: "Inbox triage",
   },
   {
     keys: "Enter",
     action: "Open the selected Inbox item",
-    category: "Navigation",
+    category: "Inbox triage",
   },
   {
     keys: "A / D",
     action: "Approve or deny the selected time off request in the Inbox",
-    category: "Navigation",
+    category: "Inbox triage",
   },
   {
     keys: "Z",
     action: "Undo the last time off decision in the Inbox",
-    category: "Navigation",
-  },
-  {
-    keys: "?",
-    action: "Show these keyboard shortcuts",
-    category: "Navigation",
-  },
-  {
-    keys: "Ctrl+B",
-    action: "Collapse or expand the sidebar (classic layout)",
-    category: "Navigation",
+    category: "Inbox triage",
   },
   {
     keys: "F",

@@ -32,7 +32,7 @@ the [README](../README.md).
 
 | Surface                   | Code and behavior to keep together                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Navigation and onboarding | Define routes and groups in `src/lib/appManifest.ts`. `App.tsx` loads the screen modules. `AppRail.tsx` (new layout) and `Sidebar.tsx` (classic layout) show the Inbox count from `lib/attentionSignals.ts`. The Welcome Guide and setup checklist read the same readiness summary from `lib/setup.ts`.                                                                    |
+| Navigation and onboarding | Define routes and groups in `src/lib/appManifest.ts`. `App.tsx` loads the screen modules. `AppRail.tsx` shows the Inbox count from `lib/attentionSignals.ts`. The Welcome Guide and setup checklist read the same readiness summary from `lib/setup.ts`.                                                                                                                   |
 | Reads and refreshes       | Use `hooks/useCommandQuery.ts` for a desktop command or its `useAsyncQuery` helper for a composite read. Include all input filters in the key. A null key suspends the read. Use `data` to preserve a view during refresh and `currentData` for actions and previews that require a fresh result.                                                                          |
 | Writes and preferences    | `lib/records.ts` builds revision requests. `lib/operations.ts` decides which successful writes invalidate findings and refresh other screens. `lib/appEvents.ts` defines the event payloads. `lib/preferences.ts` handles optional browser storage.                                                                                                                        |
 | Record editors            | `hooks/useRecordMutation.ts` handles feedback and concurrent submissions. Positions, shift templates and holidays use `hooks/useRecordSwitch.ts` for unsaved changes and focus. The Time off list and calendar share `availability/useEntryEditor.ts` and `availability/EntryEditor.tsx`.                                                                                  |
@@ -82,27 +82,21 @@ commands derive from a single source of truth (`src/lib/appManifest.ts`),
 keeping onboarding and documentation aligned whenever features or layouts
 change.
 
-- **Layouts:** `lib/layout.ts` keeps the choice between the new and the classic
-  layout and sets `data-layout` on the document. The new layout has a narrow
-  rail (Find, Inbox, Schedule, People, Setup, Theme and Help) and cards colored
-  by time of day. Classic has the full sidebar, which folds with `Ctrl+B`, the
-  earlier board toolbar and the card colors chosen for each shift. The choice
-  changes only the frame, the board and the screen the app opens on. Every other
-  screen is the same in both.
-- **Find (`Ctrl+K`):** With a schedule open in the new layout, opens a bar over
+- **Navigation rail** gives access to Find, Inbox, Schedule, People, Setup,
+  Theme and Help. Shift cards use the time of day for their colors.
+- **Find (`Ctrl+K`):** With a schedule open, opens a bar over
   the board. Type a change ("name, day, shift"), a person or a date; the change
   is drawn on the board and saves on Enter. It also finds screens, actions and
-  all 19 color themes. On other screens, and in Classic, it opens the searchable
+  all 19 color themes. On other screens, it opens the searchable
   list. `src/typeIt/` reads the text, checks it and draws it.
 - **Welcome Guide (`WelcomeModal`):** Automatically opens for first-time users
   (`welcome_completed = false`, as in a newly created database) with a curated
   starter theme picker, an auto-synced workspace tour, a live setup checklist,
   and keyboard shortcuts. Managers can reopen it anytime from **Help**, the
   bottom of **Appearance**, or `Ctrl+K`.
-- **Inbox (`/inbox`):** The screen the app opens on in the new layout. Classic
-  opens on **Schedule**. Lists due drafts, finals awaiting publication, time off
+- **Inbox (`/inbox`):** The app opens here. Lists due drafts, finals awaiting publication, time off
   requests and an overdue backup from `lib/attentionSignals.ts`, which also
-  gives the rail and sidebar their count.
+  gives the rail its count.
   **Where you stopped** shows the shifts changed last (`lib/recentChanges.ts`)
   on a seven-day board. They are kept outside the database, so after a restore
   the ones the restored schedules don't hold are forgotten.
@@ -136,7 +130,7 @@ change.
     actions** holds the rest, including **Print…** (`Ctrl+P`, with a wall page,
     calendars for each person, weekly grid, summary and full shift log) and
     **Export…**.
-  - In the new layout's Staff view, clicking an open shift or an open day sorts
+  - In Staff view, clicking an open shift or an open day sorts
     the board by who can take it (`src/gap/`). Elsewhere a click opens the assign
     panel (`AssignmentSheet.tsx`), which also says why a shift is flagged. Both,
     and **Free staff**, take their order and reasons from
@@ -173,11 +167,10 @@ change.
   saved. **Holidays** (`/holidays`) has a year stepper, the paired yearly
   rotation, a 12-month strip of the year's active holidays and a date preview
   that names the group working a Set A or Set B holiday. **Backup**
-  (`/backup`), **Appearance** (`/settings?tab=appearance`, with 19 themes and
-  the layout choice) and **About** (`/about`, with one-click copy of the data
+  (`/backup`), **Appearance** (`/settings?tab=appearance`, with 19 themes) and **About** (`/about`, with one-click copy of the data
   path and support info) complete the list.
 - **Help (`F1`):** Searchable, with a one-page printable quick reference.
-  **Theme** in the rail or sidebar switches themes without leaving the screen.
+  **Theme** in the rail switches themes without leaving the screen.
 
 ### UI conventions
 

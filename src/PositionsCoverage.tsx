@@ -1,14 +1,14 @@
 import { positionRestrictions } from "./components/restrictionTargets";
-import { Activity, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
-import { MenuChevron, Popover } from "./Popover";
+import { Activity, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { DirtyPageGuard, DirtySwitchDialog, LoadError } from "./RecordControls";
 import { RestrictionsPanel } from "./components/RestrictionsPanel";
 import { useDraftSwitch } from "./hooks/useDraftSwitch";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useAnnouncement } from "./lib/announce";
-import { routeByKey } from "./lib/appManifest";
-import { useLayoutPreference } from "./lib/layout";
+import { emitAppEvent } from "./lib/appEvents";
+import { getSettings } from "./lib/ipc";
+import { policyFromSettings } from "./lib/schedulingPolicy";
 import { CoverageTemplates } from "./coverage/CoverageTemplates";
 import { DateCoverage } from "./coverage/DateCoverage";
 import { PositionsSection } from "./coverage/PositionsSection";
@@ -16,6 +16,7 @@ import { WeeklyNeeds } from "./coverage/WeeklyNeeds";
 import { useWeeklyNeeds } from "./coverage/useWeeklyNeeds";
 import { useCommandQuery } from "./hooks/useCommandQuery";
 import { useOtherScreenChanges } from "./hooks/useOtherScreenChanges";
+import { isActive } from "./lib/records";
 import { listShiftTemplates } from "./lib/shiftTemplates";
 import { listCoverageTemplates, listPositions } from "./lib/positionsCoverage";
 
@@ -49,7 +50,6 @@ export function PositionsCoverage() {
   // A completed save can select its template and refresh the current day.
   // Keep that view in place until its write has settled.
   const [savingCoverage, setSavingCoverage] = useState(false);
-  const classic = useLayoutPreference() === "classic";
   const [params, setParams] = useSearchParams();
   const employeeParam = params.get("employee");
   const dateParam = params.get("date");
@@ -77,6 +77,19 @@ export function PositionsCoverage() {
   const positions = useCommandQuery(key, () => listPositions());
   const templates = useCommandQuery(key, () => listCoverageTemplates());
   const shifts = useCommandQuery(key, () => listShiftTemplates("all"));
+  const settings = useCommandQuery("coverage-settings", () => getSettings());
+  const workweekStart = useMemo(
+    () =>
+      settings.data
+        ? policyFromSettings(settings.data).workweekStart
+        : "sunday",
+    [settings.data],
+  );
+  const activePositionsCount = useMemo(
+    () => (positions.data ? positions.data.filter(isActive).length : null),
+    [positions.data],
+  );
+  const plansCount = templates.data?.length ?? null;
   const error = positions.error || templates.error || shifts.error;
   const refreshSources = () => setVersion((v) => v + 1);
   useOtherScreenChanges(refreshSources);
@@ -113,8 +126,41 @@ export function PositionsCoverage() {
     positionDirty && "this position",
     edits.dirty && subjects[view],
   ].filter((subject) => !!subject);
+  const isDirty = unsaved.length > 0;
+  useEffect(() => {
+    emitAppEvent("setup-dirty", { key: "needs", dirty: isDirty });
+    return () => emitAppEvent("setup-dirty", { key: "needs", dirty: false });
+  }, [isDirty]);
   const loadError = error && (
     <LoadError message={error} onRetry={refreshSources} />
+  );
+  const navTabs: readonly { id: View; label: string; count?: number | null }[] =
+    [
+      { id: "week", label: "Normal week" },
+      { id: "date", label: "Single date" },
+      { id: "plans", label: "Coverage plans", count: plansCount },
+      { id: "positions", label: "Positions", count: activePositionsCount },
+      { id: "restrictions", label: "Restrictions" },
+    ];
+  const subNav = (
+    <nav className="wn-subtabs" aria-label="Coverage sections">
+      <div className="segmented" role="group" aria-label="Coverage view">
+        {navTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            aria-pressed={view === tab.id}
+            aria-disabled={savingCoverage || needs.saving}
+            onClick={() => open(tab.id)}
+          >
+            {tab.label}
+            {tab.count !== undefined && tab.count !== null
+              ? ` (${tab.count})`
+              : ""}
+          </button>
+        ))}
+      </div>
+    </nav>
   );
 
   return (
@@ -134,55 +180,17 @@ export function PositionsCoverage() {
           onDiscard={edits.discard}
         />
       )}
+      {subNav}
       {view === "week" ? (
         <WeeklyNeeds
           needs={needs}
           positions={positions.data}
           shifts={shifts.data}
+          workweekStart={workweekStart}
           version={version}
           refreshSources={refreshSources}
-          start={
-            !classic && (
-              <Link className="btn" to={routeByKey.shift_templates.path}>
-                <span aria-hidden="true">‹</span> Setup
-              </Link>
-            )
-          }
-          actions={
-            <>
-              <Popover
-                label={
-                  <>
-                    More <MenuChevron />
-                  </>
-                }
-                panelLabel="More about coverage"
-                panelClassName="menu"
-              >
-                {(["positions", "plans", "restrictions"] as const).map(
-                  (item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      className="menu-item"
-                      aria-disabled={needs.saving}
-                      onClick={() => open(item)}
-                    >
-                      <span className="menu-item-label">{titles[item]}</span>
-                    </button>
-                  ),
-                )}
-              </Popover>
-              <button
-                type="button"
-                className="btn"
-                aria-disabled={needs.saving}
-                onClick={() => open("date")}
-              >
-                {titles.date}
-              </button>
-            </>
-          }
+          start={null}
+          actions={null}
         >
           {loadError}
           {loading && <p className="status-line">{loadingText}</p>}
@@ -190,18 +198,12 @@ export function PositionsCoverage() {
       ) : (
         <>
           <header className="view-head wn-head">
-            <button
-              type="button"
-              className="btn"
-              aria-disabled={savingCoverage}
-              onClick={() => open("week")}
-            >
-              <span aria-hidden="true">‹</span> Weekly needs
-            </button>
-            <h1 id="page-title" tabIndex={-1}>
-              {titles[view]}
-            </h1>
-            <p>{intros[view]}</p>
+            <div>
+              <h1 id="page-title" tabIndex={-1}>
+                {titles[view]}
+              </h1>
+              <p>{intros[view]}</p>
+            </div>
           </header>
           {loadError}
           {loading && <p className="status-line">{loadingText}</p>}

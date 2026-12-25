@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import {
+  howTo,
   managerRoutes,
   routeByKey,
   type ManagerRouteKey,
@@ -19,24 +20,19 @@ import { staffLabels } from "../lib/staffLabels";
 import { THEMES } from "../lib/themes";
 import type { CommandActions } from "./commandActions";
 
-/**
- * The pages, people, schedules, actions and themes that can be jumped to. The
- * quick jump lists them, and so does the field over an open schedule.
- */
-
 /** Earlier screen names and other words people search for. */
 const screenKeywords: Partial<Record<ManagerRouteKey, string>> = {
   inbox: "attention triage pto overdue publish morning home",
-  employees: "employees people roster",
-  availability_pto: "availability pto vacation leave",
-  shift_templates: "shift templates setup",
-  positions_coverage: "positions coverage staffing setup",
-  settings: "rules appearance setup",
-  holidays: "setup",
-  backup: "setup restore",
+  employees: "employees people roster staff",
+  availability_pto: "availability pto vacation leave time off",
+  shift_templates: "shift templates setup clock",
+  positions_coverage: "positions coverage staffing weekly needs setup",
+  settings: "rules rest consecutive days pay period setup",
+  holidays: "setup rotation",
+  backup: "setup restore sqlite",
   about: "setup version license",
 };
-/** Screens that the new layout calls or splits differently. */
+
 const railNames: Partial<
   Record<
     ManagerRouteKey,
@@ -80,11 +76,14 @@ export interface CommandItem {
     | "People"
     | "Schedules"
     | "Screens"
-    | "Color themes";
+    | "Color themes"
+    | "Help answers";
   readonly label: string;
   readonly detail: string;
   readonly keywords: string;
   readonly shortcut?: string | undefined;
+  readonly swatches?: readonly string[] | undefined;
+  readonly previewParagraphs?: readonly string[] | undefined;
   readonly run: () => void;
 }
 
@@ -94,8 +93,6 @@ const NO_ENTITIES = {
   failed: false,
 };
 
-// Load active staff and schedules each time the list opens. One list
-// failing still leaves the other searchable.
 async function loadEntities() {
   let failed = false;
   const [employees, schedules] = await Promise.all([
@@ -122,7 +119,11 @@ export function useCommandItems(
     onNavigate,
     onOpenWelcome,
     onOpenHelp,
-    onToggleSidebar,
+    onOpenTheme,
+    onOpenShortcuts,
+    onCycleRail,
+    onToggleCircadianAuto,
+    circadianAuto,
     onSelectTheme,
     currentTheme,
   }: CommandActions,
@@ -131,7 +132,6 @@ export function useCommandItems(
   const { pathname, search } = useLocation();
   const scheduleId =
     pathname === "/" ? new URLSearchParams(search).get("id") : null;
-  // Earlier results stay searchable while they are read again.
   const query = useAsyncQuery(active ? "entities" : null, loadEntities);
   const entities = query.data ?? NO_ENTITIES;
 
@@ -173,6 +173,43 @@ export function useCommandItems(
         run: scheduleAction("issues"),
       },
       {
+        id: "action-rail",
+        group: "Quick actions",
+        label: "Cycle navigation rail",
+        detail: "Switch between compact rail, wide rail, and auto-hide canvas",
+        keywords: "sidebar rail collapse expand width canvas hide",
+        shortcut: "Ctrl+B",
+        run: onCycleRail,
+      },
+      {
+        id: "action-circadian",
+        group: "Quick actions",
+        label: circadianAuto
+          ? "Turn off auto shift lighting"
+          : "Turn on auto shift lighting",
+        detail:
+          "Switch themes automatically across day, dusk, and night shifts",
+        keywords: "lighting theme circadian auto dark light night",
+        run: onToggleCircadianAuto,
+      },
+      {
+        id: "action-theme-dialog",
+        group: "Quick actions",
+        label: "Lighting & theme…",
+        detail: "Browse all 19 color palettes and shift lighting presets",
+        keywords: "theme palette appearance color dark light contrast",
+        run: onOpenTheme,
+      },
+      {
+        id: "action-shortcuts",
+        group: "Quick actions",
+        label: "Keyboard shortcuts",
+        detail: "Search every keyboard shortcut in Shift Happens",
+        keywords: "keys hotkeys keyboard hud ?",
+        shortcut: "?",
+        run: onOpenShortcuts,
+      },
+      {
         id: "action-welcome",
         group: "Quick actions",
         label: "Open welcome guide",
@@ -185,21 +222,11 @@ export function useCommandItems(
         group: "Quick actions",
         label: "Open help & quick reference",
         detail: "How-to guides, shortcuts, and printable cheat sheet",
-        keywords: "docs manual f1 shortcuts",
+        keywords: "docs manual f1 shortcuts ?",
         shortcut: "F1",
-        run: onOpenHelp,
+        run: () => onOpenHelp(),
       },
     ];
-    if (onToggleSidebar)
-      quickActions.push({
-        id: "action-sidebar",
-        group: "Quick actions",
-        label: "Toggle navigation sidebar",
-        detail: "Expand or collapse the left navigation",
-        keywords: "collapse expand rail menu",
-        shortcut: "Ctrl+B",
-        run: onToggleSidebar,
-      });
 
     const { label } = staffLabels(entities.employees);
     const peopleItems: CommandItem[] = entities.employees.map((emp) => ({
@@ -220,12 +247,10 @@ export function useCommandItems(
       run: go(scheduleHref(s.id)),
     }));
 
-    // The classic layout has the sidebar's names, the other one the rail's.
-    const isClassic = onToggleSidebar !== null;
     const screenItems: CommandItem[] = managerRoutes.map((route) => {
       const { label, detail, path } = {
         ...route,
-        ...(isClassic ? null : railNames[route.key]),
+        ...railNames[route.key],
       };
       return {
         id: `route-${route.key}`,
@@ -237,23 +262,34 @@ export function useCommandItems(
         run: go(path),
       };
     });
-    if (!isClassic)
-      screenItems.push({
-        id: "route-appearance",
-        group: "Screens",
-        label: "Appearance",
-        detail: "Color themes and the layout",
-        keywords: "open go to show setup settings theme classic",
-        run: go(`${routeByKey.settings.path}?tab=appearance`),
-      });
+    screenItems.push({
+      id: "route-appearance",
+      group: "Screens",
+      label: "Appearance",
+      detail: "Color themes, shift lighting schedule, and navigation rail",
+      keywords: "open go to show setup settings theme lighting rail",
+      run: go(`${routeByKey.settings.path}?tab=appearance`),
+    });
 
     const themeItems: CommandItem[] = THEMES.map((theme) => ({
       id: `theme-${theme.id}`,
       group: "Color themes",
-      label: `Theme: ${theme.name}${theme.id === currentTheme ? " (Active)" : ""}`,
+      label: `Theme: ${theme.name}${!circadianAuto && theme.id === currentTheme ? " (Active)" : ""}`,
       detail: `${theme.category} — ${theme.description}`,
       keywords: `color appearance palette ${theme.name} ${theme.category} ${theme.badge ?? ""}`,
+      swatches: theme.swatches,
       run: () => onSelectTheme(theme.id),
+    }));
+
+    // Inline Help answers: type "?" or a topic to preview and deep-link straight to the guide.
+    const helpItems: CommandItem[] = howTo.map((guide, index) => ({
+      id: `help-${index}`,
+      group: "Help answers",
+      label: `Help: ${guide.title}`,
+      detail: guide.text[0] ?? "",
+      previewParagraphs: guide.text,
+      keywords: `? help how to guide ${guide.title} ${guide.text.join(" ")}`,
+      run: () => onOpenHelp(guide.title),
     }));
 
     return [
@@ -262,23 +298,30 @@ export function useCommandItems(
       ...scheduleItems,
       ...screenItems,
       ...themeItems,
+      ...helpItems,
     ];
   }, [
+    circadianAuto,
     currentTheme,
     entities.employees,
     entities.schedules,
     navigate,
+    onCycleRail,
     onNavigate,
     onOpenHelp,
+    onOpenShortcuts,
+    onOpenTheme,
     onOpenWelcome,
     onSelectTheme,
-    onToggleSidebar,
+    onToggleCircadianAuto,
     scheduleId,
   ]);
+
   return {
     items,
     isLoading: query.loading,
     hasFailed: query.currentData?.failed ?? false,
+    reload: query.reload,
   };
 }
 
@@ -306,7 +349,6 @@ export function searchCommands(
     const firstSchedules = new Set(
       items.filter(({ group }) => group === "Schedules").slice(0, 4),
     );
-    // Show recent jumps, quick actions, recent schedules, and screens by default.
     const rest = items.filter(
       (item) =>
         !recentSet.has(item.id) &&
@@ -316,18 +358,24 @@ export function searchCommands(
     );
     return [...recents, ...rest];
   }
-  const terms = trimmed.split(/\s+/);
+  const helpMode = trimmed.startsWith("?");
+  const cleaned = helpMode ? trimmed.slice(1).trim() : trimmed;
+  const terms = cleaned ? cleaned.split(/\s+/) : [];
   const scored: { item: CommandItem; score: number }[] = [];
   for (const item of items) {
+    if (helpMode && item.group !== "Help answers") continue;
     const labelLow = item.label.toLowerCase();
     const hay = `${labelLow} ${item.detail} ${item.keywords}`.toLowerCase();
-    if (!terms.every((term) => hay.includes(term))) continue;
+    if (terms.length > 0 && !terms.every((term) => hay.includes(term)))
+      continue;
     let score = recentIds.includes(item.id) ? 15 : 0;
-    if (labelLow === trimmed) score += 100;
-    else if (labelLow.startsWith(trimmed)) score += 60;
-    else if (terms.every((term) => labelLow.includes(term))) score += 30;
-    // "staff" is the People page before it is everyone on the staff.
-    else if (item.group === "Screens" && hasWord(item, trimmed)) score += 20;
+    if (!helpMode && item.group === "Help answers") score -= 12;
+    if (cleaned && labelLow === cleaned) score += 100;
+    else if (cleaned && labelLow.startsWith(cleaned)) score += 60;
+    else if (terms.length > 0 && terms.every((term) => labelLow.includes(term)))
+      score += 30;
+    else if (cleaned && item.group === "Screens" && hasWord(item, cleaned))
+      score += 20;
     scored.push({ item, score });
   }
   scored.sort((a, b) => b.score - a.score);

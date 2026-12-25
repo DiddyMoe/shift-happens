@@ -36,7 +36,7 @@ still typing saves by itself, and the window then closes without an answer.
 
 ## What's in the app
 
-- **Inbox:** The app opens here, or on the schedule in the classic layout.
+- **Inbox:** The app opens here.
   **Waiting for you** lists drafts that have to reach staff, final schedules
   not yet marked as published, time off requests and an overdue backup, with a
   button for each. Press Up or Down to move between them and Enter to open one.
@@ -115,11 +115,9 @@ still typing saves by itself, and the window then closes without an answer.
   does to the current schedule before you save it), **Holidays** (dates for each
   year, the group that works each one, and holiday staffing) and **Backup**.
 - **Appearance:** Choose from 19 color themes, including WCAG AAA high-contrast
-  and Okabe-Ito colorblind-safe palettes, and between the new and the classic
-  layout. Classic brings back the wide sidebar and the older schedule board, and
-  opens on the schedule instead of the Inbox.
+  and Okabe-Ito colorblind-safe palettes.
 - **Quick navigation:** Jump to any screen, action or theme with **Find**
-  (`Ctrl+K`). On an open schedule in the new layout, **Find** also takes a typed
+  (`Ctrl+K`). On an open schedule, **Find** also takes a typed
   change, such as a name, a day and a shift, and shows it on the board before
   you save. Switch to the Inbox and back (`Ctrl+I`), or open searchable
   **Help** (`F1`) with a one-page printable quick reference.

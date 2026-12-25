@@ -6,12 +6,15 @@ export interface CommandActions {
   /** Closes any other app dialog, which would cover the screen jumped to. */
   readonly onNavigate: () => void;
   readonly onOpenWelcome: () => void;
-  readonly onOpenHelp: () => void;
-  /** Null when the navigation has nothing to collapse. */
-  readonly onToggleSidebar: (() => void) | null;
+  readonly onOpenHelp: (topic?: string) => void;
+  readonly onOpenTheme: () => void;
+  readonly onOpenShortcuts: () => void;
+  readonly onCycleRail: () => void;
+  readonly onToggleCircadianAuto: () => void;
+  readonly circadianAuto: boolean;
   readonly onSelectTheme: (theme: ThemePreference) => void;
   readonly currentTheme: ThemePreference;
 }
 
-/** Lets the field over the schedule list the same actions as the quick jump. */
+/** Lets the command bar over the schedule list the same actions as the global Spotlight bar. */
 export const CommandActionsContext = createContext<CommandActions | null>(null);

@@ -469,8 +469,8 @@ export function WeeklyNeeds({
             <p className="notice notice-warn">
               {dayList(unplanned.map(({ day }) => day))}{" "}
               {unplanned.length === 1 ? "has" : "have"} no default coverage
-              plan, so new schedules ask for nobody then. Pick one under More,
-              Coverage plans and holidays.
+              plan, so new schedules ask for nobody then. Pick one in the
+              Coverage plans tab above.
             </p>
           )}
           {blocked && <p className="notice notice-error">{blocked}</p>}

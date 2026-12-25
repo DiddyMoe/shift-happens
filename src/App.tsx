@@ -19,10 +19,9 @@ import {
   useNavigate,
 } from "react-router";
 import { AppRail } from "./AppRail";
-import { Sidebar } from "./Sidebar";
 import { onAppEvent } from "./lib/appEvents";
 import { readPreference, writePreference } from "./lib/preferences";
-import { isTypingTarget, trapDialogFocus } from "./lib/dialogFocus";
+import { isTypingTarget } from "./lib/dialogFocus";
 import { errorText } from "./lib/recordFeedback";
 import { useAnnouncement } from "./lib/announce";
 import { focusNearestHeading } from "./lib/focusNearestHeading";
@@ -32,9 +31,11 @@ import {
   CIRCADIAN_AUTO_KEY,
   circadianThemeForNow,
   followTheme,
+  PENDING_FIRST_LAUNCH_THEME_KEY,
   rememberTheme,
   rememberedTheme,
   startingTheme,
+  useCircadianSchedule,
 } from "./lib/theme";
 import {
   getThemeDefinition,
@@ -52,9 +53,12 @@ import {
 import { openTypeIt } from "./typeIt/opener";
 import { InboxPage } from "./InboxPage";
 import { LoadingLine } from "./components/LoadingLine";
+import { ModalDialog } from "./components/ModalDialog";
 import { ShortcutHud } from "./components/ShortcutHud";
+import { StatusRail } from "./components/StatusRail";
 import { ThemeDialog } from "./components/ThemeDialog";
-import { useLayoutPreference } from "./lib/layout";
+import { cycleRailMode, useRailMode } from "./lib/layout";
+import { setShellToast } from "./lib/shellStatus";
 import {
   EMPTY_ATTENTION,
   loadAttentionSummary,
@@ -77,13 +81,6 @@ import {
 import { SetupLayout } from "./setup/SetupLayout";
 import type { RestoreOutcome, StartupReport } from "./lib/startup";
 
-const SIDEBAR_KEY = "shifthappens.sidebarCollapsed";
-// The rail folds on narrow windows, and on mid-width windows while the dock is open.
-const NARROW_QUERY = "(max-width: 960px)";
-const FOLD_WIDTH_QUERY = "(min-width:1080px) and (max-width:1380px)";
-
-/** How a restore went. It was confirmed on the Backup page, but the restart
- *  that applies it opens another screen. */
 function restoreNotice(outcome: RestoreOutcome | null) {
   if (!outcome) return "";
   const file = outcome.source_name ?? "a backup";
@@ -162,8 +159,6 @@ function LegacyRedirect({ path }: { path: (typeof legacyRoutes)[number] }) {
   return <Navigate replace to={query ? `/?${query}` : "/"} />;
 }
 
-// Preferences apply immediately. Serialize writes per setting so a late
-// response cannot replace a more recent choice or announce it as saved.
 function preferenceWriter(key: "theme_preference" | "welcome_completed") {
   let revision: number | undefined;
   let sequence = 0;
@@ -213,13 +208,11 @@ function preferenceWriter(key: "theme_preference" | "welcome_completed") {
 
 export function App({ startup }: { startup: StartupReport }) {
   const main = useRef<HTMLElement>(null);
-  /** performance.now() when the current screen opened. */
   const screenOpened = useRef(0);
-  const help = useRef<HTMLDialogElement>(null);
-  const themeDialog = useRef<HTMLDialogElement>(null);
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
-  const layout = useLayoutPreference();
+  const railMode = useRailMode();
+  const circadianSchedule = useCircadianSchedule();
 
   const [themeError, setThemeError] = useState("");
   const [theme, setTheme] = useState<ThemePreference>(() => startingTheme());
@@ -227,6 +220,10 @@ export function App({ startup }: { startup: StartupReport }) {
   const [welcomeCompleted, setWelcomeCompleted] = useState<boolean>(true);
   const [welcomeWriter] = useState(() => preferenceWriter("welcome_completed"));
   const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const [welcomeInitialStep, setWelcomeInitialStep] = useState(1);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpTopic, setHelpTopic] = useState<string | null>(null);
+  const [themeOpen, setThemeOpen] = useState(false);
   const welcomeAutoChecked = useRef(false);
 
   const [operationNotice, setOperationNotice] = useState(() =>
@@ -237,59 +234,14 @@ export function App({ startup }: { startup: StartupReport }) {
   const [circadianAuto, setCircadianAuto] = useState(
     () => readPreference(CIRCADIAN_AUTO_KEY) === "true",
   );
-  // #26: Default Canvas-First Board Layout — when on the Schedule Board ("/")
-  // and the user has not explicitly pinned the sidebar open, collapse the rail
-  // automatically so >88% of the viewport belongs to the roster grid.
-  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(() => {
-    const saved = readPreference(SIDEBAR_KEY);
-    if (saved === "true") return true;
-    if (saved === "false") return false;
-    return null;
-  });
-  const [dockOpen, setDockOpen] = useState(false);
-  const [manualDockToggle, setManualDockToggle] = useState(false);
-  const [narrow, setNarrow] = useState(
-    () => window.matchMedia(NARROW_QUERY).matches,
-  );
-  const [foldWidth, setFoldWidth] = useState(
-    () => window.matchMedia(FOLD_WIDTH_QUERY).matches,
-  );
-  const boardCanvasDefault = pathname === "/" && userCollapsed === null;
-  const autoFolded =
-    (((dockOpen && foldWidth) || (narrow && pathname === "/")) &&
-      !manualDockToggle) ||
-    boardCanvasDefault;
-  const sidebarCollapsed = userCollapsed === true || autoFolded;
-  useEffect(() => {
-    const mq = window.matchMedia(FOLD_WIDTH_QUERY);
-    const compact = window.matchMedia(NARROW_QUERY);
-    function resizeRail() {
-      setNarrow(compact.matches);
-      setManualDockToggle(false);
-    }
-    const resize = () => setFoldWidth(mq.matches);
-    const unsubscribe = onAppEvent("dock-state", (open) => {
-      setDockOpen(open);
-      if (!open && !compact.matches) setManualDockToggle(false);
-    });
-    mq.addEventListener("change", resize);
-    compact.addEventListener("change", resizeRail);
-
-    return () => {
-      mq.removeEventListener("change", resize);
-      compact.removeEventListener("change", resizeRail);
-      unsubscribe();
-    };
-  }, []);
   const [cmdkOpen, setCmdkOpen] = useState(false);
   const [attention, setAttention] = useState<AttentionSummary>(EMPTY_ATTENTION);
   const [attentionLoading, setAttentionLoading] = useState(false);
   const today = useLocalToday();
   const attentionRequest = useRef(0);
-  // The last summary shown, for the sections a later load can't read.
   const latestAttention = useRef(EMPTY_ATTENTION);
   const attentionTimer = useRef(0);
-  // Only the newest load may update the summary or end the loading state.
+
   const loadAttention = useCallback(() => {
     window.clearTimeout(attentionTimer.current);
     const request = ++attentionRequest.current;
@@ -304,11 +256,12 @@ export function App({ startup }: { startup: StartupReport }) {
         if (request === attentionRequest.current) setAttentionLoading(false);
       });
   }, [today]);
+
   const refreshAttention = useCallback(() => {
     setAttentionLoading(true);
     loadAttention();
   }, [loadAttention]);
-  // Where Ctrl+I goes back to from the Inbox.
+
   const beforeInbox = useRef<string>(routeByKey.schedule.path);
   useEffect(() => {
     if (pathname !== routeByKey.inbox.path)
@@ -317,11 +270,9 @@ export function App({ startup }: { startup: StartupReport }) {
 
   useEffect(() => {
     loadAttention();
-    // Every data-changed follows a successful operation with changesRecords.
     const unsubscribe = onAppEvent(
       "operation",
       ({ command, changesRecords, status }) => {
-        // Backups don't change records, but they change the backup reminder.
         if (
           (changesRecords && status === "success") ||
           command === "create_manual_backup"
@@ -336,12 +287,17 @@ export function App({ startup }: { startup: StartupReport }) {
       unsubscribe();
     };
   }, [loadAttention]);
-  const toggleSidebar = useCallback(() => {
-    const next = !sidebarCollapsed;
-    if (dockOpen || narrow) setManualDockToggle(true);
-    setUserCollapsed(next);
-    writePreference(SIDEBAR_KEY, String(next));
-  }, [sidebarCollapsed, dockOpen, narrow]);
+
+  const handleCycleRail = useCallback(() => {
+    const next = cycleRailMode();
+    const names = {
+      icon: "Compact navigation rail",
+      expanded: "Wide navigation rail",
+      auto: "Auto-hide navigation rail (hover left edge to reveal)",
+    };
+    setThemeToast(names[next]);
+  }, []);
+
   useEffect(() => {
     let canceled = false;
     void getSettings()
@@ -353,12 +309,27 @@ export function App({ startup }: { startup: StartupReport }) {
           (setting) => setting.key === "theme_preference",
         );
         if (themeSetting && themeWriter.initialize(themeSetting.revision)) {
-          if (
+          // Persist any theme chosen on FirstLaunch before SQLite existed so
+          // the seeded "dark" default does not overwrite the user's pick.
+          const pendingFirstLaunch = readPreference(
+            PENDING_FIRST_LAUNCH_THEME_KEY,
+          );
+          if (pendingFirstLaunch && isThemePreference(pendingFirstLaunch)) {
+            writePreference(PENDING_FIRST_LAUNCH_THEME_KEY, "");
+            if (readPreference(CIRCADIAN_AUTO_KEY) !== "true") {
+              setTheme(pendingFirstLaunch);
+              applyTheme(pendingFirstLaunch);
+            }
+            rememberTheme(pendingFirstLaunch);
+            themeWriter.save(
+              { kind: "string", value: pendingFirstLaunch },
+              () => setThemeError(""),
+              () => {},
+            );
+          } else if (
             themeSetting.value?.kind === "string" &&
             isThemePreference(themeSetting.value.value)
           ) {
-            // Auto shift lighting owns the shown theme while it is on. Read
-            // the stored flag, not state, so a toggle during the load counts.
             if (readPreference(CIRCADIAN_AUTO_KEY) !== "true")
               setTheme(themeSetting.value.value);
             rememberTheme(themeSetting.value.value);
@@ -378,9 +349,17 @@ export function App({ startup }: { startup: StartupReport }) {
           setWelcomeCompleted(done);
           if (!welcomeAutoChecked.current) {
             welcomeAutoChecked.current = true;
-            // The first launch already seeds this preference as false.
-            // The startup report stays "new" across WebView reloads.
-            if (!done) {
+            const fromFirstLaunch =
+              readPreference("shifthappens.skipInitialWelcome") === "true";
+            if (fromFirstLaunch) {
+              writePreference("shifthappens.skipInitialWelcome", "false");
+              if (!done) {
+                // Theme was already picked on FirstLaunch, so start the tour on Step 2.
+                setWelcomeInitialStep(2);
+                setWelcomeOpen(true);
+              }
+            } else if (!done) {
+              setWelcomeInitialStep(1);
               setWelcomeOpen(true);
             }
           }
@@ -418,35 +397,48 @@ export function App({ startup }: { startup: StartupReport }) {
     [themeWriter],
   );
 
+  const setCircadianMode = useCallback(
+    (next: boolean) => {
+      if (next === circadianAuto) return;
+      setCircadianAuto(next);
+      writePreference(CIRCADIAN_AUTO_KEY, String(next));
+      const target = next
+        ? circadianThemeForNow(circadianSchedule)
+        : rememberedTheme();
+      setTheme(target);
+      applyTheme(target);
+      const fmt = (h: number) => `${String(h).padStart(2, "0")}:00`;
+      setThemeToast(
+        next
+          ? `Auto shift lighting active (${fmt(circadianSchedule.dayHour)} Day · ${fmt(circadianSchedule.duskHour)} Dusk · ${fmt(circadianSchedule.nightHour)} Night)`
+          : "Auto shift lighting off",
+      );
+    },
+    [circadianAuto, circadianSchedule],
+  );
+
   const toggleCircadianAuto = useCallback(() => {
-    const next = !circadianAuto;
-    setCircadianAuto(next);
-    writePreference(CIRCADIAN_AUTO_KEY, String(next));
-    // Turning auto off goes back to the saved theme right away.
-    const target = next ? circadianThemeForNow() : rememberedTheme();
-    setTheme(target);
-    applyTheme(target);
-    setThemeToast(
-      next
-        ? "Auto shift lighting active (07:00 Day · 17:00 Dusk · 20:00 Night)"
-        : "",
-    );
-  }, [circadianAuto]);
+    setCircadianMode(!circadianAuto);
+  }, [circadianAuto, setCircadianMode]);
 
   useEffect(() => {
     if (!circadianAuto) return;
-    // The theme effect above applies the change.
-    const sync = () => setTheme(circadianThemeForNow());
+    const sync = () => setTheme(circadianThemeForNow(circadianSchedule));
     sync();
     const timer = window.setInterval(sync, 5 * 60 * 1000);
     return () => window.clearInterval(timer);
-  }, [circadianAuto]);
+  }, [circadianAuto, circadianSchedule]);
 
   useEffect(() => {
-    if (!themeToast) return;
-    const timer = window.setTimeout(() => setThemeToast(""), 2200);
+    if (!themeToast) {
+      setShellToast(null);
+      return;
+    }
+    setShellToast({ text: themeToast, tone: "ok" });
+    const timer = window.setTimeout(() => setThemeToast(""), 3200);
     return () => window.clearTimeout(timer);
   }, [themeToast]);
+
   useAnnouncement(themeToast);
   useAnnouncement(themeError, "assertive");
   useAnnouncement(operationNotice);
@@ -480,26 +472,18 @@ export function App({ startup }: { startup: StartupReport }) {
     return onAppEvent(
       "operation",
       ({ command, id, origin, started, status, message }) => {
-        // Theme and Welcome Guide choices are saved here, not by a screen, and
-        // a failure to save one is reported above.
         if (
           command === "update_manager_setting" &&
           (id === "theme_preference" || id === "welcome_completed")
         )
           return;
-        // A change finished after you left its screen: say how it went, even if
-        // you have come back, because the screen that started it is gone.
-        // The part after "?" is a tab or filter of the same screen.
         const screen = (hash: string) => hash.split("?")[0];
         if (
           screen(origin) === screen(window.location.hash) &&
-          // Backup reports its own earlier backups.
           (started >= screenOpened.current ||
             command === "create_manual_backup")
         )
           return;
-        // Checking a backup saves nothing, and the question it leads to was
-        // on the screen that is gone.
         if (command === "stage_database_restore") {
           if (status === "requires_confirmation")
             setOperationNotice(
@@ -519,7 +503,6 @@ export function App({ startup }: { startup: StartupReport }) {
             : "A change";
         if (status === "success")
           setOperationNotice(`${subject} you started earlier was saved.`);
-        // Only a backup or an export writes a file you chose.
         else if (status === "requires_overwrite")
           setOperationNotice(
             `${subject} you started earlier stopped because the file you chose already exists. No file was written. ${exporting ? "Export the schedule" : "Start the backup"} again to replace the file or choose another name.`,
@@ -539,47 +522,59 @@ export function App({ startup }: { startup: StartupReport }) {
 
   useLayoutEffect(() => {
     const route = managerRoutes.find((item) => item.path === pathname);
-    // Old addresses redirect to Schedule; titling them so avoids a flash.
     const legacy = legacyRoutes.some((path) => path === pathname);
-    document.title = `${route?.label ?? (legacy ? "Schedule" : "Page not found")} · Shift Happens`;
+    let label: string =
+      route?.label ?? (legacy ? "Schedule" : "Page not found");
+    if (pathname === routeByKey.settings.path) {
+      const tab = new URLSearchParams(search).get("tab");
+      label = tab === "appearance" ? "Appearance" : "Rules";
+    }
+    document.title = `${label} · Shift Happens`;
     main.current?.focus({ preventScroll: true });
     if (main.current) main.current.scrollTop = 0;
     screenOpened.current = performance.now();
-  }, [pathname]);
+  }, [pathname, search]);
 
-  const [helpOpen, setHelpOpen] = useState(false);
-  const openHelp = useCallback(() => {
-    if (help.current && !help.current.open) {
-      help.current.showModal();
-      setHelpOpen(true);
-    }
+  const openHelp = useCallback((topic?: string) => {
+    setHelpTopic(typeof topic === "string" && topic ? topic : null);
+    setHelpOpen(true);
   }, []);
   const closeCommandPalette = useCallback(() => setCmdkOpen(false), []);
   const openWelcome = useCallback(() => {
-    if (help.current?.open) help.current.close();
-
+    setHelpOpen(false);
     setCmdkOpen(false);
+    setWelcomeInitialStep(1);
     setWelcomeOpen(true);
+  }, []);
+  const openTheme = useCallback(() => {
+    setCmdkOpen(false);
+    setThemeOpen(true);
+  }, []);
+  const openShortcuts = useCallback(() => {
+    setCmdkOpen(false);
+    setShortcutsOpen(true);
   }, []);
 
   const focusAfterRender = useFocusAfterRender();
-  // These dialogs stay open when the screen changes, so a jump closes them.
   const closeShellDialogs = useCallback(() => {
-    help.current?.close();
-    themeDialog.current?.close();
+    setHelpOpen(false);
+    setThemeOpen(false);
     setShortcutsOpen(false);
     setCmdkOpen(false);
     setWelcomeOpen(false);
-    // A dialog opened over another one returns focus into that one, which has
-    // closed too. A jump within the same screen would leave focus nowhere.
     focusAfterRender(() => main.current, true);
   }, [focusAfterRender]);
+
   const commandActions = useMemo<CommandActions>(
     () => ({
       onNavigate: closeShellDialogs,
       onOpenWelcome: openWelcome,
       onOpenHelp: openHelp,
-      onToggleSidebar: layout === "classic" ? toggleSidebar : null,
+      onOpenTheme: openTheme,
+      onOpenShortcuts: openShortcuts,
+      onCycleRail: handleCycleRail,
+      onToggleCircadianAuto: toggleCircadianAuto,
+      circadianAuto,
       onSelectTheme: selectTheme,
       currentTheme: theme,
     }),
@@ -587,16 +582,24 @@ export function App({ startup }: { startup: StartupReport }) {
       closeShellDialogs,
       openWelcome,
       openHelp,
-      layout,
-      toggleSidebar,
+      openTheme,
+      openShortcuts,
+      handleCycleRail,
+      toggleCircadianAuto,
+      circadianAuto,
       selectTheme,
       theme,
     ],
   );
+
   const openInbox = useCallback(
     () => void navigate(routeByKey.inbox.path),
     [navigate],
   );
+
+  const openQuickJump = useCallback(() => {
+    if (!openTypeIt()) setCmdkOpen(true);
+  }, []);
 
   const onGlobalKeydown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
@@ -609,11 +612,25 @@ export function App({ startup }: { startup: StartupReport }) {
       event.key === "?" &&
       !event.ctrlKey &&
       !event.metaKey &&
-      !event.altKey &&
-      !isTypingTarget(event.target)
+      !event.altKey
     ) {
-      event.preventDefault();
-      setShortcutsOpen((open) => !open);
+      if (shortcutsOpen) {
+        const target = event.target;
+        const inEmptySearch =
+          target instanceof HTMLInputElement && target.value.trim() === "";
+        const inInput =
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement;
+        if (!inInput || inEmptySearch) {
+          event.preventDefault();
+          setShortcutsOpen(false);
+        }
+        return;
+      }
+      if (!isTypingTarget(event.target)) {
+        event.preventDefault();
+        setShortcutsOpen(true);
+      }
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -622,7 +639,6 @@ export function App({ startup }: { startup: StartupReport }) {
         event.preventDefault();
         if (!openTypeIt()) setCmdkOpen((open) => !open);
       } else if (key === "i") {
-        // A dialog keeps its own keys, and leaving would drop what it holds.
         if (
           isTypingTarget(event.target) ||
           (event.target instanceof Element &&
@@ -634,9 +650,9 @@ export function App({ startup }: { startup: StartupReport }) {
           void navigate(beforeInbox.current);
         else openInbox();
       } else if (key === "b") {
-        if (layout !== "classic" || isTypingTarget(event.target)) return;
+        if (isTypingTarget(event.target)) return;
         event.preventDefault();
-        toggleSidebar();
+        handleCycleRail();
       }
     }
   });
@@ -666,7 +682,11 @@ export function App({ startup }: { startup: StartupReport }) {
         <ShiftTemplates />
       </SetupLayout>
     ),
-    positions_coverage: <PositionsCoverage />,
+    positions_coverage: (
+      <SetupLayout>
+        <PositionsCoverage />
+      </SetupLayout>
+    ),
     holidays: (
       <SetupLayout>
         <Holidays />
@@ -681,6 +701,8 @@ export function App({ startup }: { startup: StartupReport }) {
       <SetupLayout>
         <Settings
           theme={theme}
+          circadianAuto={circadianAuto}
+          onToggleCircadianAuto={toggleCircadianAuto}
           onSelectTheme={selectTheme}
           welcomeCompleted={welcomeCompleted}
           onToggleWelcomeOnStartup={(showOnStartup) =>
@@ -696,24 +718,10 @@ export function App({ startup }: { startup: StartupReport }) {
       </SetupLayout>
     ),
   };
-  const shellActions = {
-    openQuickJump: () => {
-      if (!openTypeIt()) setCmdkOpen(true);
-    },
-    attention,
-    openHelp,
-    openShortcuts: () => setShortcutsOpen(true),
-    openWelcome,
-    openTheme: () => themeDialog.current?.showModal(),
-    theme,
-    circadianAuto,
-  };
 
   return (
     <>
-      <div
-        className={`app-shell${layout === "new" ? " is-rail" : sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}
-      >
+      <div className={`app-shell is-rail is-rail-${railMode}`}>
         <button
           type="button"
           className="skip-link"
@@ -721,85 +729,108 @@ export function App({ startup }: { startup: StartupReport }) {
         >
           Skip to main content
         </button>
-        {layout === "new" ? (
-          <AppRail {...shellActions} />
-        ) : (
-          <Sidebar
-            {...shellActions}
-            sidebarCollapsed={sidebarCollapsed}
-            toggleSidebar={toggleSidebar}
-            openInbox={openInbox}
-          />
-        )}
 
-        <main
-          id="main-content"
-          ref={main}
-          tabIndex={-1}
-          className="main-content"
-        >
-          {(themeError || operationNotice) && (
-            <div className="shell-notices">
-              {themeError && (
-                <p className="notice notice-error">
-                  <span>
-                    {themeError}{" "}
-                    <Link to="/settings?tab=appearance">Review settings</Link>
-                  </span>
-                </p>
-              )}
-              {operationNotice && (
-                <div className="notice notice-info">
-                  <p>{operationNotice}</p>
-                  <button
-                    className="btn btn-sm"
-                    type="button"
-                    onClick={(event) => {
-                      focusNearestHeading(event);
-                      setOperationNotice("");
-                    }}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          <Routes>
-            {managerRoutes.map((route) => (
-              <Route
-                key={route.key}
-                path={route.path}
-                element={
-                  <Suspense
-                    key={route.key}
-                    fallback={
-                      <div className="page">
-                        <LoadingLine text={`Loading ${route.label}…`} />
-                      </div>
-                    }
-                  >
-                    {screens[route.key]}
-                  </Suspense>
-                }
-              />
-            ))}
-            {legacyRoutes.map((path) => (
-              <Route
-                key={path}
-                path={path}
-                element={<LegacyRedirect path={path} />}
-              />
-            ))}
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-          {themeToast && <div className="shell-toast">{themeToast}</div>}
-        </main>
+        <div className="app-shell-body">
+          <AppRail
+            railMode={railMode}
+            onCycleRail={handleCycleRail}
+            openQuickJump={openQuickJump}
+            attention={attention}
+            openHelp={openHelp}
+            openShortcuts={openShortcuts}
+            openWelcome={openWelcome}
+            openTheme={openTheme}
+            theme={theme}
+            circadianAuto={circadianAuto}
+          />
+
+          <main
+            id="main-content"
+            ref={main}
+            tabIndex={-1}
+            className="main-content"
+          >
+            {(themeError || operationNotice) && (
+              <div className="shell-notices">
+                {themeError && (
+                  <div className="notice notice-error is-dismissible">
+                    <p>
+                      {themeError}{" "}
+                      <Link to="/settings?tab=appearance">Review settings</Link>
+                    </p>
+                    <button
+                      className="btn btn-sm btn-quiet"
+                      type="button"
+                      onClick={(event) => {
+                        focusNearestHeading(event);
+                        setThemeError("");
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+                {operationNotice && (
+                  <div className="notice notice-info is-dismissible">
+                    <p>{operationNotice}</p>
+                    <button
+                      className="btn btn-sm btn-quiet"
+                      type="button"
+                      onClick={(event) => {
+                        focusNearestHeading(event);
+                        setOperationNotice("");
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            <Routes>
+              {managerRoutes.map((route) => (
+                <Route
+                  key={route.key}
+                  path={route.path}
+                  element={
+                    <Suspense
+                      key={route.key}
+                      fallback={
+                        <div className="page">
+                          <LoadingLine text={`Loading ${route.label}…`} />
+                        </div>
+                      }
+                    >
+                      {screens[route.key]}
+                    </Suspense>
+                  }
+                />
+              ))}
+              {legacyRoutes.map((path) => (
+                <Route
+                  key={path}
+                  path={path}
+                  element={<LegacyRedirect path={path} />}
+                />
+              ))}
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </main>
+        </div>
+
+        <StatusRail
+          attention={attention}
+          theme={theme}
+          circadianAuto={circadianAuto}
+        />
       </div>
 
       <WelcomeModal
         open={welcomeOpen}
+        initialStep={welcomeInitialStep}
         theme={theme}
+        circadianAuto={circadianAuto}
+        onToggleCircadianAuto={setCircadianMode}
         onSelectTheme={selectTheme}
         onNavigate={closeShellDialogs}
         onClose={handleCloseWelcome}
@@ -812,52 +843,66 @@ export function App({ startup }: { startup: StartupReport }) {
       />
 
       <ThemeDialog
-        dialogRef={themeDialog}
+        open={themeOpen}
+        onClose={() => setThemeOpen(false)}
         theme={theme}
         circadianAuto={circadianAuto}
         onToggleCircadianAuto={toggleCircadianAuto}
         selectTheme={selectTheme}
+        onCustomizeHours={() => {
+          setThemeOpen(false);
+          void navigate("/settings?tab=appearance");
+        }}
       />
 
       {shortcutsOpen && <ShortcutHud onClose={() => setShortcutsOpen(false)} />}
 
-      <dialog
-        ref={help}
-        closedby="any"
-        className="help-dialog"
-        aria-labelledby="help-title"
-        onKeyDown={trapDialogFocus}
-        onClose={() => setHelpOpen(false)}
-      >
-        <header className="help-header">
-          <h2 id="help-title">Help</h2>
-          <div className="cluster">
-            <button
-              type="button"
-              className="btn btn-sm btn-quiet"
-              onClick={() => openWelcome()}
-            >
-              Welcome guide
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => window.print()}
-            >
-              Print quick reference
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => help.current?.close()}
-            >
-              Close
-            </button>
-          </div>
-        </header>
-        {helpOpen && <HelpContent onNavigate={closeShellDialogs} />}
-        <HelpQuickReference />
-      </dialog>
+      {helpOpen && (
+        <ModalDialog
+          busy={false}
+          onClose={() => {
+            setHelpOpen(false);
+            setHelpTopic(null);
+          }}
+          className="help-dialog"
+          aria-labelledby="help-title"
+        >
+          <header className="help-header">
+            <h2 id="help-title">Help</h2>
+            <div className="cluster">
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => openWelcome()}
+              >
+                Welcome guide
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => window.print()}
+              >
+                Print quick reference
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setHelpOpen(false);
+                  setHelpTopic(null);
+                }}
+              >
+                Close
+              </button>
+            </div>
+          </header>
+          <HelpContent
+            initialTopic={helpTopic}
+            onNavigate={closeShellDialogs}
+          />
+          <HelpQuickReference />
+        </ModalDialog>
+      )}
     </>
   );
 }
