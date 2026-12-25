@@ -237,6 +237,11 @@ export function ImportSchedule({
   const [error, setError] = useState("");
   const [createdId, setCreatedId] = useState("");
   const [dragOver, setDragOver] = useState(false);
+  const [preSkip, setPreSkip] = useState<{
+    targets: Targets;
+    count: number;
+    current: number;
+  } | null>(null);
   const { requestClose, confirmation } = useDialogDraft(
     !!book && !createdId,
     "the schedule import",
@@ -315,6 +320,7 @@ export function ImportSchedule({
       );
       setUnmatchedOnly(hasUnmatched);
       setTargets(first);
+      setPreSkip(null);
       setNewPeople({});
       setPreview(null);
       setRequest(null);
@@ -352,6 +358,7 @@ export function ImportSchedule({
     setBytes(null);
     setBook(null);
     setTargets([]);
+    setPreSkip(null);
     setNewPeople({});
     setPreview(null);
     setRequest(null);
@@ -370,7 +377,9 @@ export function ImportSchedule({
   }
 
   function skipAllUnmatched() {
-    if (!book) return;
+    if (!book || waiting === 0) return;
+    const prev = targets.map((t) => ({ ...t }));
+    const count = waiting;
     const next = targets.map((t, i) => {
       const person = book.people[i];
       if (!person) return t;
@@ -381,9 +390,18 @@ export function ImportSchedule({
         ...Object.fromEntries(open.map((d) => [d.date, SKIP])),
       };
     });
+    setPreSkip({ targets: prev, count, current });
     setTargets(next);
     setSelected(new Set());
     focusDialog();
+  }
+
+  function undoSkipAll() {
+    if (!book || !preSkip) return;
+    const restored = preSkip;
+    setPreSkip(null);
+    setTargets(restored.targets);
+    choosePerson(restored.current, book, restored.targets);
   }
 
   function clickDay(date: string, e: MouseEvent) {
@@ -415,6 +433,7 @@ export function ImportSchedule({
       Object.fromEntries(Object.entries(all).filter(([k]) => used.has(k))),
     );
     setTargets(next);
+    setPreSkip(null);
     // The pressed button usually leaves or turns off here, so move on to the
     // next choice.
     focusAfterRender(() => staffPicker.current);
@@ -788,6 +807,29 @@ export function ImportSchedule({
                   </span>
                 </label>
               </div>
+              {preSkip && (
+                <div
+                  className="notice notice-info cluster"
+                  role="status"
+                  style={{
+                    marginBottom: 8,
+                    padding: "6px 10px",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <span>
+                    Skipped {plural(preSkip.count, "unmatched name")}.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!!busy}
+                    onClick={undoSkipAll}
+                  >
+                    Undo
+                  </button>
+                </div>
+              )}
               {waiting > 0 && (
                 <div style={{ padding: "0 0 8px" }}>
                   <button
@@ -1062,6 +1104,21 @@ function Connect({
         nameKey(p.first_name) === nameKey(draft.first_name) &&
         nameKey(p.last_name) === nameKey(draft.last_name),
     );
+  const [staffFilter, setStaffFilter] = useState("");
+  const needle = staffFilter.trim().toLowerCase();
+  const filteredStaff = [...staffNames].filter(
+    ([, name]) => !needle || name.toLowerCase().includes(needle),
+  );
+  const filteredKeys = new Set([
+    ...Object.keys(newPeople),
+    ...filteredStaff.map(([id]) => "e:" + id),
+  ]);
+  const effectiveChoice =
+    choice && filteredKeys.has(choice)
+      ? choice
+      : needle && filteredStaff.length > 0
+        ? "e:" + filteredStaff[0]![0]
+        : "";
   return (
     <section
       className="import-connect"
@@ -1069,18 +1126,17 @@ function Connect({
     >
       {suggestions.length > 0 && (
         <div className="import-suggestions">
-          <span>Possible matches (click to pre-fill picker)</span>
+          <span>Quick match (1 click to link)</span>
           {suggestions.map((s) => {
             const key = "e:" + s.employee_id;
             return (
               <button
                 key={s.employee_id}
                 type="button"
-                className={`btn btn-sm${choice === key ? " btn-primary" : ""}`}
-                aria-pressed={choice === key}
-                onClick={() => setChoice(key)}
+                className="btn btn-sm btn-primary"
+                onClick={() => done(() => onConnect(key))}
               >
-                {staffNames.get(s.employee_id)}
+                Link {staffNames.get(s.employee_id)}
                 <small>{reasons[s.reason]}</small>
               </button>
             );
@@ -1088,11 +1144,28 @@ function Connect({
         </div>
       )}
       <div className="cluster">
+        {staffNames.size >= 8 && (
+          <input
+            type="search"
+            aria-label="Filter staff list"
+            placeholder="Filter staff (Enter to link)…"
+            value={staffFilter}
+            onChange={(e) => setStaffFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && effectiveChoice) {
+                e.preventDefault();
+                setStaffFilter("");
+                done(() => onConnect(effectiveChoice));
+              }
+            }}
+            style={{ width: 190 }}
+          />
+        )}
         <label>
           Manual staff link{" "}
           <select
             ref={picker}
-            value={choice}
+            value={effectiveChoice}
             onChange={(e) => setChoice(e.target.value)}
           >
             <option value="">Choose staff member…</option>
@@ -1106,7 +1179,7 @@ function Connect({
               </optgroup>
             )}
             <optgroup label="Staff list">
-              {[...staffNames].map(([id, name]) => (
+              {filteredStaff.map(([id, name]) => (
                 <option key={id} value={"e:" + id}>
                   {name}
                 </option>
@@ -1117,8 +1190,11 @@ function Connect({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!choice}
-          onClick={() => done(() => onConnect(choice))}
+          disabled={!effectiveChoice}
+          onClick={() => {
+            setStaffFilter("");
+            done(() => onConnect(effectiveChoice));
+          }}
         >
           Link staff
         </button>
