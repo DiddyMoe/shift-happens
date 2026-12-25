@@ -87,8 +87,15 @@ export function GapBar({
         </span>
       )}
       <span className="gap-bar-actions push">
-        <button type="button" className="btn btn-sm" onClick={onList}>
-          Show as a list
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onList}
+          title="Open the full shift inspector, including 2-person zero-overtime moves"
+        >
+          {ranked && ranked.every((p) => p.tone !== "ready")
+            ? "Show 2-person moves & list"
+            : "List & 2-person moves"}
         </button>
         <button
           type="button"
