@@ -301,7 +301,7 @@ calls in `lib.rs`, `cli.rs` and `safe_destination.rs` and the SQLite calls in
 
 - **App / window title:** Shift Happens (`main`)
 - **Identifier:** `com.diddymoe.shifthappens`
-- **Publisher:** DiddyMoe
+- **Publisher:** IsoChronus
 - **Program file:** `ShiftHappens.exe` (`mainBinaryName` in
   `src-tauri/tauri.conf.json`; the Cargo package stays `shift-happens`)
 - **Installer file:** `ShiftHappens_<version>_x64-setup.exe` (see

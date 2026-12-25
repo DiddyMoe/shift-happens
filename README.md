@@ -19,7 +19,7 @@ is no server, cloud account, or internet connection required.
 
 Download the latest Windows installer (`ShiftHappens_<version>_x64-setup.exe`)
 or portable app (`ShiftHappens_<version>_x64-portable.exe`) from the
-[Releases page](https://github.com/DiddyMoe/shift-happens/releases).
+[Releases page](https://github.com/IsoChronus/shift-happens/releases).
 
 The first time you open Shift Happens, select **Start new** to set up your
 local storage with ready-to-use shifts, positions, weekly needs and

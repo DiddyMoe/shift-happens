@@ -35,7 +35,7 @@
   },
   "bundle": {
     "active": true,
-    "publisher": "DiddyMoe",
+    "publisher": "IsoChronus",
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "resources": ["assets/fonts/OFL.txt"],
