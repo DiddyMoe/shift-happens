@@ -7,6 +7,78 @@
   .wn-page {
     padding: 20px 28px 16px;
   }
+  .wn-subtabs {
+    margin-bottom: 12px;
+  }
+  .wn-subtabs .segmented {
+    flex-wrap: wrap;
+  }
+  .wn-meter-cap {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--ok);
+    box-shadow: 0 0 0 1px var(--board);
+  }
+  .wn-curve-card {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--board-2);
+  }
+  .wn-curve-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    font-size: 13px;
+  }
+  .wn-curve-plot svg {
+    display: block;
+    width: 100%;
+    height: 58px;
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  .wn-curve-plot .is-day {
+    fill: color-mix(in oklab, var(--tod-day-line) 55%, var(--tod-day));
+  }
+  .wn-curve-plot .is-evening {
+    fill: color-mix(in oklab, var(--tod-eve-line) 55%, var(--tod-eve));
+  }
+  .wn-curve-plot .is-night {
+    fill: color-mix(in oklab, var(--tod-nig-line) 75%, var(--tod-nig));
+  }
+  .wn-curve-axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 2px;
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .wn-split-pips {
+    position: absolute;
+    right: 4px;
+    bottom: 3px;
+    display: inline-flex;
+    gap: 2px;
+    pointer-events: none;
+  }
+  .wn-split-pips > i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--tod-line, var(--ink-2));
+    box-shadow: 0 0 0 1px var(--board);
+  }
+  .wn-exception-chips {
+    margin-top: -4px;
+  }
   .wn-head {
     align-items: center;
     margin-bottom: 12px;
@@ -212,6 +284,7 @@
   }
 
   .wn-cell {
+    position: relative;
     display: flex;
     align-items: center;
     height: 35px;
@@ -221,7 +294,24 @@
     box-shadow: inset 0 0 0 1px
       color-mix(in oklab, var(--tod-line, transparent) 24%, transparent);
   }
+  .wn-cell.is-fill-preview {
+    background: var(--highlight-soft);
+    box-shadow: inset 0 0 0 2px var(--highlight);
+  }
+  .wn-fill-handle {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    z-index: 3;
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid var(--board);
+    border-radius: 2px;
+    background: var(--on-highlight);
+    cursor: crosshair;
+  }
   .wn-number {
+    position: relative;
     flex: 1;
     align-self: stretch;
     min-width: 0;
@@ -302,40 +392,6 @@
   }
   .wn-grid tfoot tr:last-child > * {
     border-bottom: 0;
-  }
-  .wn-through small {
-    display: block;
-    color: var(--ink-2);
-    font-size: 13px;
-    font-weight: 400;
-  }
-  .wn-profile {
-    margin: 0;
-    padding-top: 6px;
-  }
-  .wn-profile svg {
-    display: block;
-    width: 100%;
-    height: 46px;
-    border-bottom: 1px solid var(--rule-strong);
-    shape-rendering: crispedges;
-  }
-  .wn-profile .is-day {
-    fill: color-mix(in oklab, var(--tod-day-line) 38%, var(--tod-day));
-  }
-  .wn-profile .is-evening {
-    fill: color-mix(in oklab, var(--tod-eve-line) 38%, var(--tod-eve));
-  }
-  .wn-profile .is-night {
-    fill: color-mix(in oklab, var(--tod-nig-line) 55%, var(--tod-nig));
-  }
-  .wn-profile .is-here {
-    fill: var(--ink);
-  }
-  .wn-profile figcaption {
-    color: var(--ink-2);
-    font-size: 12px;
-    line-height: 1.5;
   }
   .wn-profile-list {
     display: grid;

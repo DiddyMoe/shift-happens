@@ -1,12 +1,20 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Confirmation, HowItWorks, LoadError } from "../RecordControls";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { DirtyBar } from "../components/DirtyBar";
+import {
+  Confirmation,
+  HowItWorks,
+  LoadError,
+  SaveStatusPill,
+} from "../RecordControls";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { announce, useAnnouncement } from "../lib/announce";
-import { sundayFirst, weekdayLabels } from "../lib/calendar";
+import { shortWeekdays, sundayFirst, weekdayLabels } from "../lib/calendar";
 import type { Weekday } from "../lib/ipc";
 import type { Position } from "../lib/positionsCoverage";
 import { isActive } from "../lib/records";
 import type { ShiftTemplate } from "../lib/shiftTemplates";
+import { localTimeMinutes, parseLocalTime } from "../lib/localTime";
+import { shiftTimeOfDay } from "./weeklyNeeds";
 import { CellShiftsDialog } from "./CellShiftsDialog";
 import { CopyDayDialog } from "./CopyDayDialog";
 import { ProfileList } from "./DayProfiles";
@@ -38,6 +46,7 @@ export function WeeklyNeeds({
   needs,
   positions,
   shifts,
+  workweekStart = "sunday",
   version,
   refreshSources,
   start,
@@ -48,6 +57,7 @@ export function WeeklyNeeds({
   /** Null until read. */
   positions: readonly Position[] | null;
   shifts: readonly ShiftTemplate[] | null;
+  workweekStart?: Weekday;
   version: number;
   refreshSources: () => void;
   /** Goes before the heading. */
@@ -59,7 +69,6 @@ export function WeeklyNeeds({
 }) {
   const grid = useRef<HTMLTableElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const saveButton = useRef<HTMLButtonElement>(null);
   const focusAfterRender = useFocusAfterRender();
   const [active, setActive] = useState<Cell | null>(null);
   const [picking, setPicking] = useState<{
@@ -74,17 +83,34 @@ export function WeeklyNeeds({
     failures: readonly { name: string; message: string }[];
   } | null>(null);
   const [blocked, setBlocked] = useState("");
-  const { week, changed, saving } = needs;
+  const [curveDay, setCurveDay] = useState<Weekday | "avg" | "active">(
+    "active",
+  );
+  const effectiveCurveDay: Weekday | "avg" =
+    curveDay === "active" ? (active?.day ?? "avg") : curveDay;
+  const { week, changed, saving, current: needsCurrent } = needs;
   const count = changed.size;
   const canSave = count > 0 && needs.ready && !saving && !!positions;
   const byId = new Map(positions?.map((p) => [p.id, p]));
-  const shiftsById = new Map(shifts?.map((s) => [s.id, s]));
+  const shiftsById = useMemo(
+    () => new Map(shifts?.map((s) => [s.id, s])),
+    [shifts],
+  );
 
-  const cells = [...needs.current].map(([key, lines]) => ({
-    ...cellOf(key),
-    lines,
-  }));
-  const days = sundayFirst.map((day): DayTotals => {
+  const orderedWeekdays = useMemo(() => {
+    const startIdx = sundayFirst.indexOf(workweekStart);
+    return [...sundayFirst.slice(startIdx), ...sundayFirst.slice(0, startIdx)];
+  }, [workweekStart]);
+
+  const cells = useMemo(
+    () =>
+      [...needsCurrent].map(([key, lines]) => ({
+        ...cellOf(key),
+        lines,
+      })),
+    [needsCurrent],
+  );
+  const days = orderedWeekdays.map((day): DayTotals => {
     const plan = week?.[day];
     const lines = cells.filter((cell) => cell.day === day);
     return {
@@ -102,6 +128,55 @@ export function WeeklyNeeds({
         ),
     };
   });
+  // Unified 0700–0700 hospital-day stacked staffing curve (Day / Evening / Night).
+  const stackedCurve = useMemo(() => {
+    const buckets = Array.from({ length: 24 }, (_, slot) => ({
+      hour: (7 + slot) % 24,
+      day: 0,
+      evening: 0,
+      night: 0,
+    }));
+    const targetDays =
+      effectiveCurveDay === "avg"
+        ? orderedWeekdays.filter((d) => week?.[d] && !week[d].error)
+        : [effectiveCurveDay];
+    const denom = Math.max(1, targetDays.length);
+    for (const d of targetDays) {
+      const dayCells = cells.filter((c) => c.day === d);
+      for (const cell of dayCells) {
+        for (const line of cell.lines) {
+          if (line.count <= 0) continue;
+          const tpl = shiftsById.get(line.shiftId);
+          if (!tpl) continue;
+          const s = parseLocalTime(tpl.start_time);
+          const e = parseLocalTime(tpl.end_time);
+          if (!s.ok || !e.ok) continue;
+          const startMin = localTimeMinutes(s.value);
+          const endMin = localTimeMinutes(e.value);
+          const len = (endMin - startMin + 1440) % 1440 || 1440;
+          const tod = shiftTimeOfDay(tpl) ?? "day";
+          for (let slot = 0; slot < 24; slot++) {
+            const hStart = ((7 + slot) % 24) * 60;
+            const hEnd = hStart + 60;
+            const overlaps = [0, -1440].some(
+              (off) => startMin + off < hEnd && startMin + off + len > hStart,
+            );
+            if (overlaps) buckets[slot]![tod] += line.count;
+          }
+        }
+      }
+    }
+    const avgBuckets = buckets.map((b) => ({
+      hour: b.hour,
+      day: b.day / denom,
+      evening: b.evening / denom,
+      night: b.night / denom,
+      total: (b.day + b.evening + b.night) / denom,
+    }));
+    const peak = Math.max(1, ...avgBuckets.map((b) => b.total));
+    const min = Math.min(...avgBuckets.map((b) => b.total));
+    return { buckets: avgBuckets, peak, min };
+  }, [cells, effectiveCurveDay, orderedWeekdays, shiftsById, week]);
   const failed = days.filter((day) => day.missing === "Not loaded");
   const unplanned = days.filter((day) => day.missing === "No plan");
   const open = days.filter((day) => !day.missing).map(({ day }) => day);
@@ -149,6 +224,22 @@ export function WeeklyNeeds({
     );
     setCopying(false);
     announce(`${weekdayLabels[from]} copied to ${dayList(to)}. Not saved yet.`);
+  }
+  function fillRow(
+    positionId: string,
+    fromDay: Weekday,
+    targetDays: readonly Weekday[],
+  ) {
+    if (saving || targetDays.length === 0) return;
+    const sourceLines = needs.linesAt(fromDay, positionId);
+    change(
+      new Map(
+        targetDays.map((day) => [cellKey({ day, positionId }), sourceLines]),
+      ),
+    );
+    announce(
+      `Filled ${positionCode(byId.get(positionId))} across ${dayList(targetDays)}. Not saved yet.`,
+    );
   }
 
   function askToSave() {
@@ -199,26 +290,6 @@ export function WeeklyNeeds({
     refreshSources();
   }
 
-  useEffect(() => {
-    if (!canSave) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (
-        !(event.ctrlKey || event.metaKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.key.toLowerCase() !== "s" ||
-        event.defaultPrevented ||
-        document.querySelector("dialog[open]") ||
-        !saveButton.current?.checkVisibility()
-      )
-        return;
-      event.preventDefault();
-      if (!event.repeat) saveButton.current.click();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canSave]);
-
   const overtaken = needs.overtaken;
   useAnnouncement(
     overtaken.length && !saving
@@ -231,24 +302,41 @@ export function WeeklyNeeds({
     <>
       <header className="view-head wn-head">
         {start}
-        <h1 id="page-title" ref={heading} tabIndex={-1}>
-          Weekly needs
-        </h1>
-        <p>A normal week. Holidays have their own.</p>
+        <div>
+          <h1 id="page-title" ref={heading} tabIndex={-1}>
+            Weekly needs
+          </h1>
+          <p>A normal week. Holidays have their own.</p>
+        </div>
         <div className="push cluster">
           {actions}
-          <button
-            ref={saveButton}
-            type="button"
-            className="btn btn-primary"
-            aria-disabled={!canSave}
-            title="Save (Ctrl+S)"
-            onClick={askToSave}
-          >
-            {saving ? "Saving…" : "Save"}
-          </button>
+          <SaveStatusPill
+            dirty={count > 0}
+            feedback={
+              outcome && !outcome.failures.length
+                ? {
+                    message: `Saved ${plural(outcome.saved, "change")}.`,
+                    stale: false,
+                    failed: false,
+                  }
+                : null
+            }
+          />
         </div>
       </header>
+      <DirtyBar
+        dirty={count > 0}
+        busy={saving}
+        saveLabel={`Save ${plural(count, "change")}`}
+        saveDisabled={!canSave}
+        onSave={askToSave}
+        onDiscard={() => {
+          setOutcome(null);
+          setBlocked("");
+          needs.putBack();
+          announce("Every number is as it was last saved.");
+        }}
+      />
       {children}
       {needs.error && (
         <LoadError message={needs.error} onRetry={needs.reload} />
@@ -261,6 +349,116 @@ export function WeeklyNeeds({
             complete={complete}
             version={version}
           />
+          {complete && rows.length > 0 && (
+            <section
+              className="wn-curve-card"
+              aria-label="24-hour stacked staffing curve (0700 to 0700)"
+            >
+              <div className="wn-curve-head">
+                <div className="cluster" style={{ gap: 8 }}>
+                  <strong>
+                    24-hour staffing curve (0700–0700) ·{" "}
+                    {effectiveCurveDay === "avg"
+                      ? "Week avg"
+                      : weekdayLabels[effectiveCurveDay]}
+                  </strong>
+                  <span className="fine-print">
+                    <b className="display">
+                      {Math.round(stackedCurve.min * 10) / 10}
+                    </b>{" "}
+                    to{" "}
+                    <b className="display">
+                      {Math.round(stackedCurve.peak * 10) / 10}
+                    </b>{" "}
+                    on duty
+                  </span>
+                </div>
+                <div
+                  className="pill-row"
+                  role="group"
+                  aria-label="Select day for 24-hour curve"
+                >
+                  <button
+                    type="button"
+                    className="pill"
+                    aria-pressed={effectiveCurveDay === "avg"}
+                    onClick={() => setCurveDay("avg")}
+                  >
+                    Avg
+                  </button>
+                  {orderedWeekdays.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className="pill"
+                      aria-pressed={effectiveCurveDay === d}
+                      onClick={() => setCurveDay(d)}
+                    >
+                      {shortWeekdays[sundayFirst.indexOf(d)]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="wn-curve-plot">
+                <svg
+                  viewBox="0 0 240 62"
+                  preserveAspectRatio="none"
+                  role="img"
+                  aria-label="Hourly stacked required headcount from 0700 to 0700 by Day, Evening, and Night shifts"
+                >
+                  {stackedCurve.buckets.map((b, slot) => {
+                    const x = slot * 10 + 1;
+                    const scale = 54 / stackedCurve.peak;
+                    const hNight = b.night * scale;
+                    const hEve = b.evening * scale;
+                    const hDay = b.day * scale;
+                    const yNight = 58 - hNight;
+                    const yEve = yNight - hEve;
+                    const yDay = yEve - hDay;
+                    return (
+                      <g key={slot}>
+                        <title>{`${String(b.hour).padStart(2, "0")}00: ${Math.round(b.total * 10) / 10} needed (Day ${Math.round(b.day * 10) / 10}, Eve ${Math.round(b.evening * 10) / 10}, Night ${Math.round(b.night * 10) / 10})`}</title>
+                        {hNight > 0 && (
+                          <rect
+                            x={x}
+                            y={yNight}
+                            width={8}
+                            height={hNight}
+                            className="is-night"
+                          />
+                        )}
+                        {hEve > 0 && (
+                          <rect
+                            x={x}
+                            y={yEve}
+                            width={8}
+                            height={hEve}
+                            className="is-evening"
+                          />
+                        )}
+                        {hDay > 0 && (
+                          <rect
+                            x={x}
+                            y={yDay}
+                            width={8}
+                            height={hDay}
+                            className="is-day"
+                          />
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+                <div className="wn-curve-axis" aria-hidden="true">
+                  <span>0700</span>
+                  <span>1300</span>
+                  <span>1900</span>
+                  <span>0100</span>
+                  <span>0700</span>
+                </div>
+              </div>
+            </section>
+          )}
           {failed.length > 0 && (
             <LoadError
               message={`${dayList(failed.map(({ day }) => day))} couldn't be loaded, so nothing can be saved yet. ${week[failed[0]!.day]?.error ?? ""}`}
@@ -351,30 +549,12 @@ export function WeeklyNeeds({
                     </button>
                   </>
                 ) : (
-                  <p>Click a number, then − or +. Or type a number.</p>
+                  <p>
+                    Click a number to step, type a digit, or drag the corner
+                    handle across weekdays to fill.
+                  </p>
                 )}
                 <div className="push cluster">
-                  <span className="wn-tools-state">
-                    {count
-                      ? `${plural(count, "change")} not saved`
-                      : outcome?.saved
-                        ? `Saved ${plural(outcome.saved, "change")}.`
-                        : ""}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-disabled={!count || saving}
-                    onClick={() => {
-                      if (!count || saving) return;
-                      setOutcome(null);
-                      setBlocked("");
-                      needs.putBack();
-                      announce("Every number is as it was last saved.");
-                    }}
-                  >
-                    Put back
-                  </button>
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -400,23 +580,32 @@ export function WeeklyNeeds({
                 }}
                 shifts={shiftsById}
                 active={active}
-                onActive={setActive}
+                onActive={(cell) => {
+                  setActive(cell);
+                  setCurveDay("active");
+                }}
                 onNumber={setNumber}
+                onFillRow={fillRow}
                 onOpen={(cell) => {
                   if (!saving) setPicking({ cell, startCount: 1 });
                 }}
                 locked={saving}
-                work={work}
               />
               {work && (
                 <HowItWorks label="Through the day in words">
-                  <ProfileList week={work} isShown={() => true} />
+                  <ProfileList
+                    week={work}
+                    orderedDays={orderedWeekdays}
+                    isShown={() => true}
+                  />
                 </HowItWorks>
               )}
             </>
           ) : (
             <div className="empty">
-              <p>No positions yet. Add the first one under More, Positions.</p>
+              <p>
+                No positions yet. Add the first one in the Positions tab above.
+              </p>
             </div>
           )}
         </>

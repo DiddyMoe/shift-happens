@@ -1,5 +1,7 @@
 import {
+  useEffect,
   useRef,
+  useState,
   type KeyboardEvent,
   type MouseEvent,
   type RefObject,
@@ -9,7 +11,6 @@ import { hoursText } from "../lib/duration";
 import type { Weekday } from "../lib/ipc";
 import type { Position } from "../lib/positionsCoverage";
 import { timeOfDayClass } from "../lib/timeOfDay";
-import { DayProfile } from "./DayProfiles";
 import {
   cellKey,
   cellTotal,
@@ -35,7 +36,7 @@ export interface DayTotals {
   readonly minutes: number;
 }
 
-/** Positions down, days across, one number in each cell. */
+/** Positions down, days across, one number in each cell, with weekday drag-fill. */
 export function NeedsGrid({
   gridRef,
   positions,
@@ -46,13 +47,13 @@ export function NeedsGrid({
   active,
   onActive,
   onNumber,
+  onFillRow,
   onOpen,
   locked,
-  work,
 }: {
   gridRef: RefObject<HTMLTableElement | null>;
   positions: readonly Position[];
-  /** The seven days, Sunday first. */
+  /** The seven days, workweek-start first. */
   days: readonly DayTotals[];
   linesAt: (day: Weekday, positionId: string) => readonly NeedLine[];
   /** The saved number of a changed cell, or null for one as saved. */
@@ -70,11 +71,14 @@ export function NeedsGrid({
     from: readonly NeedLine[],
     typedAt?: number,
   ) => void;
+  onFillRow?: (
+    positionId: string,
+    fromDay: Weekday,
+    targetDays: readonly Weekday[],
+  ) => void;
   onOpen: (cell: Cell) => void;
   /** While a save runs, numbers can be read but not changed. */
   locked: boolean;
-  /** People at work in each half hour of the week, or null if unknown. */
-  work: readonly number[] | null;
 }) {
   const typed = useRef<{
     key: string;
@@ -82,6 +86,41 @@ export function NeedsGrid({
     at: number;
     from: readonly NeedLine[];
   } | null>(null);
+  const [fillDrag, setFillDrag] = useState<{
+    positionId: string;
+    fromIdx: number;
+    toIdx: number;
+  } | null>(null);
+  const fillDragRef = useRef(fillDrag);
+  useEffect(() => {
+    fillDragRef.current = fillDrag;
+  }, [fillDrag]);
+
+  const isFillDragging = fillDrag !== null;
+  useEffect(() => {
+    if (!isFillDragging) return;
+    const finish = () => {
+      const cur = fillDragRef.current;
+      setFillDrag(null);
+      if (!cur || !onFillRow || cur.fromIdx === cur.toIdx) return;
+      const lo = Math.min(cur.fromIdx, cur.toIdx);
+      const hi = Math.max(cur.fromIdx, cur.toIdx);
+      const fromDay = days[cur.fromIdx]?.day;
+      if (!fromDay) return;
+      const targets = days
+        .slice(lo, hi + 1)
+        .filter((d) => !d.missing && d.day !== fromDay)
+        .map((d) => d.day);
+      if (targets.length > 0) onFillRow(cur.positionId, fromDay, targets);
+    };
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+    return () => {
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+    };
+  }, [isFillDragging, days, onFillRow]);
+
   const open = days.filter((day) => !day.missing).map(({ day }) => day);
   const incomplete = days.some((day) => day.missing === "Not loaded");
   // Tab stops at one cell: the last one used, or else the first.
@@ -91,7 +130,6 @@ export function NeedsGrid({
       : positions[0] && open[0]
         ? { positionId: positions[0].id, day: open[0] }
         : null;
-  const peak = work ? Math.max(...work) : 0;
 
   function focusCell(cell: Cell) {
     gridRef.current
@@ -242,12 +280,32 @@ export function NeedsGrid({
                       </small>
                     </span>
                   </th>
-                  {days.map(({ day, missing }) => {
+                  {days.map(({ day, missing }, dayIdx) => {
                     const cell = { day, positionId: position.id };
                     const isActive =
                       active?.day === day && active.positionId === position.id;
+                    const inFillPreview =
+                      fillDrag !== null &&
+                      fillDrag.positionId === position.id &&
+                      dayIdx >= Math.min(fillDrag.fromIdx, fillDrag.toIdx) &&
+                      dayIdx <= Math.max(fillDrag.fromIdx, fillDrag.toIdx) &&
+                      dayIdx !== fillDrag.fromIdx;
                     return (
-                      <td key={day} className={weekendClass(day)}>
+                      <td
+                        key={day}
+                        className={weekendClass(day)}
+                        onPointerEnter={() => {
+                          if (
+                            fillDrag &&
+                            fillDrag.positionId === position.id &&
+                            !missing
+                          ) {
+                            setFillDrag((cur) =>
+                              cur ? { ...cur, toIdx: dayIdx } : cur,
+                            );
+                          }
+                        }}
+                      >
                         {missing ? (
                           <span className="wn-missing">–</span>
                         ) : (
@@ -258,6 +316,7 @@ export function NeedsGrid({
                             before={savedTotal(cell)}
                             shifts={shifts}
                             isActive={isActive}
+                            isFillPreview={inFillPreview}
                             isStop={
                               stop?.day === day &&
                               stop.positionId === position.id
@@ -277,6 +336,16 @@ export function NeedsGrid({
                               // Back to the number, so it can be typed over.
                               focusCell(cell);
                             }}
+                            onStartFill={
+                              onFillRow && !locked
+                                ? () =>
+                                    setFillDrag({
+                                      positionId: position.id,
+                                      fromIdx: dayIdx,
+                                      toIdx: dayIdx,
+                                    })
+                                : undefined
+                            }
                           />
                         )}
                       </td>
@@ -288,22 +357,6 @@ export function NeedsGrid({
             })}
           </tbody>
           <tfoot>
-            <tr className="wn-through">
-              <th scope="row">
-                Through the day
-                <small>People at work, 0600 to 0600</small>
-              </th>
-              {days.map(({ day }) => (
-                <td key={day} className={weekendClass(day)}>
-                  {work ? (
-                    <DayProfile day={day} week={work} peak={peak} />
-                  ) : (
-                    "–"
-                  )}
-                </td>
-              ))}
-              <td />
-            </tr>
             <tr>
               <th scope="row">Shifts needed</th>
               {days.map(({ day, missing, shifts: count }) => (
@@ -347,12 +400,14 @@ function NeedCell({
   before,
   shifts,
   isActive,
+  isFillPreview,
   isStop,
   locked,
   onFocus,
   onKeyDown,
   onOpen,
   onStep,
+  onStartFill,
 }: {
   id: string;
   label: string;
@@ -360,12 +415,14 @@ function NeedCell({
   before: number | null;
   shifts: ShiftsById;
   isActive: boolean;
+  isFillPreview: boolean;
   isStop: boolean;
   locked: boolean;
   onFocus: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
   onOpen: () => void;
   onStep: (by: number) => void;
+  onStartFill?: (() => void) | undefined;
 }) {
   // − and + appear under the pointer when a press picks the cell, so the
   // second press of a double click can land on one.
@@ -387,6 +444,7 @@ function NeedCell({
     "wn-cell",
     tone && timeOfDayClass[tone],
     isActive && "is-active",
+    isFillPreview && "is-fill-preview",
     before !== null && "is-changed",
   ]
     .filter(Boolean)
@@ -433,6 +491,19 @@ function NeedCell({
         onDoubleClick={onOpen}
       >
         {total === 0 && !isActive ? "·" : total}
+        {lines.length > 1 && (
+          <span className="wn-split-pips" aria-hidden="true">
+            {lines.map((line) => {
+              const lineTone = shiftTimeOfDay(shifts.get(line.shiftId));
+              return (
+                <i
+                  key={line.shiftId}
+                  className={lineTone ? timeOfDayClass[lineTone] : undefined}
+                />
+              );
+            })}
+          </span>
+        )}
       </button>
       {isActive && (
         <button
@@ -445,6 +516,18 @@ function NeedCell({
         >
           +
         </button>
+      )}
+      {isActive && onStartFill && (
+        <span
+          role="presentation"
+          className="wn-fill-handle"
+          title="Drag across weekdays to copy this cell"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onStartFill();
+          }}
+        />
       )}
     </div>
   );

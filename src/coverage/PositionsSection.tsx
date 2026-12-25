@@ -64,7 +64,10 @@ export function PositionsSection({
   const [draft, setDraft] = useState<{
     row: Position | null;
     data: PositionData;
-  } | null>(null);
+  } | null>(() => {
+    const first = positions.find(isActive) ?? positions[0];
+    return first ? { row: first, data: positionData(first) } : null;
+  });
   // A fresh form for every opened or saved record.
   const [epoch, setEpoch] = useState(0);
   const [confirmation, setConfirmation] = useState<
@@ -564,7 +567,7 @@ function PositionForm({
         </div>
       </fieldset>
       <div className="form-actions">
-        {!archived && (
+        {!archived && !dirty && !row && (
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? "Saving…" : "Save position"}
           </button>

@@ -184,26 +184,50 @@ export function DateCoverage({
             ›
           </button>
         </div>
-        {!!query.data?.saved_dates.length && (
-          <label>
-            Saved exceptions
-            <select
-              value={query.data.saved_dates.includes(date) ? date : ""}
-              disabled={mutation.busy}
-              onChange={(e) => choose(e.target.value)}
-            >
-              <option disabled value="">
-                Choose a date
-              </option>
-              {query.data.saved_dates.map((value) => (
-                <option key={value} value={value}>
-                  {displayFriendlyDate(value)}
+        {!!query.data?.saved_dates.length &&
+          query.data.saved_dates.length > 8 && (
+            <label>
+              All exceptions ({query.data.saved_dates.length})
+              <select
+                value={query.data.saved_dates.includes(date) ? date : ""}
+                disabled={mutation.busy}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option disabled value="">
+                  Choose a date
                 </option>
-              ))}
-            </select>
-          </label>
-        )}
+                {query.data.saved_dates.map((value) => (
+                  <option key={value} value={value}>
+                    {displayFriendlyDate(value)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
       </div>
+      {!!query.data?.saved_dates.length && (
+        <div
+          className="pill-row wn-exception-chips"
+          role="group"
+          aria-label="Saved single-date exceptions"
+        >
+          <span className="fine-print" style={{ alignSelf: "center" }}>
+            Saved exceptions:
+          </span>
+          {query.data.saved_dates.slice(0, 8).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className="pill"
+              disabled={mutation.busy}
+              aria-pressed={value === date}
+              onClick={() => choose(value)}
+            >
+              {displayFriendlyDate(value)}
+            </button>
+          ))}
+        </div>
+      )}
       <RecordFeedback
         feedback={mutation.feedback}
         busy={mutation.busy}
@@ -553,28 +577,13 @@ function DayEditor({
       )}
       {noShifts && <p className="notice notice-error">{NO_SHIFTS}</p>}
       <div className="cluster">
-        {stale ? (
-          count > 0 && (
-            <button
-              className="btn btn-primary"
-              disabled={busy || !total}
-              onClick={() => setConfirm("outdated")}
-            >
-              Clear outdated counts only…
-            </button>
-          )
-        ) : (
+        {stale && count > 0 && (
           <button
             className="btn btn-primary"
-            disabled={busy || !edits.dirty || !valid || !total}
-            onClick={() => save(changes)}
+            disabled={busy || !total}
+            onClick={() => setConfirm("outdated")}
           >
-            Save for {displayFriendlyDate(day.date)}
-          </button>
-        )}
-        {edits.dirty && (
-          <button className="btn" disabled={busy} onClick={discard}>
-            Discard edits
+            Clear outdated counts only…
           </button>
         )}
         {!!saved && (
