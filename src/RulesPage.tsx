@@ -1,7 +1,6 @@
 import {
   Fragment,
   useEffect,
-  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -10,9 +9,11 @@ import {
   type SetStateAction,
 } from "react";
 import { Link } from "react-router";
+import { DirtyBar } from "./components/DirtyBar";
 import { useFocusAfterRender } from "./hooks/useFocusAfterRender";
 import { useLocalToday } from "./hooks/useLocalToday";
 import { useAnnouncement } from "./lib/announce";
+import { emitAppEvent } from "./lib/appEvents";
 import { sundayFirst, weekdayLabels, weekdayOffset } from "./lib/calendar";
 import { describeWarnings } from "./lib/errors";
 import {
@@ -36,6 +37,8 @@ import {
   payPeriodLine,
   restLine,
   runLine,
+  tooLong,
+  tooShort,
   weekLine,
   type PeriodCheck,
 } from "./rules/effects";
@@ -61,7 +64,9 @@ import {
   PublishEffect,
   RestEffect,
   RunsEffect,
+  TwoWeekBoundaryPreview,
 } from "./rules/RuleEffects";
+import { EffectPanel } from "./rules/EffectPanel";
 import { Stepper } from "./rules/Stepper";
 import { useCurrentRoster, type Roster } from "./rules/useCurrentRoster";
 import { usePeriodCheck } from "./rules/usePeriodCheck";
@@ -181,7 +186,6 @@ export function RulesPage({
    * part that is still in it, so setting the value cannot clear that part. */
   const [dateField, setDateField] = useState(0);
   const inFlight = useRef(false);
-  const saveButton = useRef<HTMLButtonElement>(null);
   const focusAfterRender = useFocusAfterRender();
 
   // ---------- The rules, saved and as they now stand ----------
@@ -191,6 +195,11 @@ export function RulesPage({
     drafts.get(key)?.text ?? ruleText(key, savedValue(key));
   const parse = (key: RuleKey) => parseRule(key, text(key));
   const open = openRules(rows, drafts);
+  const hasUnsaved = open.length > 0;
+  useEffect(() => {
+    emitAppEvent("setup-dirty", { key: "rules", dirty: hasUnsaved });
+    return () => emitAppEvent("setup-dirty", { key: "rules", dirty: false });
+  }, [hasUnsaved]);
   const invalid = open.filter((key) => !parse(key).ok);
   const conflicts = open.filter(
     (key) => drafts.get(key)!.revision !== rows.get(key)!.revision,
@@ -462,26 +471,6 @@ export function RulesPage({
     focusRule(firstFailed);
   }
 
-  const onSaveKey = useEffectEvent((event: KeyboardEvent) => {
-    if (
-      !(event.ctrlKey || event.metaKey) ||
-      event.altKey ||
-      event.shiftKey ||
-      event.key.toLowerCase() !== "s" ||
-      event.defaultPrevented ||
-      document.querySelector("dialog[open]") ||
-      !saveButton.current?.checkVisibility()
-    )
-      return;
-    event.preventDefault();
-    if (!event.repeat) saveButton.current.click();
-  });
-  useEffect(() => {
-    const listener = (event: KeyboardEvent) => onSaveKey(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
-
   // ---------- What a screen reader hears ----------
 
   const line = lastEdit && !invalid.includes(lastEdit) && effectLine(lastEdit);
@@ -740,7 +729,18 @@ export function RulesPage({
           today={today}
         />
       );
-    if (!roster || !counted)
+    if (!roster || !counted) {
+      if (group === "period" && policy.twoWeekAnchorDate) {
+        return (
+          <EffectPanel title="Two-week pay period calendar">
+            <TwoWeekBoundaryPreview anchorDate={policy.twoWeekAnchorDate} />
+            <p className="fine-print">
+              No current schedule yet. Once you create one, two-week hour checks
+              will appear here.
+            </p>
+          </EffectPanel>
+        );
+      }
       return (
         <NoEffect
           error={current.error}
@@ -748,6 +748,7 @@ export function RulesPage({
           retry={current.reload}
         />
       );
+    }
     switch (group) {
       case "publish":
         return null;
@@ -777,6 +778,9 @@ export function RulesPage({
             runs={counted.runs}
             limit={policy.maxConsecutiveWorkdays}
             savedLimit={savedPolicy.maxConsecutiveWorkdays}
+            onPick={(days) =>
+              edit(DAYS, ruleText(DAYS, { kind: "integer", value: days }), true)
+            }
           />
         );
       case "week":
@@ -801,6 +805,48 @@ export function RulesPage({
     }
   }
 
+  const bundleDiffs: {
+    key: RuleKey;
+    label: string;
+    before: string;
+    after: string;
+    impact?: string | undefined;
+  }[] = [];
+  for (const key of open) {
+    const parsed = parse(key);
+    if (!parsed.ok) continue;
+    const before = ruleWords(key, savedValue(key));
+    const after = ruleWords(key, parsed.value);
+    let impact: string | undefined;
+    if ((key === REST || key === REST_AFTER) && counted) {
+      const beforeShort = tooShort(
+        counted.rests[
+          savedPolicy.quickTurnaroundRuleEnabled ? "every" : "marked"
+        ],
+        savedPolicy.minimumRestMinutes,
+      ).length;
+      const afterShort = tooShort(rests, policy.minimumRestMinutes).length;
+      impact =
+        beforeShort === afterShort
+          ? `${afterShort} short rests (no change)`
+          : `Short rests: ${beforeShort} → ${afterShort}`;
+    } else if (key === DAYS && counted) {
+      const beforeLong = tooLong(
+        counted.runs,
+        savedPolicy.maxConsecutiveWorkdays,
+      ).length;
+      const afterLong = tooLong(
+        counted.runs,
+        policy.maxConsecutiveWorkdays,
+      ).length;
+      impact =
+        beforeLong === afterLong
+          ? `${afterLong} long stretches (no change)`
+          : `Long stretches: ${beforeLong} → ${afterLong}`;
+    }
+    bundleDiffs.push({ key, label: ruleNames[key], before, after, impact });
+  }
+
   return (
     <form
       className="rules"
@@ -818,29 +864,67 @@ export function RulesPage({
             {outcome?.text ??
               (open.length ? `${plural(open.length, "change")} not saved` : "")}
           </p>
-          <button
-            type="button"
-            className="btn"
-            aria-disabled={!open.length || saving}
-            onClick={putBack}
-          >
-            Put back
-          </button>
-          <button
-            ref={saveButton}
-            type="submit"
-            className="btn btn-primary"
-            aria-disabled={!open.length || saving}
-            title="Save (Ctrl+S)"
-          >
-            {saving ? "Saving…" : "Save"}
-          </button>
         </div>
       </header>
+      <DirtyBar
+        dirty={open.length > 0}
+        busy={saving}
+        saveLabel={
+          open.length === 1 ? "Save rule" : `Save ${open.length} rules`
+        }
+        onDiscard={putBack}
+      />
       <p className="rules-intro">
         Change a rule to see what it does to the current schedule. Nothing is
         saved until you press Save.
       </p>
+      {policy.twoWeekAnchorDate === null && (
+        <div className="notice notice-warn rules-top-anchor-warn">
+          <p style={{ margin: 0 }}>
+            <strong>Two-week pay-period anchor date is not set.</strong> Staff
+            with two-week minimums, maximums, or 2-week set schedules require it
+            before generating a schedule.
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setGroup("period");
+              focusRule(PERIOD);
+            }}
+          >
+            Set anchor date →
+          </button>
+        </div>
+      )}
+      {bundleDiffs.length > 0 && (
+        <section
+          className="rules-bundle-diff"
+          aria-label="Combined unsaved rule changes"
+        >
+          <div className="rules-bundle-head">
+            <strong>
+              Combined impact ({plural(bundleDiffs.length, "rule")} pending)
+            </strong>
+            <span className="fine-print">
+              Previewed against current schedule
+            </span>
+          </div>
+          <ul className="rules-bundle-list">
+            {bundleDiffs.map((item) => (
+              <li key={item.key}>
+                <span className="rules-bundle-name">{item.label}</span>
+                <span className="rules-bundle-change">
+                  {item.before} → <strong>{item.after}</strong>
+                </span>
+                {item.impact && (
+                  <span className="tag tag-warn">{item.impact}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="rules-body">
         {groups.flatMap(([key, content]) => {
           const row = (

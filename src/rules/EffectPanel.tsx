@@ -1,9 +1,11 @@
 import { useId, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 
 export interface EffectItem {
   readonly id: string;
   readonly name: string;
   readonly detail: string;
+  readonly to?: string;
 }
 
 const MOST = 5;
@@ -14,12 +16,23 @@ export function EffectList({ items }: { items: readonly EffectItem[] }) {
   return (
     <>
       <ul className="rules-effect-list">
-        {(all ? items : items.slice(0, MOST)).map(({ id, name, detail }) => (
-          <li key={id}>
-            <strong>{name}</strong>
-            <span>{detail}</span>
-          </li>
-        ))}
+        {(all ? items : items.slice(0, MOST)).map(
+          ({ id, name, detail, to }) => (
+            <li key={id}>
+              {to ? (
+                <Link className="rules-effect-link" to={to}>
+                  <strong>{name}</strong>
+                  <span>{detail}</span>
+                </Link>
+              ) : (
+                <>
+                  <strong>{name}</strong>
+                  <span>{detail}</span>
+                </>
+              )}
+            </li>
+          ),
+        )}
       </ul>
       {items.length > MOST && (
         <button

@@ -1,8 +1,16 @@
 import { Link } from "react-router";
+import type { CSSProperties } from "react";
 import { LoadError } from "../RecordControls";
+import { shortWeekdays } from "../lib/calendar";
 import { formatHours } from "../lib/duration";
 import { dayTitle } from "../lib/handoffWeeks";
-import type { Schedule } from "../lib/schedules";
+import {
+  addLocalDays,
+  formatLocalDate,
+  localWeekday,
+  parseLocalDate,
+} from "../lib/localDate";
+import { scheduleHref, type Schedule } from "../lib/schedules";
 import type { SchedulingPolicy } from "../lib/schedulingPolicy";
 import { plural } from "../lib/text";
 import {
@@ -71,11 +79,17 @@ function limitNotes(roster: Roster) {
   return notes;
 }
 
-const restItem = (rest: Rest): EffectItem => ({
-  id: `${rest.person.id}:${rest.next.actual_start_datetime}`,
-  name: rest.person.name,
-  detail: restText(rest),
-});
+const personHref = (scheduleId: string, personName: string) =>
+  `/?id=${encodeURIComponent(scheduleId)}&q=${encodeURIComponent(personName)}`;
+
+const restItem =
+  (scheduleId: string) =>
+  (rest: Rest): EffectItem => ({
+    id: `${rest.person.id}:${rest.next.actual_start_datetime}`,
+    name: rest.person.name,
+    detail: restText(rest),
+    to: personHref(scheduleId, rest.person.name),
+  });
 
 export function RestEffect({
   roster,
@@ -136,12 +150,14 @@ export function RestEffect({
         />
       )}
       {short.length > 0 ? (
-        <EffectList items={short.map(restItem)} />
+        <EffectList items={short.map(restItem(roster.schedule.id))} />
       ) : (
         rests.length > 0 && (
           <>
             <h3>The shortest now</h3>
-            <EffectList items={rests.slice(0, NEAREST).map(restItem)} />
+            <EffectList
+              items={rests.slice(0, NEAREST).map(restItem(roster.schedule.id))}
+            />
           </>
         )
       )}
@@ -149,22 +165,83 @@ export function RestEffect({
   );
 }
 
-const runItem = (run: Run): EffectItem => ({
-  id: `${run.person.id}:${run.start}`,
-  name: run.person.name,
-  detail: runText(run),
-});
+const runItem =
+  (scheduleId: string) =>
+  (run: Run): EffectItem => ({
+    id: `${run.person.id}:${run.start}`,
+    name: run.person.name,
+    detail: runText(run),
+    to: personHref(scheduleId, run.person.name),
+  });
+
+function RunsChart({
+  runs,
+  limit,
+  onPick,
+}: {
+  runs: readonly Run[];
+  limit: number;
+  onPick: (days: number) => void;
+}) {
+  const first =
+    limit >= 3 && limit <= 9 ? 3 : Math.min(25, Math.max(1, limit - 3));
+  const countCols = 7;
+  const columns = Array.from({ length: countCols }, (_, i) => {
+    const days = first + i;
+    return { days, count: runs.filter((run) => run.days > days).length };
+  });
+  const most = Math.max(1, ...columns.map(({ count }) => count));
+  return (
+    <figure className="rules-chart">
+      <figcaption>Stretches longer than each number of days</figcaption>
+      <div
+        className="rules-chart-plot"
+        style={
+          {
+            "--rule-at": limit - first,
+            "--columns": countCols,
+          } as CSSProperties
+        }
+      >
+        <div className="rules-chart-rule" aria-hidden="true">
+          <span>{limit} d</span>
+        </div>
+        {columns.map(({ days, count }) => (
+          <button
+            key={days}
+            type="button"
+            className="rules-chart-column"
+            aria-pressed={days === limit}
+            aria-label={`Set limit to ${plural(days, "day")}. ${count === 1 ? "1 stretch is" : `${count} stretches are`} longer.`}
+            onClick={() => onPick(days)}
+          >
+            <span className="rules-chart-area">
+              <span className="rules-chart-count">{count}</span>
+              <span
+                className="rules-chart-bar"
+                style={{ height: `${(count / most) * 84}%` }}
+              />
+            </span>
+            <span className="rules-chart-label">{days} d</span>
+          </button>
+        ))}
+      </div>
+    </figure>
+  );
+}
 
 export function RunsEffect({
   roster,
   runs,
   limit,
   savedLimit,
+  onPick,
 }: {
   roster: Roster;
   runs: readonly Run[];
   limit: number;
   savedLimit: number;
+  onPick: (days: number) => void;
 }) {
   const long = tooLong(runs, limit);
   const before = tooLong(runs, savedLimit).length;
@@ -190,13 +267,18 @@ export function RunsEffect({
           }.`}
         </p>
       )}
+      {runs.length > 0 && (
+        <RunsChart runs={runs} limit={limit} onPick={onPick} />
+      )}
       {long.length > 0 ? (
-        <EffectList items={long.map(runItem)} />
+        <EffectList items={long.map(runItem(roster.schedule.id))} />
       ) : (
         runs.length > 0 && (
           <>
             <h3>The longest now</h3>
-            <EffectList items={runs.slice(0, NEAREST).map(runItem)} />
+            <EffectList
+              items={runs.slice(0, NEAREST).map(runItem(roster.schedule.id))}
+            />
           </>
         )
       )}
@@ -255,6 +337,7 @@ export function PublishEffect({
               id: schedule.id,
               name: `${periodLabel(periodOf(schedule))}${name ? `, ${name}` : ""}`,
               detail: `${head}. ${sub}.`,
+              to: scheduleHref(schedule.id),
             };
           })}
         />
@@ -339,16 +422,77 @@ export function HoursEffect({
             : `Your rule today is ${savedRule}. ${headline(counted(saved))} with it.`}
         </p>
       )}
+      {!week && policy.twoWeekAnchorDate && (
+        <TwoWeekBoundaryPreview anchorDate={policy.twoWeekAnchorDate} />
+      )}
       {found.length > 0 && (
         <EffectList
-          items={found.map(({ id, person, text }) => ({
-            id,
-            name: roster.name(person),
-            detail: text,
-          }))}
+          items={found.map(({ id, person, text }) => {
+            const name = roster.name(person);
+            return {
+              id,
+              name,
+              detail: text,
+              to: personHref(roster.schedule.id, name),
+            };
+          })}
         />
       )}
     </EffectPanel>
+  );
+}
+
+/** Visual 28-day mini-calendar showing Pay Period 1 vs Pay Period 2 blocks around the anchor date. */
+export function TwoWeekBoundaryPreview({ anchorDate }: { anchorDate: string }) {
+  const parsed = parseLocalDate(anchorDate);
+  if (!parsed.ok) return null;
+  const days = Array.from({ length: 28 }, (_, i) => {
+    const next = addLocalDays(parsed.value, i);
+    if (!next.ok) return null;
+    const iso = formatLocalDate(next.value);
+    return {
+      iso,
+      dayNum: Number(iso.slice(8)),
+      period: i < 14 ? 1 : 2,
+      isStart: i === 0 || i === 14,
+    };
+  }).filter((d): d is NonNullable<typeof d> => d !== null);
+  if (days.length < 28) return null;
+  const startDow = localWeekday(parsed.value);
+  const headers = [
+    ...shortWeekdays.slice(startDow),
+    ...shortWeekdays.slice(0, startDow),
+  ];
+  return (
+    <div
+      className="rules-period-cal"
+      role="region"
+      aria-label="Two-week pay period boundary preview"
+    >
+      <div className="rules-period-cal-head">
+        <strong>Pay-period boundary preview</strong>
+        <span className="fine-print">
+          P1: {dayTitle(days[0]!.iso)}–{dayTitle(days[13]!.iso)} · P2:{" "}
+          {dayTitle(days[14]!.iso)}–{dayTitle(days[27]!.iso)}
+        </span>
+      </div>
+      <div className="rules-period-grid" aria-hidden="true">
+        {headers.map((h, i) => (
+          <span key={`${h}-${i}`} className="rules-period-dow">
+            {h}
+          </span>
+        ))}
+        {days.map((d) => (
+          <span
+            key={d.iso}
+            className={`rules-period-day is-p${d.period}${d.isStart ? " is-anchor" : ""}`}
+            title={`${dayTitle(d.iso)} (Period ${d.period})`}
+          >
+            {d.dayNum}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
