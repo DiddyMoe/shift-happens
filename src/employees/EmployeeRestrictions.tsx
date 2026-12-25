@@ -88,9 +88,13 @@ const SUB_TABS: readonly SubTab[] = ["times", "templates", "positions"];
 export function EmployeeRestrictions({
   employee,
   edits,
+  workweekStart = "sunday",
+  hideMatrix = false,
 }: {
   employee: Employee;
   edits: DraftSwitch;
+  workweekStart?: Weekday;
+  hideMatrix?: boolean;
 }) {
   const [subTab, setSubTab] = useState<SubTab>("times");
   const [filter, setFilter] = useState<RecordFilter>("current");
@@ -401,6 +405,12 @@ export function EmployeeRestrictions({
     );
   }
 
+  const startIdx = sundayFirst.indexOf(workweekStart);
+  const orderedDays = Array.from(
+    { length: 7 },
+    (_, i) => sundayFirst[(startIdx + i) % 7]!,
+  );
+
   // Schedulable capacity for the live matrix meter. A partly blocked slot
   // isn't an open slot, but its day still has a shift to give, so a short
   // block doesn't set off the capacity warning.
@@ -512,7 +522,28 @@ export function EmployeeRestrictions({
             {templates.error && (
               <LoadError message={templates.error} onRetry={templates.reload} />
             )}
-            {matrixReady && (
+            {matrixReady && hideMatrix && (
+              <div className="person-parts-summary">
+                <span className={`tag${capacityTight ? " tag-warn" : ""}`}>
+                  {openDayCount}/7 days open · {openSlotCount}/21 parts
+                </span>
+                <span className="fine-print">
+                  Use <strong>Paint blocks</strong> on the usual week grid above
+                  for 1-click day or shift blocks, or add exact clock ranges
+                  below.
+                </span>
+                {capacityTight && (
+                  <p className="notice notice-warn">
+                    Only {openDayCount} open{" "}
+                    {openDayCount === 1 ? "day is" : "days are"} left, about{" "}
+                    {formatHours(estimatedCapacityMinutes)} a week. That may be
+                    too few for {employee.display_name}’s weekly minimum of{" "}
+                    {formatHours(targetWeeklyMinutes)}.
+                  </p>
+                )}
+              </div>
+            )}
+            {matrixReady && !hideMatrix && (
               <div className="person-parts-card">
                 <div className="person-parts-top">
                   <div>
@@ -531,7 +562,7 @@ export function EmployeeRestrictions({
                   aria-label="Weekly shift restrictions"
                 >
                   <div className="person-parts-head" aria-hidden="true" />
-                  {sundayFirst.map((day) => (
+                  {orderedDays.map((day) => (
                     <button
                       key={day}
                       type="button"
@@ -559,7 +590,7 @@ export function EmployeeRestrictions({
                           {band.start}–{band.end}
                         </small>
                       </button>
-                      {sundayFirst.map((day) => {
+                      {orderedDays.map((day) => {
                         const { state, own, wide, blockedBy, stillBlocked } =
                           cellFor(day, band);
                         const ownBlock = !wide

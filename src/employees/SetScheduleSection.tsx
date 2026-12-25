@@ -6,9 +6,10 @@ import { useRecordMutation } from "../hooks/useRecordMutation";
 import { DirtyBar } from "../components/DirtyBar";
 import { LoadError, RecordFeedback } from "../RecordControls";
 import { useAnnouncement } from "../lib/announce";
-import { shortWeekdays, weekdayNames } from "../lib/calendar";
+import { shortWeekdays, sundayFirst, weekdayNames } from "../lib/calendar";
 import { formatHours } from "../lib/duration";
 import type { Employee } from "../lib/employees";
+import type { Weekday } from "../lib/ipc";
 import { focusNearestHeading } from "../lib/focusNearestHeading";
 import { isActive, statusSuffix } from "../lib/records";
 import {
@@ -36,9 +37,11 @@ const templateOptionLabel = (t: ShiftTemplate) =>
 export function SetScheduleSection({
   employee,
   edits,
+  workweekStart = "sunday",
 }: {
   employee: Employee;
   edits: DraftSwitch;
+  workweekStart?: Weekday;
 }) {
   const saved = useCommandQuery(employee.id, () => getSetSchedule(employee.id));
   const templates = useCommandQuery("all", () => listShiftTemplates("all"));
@@ -112,6 +115,7 @@ export function SetScheduleSection({
           saved={schedule}
           templates={templates.data}
           usage={usage.data}
+          workweekStart={workweekStart}
           edits={edits}
           // Stay busy until the saved revision has been read back.
           busy={mutation.busy || saved.loading}
@@ -161,6 +165,7 @@ function SetScheduleForm({
   saved,
   templates,
   usage,
+  workweekStart,
   edits,
   busy,
   onSave,
@@ -171,6 +176,7 @@ function SetScheduleForm({
   saved: SetSchedule;
   templates: readonly ShiftTemplate[];
   usage: WeeklyUsage["shifts"];
+  workweekStart: Weekday;
   edits: DraftSwitch;
   busy: boolean;
   onSave: (draft: Draft) => void;
@@ -453,7 +459,11 @@ function SetScheduleForm({
                 </span>
               </legend>
               <div className="set-schedule-strip">
-                {weekdayNames.map((name, weekday) => {
+                {Array.from(
+                  { length: 7 },
+                  (_, i) => (sundayFirst.indexOf(workweekStart) + i) % 7,
+                ).map((weekday) => {
+                  const name = weekdayNames[weekday]!;
                   const day = week * 7 + weekday;
                   const current = draft.days[day] ?? null;
                   const chosen = current ? (byId.get(current) ?? null) : null;

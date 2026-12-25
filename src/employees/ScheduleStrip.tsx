@@ -7,6 +7,14 @@ import {
   type PtoEntry,
 } from "../lib/availabilityPto";
 import { positionLabel, positionWithSlot, shiftClock } from "../lib/board";
+import {
+  shortMonths,
+  shortWeekdays,
+  sundayFirst,
+  weekdayOffset,
+} from "../lib/calendar";
+import type { Weekday } from "../lib/ipc";
+import { parseLocalDate } from "../lib/localDate";
 import { scheduleHref, type Assignment, type Schedule } from "../lib/schedules";
 import { timeOfDayClass, timeOfDayOf } from "../lib/timeOfDay";
 import { scheduleDays } from "./scheduleStats";
@@ -62,11 +70,13 @@ export function ScheduleStrip({
   schedule,
   shifts,
   timeOff,
+  workweekStart = "sunday",
 }: {
   schedule: Schedule;
   /** Null while the shifts are not known. */
   shifts: readonly Assignment[] | null;
   timeOff: TimeOff | null;
+  workweekStart?: Weekday;
 }) {
   const days = useMemo(() => {
     const byDate = new Map<string, Assignment[]>();
@@ -106,56 +116,92 @@ export function ScheduleStrip({
     rows[next]?.focus();
   }
 
+  const startIdx = sundayFirst.indexOf(workweekStart);
+  const orderedWeekdays = useMemo(
+    () => [
+      ...shortWeekdays.slice(startIdx),
+      ...shortWeekdays.slice(0, startIdx),
+    ],
+    [startIdx],
+  );
+  const firstParsed = days[0] ? parseLocalDate(days[0].date) : null;
+  const leadingBlanks = firstParsed?.ok
+    ? weekdayOffset(firstParsed.value, workweekStart)
+    : 0;
+
   return (
-    <ol
-      className="person-days"
-      aria-label="Each day of the schedule"
-      onKeyDown={onKeyDown}
-    >
-      {days.map(({ date, shifts: worked, away }) => {
-        const first = worked[0];
-        const words = [
-          dayText(date),
-          ...worked.map(
-            (shift) => `${positionWithSlot(shift)} ${shiftClock(shift)}`,
-          ),
-          ...(away ? [away.text] : []),
-          ...(first || away || !shifts ? [] : ["no shift"]),
-        ].join(", ");
-        const number = (
-          <span className="person-day-number" aria-hidden="true">
-            {Number(date.slice(8))}
-          </span>
-        );
-        return (
-          <li key={date}>
-            {first ? (
-              <Link
-                to={`${scheduleHref(schedule.id)}&assignment=${encodeURIComponent(first.id)}`}
-                className={`person-day is-worked ${timeOfDayClass[timeOfDayOf(first)]}`}
-                title={words}
-                aria-label={words}
-                tabIndex={date === stop ? 0 : -1}
-                onFocus={() => setCurrent(date)}
-              >
-                {number}
-                <b>
-                  {positionLabel(first)}
-                  {worked.length > 1 ? ` +${worked.length - 1}` : ""}
-                </b>
-              </Link>
-            ) : (
-              <span
-                className={`person-day${away?.hatch ? ` ${away.hatch}` : ""}`}
-                title={words}
-              >
-                {number}
-                <span className="visually-hidden">{words}</span>
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ol>
+    <div className="person-days-wrap">
+      <div className="person-days-head" aria-hidden="true">
+        {orderedWeekdays.map((wd) => (
+          <span key={wd}>{wd}</span>
+        ))}
+      </div>
+      <ol
+        className="person-days"
+        aria-label="Each day of the schedule"
+        onKeyDown={onKeyDown}
+      >
+        {Array.from({ length: leadingBlanks }, (_, idx) => (
+          <li
+            key={`pad-${idx}`}
+            className="person-day-pad"
+            aria-hidden="true"
+          />
+        ))}
+        {days.map(({ date, shifts: worked, away }, idx) => {
+          const first = worked[0];
+          const dayNum = Number(date.slice(8));
+          const monthIdx = Number(date.slice(5, 7)) - 1;
+          const prevMonth = idx > 0 ? days[idx - 1]!.date.slice(0, 7) : null;
+          const isMonthBoundary = idx === 0 || date.slice(0, 7) !== prevMonth;
+          const words = [
+            dayText(date),
+            ...worked.map(
+              (shift) => `${positionWithSlot(shift)} ${shiftClock(shift)}`,
+            ),
+            ...(away ? [away.text] : []),
+            ...(first || away || !shifts ? [] : ["no shift"]),
+          ].join(", ");
+          const number = (
+            <span
+              className={`person-day-number${isMonthBoundary ? " is-month-start" : ""}`}
+              aria-hidden="true"
+            >
+              {isMonthBoundary
+                ? `${shortMonths[monthIdx] ?? ""} ${dayNum}`
+                : dayNum}
+            </span>
+          );
+          return (
+            <li key={date}>
+              {first ? (
+                <Link
+                  to={`${scheduleHref(schedule.id)}&assignment=${encodeURIComponent(first.id)}`}
+                  className={`person-day is-worked ${timeOfDayClass[timeOfDayOf(first)]}`}
+                  title={words}
+                  aria-label={words}
+                  tabIndex={date === stop ? 0 : -1}
+                  onFocus={() => setCurrent(date)}
+                >
+                  {number}
+                  <b>
+                    {positionLabel(first)}
+                    {worked.length > 1 ? ` +${worked.length - 1}` : ""}
+                  </b>
+                </Link>
+              ) : (
+                <span
+                  className={`person-day${away?.hatch ? ` ${away.hatch}` : ""}`}
+                  title={words}
+                >
+                  {number}
+                  <span className="visually-hidden">{words}</span>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }

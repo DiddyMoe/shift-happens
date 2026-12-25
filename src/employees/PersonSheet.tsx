@@ -25,13 +25,18 @@ import { loadSchedulingEntries, upcomingEntries } from "../lib/availabilityPto";
 import { weekSpanLabel } from "../lib/board";
 import { formatHours } from "../lib/duration";
 import {
+  archiveRestriction,
+  createRestriction,
   employeeData,
   getEmployee,
   listRestrictions,
+  restrictionData,
   updateEmployee,
+  updateRestriction,
   type Employee,
   type EmployeeData,
 } from "../lib/employees";
+import type { Weekday } from "../lib/ipc";
 import { isActive } from "../lib/records";
 import {
   listEmployeeAssignments,
@@ -73,6 +78,17 @@ import {
 } from "./sentences";
 import { SetScheduleSection } from "./SetScheduleSection";
 import { UsualWeek } from "./UsualWeek";
+import {
+  bandRule,
+  hoursRule,
+  matrixCell,
+  sameRule,
+  SHORT_DAY,
+  WHOLE_DAY,
+  type Band,
+  type Rule,
+} from "./restrictionWeek";
+import { weekdayLabels } from "../lib/calendar";
 
 type ListQuery<T> = ReturnType<typeof useCommandQuery<readonly T[]>>;
 
@@ -93,6 +109,7 @@ export function PersonSheet({
   minutes,
   templates,
   positions,
+  workweekStart = "sunday",
   opened,
   showShifts,
   edits,
@@ -116,6 +133,7 @@ export function PersonSheet({
   /** All of them, for the names in the facts. */
   templates: ListQuery<ShiftTemplate>;
   positions: ListQuery<Position>;
+  workweekStart?: Weekday;
   /** The fact a link asked for. */
   opened: Fact | null;
   showShifts: boolean;
@@ -142,6 +160,8 @@ export function PersonSheet({
   const [saved, setSaved] = useState<RecordFact | null>(null);
   const [allShifts, setAllShifts] = useState(showShifts);
   const mutation = useRecordMutation();
+  const weekMutation = useRecordMutation();
+  const quickMutation = useRecordMutation();
   const focusAfterRender = useFocusAfterRender();
   const editor = useRef<HTMLDivElement>(null);
   const shiftsPanel = useRef<HTMLElement>(null);
@@ -326,6 +346,148 @@ export function PersonSheet({
   const nextShift =
     shifts?.find((shift) => shift.schedule_date >= today) ?? shifts?.[0];
 
+  function toggleWholeRule(
+    rule: Rule,
+    removedLabel: string,
+    blockedLabel: string,
+  ) {
+    if (archived || weekMutation.busy || !rules.data) return;
+    const activeRules = rules.data.filter(isActive);
+    const existing = activeRules.find((r) => sameRule(r, rule));
+    const inactive = rules.data.find(
+      (r) => !isActive(r) && !r.archived_at && sameRule(r, rule),
+    );
+    if (existing) {
+      void weekMutation.run(
+        () =>
+          existing.notes
+            ? updateRestriction(existing, {
+                ...restrictionData(existing),
+                active_status: "inactive",
+              })
+            : archiveRestriction(existing),
+        {
+          success: removedLabel,
+          onSuccess: () => rules.reload(),
+        },
+      );
+      return;
+    }
+    void weekMutation.run(
+      () =>
+        inactive
+          ? updateRestriction(inactive, {
+              ...restrictionData(inactive),
+              active_status: "active",
+            })
+          : createRestriction(employee.id, {
+              ...rule,
+              active_status: "active",
+              notes: null,
+            }),
+      {
+        success: blockedLabel,
+        onSuccess: () => rules.reload(),
+      },
+    );
+  }
+
+  function toggleUsualWeekDay(weekday: Weekday) {
+    toggleWholeRule(
+      hoursRule(weekday, WHOLE_DAY),
+      `Allowed all of ${weekdayLabels[weekday]}.`,
+      `Blocked all of ${weekdayLabels[weekday]}.`,
+    );
+  }
+
+  function toggleUsualWeekBand(band: Band) {
+    toggleWholeRule(
+      bandRule(band),
+      `Allowed all ${band.label} shifts.`,
+      `Blocked all ${band.label} shifts.`,
+    );
+  }
+
+  const quickCaps = [
+    ["can_work_day_shift", "Day", "day shifts"],
+    ["can_work_evening_shift", "Eve", "evening shifts"],
+    ["can_work_night_shift", "Night", "night shifts"],
+    ["can_work_weekends", "Wknd", "weekends"],
+    ["can_work_holidays", "Hol", "holidays"],
+    ["can_work_ortho_or", "OR", "ORTHO & OR"],
+  ] as const;
+
+  function quickToggleCap(field: (typeof quickCaps)[number][0], noun: string) {
+    if (archived || busy || dirty || quickMutation.busy) return;
+    const nextVal = !record[field];
+    const nextData: EmployeeData = { ...record, [field]: nextVal };
+    setSaved("works");
+    void quickMutation.run(() => updateEmployee(employee, nextData), {
+      success: `${nextVal ? "Enabled" : "Disabled"} ${noun}.`,
+      onSuccess: onEmployee,
+    });
+  }
+
+  function toggleUsualWeekCell(weekday: Weekday, band: Band) {
+    if (archived || weekMutation.busy || !rules.data) return;
+    const activeRules = rules.data.filter(isActive);
+    const cell = matrixCell(
+      activeRules,
+      templates.data?.filter(isActive) ?? [],
+      weekday,
+      band,
+    );
+    const rule = hoursRule(weekday, band);
+    const inactive = rules.data.find(
+      (r) => !isActive(r) && !r.archived_at && sameRule(r, rule),
+    );
+    const slot = `${SHORT_DAY[weekday]} ${band.name}`;
+    // Guard against silently deleting a whole-band or whole-day rule when
+    // toggling a single weekday cell.
+    if (cell.own && cell.wide) {
+      weekMutation.setFeedback({
+        message: `${slot} is blocked by a broader rule (${cell.blockedBy || "all-day or whole-band block"}). Edit it under “Never works” below.`,
+        stale: false,
+        failed: false,
+      });
+      return;
+    }
+    if (cell.own) {
+      const target = cell.own;
+      void weekMutation.run(
+        () =>
+          target.notes
+            ? updateRestriction(target, {
+                ...restrictionData(target),
+                active_status: "inactive",
+              })
+            : archiveRestriction(target),
+        {
+          success: `Allowed ${slot}.`,
+          onSuccess: () => rules.reload(),
+        },
+      );
+      return;
+    }
+    void weekMutation.run(
+      () =>
+        inactive
+          ? updateRestriction(inactive, {
+              ...restrictionData(inactive),
+              active_status: "active",
+            })
+          : createRestriction(employee.id, {
+              ...rule,
+              active_status: "active",
+              notes: null,
+            }),
+      {
+        success: `Blocked ${slot}.`,
+        onSuccess: () => rules.reload(),
+      },
+    );
+  }
+
   const changeButton = (fact: Fact) =>
     archived ? null : (
       <button
@@ -422,9 +584,18 @@ export function PersonSheet({
             tabIndex={-1}
           >
             {fact === "never" ? (
-              <EmployeeRestrictions employee={employee} edits={edits} />
+              <EmployeeRestrictions
+                employee={employee}
+                edits={edits}
+                workweekStart={workweekStart}
+                hideMatrix
+              />
             ) : (
-              <SetScheduleSection employee={employee} edits={edits} />
+              <SetScheduleSection
+                employee={employee}
+                edits={edits}
+                workweekStart={workweekStart}
+              />
             )}
             <div className="person-form-actions">
               <button
@@ -492,6 +663,14 @@ export function PersonSheet({
         shifts={shifts}
         rules={rules.data?.filter(isActive) ?? null}
         templates={templates.data?.filter(isActive) ?? []}
+        workweekStart={workweekStart}
+        busy={busy || weekMutation.busy}
+        feedback={weekMutation.feedback}
+        onClearFeedback={() => weekMutation.setFeedback(null)}
+        onOpenNeverWorks={archived ? undefined : () => show("never")}
+        onToggleCell={archived ? undefined : toggleUsualWeekCell}
+        onToggleDay={archived ? undefined : toggleUsualWeekDay}
+        onToggleBand={archived ? undefined : toggleUsualWeekBand}
         caption={
           schedule
             ? `shifts on each day, ${span}`
@@ -500,6 +679,7 @@ export function PersonSheet({
               : "what they can work"
         }
       />
+      <h3 className="person-section-head">Hours &amp; eligibility</h3>
       <dl className="person-facts">
         {recordFact(
           "hours",
@@ -515,10 +695,45 @@ export function PersonSheet({
             )}
           </>,
         )}
-        {recordFact("works", worksSentence(record))}
+        {recordFact(
+          "works",
+          <div className="person-works-inline">
+            <span>{worksSentence(record)}</span>
+            {!archived && (
+              <div
+                className="pill-row person-cap-pills"
+                role="group"
+                aria-label={`Quick eligibility toggles for ${label}`}
+              >
+                {quickCaps.map(([field, short, noun]) => (
+                  <button
+                    key={field}
+                    type="button"
+                    className="pill"
+                    aria-pressed={record[field]}
+                    disabled={busy || dirty || quickMutation.busy}
+                    title={`Toggle ${noun}`}
+                    onClick={() => quickToggleCap(field, noun)}
+                  >
+                    {short}
+                  </button>
+                ))}
+                {saved === "works" && (
+                  <SaveStatusPill
+                    dirty={false}
+                    feedback={quickMutation.feedback}
+                  />
+                )}
+              </div>
+            )}
+          </div>,
+        )}
         {recordFact("prefers", prefersSentence(record))}
         {recordFact("weekends", weekendSentence(record, today))}
         {recordFact("holidays", holidaySentence(record))}
+      </dl>
+      <h3 className="person-section-head">Rules, patterns &amp; time off</h3>
+      <dl className="person-facts">
         {panelFact(
           "never",
           blockedError ? (
@@ -583,6 +798,9 @@ export function PersonSheet({
       </dl>
       {schedule && (
         <>
+          <h3 className="person-section-head">
+            Current schedule &amp; profile
+          </h3>
           {assigned.error && (
             <LoadError message={assigned.error} onRetry={assigned.reload} />
           )}
@@ -593,9 +811,11 @@ export function PersonSheet({
             schedule={schedule}
             shifts={shifts}
             timeOff={timeOff.data}
+            workweekStart={workweekStart}
           />
         </>
       )}
+      {!schedule && <h3 className="person-section-head">Profile</h3>}
       <dl className="person-facts">
         {schedule && (
           <FactRow

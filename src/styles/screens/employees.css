@@ -129,6 +129,7 @@
     color: var(--ink-2);
   }
   .set-schedule {
+    container-type: inline-size;
     display: grid;
     gap: 12px;
     padding: 12px 14px 14px;
@@ -183,9 +184,9 @@
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 6px;
   }
-  @media (max-width: 1080px) {
+  @container (max-width: 680px) {
     .set-schedule-strip {
-      grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
     }
   }
   .set-day-card {
