@@ -115,6 +115,8 @@ struct Baseline {
 }
 #[derive(Default)]
 struct History {
+    // The state before the first retained edit moves when older edits expire.
+    base_id: Option<String>,
     entries: Vec<Entry>,
     cursor: usize,
     schedule_revision: i64,
@@ -136,6 +138,7 @@ pub struct Head {
 pub struct HistoryState {
     pub undo: Option<Head>,
     pub redo: Option<Head>,
+    pub step_ids: Vec<String>,
     pub undo_count: usize,
     pub redo_count: usize,
     pub unavailable: bool,
@@ -159,10 +162,12 @@ impl History {
     }
     /// Add the newest step, in place of any that were undone.
     fn push(&mut self, schedule: &Schedule, entry: Entry) {
+        self.base_id
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string());
         self.entries.truncate(self.cursor);
         self.entries.push(entry);
         if self.entries.len() > HISTORY_LIMIT {
-            self.entries.remove(0);
+            self.base_id = Some(self.entries.remove(0).id);
         }
         self.cursor = self.entries.len();
         self.schedule_revision = schedule.revision;
@@ -192,7 +197,10 @@ impl History {
             .position(|e| !e.do_without(Direction::Redo, employees, &mut opened))
             .unwrap_or(undone.len());
         self.entries.truncate(self.cursor + redos);
-        self.entries.drain(..first);
+        if first > 0 {
+            self.base_id = Some(self.entries[first - 1].id.clone());
+            self.entries.drain(..first);
+        }
         self.cursor -= first;
         self.forget_unused_rows();
     }
@@ -223,6 +231,12 @@ impl History {
         HistoryState {
             undo: self.head(Direction::Undo),
             redo: self.head(Direction::Redo),
+            step_ids: self
+                .base_id
+                .iter()
+                .chain(self.entries.iter().map(|e| &e.id))
+                .cloned()
+                .collect(),
             undo_count: self.cursor,
             redo_count: self.entries.len() - self.cursor,
             unavailable: false,
@@ -483,21 +497,22 @@ pub(crate) fn record_after_commit(
         history.forget_unused_rows();
     });
 }
-/// One step for a whole rebuild. Both lists hold the same shifts in one order.
+/// One step for a rebuild or snapshot. Both lists hold the same shifts in one order.
 pub(crate) fn record_rebuild_after_commit(
     schedule: &Schedule,
     before: &[Assignment],
     after: &[Assignment],
+    summary: Option<String>,
 ) {
     let mut changes = before.iter().zip(after).map(|(b, a)| Change::capture(b, a));
     let Some(primary) = changes.next() else {
         return;
     };
     let others: Vec<_> = changes.collect();
-    let summary = match (after, others.len()) {
+    let summary = summary.unwrap_or_else(|| match (after, others.len()) {
         ([only], _) => single_summary(ActionKind::Rebuild, only),
         (_, others) => format!("Rebuild {} shifts", others + 1),
-    };
+    });
     STORE.maintain(|data| {
         let history = data.entry(schedule.id.clone()).or_default();
         history.push(

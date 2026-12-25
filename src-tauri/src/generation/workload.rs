@@ -289,7 +289,7 @@ impl Workload {
     }
     /// Takes a selected slot out again, leaving every total and run as if it
     /// had never been selected.
-    pub(super) fn unselect(&mut self, slot: &PlannedSlot, index: usize) -> AppResult<()> {
+    pub(crate) fn unselect(&mut self, slot: &PlannedSlot, index: usize) -> AppResult<()> {
         self.intervals.remove(&(slot.interval.start(), index));
         // What the slot adds to the others is what they lose with it.
         for (place, change) in self.changes(slot, index).into_iter().enumerate() {

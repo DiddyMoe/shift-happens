@@ -619,6 +619,64 @@ impl Sources {
         })
     }
 
+    /// Apply the same manual eligibility checks as individual edits, without
+    /// reloading the roster for each shift. Skipped shifts keep their holder
+    /// and lock. Openings release their workload before replacements are tried.
+    pub(crate) fn plan_snapshot(
+        self,
+        schedule: &Schedule,
+        mut wanted: BTreeMap<String, Option<String>>,
+    ) -> AppResult<BTreeMap<String, Option<String>>> {
+        let mut review = self.build_review(schedule, false)?;
+        let mut targets = std::mem::take(&mut review.targets);
+        targets.retain(|&i| wanted.contains_key(&review.rows[i].id));
+        if targets.len() != wanted.len() {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                "A snapshot shift is no longer in this draft.",
+            ));
+        }
+        targets.sort_by_key(|&i| wanted[&review.rows[i].id].is_some());
+        for index in targets {
+            let row = &mut review.rows[index];
+            let id = row.id.clone();
+            let target = wanted[&id].as_deref();
+            if row.assigned_employee_id.as_deref() == target {
+                wanted.remove(&id);
+                continue;
+            }
+            let previous = row.assigned_employee_id.clone();
+            // The restore dialog explicitly confirms unlocking changed rows.
+            row.locked = false;
+            review.index = index;
+            let slot = &review.rules.slots[index];
+            if let Some(person) = &previous {
+                review
+                    .workloads
+                    .get_mut(person)
+                    .ok_or_else(arithmetic_error)?
+                    .unselect(slot, index)?;
+            }
+            let analysis = review.evaluate(target, "replace_assignment")?;
+            let accepted = !matches!(analysis.status, CandidateStatus::Blocked);
+            if let Some(person) = if accepted {
+                target
+            } else {
+                previous.as_deref()
+            } {
+                review
+                    .workloads
+                    .entry(person.to_owned())
+                    .or_default()
+                    .select(slot, index)?;
+            }
+            if !accepted {
+                wanted.remove(&id);
+            }
+        }
+        Ok(wanted)
+    }
+
     /// Check imported shifts one at a time in schedule order, as if a manager
     /// had entered each one. A shift a hard rule blocks is not counted towards
     /// the person's later shifts.

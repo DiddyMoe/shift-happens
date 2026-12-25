@@ -4,6 +4,7 @@ import { UndoIcon } from "../components/icons";
 import { useFocusAfterRender } from "../hooks/useFocusAfterRender";
 import { useAnnouncement } from "../lib/announce";
 import { isOpen, positionWithSlot } from "../lib/board";
+import { isTypingTarget } from "../lib/dialogFocus";
 import {
   exclusionLabels,
   rebuildReasonLabels,
@@ -12,10 +13,11 @@ import {
   type RebuildProblem,
   type RebuildResult,
 } from "../lib/generation";
+import { dayTitle } from "../lib/handoffWeeks";
+import { moveDate } from "../lib/localDate";
 import type { Assignment } from "../lib/schedules";
 import { plural } from "../lib/text";
 import { RecordFeedback } from "../RecordControls";
-import { dayTitle } from "../lib/handoffWeeks";
 import { BuildNotes } from "./BuildNotes";
 import type { DraftPlan } from "./useDraftPlan";
 
@@ -103,6 +105,7 @@ export function LockPanel({
   first,
   today,
   issuesHref,
+  onOpenIssues,
 }: {
   plan: DraftPlan;
   /** Set when the draft was built on this page. */
@@ -111,16 +114,29 @@ export function LockPanel({
   first: boolean;
   today: string;
   issuesHref: string;
+  onOpenIssues?: (() => void) | undefined;
 }) {
   const { roster, rebuilt, canUndo, feedback } = plan;
   const focusAfterRender = useFocusAfterRender();
   const [notesOpen, setNotesOpen] = useState(false);
+  const startDate = plan.detail?.schedule.start_date ?? "";
+  const week1End = startDate ? moveDate(startDate, 6) : "";
   const counts = useMemo(() => {
     const rows = roster?.rows ?? [];
     return {
       total: rows.length,
       open: rows.filter(isOpen).length,
       locked: rows.filter((row) => row.locked).length,
+      lockedRows: rows.filter((row) => row.locked),
+      unlockedNights: rows.filter(
+        (row) => !row.locked && !isOpen(row) && row.shift_night_snapshot,
+      ),
+      unlockedWeek1: week1End
+        ? rows.filter(
+            (row) =>
+              !row.locked && !isOpen(row) && row.schedule_date <= week1End,
+          )
+        : [],
       past: rows.filter((row) => !row.locked && row.schedule_date < today),
       // Not the open ones: locking those would keep them open.
       byHand: rows.filter(
@@ -131,7 +147,29 @@ export function LockPanel({
           row.assignment_source === "manual",
       ),
     };
-  }, [roster, today]);
+  }, [roster, today, week1End]);
+
+  // Support Ctrl+Z undo right inside the Draft Studio.
+  useEffect(() => {
+    if (!canUndo) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (
+        e.defaultPrevented ||
+        !e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        e.key.toLowerCase() !== "z" ||
+        isTypingTarget(e.target) ||
+        plan.busy
+      )
+        return;
+      e.preventDefault();
+      plan.takeBack();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canUndo, plan]);
   const byId = useMemo(
     () => new Map(roster?.rows.map((row) => [row.id, row])),
     [roster],
@@ -172,6 +210,10 @@ export function LockPanel({
     plan.lockAll(shifts);
     focusAfterRender(heading);
   }
+  function unlockAll(shifts: readonly Assignment[]) {
+    plan.unlockAll(shifts);
+    focusAfterRender(heading);
+  }
 
   function where(item: RebuildChange | RebuildProblem) {
     const shift = byId.get(item.assignment_id);
@@ -189,7 +231,52 @@ export function LockPanel({
           ? "No shifts locked"
           : `${plural(counts.locked, "shift")} locked`}
       </h2>
-      <p>Click a shift to keep it. Rebuilding changes only the rest.</p>
+      <p>
+        Click an assigned shift to lock it, or an open shift to see why it
+        stayed open.
+      </p>
+      <div
+        className="draft-bulk-locks"
+        role="group"
+        aria-label="Bulk lock tools"
+      >
+        {counts.unlockedNights.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-disabled={plan.busy}
+            onClick={() => {
+              if (!plan.busy) lockAll(counts.unlockedNights);
+            }}
+          >
+            Lock nights ({counts.unlockedNights.length})
+          </button>
+        )}
+        {counts.unlockedWeek1.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-disabled={plan.busy}
+            onClick={() => {
+              if (!plan.busy) lockAll(counts.unlockedWeek1);
+            }}
+          >
+            Lock Week 1 ({counts.unlockedWeek1.length})
+          </button>
+        )}
+        {counts.locked > 0 && (
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            aria-disabled={plan.busy}
+            onClick={() => {
+              if (!plan.busy) unlockAll(counts.lockedRows);
+            }}
+          >
+            Unlock all
+          </button>
+        )}
+      </div>
       <NotLocked
         shifts={counts.past}
         one="unlocked shift is before today"
@@ -258,15 +345,17 @@ export function LockPanel({
           <button
             type="button"
             className="btn btn-sm"
-            title={plan.undoes ? `Undo: ${plan.undoes}` : undefined}
-            aria-label={plan.undoes ? `Undo: ${plan.undoes}` : undefined}
+            title={
+              plan.undoes ? `Undo: ${plan.undoes} (Ctrl+Z)` : "Undo (Ctrl+Z)"
+            }
+            aria-label={plan.undoes ? `Undo: ${plan.undoes}` : "Undo"}
             aria-disabled={plan.busy}
             onClick={() => {
               if (plan.busy) return;
               plan.takeBack();
             }}
           >
-            Undo
+            Undo <kbd>Ctrl+Z</kbd>
           </button>
         )}
         {notes && notes.total_warning_count > 0 && (
@@ -350,6 +439,7 @@ export function LockPanel({
         <BuildNotes
           built={notes}
           issuesHref={issuesHref}
+          onOpenIssues={onOpenIssues}
           onClose={() => setNotesOpen(false)}
         />
       )}

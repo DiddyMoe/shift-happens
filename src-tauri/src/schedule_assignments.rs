@@ -780,7 +780,7 @@ pub(crate) enum AssignmentWriteIntent<'a> {
         lock_transition: bool,
     },
 }
-async fn employee_state(
+pub(crate) async fn employee_state(
     tx: &mut Transaction<'_, Sqlite>,
     target: EmployeeTarget,
     state: &mut AssignmentEditable,

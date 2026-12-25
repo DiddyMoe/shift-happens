@@ -1195,6 +1195,15 @@ with the finished roster in view, so locked shifts count on every date.
 - `rebuild_schedule` returns every changed shift with its reason, and the filled
   shifts that still break a rule, each with the person who holds it after the
   rebuild. One undo takes the whole rebuild back.
+- `restore_draft_snapshot` checks the draft revision and each proposed change
+  against current eligibility rules. Blocked shifts keep their holders and
+  locks. The remaining changes commit together and share one history entry.
+  Timeline pins reference the IDs of retained states, including the state
+  before the earliest edit.
+- A call-off can include an optional `call_off` interval on a single assignment
+  or a pair. The approved PTO and staffing change share a transaction. The end
+  is exclusive. A continuous absence can require partial days around a range
+  of whole days. Undo changes staffing only.
 
 `generation/ingredients.rs` adds up what goes into a new schedule before it is
 built: shifts and paid hours for each week, the staff's weekly minimums, night

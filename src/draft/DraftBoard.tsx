@@ -1,16 +1,22 @@
 import { useMemo, useRef, useState, type ComponentProps } from "react";
+import { Link } from "react-router";
 import { SearchIcon } from "../components/icons";
 import { useAsyncQuery } from "../hooks/useCommandQuery";
 import {
   assignmentsInRange,
+  boardShiftClock,
   dateSpanLabel,
   isOpen,
+  positionWithSlot,
   type AssignmentIndex,
 } from "../lib/board";
+import { rankCandidates, whyNot } from "../lib/candidateRanking";
+import { dayTitle } from "../lib/handoffWeeks";
 import { readCommandResult } from "../lib/ipc";
 import type { PeriodWeeks } from "../lib/periods";
 import { listPositions } from "../lib/positionsCoverage";
-import type { Assignment, Schedule } from "../lib/schedules";
+import { getCandidates } from "../lib/scheduleEditor";
+import { scheduleHref, type Assignment, type Schedule } from "../lib/schedules";
 import {
   computeStaffWindowMetrics,
   type SchedulingPolicy,
@@ -31,6 +37,7 @@ import { useNeighborShifts } from "../schedule/useNeighborShifts";
 import { useStableHandler } from "../schedule/useStableHandler";
 import { TimeLegend, WeekGrid, type BoardActions } from "../schedule/WeekGrid";
 import { WeekStrip } from "../schedule/WeekStrip";
+import { forgetUnkept } from "./unkeptDrafts";
 
 const noMoves: ComponentProps<typeof WeekGrid>["moves"] = [];
 const noIds: ReadonlySet<string> = new Set();
@@ -72,6 +79,42 @@ export function DraftBoard({
   const { start_date: start, end_date: end } = schedule;
   const [anchor, setAnchor] = useState(start);
   const [pickedId, setPickedId] = useState<string | null>(null);
+  const [inspectedOpenId, setInspectedOpenId] = useState<string | null>(null);
+  const inspectedOpen = useMemo(() => {
+    if (!inspectedOpenId) return null;
+    const found = roster.get(inspectedOpenId);
+    return found && isOpen(found) ? found : null;
+  }, [inspectedOpenId, roster]);
+
+  const openCheck = useAsyncQuery(
+    inspectedOpen
+      ? `draft-open:${schedule.id}:${schedule.revision}:${inspectedOpen.id}`
+      : null,
+    async () =>
+      readCommandResult(await getCandidates(schedule.id, inspectedOpen!.id)),
+  );
+  const openExplainer = useMemo(() => {
+    if (!inspectedOpen || !openCheck.data) return null;
+    const ranked = rankCandidates(
+      openCheck.data.candidates,
+      inspectedOpen,
+      roster,
+      policy,
+    );
+    const readyCount = ranked.filter((c) => c.tone === "ready").length;
+    const cautionCount = ranked.filter((c) => c.tone === "caution").length;
+    const reasonTotals = new Map<string, number>();
+    for (const c of ranked) {
+      if (c.tone === "ready") continue;
+      const reason = c.reasons[0]?.tag ?? whyNot(c);
+      reasonTotals.set(reason, (reasonTotals.get(reason) ?? 0) + 1);
+    }
+    const topReasons = [...reasonTotals.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4);
+    const sampleBlocked = ranked.slice(0, 4);
+    return { readyCount, cautionCount, topReasons, sampleBlocked };
+  }, [inspectedOpen, openCheck.data, roster, policy]);
   const neighbors = useMemo(
     () => neighboringSchedules(others, schedule),
     [others, schedule],
@@ -186,7 +229,12 @@ export function DraftBoard({
     },
   );
   const toggle = useStableHandler((shift: Assignment) => {
-    if (!busy) onToggle(shift);
+    if (busy) return;
+    if (isOpen(shift)) {
+      setInspectedOpenId((now) => (now === shift.id ? null : shift.id));
+      return;
+    }
+    onToggle(shift);
   });
   const actions = useMemo<BoardActions>(
     () => ({
@@ -235,11 +283,87 @@ export function DraftBoard({
           onRetry={overlay.reload}
         />
       )}
+      {inspectedOpen && (
+        <div className="draft-conflict-bar" role="status">
+          <div className="draft-conflict-head">
+            <div>
+              <strong>
+                Why {positionWithSlot(inspectedOpen)} (
+                {dayTitle(inspectedOpen.schedule_date)}{" "}
+                {boardShiftClock(inspectedOpen)}) is open
+              </strong>
+              {openCheck.loading && (
+                <span className="muted"> — Checking staff rules…</span>
+              )}
+              {openExplainer && (
+                <span className="fine-print">
+                  {" "}
+                  ·{" "}
+                  {openExplainer.readyCount > 0
+                    ? `${openExplainer.readyCount} clean staff free now`
+                    : openExplainer.cautionCount > 0
+                      ? `0 clean, ${openExplainer.cautionCount} available with a warning`
+                      : "All active staff are blocked or already working"}
+                </span>
+              )}
+            </div>
+            <div className="cluster">
+              <Link
+                className="btn btn-sm btn-primary"
+                to={`${scheduleHref(schedule.id)}&assignment=${encodeURIComponent(inspectedOpen.id)}`}
+                onClick={() => forgetUnkept(schedule.id)}
+              >
+                Open to fill / swap →
+              </Link>
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-disabled={busy}
+                onClick={() => {
+                  if (!busy) onToggle(inspectedOpen);
+                }}
+              >
+                {inspectedOpen.locked ? "Unlock open shift" : "Lock as open"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => setInspectedOpenId(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+          {openExplainer && openExplainer.topReasons.length > 0 && (
+            <div className="draft-conflict-tags">
+              {openExplainer.topReasons.map(([reason, count]) => (
+                <span key={reason} className="tag tag-warn">
+                  {reason} ({count})
+                </span>
+              ))}
+            </div>
+          )}
+          {openExplainer && openExplainer.sampleBlocked.length > 0 && (
+            <ul className="draft-conflict-list">
+              {openExplainer.sampleBlocked.map((c) => (
+                <li key={c.employeeId}>
+                  <b>{c.name}</b>:{" "}
+                  {c.tone === "ready"
+                    ? `Clean (${c.summary})`
+                    : c.tone === "caution"
+                      ? `Warning — ${c.summary}`
+                      : whyNot(c)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <WeekGrid
         wrapRef={wrapRef}
         keyboard={keyboard}
         label="Draft"
-        caption={`Draft for ${span}. ${roster.rows.filter(isOpen).length} open. Press a shift to lock or unlock it.`}
+        caption={`Draft for ${span}. ${roster.rows.filter(isOpen).length} open. Click an assigned shift to lock or unlock it, or click an open shift to inspect why it stayed open.`}
         corner={
           <label className="sb-find">
             <SearchIcon />

@@ -48,6 +48,8 @@ desktop_commands! {
 
     generate_schedule(generation::GenerateScheduleRequest) -> generation::GenerationResult
         => generation::generate_schedule [clock],
+    restore_draft_snapshot(crate::schedule_editor::SnapshotRequest) -> crate::schedule_editor::SnapshotResult
+        => crate::schedule_editor::restore_snapshot [clock],
     rebuild_schedule(generation::RebuildRequest) -> generation::RebuildResult
         => generation::rebuild_schedule [clock],
     preview_week_copy(crate::week_copy::Request) -> crate::week_copy::Preview

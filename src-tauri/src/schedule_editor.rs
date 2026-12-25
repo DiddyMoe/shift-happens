@@ -844,6 +844,92 @@ async fn replay_target<'a>(
     Ok((row, target))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotRequest {
+    schedule_id: String,
+    expected_schedule_revision: i64,
+    assignments: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Serialize)]
+pub struct SnapshotResult {
+    pub applied: usize,
+    pub skipped: usize,
+    pub history: HistoryState,
+}
+
+/// Restore the reviewed differences as one durable edit. The schedule
+/// revision protects the entire set, including locks confirmed in the UI.
+pub async fn restore_snapshot(
+    pool: &SqlitePool,
+    clock: &dyn MetadataClock,
+    request: SnapshotRequest,
+) -> AppResult<SnapshotResult> {
+    let total = request.assignments.len();
+    let limit = crate::generation_snapshot::ASSIGNMENT_LIMIT;
+    if total > limit {
+        return Err(crate::local_values::input_limit_error(
+            "assignments",
+            limit,
+            total,
+        ));
+    }
+    let (_guard, mut tx) = SCHEDULE_WRITES.begin(pool).await?;
+    let mut schedule = read_draft(
+        &mut tx,
+        &request.schedule_id,
+        request.expected_schedule_revision,
+    )
+    .await?;
+    editor_history::verify_live(&mut tx, &schedule).await?;
+    let sources = editor_analysis::load_roster(&mut tx, &schedule).await?;
+    let read = schedule.clone();
+    let changes = tauri::async_runtime::spawn_blocking(move || {
+        sources.plan_snapshot(&read, request.assignments)
+    })
+    .await
+    .map_err(|_| {
+        AppError::new(
+            ErrorCode::ConfigurationInvalid,
+            "Snapshot analysis could not complete.",
+        )
+    })??;
+    let applied = changes.len();
+    if applied == 0 {
+        tx.rollback().await?;
+    } else {
+        let ids: Vec<_> = changes.keys().map(String::as_str).collect();
+        let before = schedule_assignments::read_assignments(&mut tx, &schedule, &ids).await?;
+        let mut after = before.clone();
+        for (row, employee) in after.iter_mut().zip(changes.into_values()) {
+            let target = employee.map_or(EmployeeTarget::Open, EmployeeTarget::Assign);
+            schedule_assignments::employee_state(&mut tx, target, &mut row.editable).await?;
+            row.editable.locked = false;
+            row.editable.manually_edited = true;
+            row.editable.assignment_source = schedule_assignments::AssignmentSource::Manual;
+        }
+        schedule_assignments::write_rows(&mut tx, clock, &mut schedule, &mut after).await?;
+        let replaced = before
+            .iter()
+            .filter_map(|row| row.editable.assigned_employee_id.as_deref());
+        let gone = editor_history::gone_employees(&mut tx, replaced).await?;
+        tx.commit().await?;
+        editor_history::record_rebuild_after_commit(
+            &schedule,
+            &before,
+            &after,
+            Some("Restore draft snapshot".into()),
+        );
+        editor_history::do_without(&schedule.id, &gone);
+    }
+    Ok(SnapshotResult {
+        applied,
+        skipped: total - applied,
+        history: editor_history::state(&schedule.id),
+    })
+}
+
 /// Step back or forward through a rebuild. It puts back what was saved before,
 /// except for people who are gone, whose shifts stay open. It asks nothing and
 /// reports the shifts that break a rule by now.
@@ -859,11 +945,16 @@ async fn replay_rebuild(
     let before = schedule_assignments::read_assignments(&mut tx, &schedule, &ids).await?;
     let first = before.first().ok_or_else(stale_head)?;
     check_revision(&first.id, first.revision, expected_assignment_revision)?;
-    if before.iter().any(|row| row.editable.locked) {
-        return Err(AppError::new(
-            ErrorCode::AssignmentLocked,
-            "Unlock the shifts this rebuild changed, then try again.",
-        ));
+    // A snapshot can restore a lock on Undo. Redo may release that exact
+    // captured lock, but never one applied outside this history.
+    for (row, change) in before.iter().zip(entry.changes()) {
+        let expected = match direction {
+            Direction::Undo => &change.after,
+            Direction::Redo => &change.before,
+        };
+        if &row.editable != expected.state() {
+            return Err(stale_head());
+        }
     }
     let mut after = before.clone();
     for (row, change) in after.iter_mut().zip(entry.changes()) {

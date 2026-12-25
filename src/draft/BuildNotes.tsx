@@ -139,10 +139,12 @@ const PAGE = 50;
 export function BuildNotes({
   built,
   issuesHref,
+  onOpenIssues,
   onClose,
 }: {
   built: Built;
   issuesHref: string;
+  onOpenIssues?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -240,7 +242,7 @@ export function BuildNotes({
         )}
       </details>
       <div className="dialog-actions">
-        <Link className="btn" to={issuesHref}>
+        <Link className="btn" to={issuesHref} onClick={onOpenIssues}>
           Open the schedule check
         </Link>
         <button type="button" className="btn btn-primary" onClick={onClose}>

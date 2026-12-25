@@ -948,7 +948,7 @@ pub async fn rebuild_schedule(
             .filter_map(|row| row.editable.assigned_employee_id.as_deref());
         let gone = editor_history::gone_employees(&mut tx, replaced).await?;
         tx.commit().await?;
-        editor_history::record_rebuild_after_commit(&result.schedule, &before, &after);
+        editor_history::record_rebuild_after_commit(&result.schedule, &before, &after, None);
         editor_history::do_without(&schedule.id, &gone);
         result.history = editor_history::state(&schedule.id);
         result.diagnostics.elapsed_milliseconds = started.elapsed().as_millis();

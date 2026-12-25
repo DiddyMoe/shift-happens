@@ -74,11 +74,19 @@ export interface Head {
 export interface HistoryState {
   readonly undo: Head | null;
   readonly redo: Head | null;
+  /** The retained starting state followed by each edit in order. */
+  readonly step_ids: readonly string[];
   readonly undo_count: number;
   readonly redo_count: number;
   readonly unavailable: boolean;
 }
+export interface CallOffWindow {
+  readonly employee_id: string;
+  readonly start: string;
+  readonly end: string;
+}
 export interface ActionRequest {
+  readonly call_off?: CallOffWindow | undefined;
   readonly schedule_id: string;
   readonly assignment_id: string;
   readonly expected_assignment_revision: number;
@@ -184,6 +192,16 @@ function keepsFindings(outcome: EditorOutcome) {
   const kind = savedKind(outcome);
   return kind === "note" || kind === "lock" || kind === "unlock";
 }
+
+export const restoreDraftSnapshot = (request: {
+  schedule_id: string;
+  expected_schedule_revision: number;
+  assignments: Readonly<Record<string, string | null>>;
+}) =>
+  desktopInvoke<{ applied: number; skipped: number; history: HistoryState }>(
+    "restore_draft_snapshot",
+    { request },
+  );
 
 export const editAssignment = (request: ActionRequest) =>
   desktopInvoke<EditorOutcome>(

@@ -10,6 +10,7 @@ import { useOtherScreenChanges } from "../hooks/useOtherScreenChanges";
 import { useWindowDraft } from "../hooks/useWindowDraft";
 import { announce, useAnnouncement } from "../lib/announce";
 import type { AssignmentIndex } from "../lib/board";
+import { formatHours } from "../lib/duration";
 import { listEmployees } from "../lib/employees";
 import {
   commandOutcome,
@@ -57,6 +58,7 @@ import {
   startReason,
   validPeriod,
 } from "./draftText";
+import { computeDraftMetrics, type DraftSnapshot } from "./draftMetrics";
 import { LockPanel } from "./LockPanel";
 import {
   forgetUnkept,
@@ -246,6 +248,112 @@ export function DraftPage({
   const [asking, setAsking] = useStateOf<Asking | null>(shownId, null);
   const [customName, setCustomName] = useStateOf<string | null>(shownId, null);
   const [makeCurrent, setMakeCurrent] = useStateOf(shownId, true);
+  const [snapshots, setSnapshots] = useStateOf<readonly DraftSnapshot[]>(
+    shownId,
+    [],
+  );
+  const [compareId, setCompareId] = useStateOf<string | null>(shownId, null);
+  const [compareBy, setCompareBy] = useState<
+    "balanced" | "coverage" | "overtime" | "fairness"
+  >("balanced");
+  const [restoreConfirm, setRestoreConfirm] = useState<DraftSnapshot | null>(
+    null,
+  );
+  const [sideTab, setSideTab] = useState<"locks" | "readiness">("locks");
+  const liveMetrics = useMemo(
+    () =>
+      plan.roster
+        ? computeDraftMetrics(
+            plan.roster.rows,
+            plan.detail?.policy,
+            plan.roster.employeesById,
+          )
+        : null,
+    [plan.roster, plan.detail?.policy],
+  );
+  const activeSnapshot = useMemo(
+    () => snapshots.find((s) => s.id === compareId) ?? null,
+    [snapshots, compareId],
+  );
+  const snapshotDiffIds = useMemo(() => {
+    if (!activeSnapshot || !plan.roster) return null;
+    const diff = new Set<string>();
+    for (const row of plan.roster.rows) {
+      if (
+        activeSnapshot.assignmentsById.get(row.id) !== row.assigned_employee_id
+      ) {
+        diff.add(row.id);
+      }
+    }
+    return diff;
+  }, [activeSnapshot, plan.roster]);
+  const restoreStats = useMemo(() => {
+    if (!restoreConfirm || !plan.roster) return null;
+    let changed = 0;
+    let lockedToUnlock = 0;
+    for (const row of plan.roster.rows) {
+      if (!restoreConfirm.assignmentsById.has(row.id)) continue;
+      const wantedEmp = restoreConfirm.assignmentsById.get(row.id) ?? null;
+      const currentEmp = row.open_shift ? null : row.assigned_employee_id;
+      if (wantedEmp !== currentEmp) {
+        changed += 1;
+        if (row.locked) lockedToUnlock += 1;
+      }
+    }
+    return { changed, lockedToUnlock };
+  }, [restoreConfirm, plan.roster]);
+  function scoreScenario(m: {
+    openCount: number;
+    overtimeMinutes: number;
+    nightSpread: number;
+  }) {
+    const weights =
+      compareBy === "overtime"
+        ? { open: 10, ot: 4.5, spread: 4 }
+        : compareBy === "fairness"
+          ? { open: 10, ot: 2, spread: 12 }
+          : compareBy === "coverage"
+            ? { open: 18, ot: 1.5, spread: 3 }
+            : { open: 12, ot: 2.5, spread: 6 };
+    const penalty =
+      m.openCount * weights.open +
+      (m.overtimeMinutes / 60) * weights.ot +
+      m.nightSpread * weights.spread;
+    return Math.max(0, Math.round(100 - penalty));
+  }
+  const highlightedChanges = useMemo(() => {
+    if (!snapshotDiffIds || snapshotDiffIds.size === 0) return plan.changed;
+    const merged = new Set(plan.changed);
+    for (const id of snapshotDiffIds) merged.add(id);
+    return merged;
+  }, [plan.changed, snapshotDiffIds]);
+
+  function saveSnapshot() {
+    if (!plan.roster || snapshots.length >= 3) return;
+    const labels = ["Plan A", "Plan B", "Plan C"];
+    const used = new Set(snapshots.map((s) => s.label));
+    const label =
+      labels.find((l) => !used.has(l)) ?? `Plan ${snapshots.length + 1}`;
+    const metrics = computeDraftMetrics(
+      plan.roster.rows,
+      plan.detail?.policy,
+      plan.roster.employeesById,
+    );
+    const snap: DraftSnapshot = {
+      id: `${Date.now()}-${snapshots.length}`,
+      label,
+      ...metrics,
+      assignmentsById: new Map(
+        plan.roster.rows.map((r) => [r.id, r.assigned_employee_id]),
+      ),
+    };
+    setSnapshots([...snapshots, snap]);
+    setCompareId(snap.id);
+  }
+  function removeSnapshot(id: string) {
+    setSnapshots(snapshots.filter((s) => s.id !== id));
+    if (compareId === id) setCompareId(null);
+  }
   // Each save changes the draft's revision, so the draft can't be removed or
   // replaced before the last one.
   const held = doing !== null || plan.writing;
@@ -463,7 +571,7 @@ export function DraftPage({
         policy={plan.detail.policy}
         weeks={weeks}
         onWeeks={pages ? setChosenWeeks : undefined}
-        changed={plan.changed}
+        changed={highlightedChanges}
         today={today}
         busy={doing !== null || plan.rebuilding}
         onToggle={plan.toggle}
@@ -628,79 +736,261 @@ export function DraftPage({
           className={`draft-body is-w${weeks}${
             mode === "setup"
               ? " is-setup"
-              : mode === "ordinary"
-                ? " is-rebuild"
-                : ""
+              : mode === "fresh"
+                ? " is-fresh"
+                : mode === "ordinary"
+                  ? " is-rebuild"
+                  : ""
           }`}
         >
           <aside className="draft-side" ref={showOpenedLists}>
-            <div className="draft-in">
-              {mode === "ordinary" ? (
-                <p>
-                  The shifts stay as they are. Only who works them changes, and
-                  everything is saved as you go.
-                </p>
-              ) : (
-                <WhatGoesIn
-                  ready={ready}
-                  names={names}
-                  error={check.stale ? null : (check.data?.error ?? null)}
-                  message={check.error}
-                  loading={!ready && check.loading}
-                  checking={check.loading}
-                  onRetry={check.reload}
-                />
-              )}
-            </div>
-            {shown && !building && (
-              <div className="draft-do">
-                <LockPanel
-                  plan={plan}
-                  built={shownBuilt}
-                  first={
-                    mode === "fresh" &&
-                    !plan.rebuilt &&
-                    plan.detail?.history.undo_count === 0
-                  }
-                  today={today}
-                  issuesHref={`${scheduleHref(shown.id)}&open=issues`}
-                />
-                {mode === "fresh" && (
-                  <details ref={nameRef} className="draft-more draft-keep">
-                    <summary>Name and current schedule</summary>
-                    <RecordNameField
-                      label="Schedule name"
-                      value={name}
-                      onChange={(next) => {
-                        setFailure(null);
-                        setCustomName(next);
-                      }}
-                    />
-                    <div className="fluent-row">
-                      <div>
-                        <strong id="draft-current">
-                          Make this my current schedule
-                        </strong>
-                        <span className="fine-print">
-                          Opens it by default on the Schedule page.
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={makeCurrent}
-                        aria-labelledby="draft-current"
-                        className="fluent-switch"
-                        onClick={() => setMakeCurrent(!makeCurrent)}
-                      />
-                    </div>
-                  </details>
+            {shown && !building && mode === "fresh" && (
+              <div
+                className="segmented draft-side-tabs"
+                role="group"
+                aria-label="Draft workbench panel"
+              >
+                <button
+                  type="button"
+                  aria-pressed={sideTab === "locks"}
+                  onClick={() => setSideTab("locks")}
+                >
+                  Lock &amp; rebuild
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={sideTab === "readiness"}
+                  onClick={() => setSideTab("readiness")}
+                >
+                  Readiness
+                </button>
+              </div>
+            )}
+            {(mode === "setup" ||
+              mode === "ordinary" ||
+              building ||
+              sideTab === "readiness") && (
+              <div className="draft-in">
+                {mode === "ordinary" ? (
+                  <p>
+                    The shifts stay as they are. Only who works them changes,
+                    and everything is saved as you go.
+                  </p>
+                ) : (
+                  <WhatGoesIn
+                    ready={ready}
+                    names={names}
+                    error={check.stale ? null : (check.data?.error ?? null)}
+                    message={check.error}
+                    loading={!ready && check.loading}
+                    checking={check.loading}
+                    onRetry={check.reload}
+                  />
                 )}
               </div>
             )}
+            {shown &&
+              !building &&
+              (mode !== "fresh" || sideTab === "locks") && (
+                <div className="draft-do">
+                  <LockPanel
+                    plan={plan}
+                    built={shownBuilt}
+                    first={
+                      mode === "fresh" &&
+                      !plan.rebuilt &&
+                      plan.detail?.history.undo_count === 0
+                    }
+                    today={today}
+                    issuesHref={`${scheduleHref(shown.id)}&open=issues`}
+                    onOpenIssues={() => {
+                      if (shownId) forgetUnkept(shownId);
+                    }}
+                  />
+                  {mode === "fresh" && (
+                    <div className="draft-keep-box">
+                      <div className="fluent-row">
+                        <div>
+                          <strong id="draft-current">
+                            Make this my current schedule
+                          </strong>
+                          <span className="fine-print">
+                            Opens it by default on the Schedule page.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={makeCurrent}
+                          aria-labelledby="draft-current"
+                          className="fluent-switch"
+                          onClick={() => setMakeCurrent(!makeCurrent)}
+                        />
+                      </div>
+                      <details ref={nameRef} className="draft-more draft-keep">
+                        <summary>Rename schedule ({name})</summary>
+                        <RecordNameField
+                          label="Schedule name"
+                          value={name}
+                          onChange={(next) => {
+                            setFailure(null);
+                            setCustomName(next);
+                          }}
+                        />
+                      </details>
+                    </div>
+                  )}
+                </div>
+              )}
           </aside>
-          <div className="draft-main">{main}</div>
+          <div className="draft-main">
+            {shown && !building && !closed && liveMetrics && (
+              <div
+                className="draft-studio-bar"
+                role="region"
+                aria-label="Draft scenarios and live metrics"
+              >
+                <div className="draft-studio-group">
+                  <button
+                    type="button"
+                    className={`pill${compareId === null ? " is-selected" : ""}`}
+                    aria-pressed={compareId === null}
+                    onClick={() => setCompareId(null)}
+                  >
+                    Live ({scoreScenario(liveMetrics)}/100)
+                  </button>
+                  {snapshots.map((snap) => {
+                    const active = snap.id === compareId;
+                    return (
+                      <span key={snap.id} className="draft-snap-chip">
+                        <button
+                          type="button"
+                          className={`pill${active ? " is-selected" : ""}`}
+                          aria-pressed={active}
+                          onClick={() => setCompareId(active ? null : snap.id)}
+                        >
+                          {snap.label} ({scoreScenario(snap)}/100)
+                        </button>
+                        <button
+                          type="button"
+                          className="draft-snap-del"
+                          aria-label={`Remove ${snap.label}`}
+                          onClick={() => removeSnapshot(snap.id)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={snapshots.length >= 3 || plan.busy}
+                    onClick={saveSnapshot}
+                    title="Save a snapshot before rebuilding so you can compare and restore outcomes"
+                  >
+                    + Save snapshot ({snapshots.length}/3)
+                  </button>
+                </div>
+
+                <div className="draft-studio-metrics">
+                  <span className="draft-metric-chip">
+                    Open:{" "}
+                    <b>
+                      {activeSnapshot
+                        ? `${activeSnapshot.openCount} → ${liveMetrics.openCount}`
+                        : liveMetrics.openCount}
+                    </b>
+                  </span>
+                  <span className="draft-metric-chip">
+                    OT:{" "}
+                    <b>
+                      {activeSnapshot
+                        ? `${formatHours(activeSnapshot.overtimeMinutes)} → ${formatHours(liveMetrics.overtimeMinutes)}`
+                        : formatHours(liveMetrics.overtimeMinutes)}
+                    </b>
+                  </span>
+                  <span className="draft-metric-chip">
+                    Night spread:{" "}
+                    <b>
+                      {activeSnapshot
+                        ? `${activeSnapshot.nightSpread} → ${liveMetrics.nightSpread}`
+                        : liveMetrics.nightSpread}
+                    </b>
+                  </span>
+                  {activeSnapshot && snapshotDiffIds && (
+                    <span className="tag">
+                      {plural(
+                        snapshotDiffIds.size,
+                        "shift differs",
+                        "shifts differ",
+                      )}
+                    </span>
+                  )}
+                  {activeSnapshot &&
+                    snapshotDiffIds &&
+                    snapshotDiffIds.size > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={plan.busy}
+                        onClick={() => setRestoreConfirm(activeSnapshot)}
+                      >
+                        Restore {activeSnapshot.label}…
+                      </button>
+                    )}
+                </div>
+
+                <label className="draft-compare-by">
+                  <span>Compare scenarios by</span>
+                  <select
+                    aria-label="Compare scenarios by"
+                    value={compareBy}
+                    onChange={(e) =>
+                      setCompareBy(
+                        e.target.value as
+                          "balanced" | "coverage" | "overtime" | "fairness",
+                      )
+                    }
+                  >
+                    <option value="balanced">Balanced</option>
+                    <option value="coverage">Fill gaps</option>
+                    <option value="overtime">Low overtime</option>
+                    <option value="fairness">Fair nights</option>
+                  </select>
+                </label>
+              </div>
+            )}
+            {main}
+          </div>
         </div>
+      )}
+      {restoreConfirm && restoreStats && (
+        <Confirmation
+          title={`Restore ${restoreConfirm.label}?`}
+          confirmLabel={`Restore ${restoreConfirm.label}`}
+          busy={plan.busy}
+          onCancel={() => setRestoreConfirm(null)}
+          onConfirm={() => {
+            const snap = restoreConfirm;
+            setRestoreConfirm(null);
+            plan.restoreSnapshot(snap.label, snap.assignmentsById);
+          }}
+        >
+          <p>
+            This updates{" "}
+            <strong>{plural(restoreStats.changed, "shift")}</strong> to match{" "}
+            {restoreConfirm.label}
+            {restoreStats.lockedToUnlock > 0
+              ? ` and unlocks ${plural(restoreStats.lockedToUnlock, "locked shift")} that changed since that snapshot`
+              : ""}
+            .
+          </p>
+          <p className="fine-print">
+            Rule warnings on restored shifts are acknowledged automatically;
+            shifts blocked by current staff rules are skipped.
+          </p>
+        </Confirmation>
       )}
       {asking && shown && (
         <Confirmation

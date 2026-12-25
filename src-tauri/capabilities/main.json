@@ -42,6 +42,7 @@
     "allow-remove-schedule-shift",
     "allow-generate-schedule",
     "allow-rebuild-schedule",
+    "allow-restore-draft-snapshot",
     "allow-preview-week-copy",
     "allow-create-week-copy",
     "allow-read-schedule-workbook",

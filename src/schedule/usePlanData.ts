@@ -165,6 +165,7 @@ export function usePlanData(
             history: {
               undo: null,
               redo: null,
+              step_ids: [],
               undo_count: 0,
               redo_count: 0,
               unavailable: historyUnavailable ?? current.history.unavailable,

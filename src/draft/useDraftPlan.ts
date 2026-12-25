@@ -2,9 +2,11 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { AssignmentIndex } from "../lib/board";
 import { describeError } from "../lib/errors";
 import { rebuildSchedule, type RebuildResult } from "../lib/generation";
-import { unreachableResult } from "../lib/ipc";
+import { readCommandResult, unreachableResult } from "../lib/ipc";
 import { errorText } from "../lib/recordFeedback";
+import { restoreDraftSnapshot } from "../lib/scheduleEditor";
 import type { Assignment } from "../lib/schedules";
+import { plural } from "../lib/text";
 import { historySummary, type SavedEdit } from "../schedule/editSentence";
 import {
   useAssignmentEdits,
@@ -27,6 +29,8 @@ interface Step {
   click: number;
   /** The shift it locked or unlocked. Null for a rebuild. */
   shift: string | null;
+  /** True when the step locked the shift, false when it unlocked it. */
+  locked: boolean;
 }
 const noIds: ReadonlySet<string> = new Set();
 const nothing = () => undefined;
@@ -114,7 +118,7 @@ export function useDraftPlan(
       // The steps before that click have left the history.
       setDone([]);
     } else {
-      const made = rows.map(({ id }) => ({ click, shift: id }));
+      const made = rows.map(({ id, locked }) => ({ click, shift: id, locked }));
       setDone((now) => [...now, ...made]);
     }
     setAsked((now) => {
@@ -198,7 +202,7 @@ export function useDraftPlan(
             setRebuilt(result.data);
             if (result.status === "success") {
               const click = (clicks.current += 1);
-              setDone((now) => [...now, { click, shift: null }]);
+              setDone((now) => [...now, { click, shift: null, locked: false }]);
               plan.reload();
               if (result.warnings?.length) {
                 const message = result.warnings.map((w) => w.message).join(" ");
@@ -247,18 +251,81 @@ export function useDraftPlan(
   /** Takes back the last click. The board shows that at once, too. */
   function takeBack() {
     setFeedback(null);
-    // A single step can also be a rebuild or an unlock.
+    // Invert the exact lock direction saved by that click (supports both Lock all and Unlock all).
     setAsked(
       steps > 1
         ? new Map(
-            lastSteps.flatMap(({ shift }) =>
-              shift ? [[shift, { locked: false, click: takingBack }]] : [],
+            lastSteps.flatMap(({ shift, locked }) =>
+              shift ? [[shift, { locked: !locked, click: takingBack }]] : [],
             ),
           )
         : noLocks,
     );
-    // Without it, the shifts to unlock are saved like any other click.
+    // Without it, the shifts to re-lock or unlock are saved like any other click.
     if (undo) edits.undoSteps(steps);
+  }
+
+  /** Restores a saved scenario snapshot by applying its exact assignment diffs. */
+  function restoreSnapshot(
+    label: string,
+    assignmentsById: ReadonlyMap<string, string | null>,
+  ) {
+    if (!detail || waiting.length > 0 || plan.loading) return;
+    void operation.run(async (isCurrent) => {
+      setFeedback(null);
+      setAsked(noLocks);
+      setRebuilding(true);
+      try {
+        const changes = detail.roster.rows.flatMap((row) => {
+          const wanted = assignmentsById.get(row.id);
+          return wanted === undefined || wanted === row.assigned_employee_id
+            ? []
+            : [[row.id, wanted] as const];
+        });
+        if (!changes.length) return;
+        const result = await restoreDraftSnapshot({
+          schedule_id: detail.schedule.id,
+          expected_schedule_revision: detail.schedule.revision,
+          assignments: Object.fromEntries(changes),
+        });
+        const { applied, skipped, history } = readCommandResult(result);
+        if (!isCurrent()) return;
+        if (applied) {
+          const click = ++clicks.current;
+          setDone((now) =>
+            history.undo ? [...now, { click, shift: null, locked: false }] : [],
+          );
+          setRebuilt(null);
+          onRebuilt(null);
+          plan.reload();
+        }
+        setSpelledOut(true);
+        setFeedback({
+          message: [
+            applied
+              ? `Restored ${label}. ${plural(applied, "shift")} updated.`
+              : "No shifts changed.",
+            skipped
+              ? `${plural(skipped, "shift")} blocked by current rules.`
+              : "",
+            history.unavailable ? "Undo is unavailable." : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+          stale: false,
+          failed: false,
+        });
+      } catch (err) {
+        if (isCurrent())
+          setFeedback({
+            message: `Could not finish restoring ${label}: ${errorText(err)}`,
+            stale: true,
+            failed: true,
+          });
+      } finally {
+        setRebuilding(false);
+      }
+    });
   }
 
   /** Something is being saved, and each save changes the draft's revision. */
@@ -289,12 +356,14 @@ export function useDraftPlan(
     changed,
     toggle: (shift: Assignment) => setLocks([shift], !shift.locked),
     lockAll: (shifts: readonly Assignment[]) => setLocks(shifts, true),
+    unlockAll: (shifts: readonly Assignment[]) => setLocks(shifts, false),
     rebuild,
+    restoreSnapshot,
     canUndo: undo !== null || beyond,
-    /** What Undo takes back. Only locking can save several steps at once. */
+    /** What Undo takes back. Only locking or unlocking can save several steps at once. */
     undoes:
       steps > 1
-        ? `${steps} shifts were locked`
+        ? `${steps} shifts were ${lastSteps[0]?.locked ? "locked" : "unlocked"}`
         : undo?.summary
           ? historySummary(undo.summary)
           : undefined,
